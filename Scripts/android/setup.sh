@@ -244,7 +244,7 @@ guest_start() {
     listening 18084 || die "Relay did not start. See $base/relay.log."
     phase 'Relay online'
     export DOTNET_ROLL_FORWARD=Major ASCNET_GAME_BIND_ADDRESS=127.0.0.1 ASCNET_MANAGED_STDIN=1
-    export ASCNET_GATE_FALLBACK_USERNAME='foki' ASCNET_PUBLIC_HTTP_ORIGIN=http://127.0.0.1:8080
+    export ASCNET_PUBLIC_HTTP_ORIGIN=http://127.0.0.1:8080
     enable_client_debug "$app/Configs/config.json"
     cd "$app"
     phase 'Starting AscNet' running

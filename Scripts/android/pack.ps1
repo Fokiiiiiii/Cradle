@@ -22,6 +22,18 @@ function Copy-Runtime([string] $Source, [string] $Destination) {
     }
 }
 
+# One "<sha256>  <relative/path>" line per file under $Directory, LF line ends, no BOM: update-runtime.sh feeds this
+# file to `sha256sum -c`, so the format and the newline must not depend on the platform.
+function Write-RuntimeManifest([string] $Directory, [string] $Path) {
+    $base = (Resolve-Path -LiteralPath $Directory).Path.TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $lines = foreach ($file in (Get-ChildItem -LiteralPath $base -File -Recurse -Force | Sort-Object FullName)) {
+        if ($file.FullName -eq [IO.Path]::GetFullPath($Path)) { continue }
+        $relative = $file.FullName.Substring($base.Length + 1).Replace('\', '/')
+        "$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
+    }
+    [IO.File]::WriteAllText($Path, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+}
+
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $out = (Resolve-Path -LiteralPath $OutputDirectory).Path
@@ -41,13 +53,9 @@ if (Get-ChildItem -LiteralPath $publish -Recurse -Force -File | Where-Object {
 }) { throw "Unexpected runtime material in $publish" }
 Invoke-Checked tar @('-czf', (Join-Path $package 'server-arm64.tar.gz'), '-C', $publish, '.')
 
-$launcher = Join-Path $PSScriptRoot 'launcher'
-Invoke-Checked $Gradle @('-p', $launcher, ':app:assembleRelease', '--console=plain', '--no-daemon')
-Copy-Item -LiteralPath (Join-Path $launcher 'app/build/outputs/apk/release/app-release.apk') -Destination (Join-Path $package 'Infinite-Loop.apk')
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
 $signer = Get-ChildItem -LiteralPath (Join-Path $sdk 'build-tools') -Directory | Sort-Object { [version]($_.Name -replace '-.*$','') } -Descending | ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $signer) { throw 'Android SDK apksigner not found.' }
-Invoke-Checked $signer @('verify', '--verbose', (Join-Path $package 'Infinite-Loop.apk'))
 $setup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'setup.sh')).Replace("`r`n", "`n")
 [IO.File]::WriteAllText((Join-Path $package 'setup.sh'), $setup, [Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $package
@@ -55,6 +63,17 @@ Copy-Runtime (Join-Path $PSScriptRoot 'runtime') (Join-Path $package 'runtime')
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_gm_bundle.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_bundles.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Mods') -Destination (Join-Path $package 'Mods') -Recurse
+
+# runtime.sha256 lists every file setup.sh may use (everything staged so far; the APK is added later and is covered by
+# its own signature). Its SHA-256 is compiled into the APK, so update-runtime.sh can trust the zip because the signed app
+# vouches for it, not because the release page says so.
+Write-RuntimeManifest $package (Join-Path $package 'runtime.sha256')
+$runtimeSha256 = (Get-FileHash -LiteralPath (Join-Path $package 'runtime.sha256') -Algorithm SHA256).Hash.ToLowerInvariant()
+
+$launcher = Join-Path $PSScriptRoot 'launcher'
+Invoke-Checked $Gradle @('-p', $launcher, ':app:assembleRelease', "-PruntimeSha256=$runtimeSha256", '--console=plain', '--no-daemon')
+Copy-Item -LiteralPath (Join-Path $launcher 'app/build/outputs/apk/release/app-release.apk') -Destination (Join-Path $package 'Infinite-Loop.apk')
+Invoke-Checked $signer @('verify', '--verbose', (Join-Path $package 'Infinite-Loop.apk'))
 
 function Write-Manifest([string] $Directory, [string] $Path, [string[]] $Extra = @()) {
     $files = @(Get-ChildItem -LiteralPath $Directory -File -Recurse | Where-Object {

@@ -7,6 +7,10 @@ if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = tr
     val missing = required.filter { System.getenv(it).isNullOrBlank() }
     if (missing.isNotEmpty()) throw GradleException("Release signing configuration is missing: ${missing.joinToString()}")
     if (!file(System.getenv("ASCNET_KEYSTORE")).isFile) throw GradleException("Release signing configuration: keystore file not found.")
+    // The runtime zip is trusted only because this APK carries the SHA-256 of its runtime.sha256 manifest (pack.ps1 passes it).
+    if (!Regex("[0-9a-f]{64}").matches((project.findProperty("runtimeSha256") as String?) ?: "")) {
+        throw GradleException("Release builds need -PruntimeSha256=<sha256 of the runtime.sha256 manifest> (pack.ps1 sets it).")
+    }
 }
 
 android {
@@ -21,6 +25,8 @@ android {
         versionName = "0.4.1"
         // GitHub repository whose Releases the launcher updates from. Set in gradle.properties; override with -PupdateRepository=owner/name.
         resValue("string", "update_repository", project.property("updateRepository") as String)
+        // SHA-256 of the runtime zip's runtime.sha256 manifest; empty in debug builds, which then refuse "Update Runtime".
+        resValue("string", "runtime_sha256", (project.findProperty("runtimeSha256") as String?) ?: "")
     }
     buildFeatures {
         resValues = true

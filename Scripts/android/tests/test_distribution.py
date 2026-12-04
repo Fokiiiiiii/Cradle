@@ -109,7 +109,7 @@ fi
         self.assertIn('bundle_args=(--bundle "$3")', setup)
         self.assertIn('pgr_gm_bundle.py', setup)
         self.assertIn('"$termux_dir/Mods"', setup)
-        self.assertIn("ASCNET_GATE_FALLBACK_USERNAME='foki'", setup)
+        self.assertNotIn("ASCNET_GATE_FALLBACK_USERNAME", setup)
         self.assertIn("unitypy-1.25.2-cp312-cp312-linux_aarch64.whl", setup)
         self.assertIn("requirements.lock", setup)
         self.assertIn("--require-hashes", setup)

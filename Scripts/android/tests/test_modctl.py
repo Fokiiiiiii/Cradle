@@ -1,6 +1,8 @@
+import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,9 +19,12 @@ from modctl import (
     remove_script,
     detected_bundle,
     detector_script,
+    detector_sha256,
     stage_bundle_script,
     target_root,
 )
+
+DETECTOR_DIGEST = "ab" * 32
 
 
 class ModControlTests(unittest.TestCase):
@@ -107,7 +112,7 @@ class ModControlTests(unittest.TestCase):
 
     def test_detector_uses_selected_package_and_validates_output(self):
         package_name = "com.herogame.gplay.punishing.grayraven.jp"
-        script = detector_script(package_name)
+        script = detector_script(package_name, DETECTOR_DIGEST)
         self.assertIn(f"/Android/data/{package_name}/files/document/matrix", script)
         self.assertIn("/data/local/tmp/infinite-loop-moddetect", script)
         self.assertEqual("e6b53fac297abd1a.uab", detected_bundle("e6b53fac297abd1a.uab\n"))
@@ -152,7 +157,41 @@ class ModControlTests(unittest.TestCase):
     def test_detector_covers_each_region(self):
         for package in ("com.kurogame.punishing.grayraven.en", "com.herogame.gplay.punishing.grayraven.jp", "com.kurogame.punishing.grayraven.tw", "com.kurogame.punishing.grayraven.kr", "com.kurogame.haru.kuro"):
             with self.subTest(package=package):
-                self.assertIn(f"/Android/data/{package}/files/document/matrix", detector_script(package))
+                self.assertIn(f"/Android/data/{package}/files/document/matrix", detector_script(package, DETECTOR_DIGEST))
+
+    def test_detector_rejects_malformed_digest(self):
+        package_name = "com.herogame.gplay.punishing.grayraven.jp"
+        for digest in (
+            "",
+            "ab" * 31,
+            "ab" * 33,
+            "AB" * 32,
+            "zz" * 32,
+            DETECTOR_DIGEST + "\n",
+            "'; rm -rf /sdcard; '" + "a" * 40,
+        ):
+            with self.subTest(digest=digest):
+                with self.assertRaises(ValueError):
+                    detector_script(package_name, digest)
+
+    def test_detector_verifies_copy_before_chmod_and_execution(self):
+        package_name = "com.herogame.gplay.punishing.grayraven.jp"
+        script = detector_script(package_name, DETECTOR_DIGEST)
+        self.assertIn(f"'{DETECTOR_DIGEST}'", script)
+        self.assertIn("sha256sum '/data/local/tmp/infinite-loop-moddetect'", script)
+        self.assertIn("exit 21", script)
+        check = script.index("sha256sum")
+        self.assertLess(script.index("cp -f"), check)
+        self.assertLess(check, script.index("chmod"))
+        self.assertLess(check, script.rindex("'/data/local/tmp/infinite-loop-moddetect'"))
+        self.assertGreater(script.rindex("'/data/local/tmp/infinite-loop-moddetect'"), script.index("chmod"))
+
+    def test_detector_sha256_matches_file_bytes(self):
+        payload = os.urandom(200_000)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "detector"
+            path.write_bytes(payload)
+            self.assertEqual(detector_sha256(path), hashlib.sha256(payload).hexdigest())
 
     def test_rish_timeout_has_context(self):
         with patch("modctl.subprocess.run", side_effect=subprocess.TimeoutExpired("rish", 300)):

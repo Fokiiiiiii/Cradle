@@ -96,6 +96,8 @@ public final class MainActivity extends Activity {
     private Button applyMods;
     private TextView modState;
     private ModSelection pendingModSelection;
+    private String updateResultNonce; // per-request secret; only the Termux result intent carries it
+    private String modResultNonce;
     private int selectedRegionIndex = 1;
     private boolean visible;
     private boolean probing;
@@ -675,15 +677,20 @@ public final class MainActivity extends Activity {
         // The runtime ships in the same release as this app, so its tag is derived from the installed version.
         String repository = getString(R.string.update_repository);
         String tag = UpdateChecker.TAG_PREFIX + currentVersion();
+        // Baked into this signed APK by pack.ps1: the SHA-256 of the runtime zip's manifest. Empty in debug builds.
+        String runtimeSha256 = getString(R.string.runtime_sha256);
         String[] arguments;
         try (InputStream script = getAssets().open("update-runtime.sh")) {
             if (!UpdateChecker.validRepository(repository) || UpdateChecker.versionOfTag(tag) == null) {
                 throw new IOException("Invalid update source");
             }
+            if (!UpdateChecker.validSha256(runtimeSha256)) {
+                throw new IOException("This build cannot verify the runtime; install the release APK");
+            }
             java.io.ByteArrayOutputStream text = new java.io.ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             for (int count; (count = script.read(buffer)) > 0; ) text.write(buffer, 0, count);
-            arguments = ModSelection.runtimeUpdateArguments(new String(text.toByteArray(), StandardCharsets.UTF_8), repository, tag);
+            arguments = ModSelection.runtimeUpdateArguments(new String(text.toByteArray(), StandardCharsets.UTF_8), repository, tag, runtimeSha256);
         } catch (IOException exception) {
             updatePhase = 3;
             finishRuntimeUpdate(false, exception.getMessage());
@@ -700,12 +707,18 @@ public final class MainActivity extends Activity {
         command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
         Intent result = new Intent(this, MainActivity.class);
         result.setAction("jp.cradle.link.UPDATE_RESULT");
+        updateResultNonce = java.util.UUID.randomUUID().toString();
+        result.putExtra("nonce", updateResultNonce);
         PendingIntent pending = PendingIntent.getActivity(this, (int) (SystemClock.elapsedRealtime() & 0x7fffffff),
             result, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_MUTABLE);
         command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pending);
         try {
-            if (startForegroundService(command) == null) finishRuntimeUpdate(false, "Termux service not found");
+            if (startForegroundService(command) == null) {
+                updateResultNonce = null;
+                finishRuntimeUpdate(false, "Termux service not found");
+            }
         } catch (SecurityException | IllegalStateException exception) {
+            updateResultNonce = null;
             finishRuntimeUpdate(false, exception.toString());
         }
     }
@@ -772,6 +785,8 @@ public final class MainActivity extends Activity {
         command.putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Builds and applies the selected client MODs.");
         Intent result = new Intent(this, MainActivity.class);
         result.setAction("jp.cradle.link.MOD_RESULT");
+        modResultNonce = java.util.UUID.randomUUID().toString();
+        result.putExtra("nonce", modResultNonce);
         int requestCode = (int) (SystemClock.elapsedRealtime() & 0x7fffffff);
         PendingIntent pendingResult = PendingIntent.getActivity(
             this,
@@ -781,6 +796,7 @@ public final class MainActivity extends Activity {
         command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pendingResult);
         try {
             if (startForegroundService(command) == null) {
+                modResultNonce = null;
                 reportError("TERMUX_SERVICE", "Termux service not found");
                 return;
             }
@@ -788,9 +804,11 @@ public final class MainActivity extends Activity {
             modState.setText(selection.gm || selection.lua ? "Building and applying…" : "Restoring original…");
             record("Client MOD command requested");
         } catch (SecurityException exception) {
+            modResultNonce = null;
             applyMods.setEnabled(true);
             reportError("TERMUX_PERMISSION", exception.getClass().getSimpleName());
         } catch (IllegalStateException exception) {
+            modResultNonce = null;
             applyMods.setEnabled(true);
             reportError("TERMUX_START_BLOCKED", exception.getClass().getSimpleName());
         }
@@ -799,7 +817,15 @@ public final class MainActivity extends Activity {
     private void handleTermuxResult(Intent intent) {
         if (intent == null) return;
         if ("jp.cradle.link.UPDATE_RESULT".equals(intent.getAction())) {
+            String expected = updateResultNonce;
+            String got = intent.getStringExtra("nonce");
             intent.setAction(null);
+            intent.removeExtra("nonce");
+            if (expected == null || !expected.equals(got)) {
+                record("Ignored an unexpected update result");
+                return;
+            }
+            updateResultNonce = null;
             Bundle result = intent.getBundleExtra("result");
             boolean success = result != null && result.getInt("exitCode", -1) == 0
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK;
@@ -810,7 +836,15 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!"jp.cradle.link.MOD_RESULT".equals(intent.getAction())) return;
+        String expectedMod = modResultNonce;
+        String gotMod = intent.getStringExtra("nonce");
         intent.setAction(null);
+        intent.removeExtra("nonce");
+        if (expectedMod == null || !expectedMod.equals(gotMod)) {
+            record("Ignored an unexpected MOD result");
+            return;
+        }
+        modResultNonce = null;
         applyMods.setEnabled(true);
         Bundle result = intent.getBundleExtra("result");
         if (result == null) return;

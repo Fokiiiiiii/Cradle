@@ -12,8 +12,9 @@ public final class ModSelectionTest {
 
     @Test
     public void runtimeUpdateRunsTheBundledScriptForOneRelease() {
-        assertArrayEquals(new String[] {"-c", "echo hi", "update-runtime", "owner/repo", "android-v0.3.0"},
-            ModSelection.runtimeUpdateArguments("echo hi", "owner/repo", "android-v0.3.0"));
+        String hash = "ab".repeat(32);
+        assertArrayEquals(new String[] {"-c", "echo hi", "update-runtime", "owner/repo", "android-v0.3.0", hash},
+            ModSelection.runtimeUpdateArguments("echo hi", "owner/repo", "android-v0.3.0", hash));
     }
 
     @Test

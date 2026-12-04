@@ -111,4 +111,14 @@ public final class UpdateCheckerTest {
         assertFalse(UpdateChecker.isTrustedUrl("file:///sdcard/x"));
         assertFalse(UpdateChecker.isTrustedUrl("not a url"));
     }
+
+    @Test
+    public void runtimeHashMustBeLowerCaseSha256() {
+        assertTrue(UpdateChecker.validSha256("0123456789abcdef".repeat(4)));
+        assertFalse(UpdateChecker.validSha256(null));
+        assertFalse(UpdateChecker.validSha256(""));
+        assertFalse(UpdateChecker.validSha256("A".repeat(64)));
+        assertFalse(UpdateChecker.validSha256("a".repeat(63)));
+        assertFalse(UpdateChecker.validSha256("a".repeat(64) + "\n"));
+    }
 }

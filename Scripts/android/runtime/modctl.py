@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -80,15 +81,28 @@ def stopped_script(package_name: str) -> str:
     )
 
 
-def detector_script(package_name: str) -> str:
+def detector_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 16), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def detector_script(package_name: str, expected_sha256: str) -> str:
     if not PACKAGE.fullmatch(package_name):
         raise ValueError(f"unsupported package: {package_name}")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError(f"invalid detector sha256: {expected_sha256!r}")
     root = f"/sdcard/Android/data/{package_name}/files/document/matrix"
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
     return (
         "set -eu; " + stopped_script(package_name)
         + f"test -f '{DETECTOR_SHARED}'; "
         + f"cp -f '{DETECTOR_SHARED}' '{DETECTOR_EXECUTABLE}'; "
+        + f"actual=$(sha256sum '{DETECTOR_EXECUTABLE}' | cut -d' ' -f1); "
+        + f"if [ \"$actual\" != '{expected_sha256}' ]; then rm -f '{DETECTOR_EXECUTABLE}'; "
+        + "echo 'MOD detector checksum mismatch.' >&2; exit 21; fi; "
         + f"chmod 0755 '{DETECTOR_EXECUTABLE}'; "
         + f"'{DETECTOR_EXECUTABLE}' '{root}' '{cache}'"
     )
@@ -227,9 +241,10 @@ def main() -> int:
             detector = Path(__file__).with_name("moddetect-aarch64")
             if not detector.is_file():
                 raise ValueError(f"MOD detector missing: {detector}")
+            digest = detector_sha256(detector)
             Path(DETECTOR_SHARED).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(detector, DETECTOR_SHARED)
-            bundle_name = detected_bundle(RishClient(args.rish).run(detector_script(args.package)))
+            bundle_name = detected_bundle(RishClient(args.rish).run(detector_script(args.package, digest)))
             if args.plain:
                 print(bundle_name)
             else:

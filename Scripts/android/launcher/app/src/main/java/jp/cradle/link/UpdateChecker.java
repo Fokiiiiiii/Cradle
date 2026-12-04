@@ -23,6 +23,7 @@ final class UpdateChecker {
 
     private static final Pattern REPOSITORY = Pattern.compile("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+");
     private static final Pattern VERSION = Pattern.compile("\\d{1,6}(?:\\.\\d{1,6}){0,3}");
+    private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern SUM_LINE = Pattern.compile("([0-9a-fA-F]{64}) {2}(\\S.*)");
     private static final Set<String> HOSTS = new HashSet<>(Arrays.asList(
         "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"));
@@ -60,6 +61,11 @@ final class UpdateChecker {
             if (part.equals(".") || part.equals("..")) return false;
         }
         return true;
+    }
+
+    /** A lower-case SHA-256 hex digest, as update-runtime.sh expects it. */
+    static boolean validSha256(String value) {
+        return value != null && SHA256.matcher(value).matches();
     }
 
     /** The version in an {@code android-v<version>} tag, or null for any other tag. */

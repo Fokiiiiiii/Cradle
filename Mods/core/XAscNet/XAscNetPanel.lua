@@ -82,7 +82,7 @@ function XAscNetPanel.New(opts)
     local Panel = {}
     local activeEdge = opts.edge and U.PlayerPrefs.GetString("AscNet." .. opts.name .. ".HandleSide", opts.edge) or nil
     if activeEdge ~= "left" and activeEdge ~= "right" then activeEdge = opts.edge end
-    local root, window, windowRect, backdrop, backdropImage, handle, handleRect, handleGroup, handleMoved
+    local root, window, windowRect, sheetRect, backdrop, backdropImage, handle, handleRect, handleGroup, handleMoved
     local gripRect, body, title, backBtnGo, status, current, top, building, scroll, initialized
     local animOpen, animProgress, animActive = false, 0, false
     local snapActive, snapFromX, snapToX, snapProgress = false, 0, 0, 0
@@ -248,10 +248,11 @@ function XAscNetPanel.New(opts)
             local inner, innerRect = object("Sheet", windowRect)
             stretch(innerRect, 1, 0, 1, 0)
             image(inner, U.Color(0.122, 0.125, 0.133, 0.975), 18)
-            windowRect = innerRect
+            sheetRect = innerRect
             borderImg.raycastTarget = true
         else
             image(window, U.Color(0.035, 0.045, 0.065, 0.98))
+            sheetRect = windowRect
         end
         if opts.edgeLabel then
             local component
@@ -352,15 +353,15 @@ function XAscNetPanel.New(opts)
             handle:SetActive(false)
         end
         local titleRect
-        title, titleRect = text(windowRect, "Path", opts.title, 25)
+        title, titleRect = text(sheetRect, "Path", opts.title, 25)
         titleRect.anchorMin = U.Vector2(0, 1); titleRect.anchorMax = U.Vector2(1, 1)
         titleRect.offsetMin = U.Vector2(20, -64); titleRect.offsetMax = U.Vector2(-240, -8)
-        local backButton, backRect = button(windowRect, "Back", function()
+        local backButton, backRect = button(sheetRect, "Back", function()
             if #stack > 0 then show(table.remove(stack)) end
         end, opts.edge and 24 or 0)
         backRect.anchorMin = U.Vector2(1, 1); backRect.anchorMax = U.Vector2(1, 1)
         backRect.offsetMin = U.Vector2(-230, -58); backRect.offsetMax = U.Vector2(-125, -8)
-        local closeButton, closeRect = button(windowRect, "Close", function() Panel.Close() end, opts.edge and 24 or 0)
+        local closeButton, closeRect = button(sheetRect, "Close", function() Panel.Close() end, opts.edge and 24 or 0)
         closeRect.anchorMin = U.Vector2(1, 1); closeRect.anchorMax = U.Vector2(1, 1)
         closeRect.offsetMin = U.Vector2(-115, -58); closeRect.offsetMax = U.Vector2(-10, -8)
         backBtnGo = backButton.gameObject
@@ -375,13 +376,13 @@ function XAscNetPanel.New(opts)
             backLabel.text = "‹"; backLabel.fontSize = 32; backLabel.alignment = U.TextAnchor.MiddleCenter
             local closeLabel = closeButton.transform:Find("TxtName"):GetComponent(typeof(UI.Text))
             closeLabel.text = "×"; closeLabel.fontSize = 28; closeLabel.alignment = U.TextAnchor.MiddleCenter
-            local div, divRect = object("HeaderDivider", windowRect)
+            local div, divRect = object("HeaderDivider", sheetRect)
             divRect.anchorMin = U.Vector2(0, 1); divRect.anchorMax = U.Vector2(1, 1)
             divRect.offsetMin = U.Vector2(20, -87); divRect.offsetMax = U.Vector2(-20, -86)
             image(div, U.Color(1, 1, 1, 0.10))
         end
         applyEdgeLayout()
-        local viewport, viewportRect = object("Viewport", windowRect)
+        local viewport, viewportRect = object("Viewport", sheetRect)
         if opts.edge then
             stretch(viewportRect, 18, 62, 18, 96)
             image(viewport, U.Color(0, 0, 0, 0))
@@ -396,7 +397,7 @@ function XAscNetPanel.New(opts)
         scroll.horizontal = false
         scroll.movementType = UI.ScrollRect.MovementType.Clamped
         local statusRect
-        status, statusRect = text(windowRect, "Error", "", 18)
+        status, statusRect = text(sheetRect, "Error", "", 18)
         statusRect.anchorMin = U.Vector2(0, 0); statusRect.anchorMax = U.Vector2(1, 0)
         statusRect.offsetMin = U.Vector2(16, 8); statusRect.offsetMax = U.Vector2(-16, 92)
         -- Same bridge the game's XSceneAnimPlayer uses; it only ticks while the panel is active.
@@ -414,7 +415,7 @@ function XAscNetPanel.New(opts)
                 end
                 local t = 1 - math.pow(1 - animProgress, 3)
                 local hiddenX = activeEdge == "left" and -(drawerWidth + 24) or (drawerWidth + 24)
-                window.transform:GetComponent(typeof(U.RectTransform)).anchoredPosition = U.Vector2(hiddenX * (1 - t), 0)
+                windowRect.anchoredPosition = U.Vector2(hiddenX * (1 - t), 0)
                 if backdropImage then backdropImage.color = U.Color(0, 0, 0, 0.45 * t) end
                 if (animOpen and animProgress >= 1) or (not animOpen and animProgress <= 0) then
                     animActive = false

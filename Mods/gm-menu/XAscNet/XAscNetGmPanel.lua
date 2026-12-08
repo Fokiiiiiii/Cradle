@@ -48,8 +48,21 @@ local function translate(value)
     return labels[value] or value
 end
 local Panel
+local function addModBoxes()
+    if not (Panel.AddBoxRow and XAscNetSubMenu.List) then return end
+    local items = {}
+    for _, entry in ipairs(XAscNetSubMenu.List()) do
+        if entry.key ~= "gm-menu" and entry.open then
+            table.insert(items, {
+                label = entry.title,
+                onClick = function() Panel.Close(); entry.open() end,
+            })
+        end
+    end
+    if #items > 0 then Panel:AddBoxRow(items) end
+end
 Panel = XAscNetPanel.New{
-    name = "AscNetGmMenu", title = "GM", tag = "[GM menu]", translate = translate,
+    name = "AscNetGmMenu", title = tr("menu_title"), tag = "[GM menu]", translate = translate,
     edgeLabel = "GM", edge = "right",
     translateRefreshed = function(value)
         for _, prefix in ipairs({"当前服务器", "已启动时间", "用户名", "客户端版本", "原版本", "现版本", "未登录"}) do
@@ -58,6 +71,7 @@ Panel = XAscNetPanel.New{
         return value
     end,
     init = function()
+        Panel.Safe(addModBoxes)
         Panel.Safe(init)
         Panel.Safe(Panel.AddAscNetMenu)
     end,

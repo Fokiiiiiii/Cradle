@@ -1,9 +1,11 @@
 -- Arena Forge: native PGR-styled custom multi-wave & dual-boss encounter composer with share codes.
 -- Built on the client's Settings screen (UiSet.prefab) and component prefabs so it matches PGR's native UI styling
 -- across editions. Communicates with AscNet.GameServer via /arenaforge chat commands and opens UiBattleRoleRoom directly.
+local I18n = require("XAscNet/XAscNetI18n")
 local U = CS.UnityEngine
 local UI = U.UI
 local Forge = {}
+local isAndroid = U.Application.platform == U.RuntimePlatform.Android
 
 local UI_NAME = "UiArenaForge"
 local PREFAB_SET = "Assets/Product/Ui/Prefab/UiSet.prefab"
@@ -41,29 +43,121 @@ local ARENAS = {
     {id = 30162557, name = "Arena VI",  scene = "Scene06602s"},
 }
 
+local TEXT = {
+    title = {en = "Arena Forge", ja = "アリーナフォージ", ko = "아레나 포지", ["zh-CN"] = "竞技场工坊", ["zh-TW"] = "競技場工坊"},
+    tab_quick = {en = "Quick Play", ja = "クイックプレイ", ko = "빠른 플레이", ["zh-CN"] = "快速开始", ["zh-TW"] = "快速開始"},
+    tab_build = {en = "Build Fight", ja = "バトル作成", ko = "전투 구성", ["zh-CN"] = "自定义战斗", ["zh-TW"] = "自訂戰鬥"},
+    tab_adv = {en = "Advanced", ja = "詳細設定", ko = "고급 설정", ["zh-CN"] = "高级设置", ["zh-TW"] = "進階設定"},
+    rand_title = {en = "Randomizer Mode", ja = "ランダム生成モード", ko = "무작위 모드", ["zh-CN"] = "随机模式", ["zh-TW"] = "隨機模式"},
+    rand_sub = {
+        en = "Roll a randomized encounter with random arena, waves, and enemies.",
+        ja = "ランダムなアリーナ・ウェーブ・敵編成を生成します。",
+        ko = "무작위 아레나, 웨이브, 적 구성을 생성합니다.",
+        ["zh-CN"] = "随机生成场地、波次和敌人配置。",
+        ["zh-TW"] = "隨機生成場地、波次與敵人配置。",
+    },
+    roll = {en = "Roll", ja = "生成", ko = "생성", ["zh-CN"] = "随机", ["zh-TW"] = "隨機"},
+    roll_fight = {en = "Roll & FIGHT", ja = "生成して出撃", ko = "생성 후 출격", ["zh-CN"] = "随机并出击", ["zh-TW"] = "隨機並出擊"},
+    rolled_msg = {
+        en = "Rolled %s — inspect in Build Fight or click FIGHT.",
+        ja = "%s を生成しました — 「バトル作成」で確認するか「出撃」を押してください。",
+        ko = "%s 생성됨 — 전투 구성에서 확인하거나 출격하세요.",
+        ["zh-CN"] = "已生成 %s — 可在自定义战斗查看或点击出击。",
+        ["zh-TW"] = "已生成 %s — 可在自訂戰鬥查看或點擊出擊。",
+    },
+    rush_title = {en = "Featured Boss Rushes", ja = "おすすめボスラッシュ", ko = "추천 보스 러시", ["zh-CN"] = "精选 Boss 连战", ["zh-TW"] = "精選 Boss 連戰"},
+    rush_sub = {
+        en = "Pick a fight and jump straight into Battle Role Room in one click.",
+        ja = "プリセットを選んでワンタップで出撃準備画面へ進みます。",
+        ko = "프리셋을 선택해 한 번에 출격 준비 화면으로 이동합니다.",
+        ["zh-CN"] = "选择预设配置，一键进入编队出击界面。",
+        ["zh-TW"] = "選擇預設配置，一鍵進入編隊出擊介面。",
+    },
+    rush_empty = {
+        en = "Boss catalog is empty; try Build Fight or paste a share code below.",
+        ja = "ボスカタログが空です。「バトル作成」または下の共有コードをお試しください。",
+        ko = "보스 카탈로그가 비어 있습니다. 전투 구성 또는 공유 코드를 이용하세요.",
+        ["zh-CN"] = "Boss 目录为空，请尝试自定义战斗或粘贴下方的分享码。",
+        ["zh-TW"] = "Boss 目錄為空，請嘗試自訂戰鬥或貼上下方的分享碼。",
+    },
+    fight = {en = "FIGHT", ja = "出撃", ko = "출격", ["zh-CN"] = "出击", ["zh-TW"] = "出擊"},
+    friend_title = {en = "Play a Friend's Code", ja = "共有コードで遊ぶ", ko = "공유 코드로 플레이", ["zh-CN"] = "使用分享码出击", ["zh-TW"] = "使用分享碼出擊"},
+    friend_sub = {
+        en = "Paste an AF1:... share code from Discord or a friend and launch in one click.",
+        ja = "AF1:... 形式の共有コードを貼り付けてワンタップで開始します。",
+        ko = "AF1:... 공유 코드를 붙여넣어 바로 시작하세요.",
+        ["zh-CN"] = "粘贴 AF1:... 分享码即可一键开始战斗。",
+        ["zh-TW"] = "貼上 AF1:... 分享碼即可一鍵開始戰鬥。",
+    },
+    paste = {en = "Paste", ja = "貼付", ko = "붙여넣기", ["zh-CN"] = "粘贴", ["zh-TW"] = "貼上"},
+    clip_empty = {en = "Clipboard is empty.", ja = "クリップボードが空です。", ko = "클립보드가 비어 있습니다.", ["zh-CN"] = "剪贴板为空。", ["zh-TW"] = "剪貼簿為空。"},
+    pasted = {en = "Pasted share code.", ja = "共有コードを貼り付けました。", ko = "공유 코드를 붙여넣었습니다.", ["zh-CN"] = "已粘贴分享码。", ["zh-TW"] = "已貼上分享碼。"},
+    noreply = {en = "No server replies yet.", ja = "サーバーからの応答はまだありません。", ko = "서버 응답이 아직 없습니다.", ["zh-CN"] = "暂无服务器回复。", ["zh-TW"] = "暫無伺服器回覆。"},
+    rand_balanced = {en = "Balanced", ja = "バランス", ko = "밸런스", ["zh-CN"] = "均衡", ["zh-TW"] = "均衡"},
+    rand_balanced_desc = {
+        en = "2 waves · mixed elites + bosses · random arena",
+        ja = "2ウェーブ · 精鋭+ボス混成 · ランダムアリーナ",
+        ko = "2웨이브 · 정예+보스 혼합 · 무작위 아레나",
+        ["zh-CN"] = "2波 · 精英与Boss混合 · 随机场地",
+        ["zh-TW"] = "2波 · 菁英與Boss混合 · 隨機場地",
+    },
+    rand_boss_rush = {en = "Boss Rush", ja = "ボスラッシュ", ko = "보스 러시", ["zh-CN"] = "Boss 连战", ["zh-TW"] = "Boss 連戰"},
+    rand_boss_rush_desc = {
+        en = "3 waves · 1-2 bosses per wave · random arena",
+        ja = "3ウェーブ · 各ウェーブ1〜2体ボス · ランダムアリーナ",
+        ko = "3웨이브 · 웨이브당 보스 1~2기 · 무작위 아레나",
+        ["zh-CN"] = "3波 · 每波1-2个Boss · 随机场地",
+        ["zh-TW"] = "3波 · 每波1-2個Boss · 隨機場地",
+    },
+    rand_swarm = {en = "Swarm", ja = "大群戦", ko = "물량전", ["zh-CN"] = "群战", ["zh-TW"] = "群戰"},
+    rand_swarm_desc = {
+        en = "2-3 waves · 4-6 enemies per wave · random arena",
+        ja = "2〜3ウェーブ · 各ウェーブ4〜6体 · ランダムアリーナ",
+        ko = "2~3웨이브 · 웨이브당 4~6기 · 무작위 아레나",
+        ["zh-CN"] = "2-3波 · 每波4-6个敌人 · 随机场地",
+        ["zh-TW"] = "2-3波 · 每波4-6個敵人 · 隨機場地",
+    },
+    rand_chaos = {en = "Chaos", ja = "カオス", ko = "카오스", ["zh-CN"] = "混沌", ["zh-TW"] = "混沌"},
+    rand_chaos_desc = {
+        en = "1-3 waves · random bosses, difficulty, arena & BGM",
+        ja = "1〜3ウェーブ · ボス・難易度・アリーナ・BGMすべてランダム",
+        ko = "1~3웨이브 · 보스·난이도·아레나·BGM 무작위",
+        ["zh-CN"] = "1-3波 · 随机Boss、难度、场地与BGM",
+        ["zh-TW"] = "1-3波 · 隨機Boss、難度、場地與BGM",
+    },
+    diff_1 = {en = "Normal", ja = "ノーマル", ko = "보통", ["zh-CN"] = "普通", ["zh-TW"] = "普通"},
+    diff_2 = {en = "Hard", ja = "ハード", ko = "어려움", ["zh-CN"] = "困难", ["zh-TW"] = "困難"},
+    diff_3 = {en = "Nightmare", ja = "ナイトメア", ko = "악몽", ["zh-CN"] = "噩梦", ["zh-TW"] = "惡夢"},
+    diff_4 = {en = "Hell", ja = "ヘル", ko = "지옥", ["zh-CN"] = "地狱", ["zh-TW"] = "地獄"},
+}
+
+local function tr(key, ...)
+    return I18n.Translator(TEXT)(key, ...)
+end
+
 local RANDOMIZER_MODES = {
     {
         id = "balanced",
-        name = "Balanced",
-        desc = "2 waves · mixed elites + bosses · random arena",
+        name = tr("rand_balanced"),
+        desc = tr("rand_balanced_desc"),
         color = U.Color(0.16, 0.44, 0.48, 1),
     },
     {
         id = "boss_rush",
-        name = "Boss Rush",
-        desc = "3 waves · 1-2 bosses per wave · random arena",
+        name = tr("rand_boss_rush"),
+        desc = tr("rand_boss_rush_desc"),
         color = U.Color(0.62, 0.18, 0.24, 1),
     },
     {
         id = "swarm",
-        name = "Swarm",
-        desc = "2-3 waves · 4-6 enemies per wave · random arena",
+        name = tr("rand_swarm"),
+        desc = tr("rand_swarm_desc"),
         color = U.Color(0.58, 0.32, 0.10, 1),
     },
     {
         id = "chaos",
-        name = "Chaos",
-        desc = "1-3 waves · random bosses, difficulty, arena & BGM",
+        name = tr("rand_chaos"),
+        desc = tr("rand_chaos_desc"),
         color = U.Color(0.42, 0.22, 0.62, 1),
     },
 }
@@ -71,7 +165,7 @@ local RANDOMIZER_MODES = {
 local DIFFICULTIES = {
     {
         id = 1,
-        name = "Normal",
+        name = tr("diff_1"),
         shortDesc = "Lv.80 · 1.0x HP · No Buffs",
         level = 80,
         hpScale = 1.0,
@@ -82,7 +176,7 @@ local DIFFICULTIES = {
     },
     {
         id = 2,
-        name = "Hard",
+        name = tr("diff_2"),
         shortDesc = "Lv.100 · 1.5x HP · Buffs +2",
         level = 100,
         hpScale = 1.5,
@@ -93,7 +187,7 @@ local DIFFICULTIES = {
     },
     {
         id = 3,
-        name = "Nightmare",
+        name = tr("diff_3"),
         shortDesc = "Lv.130 · 2.5x HP · Buffs +4",
         level = 130,
         hpScale = 2.5,
@@ -104,7 +198,7 @@ local DIFFICULTIES = {
     },
     {
         id = 4,
-        name = "Hell",
+        name = tr("diff_4"),
         shortDesc = "Lv.160 · 4.0x HP · Buffs +6",
         level = 160,
         hpScale = 4.0,
@@ -1016,16 +1110,184 @@ end
 --region Prefab Parts & UI Builders
 local function asset(url)
     if not state.res[url] then state.res[url] = CS.XResourceManager.Load(url) end
-    return state.res[url].Asset.transform
+    local res = state.res[url]
+    return res and res.Asset and res.Asset.transform or nil
+end
+
+local function tryAsset(url)
+    if type(url) ~= "string" or url == "" then return nil end
+    local ok, trf = pcall(asset, url)
+    if ok and trf then return trf, url end
+    return nil
+end
+
+local function componentUrl(key)
+    local configs = rawget(_G, "XUiConfigs")
+    if configs and type(configs.GetComponentUrl) == "function" then
+        local ok, url = pcall(configs.GetComponentUrl, key)
+        if ok and type(url) == "string" and url ~= "" then return url end
+    end
+    return nil
+end
+
+local function resolvePanelOtherUrl()
+    if not isAndroid then return PREFAB_OTHER end
+    for _, url in ipairs({
+        componentUrl("UiSetPanelOther"),
+        "Assets/Product/Ui/ComponentPrefab/Set/PanelOther.prefab",
+        componentUrl("UiSetPanelOtherPC"),
+        PREFAB_OTHER,
+    }) do
+        if tryAsset(url) then return url end
+    end
+    return nil
 end
 
 local function template(name, url, path)
     if XTool.UObjIsNil(state.tpl[name]) then
-        local found = asset(url):Find(path)
-        assert(found, "Arena Forge: game prefab part missing: " .. url .. " / " .. path)
+        local root = asset(url)
+        local found = root and root:Find(path)
+        assert(found, "Arena Forge: game prefab part missing: " .. tostring(url) .. " / " .. tostring(path))
         state.tpl[name] = found.gameObject
     end
     return state.tpl[name]
+end
+
+local function tryTemplate(name, candidates)
+    if not XTool.UObjIsNil(state.tpl[name]) then return state.tpl[name] end
+    for _, item in ipairs(candidates) do
+        local root = item.url and tryAsset(item.url)
+        if root then
+            local found = item.path and root:Find(item.path) or nil
+            if not found and item.component then
+                local comp = root.gameObject:GetComponentInChildren(item.component, true)
+                if comp then found = comp.transform end
+            end
+            if found then
+                state.tpl[name] = found.gameObject
+                return state.tpl[name]
+            end
+        end
+    end
+    return nil
+end
+
+local function fallbackHost()
+    if XTool.UObjIsNil(state.fallbackRoot) then
+        local go = U.GameObject("AscNetArenaForgeFallbackTemplates")
+        go:SetActive(false)
+        U.Object.DontDestroyOnLoad(go)
+        state.fallbackRoot = go
+    end
+    return state.fallbackRoot.transform
+end
+
+local function fallbackFont()
+    if state.fallbackFont then return state.fallbackFont end
+    local texts = U.Resources.FindObjectsOfTypeAll(typeof(UI.Text))
+    for i = 0, texts.Length - 1 do
+        if texts[i] and texts[i].font then
+            state.fallbackFont = texts[i].font
+            return state.fallbackFont
+        end
+    end
+    return nil
+end
+
+local function makeFallbackTemplates()
+    local host = fallbackHost()
+    local font = fallbackFont()
+    local function createObj(name, parent)
+        local go = U.GameObject(name)
+        local rect = go:AddComponent(typeof(U.RectTransform))
+        rect:SetParent(parent or host, false)
+        return go, rect
+    end
+    if XTool.UObjIsNil(state.tpl.label) then
+        local go = createObj("FallbackLabel")
+        local txt = go:AddComponent(typeof(UI.Text))
+        txt.font, txt.fontSize, txt.color = font, 40, U.Color(0.1, 0.1, 0.1, 1)
+        state.tpl.label = go
+    end
+    if XTool.UObjIsNil(state.tpl.block) then
+        local go = createObj("FallbackBlock")
+        go:AddComponent(typeof(UI.Image)).color = U.Color(1, 1, 1, 0.88)
+        state.tpl.block = go
+    end
+    if XTool.UObjIsNil(state.tpl.rule) then
+        local go = createObj("FallbackRule")
+        go:AddComponent(typeof(UI.Image)).color = U.Color(0.8, 0.8, 0.8, 1)
+        state.tpl.rule = go
+    end
+    if XTool.UObjIsNil(state.tpl.input) then
+        local go, rect = createObj("FallbackInput")
+        go:AddComponent(typeof(UI.Image)).color = U.Color(0.95, 0.95, 0.95, 1)
+        local phGo, phRect = createObj("Placeholder", rect)
+        phRect.anchorMin, phRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        phRect.offsetMin, phRect.offsetMax = U.Vector2(14, 0), U.Vector2(-14, 0)
+        local ph = phGo:AddComponent(typeof(UI.Text))
+        ph.font, ph.fontSize, ph.color = font, 24, U.Color(0.5, 0.5, 0.5, 1)
+        ph.alignment = U.TextAnchor.MiddleLeft
+        local txtGo, txtRect = createObj("Text", rect)
+        txtRect.anchorMin, txtRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        txtRect.offsetMin, txtRect.offsetMax = U.Vector2(14, 0), U.Vector2(-14, 0)
+        local txt = txtGo:AddComponent(typeof(UI.Text))
+        txt.font, txt.fontSize, txt.color = font, 24, U.Color(0.1, 0.1, 0.1, 1)
+        txt.alignment = U.TextAnchor.MiddleLeft
+        local input = go:AddComponent(typeof(UI.InputField))
+        input.textComponent, input.placeholder = txt, ph
+        state.tpl.input = go
+    end
+    if XTool.UObjIsNil(state.tpl.btnBlack) then
+        local go, rect = createObj("FallbackBtn")
+        go:AddComponent(typeof(UI.Image)).color = U.Color(0.12, 0.12, 0.14, 1)
+        go:AddComponent(typeof(UI.Button))
+        local txtGo, txtRect = createObj("Text", rect)
+        txtRect.anchorMin, txtRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        local txt = txtGo:AddComponent(typeof(UI.Text))
+        txt.font, txt.fontSize, txt.color = font, 28, U.Color(1, 1, 1, 1)
+        txt.alignment = U.TextAnchor.MiddleCenter
+        state.tpl.btnBlack = go
+    end
+    if XTool.UObjIsNil(state.tpl.select) then
+        local go, rect = createObj("FallbackSelect")
+        go:AddComponent(typeof(UI.Image)).color = U.Color(0.95, 0.95, 0.95, 1)
+        local capGo, capRect = createObj("Label", rect)
+        capRect.anchorMin, capRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        local cap = capGo:AddComponent(typeof(UI.Text))
+        cap.font, cap.fontSize, cap.color = font, 24, U.Color(0.1, 0.1, 0.1, 1)
+        cap.alignment = U.TextAnchor.MiddleLeft
+        local tplGo, tplRect = createObj("Template", rect)
+        tplGo:SetActive(false)
+        tplRect.anchorMin, tplRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 0)
+        tplRect.pivot = U.Vector2(0.5, 1)
+        tplRect.sizeDelta = U.Vector2(0, 260)
+        tplGo:AddComponent(typeof(UI.Image)).color = U.Color(0.98, 0.98, 0.98, 1)
+        local scroll = tplGo:AddComponent(typeof(UI.ScrollRect))
+        local vpGo, vpRect = createObj("Viewport", tplRect)
+        vpRect.anchorMin, vpRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        vpGo:AddComponent(typeof(UI.Image))
+        vpGo:AddComponent(typeof(UI.Mask)).showMaskGraphic = false
+        local cntGo, cntRect = createObj("Content", vpRect)
+        cntRect.anchorMin, cntRect.anchorMax = U.Vector2(0, 1), U.Vector2(1, 1)
+        cntRect.pivot = U.Vector2(0.5, 1)
+        cntRect.sizeDelta = U.Vector2(0, 56)
+        local itemGo, itemRect = createObj("Item", cntRect)
+        itemRect.anchorMin, itemRect.anchorMax = U.Vector2(0, 0.5), U.Vector2(1, 0.5)
+        itemRect.sizeDelta = U.Vector2(0, 56)
+        itemGo:AddComponent(typeof(UI.Toggle))
+        local itemLblGo, itemLblRect = createObj("Item Label", itemRect)
+        itemLblRect.anchorMin, itemLblRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        itemLblRect.offsetMin = U.Vector2(16, 0)
+        local itemLbl = itemLblGo:AddComponent(typeof(UI.Text))
+        itemLbl.font, itemLbl.fontSize, itemLbl.color = font, 24, U.Color(0.1, 0.1, 0.1, 1)
+        itemLbl.alignment = U.TextAnchor.MiddleLeft
+        scroll.viewport, scroll.content = vpRect, cntRect
+        local dd = go:AddComponent(typeof(UI.Dropdown))
+        dd.targetGraphic = go:GetComponent(typeof(UI.Image))
+        dd.template, dd.captionText, dd.itemText = tplRect, cap, itemLbl
+        state.tpl.select = go
+    end
 end
 
 local function clone(name, parent)
@@ -1035,12 +1297,40 @@ local function clone(name, parent)
 end
 
 local function loadTemplates()
-    template("label", PREFAB_OTHER, OTHER_ROWS .. "LoadingSet/Label")
-    template("block", PREFAB_OTHER, OTHER_ROWS .. "LoadingSet/DescriptionType1/Image")
-    template("rule", PREFAB_OTHER, "Biaoti/Image")
-    template("select", XUiConfigs.GetComponentUrl("UiSetPanelGraphicsSetPC"), "Jiemian/Shezhi/Array/TGroupResolution/DrdSort")
-    template("input", PREFAB_NUMBER, "SafeAreaContentPane/InputField")
-    template("btnBlack", PREFAB_SET, "SafeAreaContentPane/PanelMainSet/BtnRightDown/BtnSave")
+    if not isAndroid then
+        template("label", PREFAB_OTHER, OTHER_ROWS .. "LoadingSet/Label")
+        template("block", PREFAB_OTHER, OTHER_ROWS .. "LoadingSet/DescriptionType1/Image")
+        template("rule", PREFAB_OTHER, "Biaoti/Image")
+        template("select", XUiConfigs.GetComponentUrl("UiSetPanelGraphicsSetPC"), "Jiemian/Shezhi/Array/TGroupResolution/DrdSort")
+        template("input", PREFAB_NUMBER, "SafeAreaContentPane/InputField")
+        template("btnBlack", PREFAB_SET, "SafeAreaContentPane/PanelMainSet/BtnRightDown/BtnSave")
+        return
+    end
+    local otherUrl = resolvePanelOtherUrl()
+    tryTemplate("label", {
+        {url = otherUrl, path = OTHER_ROWS .. "LoadingSet/Label"},
+        {url = otherUrl, path = "ScrollView/Viewport/PanelContent/LoadingSet/Label"},
+    })
+    tryTemplate("block", {
+        {url = otherUrl, path = OTHER_ROWS .. "LoadingSet/DescriptionType1/Image"},
+        {url = otherUrl, path = "ScrollView/Viewport/PanelContent/LoadingSet/DescriptionType1/Image"},
+    })
+    tryTemplate("rule", {
+        {url = otherUrl, path = "Biaoti/Image"},
+    })
+    tryTemplate("select", {
+        {url = componentUrl("UiSetPanelGraphicsSet"), path = "Jiemian/Shezhi/Array/TGroupResolution/DrdSort", component = typeof(UI.Dropdown)},
+        {url = componentUrl("UiSetPanelGraphicsSetPC"), path = "Jiemian/Shezhi/Array/TGroupResolution/DrdSort", component = typeof(UI.Dropdown)},
+        {url = "Assets/Product/Ui/ComponentPrefab/Set/PanelGraphicsSet.prefab", component = typeof(UI.Dropdown)},
+        {url = "Assets/Product/Ui/ComponentPrefab/Set/PanelGraphicsSetPC.prefab", component = typeof(UI.Dropdown)},
+    })
+    tryTemplate("input", {
+        {url = PREFAB_NUMBER, path = "SafeAreaContentPane/InputField", component = typeof(UI.InputField)},
+    })
+    tryTemplate("btnBlack", {
+        {url = PREFAB_SET, path = "SafeAreaContentPane/PanelMainSet/BtnRightDown/BtnSave", component = typeof(CS.XUiComponent.XUiButton)},
+    })
+    makeFallbackTemplates()
 end
 
 local function object(name, parent)
@@ -1255,8 +1545,8 @@ end
 --region Tab 1: Quick Play
 local function buildQuickPlayTab(self)
     -- Card 0: Randomizer Mode
-    local randCard, randSubText = addCard(self.Content, "RandomizerCard", "Randomizer Mode",
-        state.lastRandomSummary or "Roll a randomized encounter with random arena, waves, and enemies.")
+    local randCard, randSubText = addCard(self.Content, "RandomizerCard", tr("rand_title"),
+        state.lastRandomSummary or tr("rand_sub"))
     for idx, mode in ipairs(RANDOMIZER_MODES) do
         if idx > 1 then addRule(randCard) end
         local rRow, rRect = object("RandRow" .. idx, randCard)
@@ -1269,15 +1559,15 @@ local function buildQuickPlayTab(self)
         words(infoRect, mode.desc, 21, U.Color(0.35, 0.35, 0.35, 1))
 
         local chosenMode = mode
-        actionButton(rRect, "Roll", 125, 58, chosenMode.color, 23, function()
+        actionButton(rRect, tr("roll"), 125, isAndroid and 68 or 58, chosenMode.color, 23, function()
             if rollRandomEncounter(chosenMode.id) then
                 if randSubText and not XTool.UObjIsNil(randSubText) then
                     randSubText.text = state.lastRandomSummary
                 end
-                showToast("Rolled " .. chosenMode.name .. " — inspect in Build Fight or click FIGHT.", false)
+                showToast(tr("rolled_msg", chosenMode.name), false)
             end
         end)
-        actionButton(rRect, "Roll & FIGHT", 185, 58, COLOR_FIGHT, 23, function()
+        actionButton(rRect, tr("roll_fight"), 185, isAndroid and 68 or 58, COLOR_FIGHT, 23, function()
             if rollRandomEncounter(chosenMode.id) then
                 launchCurrentEncounter()
             end
@@ -1288,13 +1578,12 @@ local function buildQuickPlayTab(self)
 
     -- Card 1: Featured Boss Rushes (1-click FIGHT!)
     local presets = buildPresets()
-    local rushCard = addCard(self.Content, "FeaturedRushesCard", "Featured Boss Rushes",
-        "Pick a fight and jump straight into Battle Role Room in one click.")
+    local rushCard = addCard(self.Content, "FeaturedRushesCard", tr("rush_title"), tr("rush_sub"))
 
     if #presets == 0 then
         local emptyRow, emptyRect = object("NoPresets", rushCard)
         group(emptyRow, true, 0, 28, 18).childForceExpandWidth = true
-        words(emptyRect, "Boss catalog is empty; try Build Fight or paste a share code below.", 24, U.Color(0.4, 0.4, 0.4, 1))
+        words(emptyRect, tr("rush_empty"), 24, U.Color(0.4, 0.4, 0.4, 1))
     else
         for idx, preset in ipairs(presets) do
             if idx > 1 then addRule(rushCard) end
@@ -1311,7 +1600,7 @@ local function buildQuickPlayTab(self)
             words(infoRect, preset.bossesDesc, 22, U.Color(0.35, 0.35, 0.35, 1))
 
             local chosen = preset
-            actionButton(pRect, "FIGHT", 180, 68, COLOR_FIGHT, 28, function()
+            actionButton(pRect, tr("fight"), 180, isAndroid and 74 or 68, COLOR_FIGHT, 28, function()
                 state.difficulty = chosen.difficulty.id
                 state.atkLevel = chosen.atkLevel
                 state.hpLevel = chosen.hpLevel
@@ -1330,8 +1619,7 @@ local function buildQuickPlayTab(self)
     layoutElement(pad1, nil, 10)
 
     -- Card 2: Play a Friend's Code
-    local friendCard = addCard(self.Content, "FriendCodeCard", "Play a Friend's Code",
-        "Paste an AF1:... share code from Discord or a friend and launch in one click.")
+    local friendCard = addCard(self.Content, "FriendCodeCard", tr("friend_title"), tr("friend_sub"))
 
     local codeRow, codeRect = object("FriendCodeRow", friendCard)
     group(codeRow, false, 16, 28, 18).childAlignment = U.TextAnchor.MiddleLeft
@@ -1339,24 +1627,24 @@ local function buildQuickPlayTab(self)
     local codeInput = addInputField(codeRect, nil, 500, 1, {
         numeric = false,
         limit = 256,
-        height = 68,
+        height = isAndroid and 74 or 68,
         placeholder = "AF1:30162552:a2:h2:w1=...",
         value = state.quickCode,
         onChange = function(v) state.quickCode = v end,
     })
 
-    actionButton(codeRect, "Paste", 150, 68, COLOR_DARK, 26, function()
+    actionButton(codeRect, tr("paste"), 150, isAndroid and 74 or 68, COLOR_DARK, 26, function()
         local clip = trim(U.GUIUtility.systemCopyBuffer)
         if clip == "" then
-            showToast("Clipboard is empty.", true)
+            showToast(tr("clip_empty"), true)
             return
         end
         state.quickCode = clip
         if codeInput then codeInput.text = clip end
-        showToast("Pasted share code.", false)
+        showToast(tr("pasted"), false)
     end)
 
-    actionButton(codeRect, "FIGHT", 180, 68, COLOR_FIGHT, 28, function()
+    actionButton(codeRect, tr("fight"), 180, isAndroid and 74 or 68, COLOR_FIGHT, 28, function()
         local raw = codeInput and codeInput.text or state.quickCode
         local parsed, err = parseShareCode(raw)
         if not parsed then
@@ -1960,7 +2248,7 @@ local function buildAdvancedTab(self)
     group(logBox, true, 0, 16, 12, 16, 12).childForceExpandWidth = true
     layoutElement(logBox, nil, 108)
 
-    local logText = words(logBoxRect, "No server replies yet.", 22, U.Color(0.1, 0.1, 0.1, 1))
+    local logText = words(logBoxRect, tr("noreply"), 22, U.Color(0.1, 0.1, 0.1, 1))
     logText.alignment = U.TextAnchor.UpperLeft
     logText.verticalOverflow = U.VerticalWrapMode.Truncate
     self.ReplyLog = logText
@@ -1970,7 +2258,7 @@ end
 
 --region Screen Lifecycle
 local TAB_BUTTONS = {"BtnVoice", "BtnGraphics", "BtnFight"}
-local TAB_TITLES = {"Quick Play", "Build Fight", "Advanced"}
+local TAB_TITLES = {tr("tab_quick"), tr("tab_build"), tr("tab_adv")}
 local UNUSED = {
     "BtnOther", "BtnDownload", "BtnPush",
     "BtnFpsGame", "BtnDlcHunt", "BtnSpecialTrain", "BtnInstruction",
@@ -1985,8 +2273,10 @@ function Ui.OnAwake(self)
             self[name].gameObject:SetActiveEx(false)
         end
     end
-    self.BtnDefault.transform.parent.gameObject:SetActiveEx(false)
-    self.PanelAsset.gameObject:SetActiveEx(false)
+    if self.BtnDefault and self.BtnDefault.transform and self.BtnDefault.transform.parent then
+        self.BtnDefault.transform.parent.gameObject:SetActiveEx(false)
+    end
+    if self.PanelAsset and self.PanelAsset.gameObject then self.PanelAsset.gameObject:SetActiveEx(false) end
     local stageNameObj = self.Transform:Find("SafeAreaContentPane/SubPanels/TxtStageName")
     if stageNameObj then stageNameObj.gameObject:SetActiveEx(false) end
     self.BtnBack.CallBack = function() self:Close() end
@@ -2011,13 +2301,44 @@ end
 function Ui.OnStart(self)
     loadTemplates()
     ensureCatalog()
-    local panel = self.PanelOther:LoadPrefab(PREFAB_OTHER)
-    local transform = panel.transform
-    self.Title = transform:Find("Biaoti/TextTitle"):GetComponent(typeof(UI.Text))
-    self.Title.horizontalOverflow = U.HorizontalWrapMode.Overflow
-    self.Scroll = transform:Find("SView "):GetComponent(typeof(UI.ScrollRect))
-    self.Content = transform:Find("SView /Viewport/PanelContent")
-    clearChildren(self.Content)
+    local panelUrl = resolvePanelOtherUrl()
+    local okLoad, panel = false, nil
+    if panelUrl and self.PanelOther then
+        okLoad, panel = pcall(function() return self.PanelOther:LoadPrefab(panelUrl) end)
+    end
+    if okLoad and panel then
+        local transform = panel.transform
+        local titleNode = transform:Find("Biaoti/TextTitle")
+        self.Title = titleNode and titleNode:GetComponent(typeof(UI.Text)) or clone("label", transform):GetComponent(typeof(UI.Text))
+        self.Title.horizontalOverflow = U.HorizontalWrapMode.Overflow
+        local scrollNode = transform:Find("SView ") or transform:Find("ScrollView")
+        self.Scroll = scrollNode and scrollNode:GetComponent(typeof(UI.ScrollRect)) or transform:GetComponentInChildren(typeof(UI.ScrollRect), true)
+        self.Content = (scrollNode and scrollNode:Find("Viewport/PanelContent")) or (self.Scroll and self.Scroll.content)
+        clearChildren(self.Content)
+    else
+        local hostRect = self.PanelOther.transform
+        local titleGo, titleRect = object("Title", hostRect)
+        titleRect.anchorMin, titleRect.anchorMax = U.Vector2(0, 1), U.Vector2(1, 1)
+        titleRect.offsetMin, titleRect.offsetMax = U.Vector2(16, -64), U.Vector2(-16, -8)
+        self.Title = titleGo:AddComponent(typeof(UI.Text))
+        self.Title.font, self.Title.fontSize, self.Title.color = fallbackFont(), 38, U.Color(0.1, 0.1, 0.1, 1)
+        self.Title.horizontalOverflow = U.HorizontalWrapMode.Overflow
+        local sGo, sRect = object("ScrollView", hostRect)
+        sRect.anchorMin, sRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        sRect.offsetMin, sRect.offsetMax = U.Vector2(0, 0), U.Vector2(0, -72)
+        self.Scroll = sGo:AddComponent(typeof(UI.ScrollRect))
+        self.Scroll.horizontal = false
+        local vpGo, vpRect = object("Viewport", sRect)
+        vpRect.anchorMin, vpRect.anchorMax = U.Vector2(0, 0), U.Vector2(1, 1)
+        vpGo:AddComponent(typeof(UI.RectMask2D))
+        local cGo, cRect = object("PanelContent", vpRect)
+        cRect.anchorMin, cRect.anchorMax = U.Vector2(0, 1), U.Vector2(1, 1)
+        cRect.pivot = U.Vector2(0.5, 1)
+        cGo:AddComponent(typeof(UI.VerticalLayoutGroup))
+        cGo:AddComponent(typeof(UI.ContentSizeFitter))
+        self.Scroll.viewport, self.Scroll.content = vpRect, cRect
+        self.Content = cRect
+    end
     local layout = self.Content:GetComponent(typeof(UI.VerticalLayoutGroup))
     layout.spacing = 28
     layout.padding = U.RectOffset(0, 0, 10, 40)
@@ -2035,7 +2356,7 @@ end
 
 function Ui.ShowTab(self, index)
     state.activeTab = index
-    self.Title.text = "Arena Forge  -  " .. (TAB_TITLES[index] or "")
+    self.Title.text = tr("title") .. "  -  " .. (TAB_TITLES[index] or "")
     self.ReplyLog = nil
     clearChildren(self.Content)
     if index == 1 then

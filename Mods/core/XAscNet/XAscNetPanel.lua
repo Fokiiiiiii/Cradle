@@ -2,11 +2,18 @@
 -- independent panel; opts: name (GameObject), title (root page), tag (log prefix), init(panel) (fills the root page on
 -- first open, or on every open when rebuild is set), translate(label) and translateRefreshed(text) (optional).
 local XAscNetPanel = {}
+local I18n = require("XAscNet/XAscNetI18n")
 local U = CS.UnityEngine
 local UI = U.UI
 local ES = U.EventSystems
 local white = U.Color(1, 1, 1, 1)
+local isAndroid = U.Application.platform == U.RuntimePlatform.Android
 local font
+local COMMON_TEXT = {
+    Back = {en = "Back", ja = "戻る", ko = "뒤로", ["zh-CN"] = "返回", ["zh-TW"] = "返回"},
+    Close = {en = "Close", ja = "閉じる", ko = "닫기", ["zh-CN"] = "关闭", ["zh-TW"] = "關閉"},
+    ["Enter value"] = {en = "Enter value", ja = "値を入力", ko = "값 입력", ["zh-CN"] = "输入值", ["zh-TW"] = "輸入值"},
+}
 
 local function object(name, parent)
     local go = U.GameObject(name)
@@ -27,12 +34,13 @@ local function image(go, color)
 end
 local function row(go, height)
     local layout = go:AddComponent(typeof(UI.LayoutElement))
-    layout.preferredHeight = height or 58
-    layout.minHeight = height or 58
+    local resolved = height or (isAndroid and 72 or 58)
+    layout.preferredHeight = resolved
+    layout.minHeight = resolved
 end
 
 function XAscNetPanel.New(opts)
-    if U.Application.platform ~= U.RuntimePlatform.Android and (opts.edge or opts.edgeLabel) then
+    if not isAndroid and (opts.edge or opts.edgeLabel) then
         -- The side drawer is for touch screens; on PC the centered window stays as it was.
         local plain = {}
         for key, value in pairs(opts) do plain[key] = value end
@@ -44,7 +52,11 @@ function XAscNetPanel.New(opts)
     local stack = {}
     local function translate(value)
         value = tostring(value or "")
-        return opts.translate and opts.translate(value) or value
+        local translated = opts.translate and opts.translate(value) or value
+        if translated == value and COMMON_TEXT[value] then
+            return I18n.Pick(COMMON_TEXT[value])
+        end
+        return translated
     end
     function Panel.SetStatus(message, isError)
         if not status then return end
@@ -72,7 +84,7 @@ function XAscNetPanel.New(opts)
         stretch(rect, 12, 4, 12, 4)
         local component = go:AddComponent(typeof(UI.Text))
         component.font = font
-        component.fontSize = size or 23
+        component.fontSize = size or (isAndroid and 25 or 23)
         component.color = white
         component.alignment = U.TextAnchor.MiddleLeft
         component.horizontalOverflow = U.HorizontalWrapMode.Wrap
@@ -94,7 +106,7 @@ function XAscNetPanel.New(opts)
         local go, rect = object(name, body)
         stretch(rect)
         local layout = go:AddComponent(typeof(UI.VerticalLayoutGroup))
-        layout.spacing = 7
+        layout.spacing = isAndroid and 10 or 7
         layout.childControlWidth = true
         layout.childControlHeight = true
         layout.childForceExpandWidth = true
@@ -329,13 +341,13 @@ function XAscNetPanel.New(opts)
     function Panel:AddInput(name, callback, numeric)
         local parent = host()
         local go, rect = object(translate(name), parent.rect)
-        row(go, 78)
+        row(go, isAndroid and 96 or 78)
         image(go, U.Color(0.1, 0.13, 0.18, 1))
-        local label, labelRect = text(rect, "Label", name, 19)
+        local label, labelRect = text(rect, "Label", name, isAndroid and 21 or 19)
         labelRect.anchorMin = U.Vector2(0, 0.5)
-        local value, valueRect = text(rect, "Value", "", 23)
+        local value, valueRect = text(rect, "Value", "", isAndroid and 25 or 23)
         valueRect.anchorMax = U.Vector2(1, 0.5)
-        local placeholder = text(rect, "Placeholder", "Enter value", 20)
+        local placeholder = text(rect, "Placeholder", "Enter value", isAndroid and 22 or 20)
         stretch(placeholder.rectTransform, 12, 4, 12, 4)
         placeholder.rectTransform.anchorMax = U.Vector2(1, 0.5)
         placeholder.color = U.Color(0.55, 0.6, 0.65, 1)

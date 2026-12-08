@@ -2,8 +2,24 @@
 -- Integrates Arena Forge into Battle -> Challenge -> Regular Challenge, registers the main screen's second-menu entry,
 -- and binds the Ctrl+Shift+F hotkey; the UI loads on first use. Never throws.
 local XAscNetSubMenu = require("XAscNet/XAscNetSubMenu")
+local I18n = require("XAscNet/XAscNetI18n")
 local U = CS.UnityEngine
 local Boot = {}
+local TEXT = {
+    name = {en = "Arena Forge", ja = "アリーナフォージ", ko = "아레나 포지", ["zh-CN"] = "竞技场工坊", ["zh-TW"] = "競技場工坊"},
+    tip_default = {en = "Custom Boss Rush", ja = "カスタムボスラッシュ", ko = "커스텀 보스 러시", ["zh-CN"] = "自定义 Boss 连战", ["zh-TW"] = "自訂 Boss 連戰"},
+    tip_armed = {
+        en = "Armed: %dW / %d Enemies",
+        ja = "編成済: %dW / %d 体",
+        ko = "편성됨: %dW / %d 적",
+        ["zh-CN"] = "已就绪：%d波 / %d敌",
+        ["zh-TW"] = "已就緒：%d波 / %d敵",
+    },
+    armed = {en = "Armed", ja = "編成済", ko = "편성됨", ["zh-CN"] = "已就绪", ["zh-TW"] = "已就緒"},
+}
+local function tr(key, ...)
+    return I18n.Translator(TEXT)(key, ...)
+end
 
 local ARENA_FORGE_ID = 990004
 local REGULAR_CHALLENGE_ANCHOR_CHAPTER_TYPE = 10 -- War Zone (tag 8: Regular Challenge)
@@ -85,7 +101,7 @@ local function buildChallengeManager()
         return {
             Priority = 5,
             Id = ARENA_FORGE_ID,
-            Name = "Arena Forge",
+            Name = tr("name"),
             Icon = resolveBannerIcon(),
         }
     end
@@ -99,7 +115,7 @@ local function buildChallengeManager()
     end
 
     function mgr:ExGetName()
-        return "Arena Forge"
+        return tr("name")
     end
 
     function mgr:ExGetIcon()
@@ -109,14 +125,14 @@ local function buildChallengeManager()
     function mgr:ExGetProgressTip()
         local armed = getArmedInfo()
         if armed then
-            return string.format("Armed: %dW / %d Enemies", armed.waves or 1, armed.enemies or 1)
+            return tr("tip_armed", armed.waves or 1, armed.enemies or 1)
         end
-        return "Custom Boss Rush"
+        return tr("tip_default")
     end
 
     function mgr:ExGetRunningTimeStr()
         if getArmedInfo() then
-            return "Armed"
+            return tr("armed")
         end
         return "Always Open"
     end
@@ -712,8 +728,8 @@ local function install()
     local ok, err = pcall(XAscNetSubMenu.Add, {
         key = "ascnet-arena-forge",
         skipId = ARENA_FORGE_ID,
-        title = "Arena Forge",
-        subtitle = "Custom Boss Rush",
+        title = tr("name"),
+        subtitle = tr("tip_default"),
         icon = FALLBACK_ICON,
         open = function() forge().Open() end,
     })

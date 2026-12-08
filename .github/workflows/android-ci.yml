@@ -3,7 +3,7 @@ name: Android CI
 on:
   pull_request:
     paths:
-      - "Scripts/android/**"
+      - "Android/**"
       - "Scripts/pgr_*.py"
       - "Mods/**"
       - "AscNet.Launcher/src/bundle.rs"
@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "Scripts/android/**"
+      - "Android/**"
       - "Scripts/pgr_*.py"
       - "Mods/**"
       - "AscNet.Launcher/src/bundle.rs"
@@ -42,11 +42,11 @@ jobs:
         uses: android-actions/setup-android@v4.0.4
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-      - run: gradle -p Scripts/android/launcher :app:testDebugUnitTest :app:assembleDebug --no-daemon --console=plain
+      - run: gradle -p Android/launcher :app:testDebugUnitTest :app:assembleDebug --no-daemon --console=plain
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: |
           python -m pip install PyYAML==6.0.2 lz4==4.4.5
-          python -m unittest discover -s Scripts/android/tests
-      - run: cargo test --locked --manifest-path Scripts/android/moddetect/Cargo.toml
+          python -m unittest discover -s Android/tests
+      - run: cargo test --locked --manifest-path Android/moddetect/Cargo.toml

@@ -283,9 +283,45 @@ def prune_captures(folder: Path, current: Path, now: float | None = None) -> Non
             continue
 
 
+class ShizukuUnavailable(RuntimeError):
+    """rish could not reach Shizuku (stopped, not authorized for Termux, or not answering)."""
+
+
+def shizuku_reason(output: str) -> str:
+    if "Server is not running" in output:
+        return "Shizuku is not running; open Shizuku and start it"
+    if re.search(r"(?i)permission|not authorized|denied|securityexception", output):
+        return "Termux is not allowed in Shizuku; authorize Termux in the Shizuku app"
+    return "Shizuku did not answer"
+
+
 class RishClient:
     def __init__(self, executable: str):
         self.executable = executable
+
+    def connect(self, attempts: int = 3, delay: float = 1.5) -> None:
+        """Checks that rish reaches Shizuku (`id` must report the shell user) before any real command is sent.
+
+        Only this check is retried, never a command that changes something: a failure here happens before anything ran.
+        """
+        env = os.environ.copy()
+        env["RISH_APPLICATION_ID"] = "com.termux"
+        reason = "Shizuku did not answer"
+        for attempt in range(attempts):
+            try:
+                result = subprocess.run([self.executable, "-c", "id"], check=False, capture_output=True, text=True, env=env, timeout=20)
+            except subprocess.TimeoutExpired:
+                reason = "Shizuku did not answer in time"
+            except OSError as error:
+                raise ShizukuUnavailable(f"rish cannot run: {error.strerror or error}") from None
+            else:
+                stdout = result.stdout or ""
+                if result.returncode == 0 and re.search(r"\buid=(?:0|2000)\(", stdout):
+                    return
+                reason = shizuku_reason(stdout + "\n" + (result.stderr or ""))
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+        raise ShizukuUnavailable(reason)
 
     def run(self, script: str, redact: bool = False, verify_exit: bool = False) -> str:
         env = os.environ.copy()
@@ -332,6 +368,12 @@ class RishClient:
         return "\n".join(part for part in (safe(stdout).strip(), stderr.strip()) if part)
 
 
+def connected_client(executable: str) -> RishClient:
+    client = RishClient(executable)
+    client.connect()
+    return client
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rish", default=os.path.expanduser("~/.local/share/infinite-loop/rish/rish"))
@@ -350,34 +392,39 @@ def main() -> int:
     logcat = subcommands.add_parser("logcat")
     logcat.add_argument("--package", required=True)
     logcat.add_argument("--capture-id")
+    subcommands.add_parser("ping")
     discover = subcommands.add_parser("discover")
     discover.add_argument("--package", required=True)
     discover.add_argument("--plain", action="store_true")
     args = parser.parse_args()
 
     try:
+        if args.command == "ping":
+            connected_client(args.rish)
+            print(json.dumps({"ok": True}))
+            return 0
         if args.command == "probe":
-            output = RishClient(args.rish).run(probe_script(args.package))
+            output = connected_client(args.rish).run(probe_script(args.package))
             print(json.dumps({"ok": True, "package": args.package, "output": output}))
             return 0
         if args.command == "install":
             script = install_bundle_script(args.package, args.bundle) if args.bundle else install_script(args.package)
-            RishClient(args.rish).run(script, verify_exit=True)
+            connected_client(args.rish).run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": True}))
             return 0
         if args.command == "remove":
             script = remove_bundle_script(args.package, args.bundle) if args.bundle else remove_script(args.package)
-            RishClient(args.rish).run(script, verify_exit=True)
+            connected_client(args.rish).run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
             return 0
         if args.command == "stage":
-            RishClient(args.rish).run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
+            connected_client(args.rish).run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":
             if args.capture_id is not None and not re.fullmatch(r"[0-9a-f]{32}", args.capture_id):
                 raise ValueError("invalid capture id")
-            output = RishClient(args.rish).run(logcat_script(args.package), redact=True, verify_exit=True)
+            output = connected_client(args.rish).run(logcat_script(args.package), redact=True, verify_exit=True)
             if not re.search(r"(?m)^=== (?:logcat pid [0-9]+|/sdcard/Android/data/[^\r\n]+) ===$", output):
                 raise RuntimeError("No client logs available")
             target = Path(CLIENT_LOG) if args.capture_id is None else Path(CLIENT_LOG).with_name(f"client-{args.capture_id}.log")
@@ -394,12 +441,15 @@ def main() -> int:
             expected_hash = hashlib.sha256(detector.read_bytes()).hexdigest()
             Path(DETECTOR_SHARED).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(detector, DETECTOR_SHARED)
-            bundle_name = detected_bundle(RishClient(args.rish).run(detector_script(args.package, expected_hash)))
+            bundle_name = detected_bundle(connected_client(args.rish).run(detector_script(args.package, expected_hash)))
             if args.plain:
                 print(bundle_name)
             else:
                 print(json.dumps({"ok": True, "package": args.package, "bundle": bundle_name}))
             return 0
+    except ShizukuUnavailable as error:
+        print(json.dumps({"ok": False, "unavailable": True, "error": str(error)}))
+        return 1
     except (OSError, RuntimeError, ValueError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 1

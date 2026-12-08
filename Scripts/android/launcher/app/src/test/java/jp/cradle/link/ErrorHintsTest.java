@@ -35,6 +35,11 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void shizukuWithoutTermuxPermissionIsRecognised() {
+        assertEquals(R.string.err_mod_shizuku_auth, ErrorHints.messageFor("MOD_APPLY", "Termux is not allowed in Shizuku; authorize Termux in the Shizuku app"));
+    }
+
+    @Test
     public void otherFailedPhasesNameThePhase() {
         String detail = "phase=Building selected MODs status=failed exit=1 line=300 command=proot-distro";
         assertEquals(R.string.err_mod_phase, ErrorHints.messageFor("MOD_APPLY", detail));

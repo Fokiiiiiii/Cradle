@@ -89,6 +89,7 @@
     <string name="err_account">Could not switch the account. Make sure the database is running.</string>
     <string name="err_launch">The game could not be opened.</string>
     <string name="err_mod_shizuku">Shizuku is not running. Open Shizuku, start it, then apply MODs again.</string>
+    <string name="err_mod_shizuku_auth">Termux is not allowed in Shizuku. Open Shizuku, allow Termux, then apply MODs again.</string>
     <string name="err_termux_disabled">Termux is disabled. Open Android Settings, then Apps, then Termux, and turn it on. Then try again.</string>
     <string name="err_mod_phase">Applying MODs failed at: %1$s. Tap Export Logs and send the file.</string>
     <string name="err_mod_generic">Applying MODs failed. Tap Export Logs and send the file.</string>
@@ -164,6 +165,9 @@
     <string name="shizuku_running">Running</string>
     <string name="shizuku_stopped">Stopped. Open Shizuku and start it (Wireless debugging)</string>
     <string name="shizuku_checking">Checking…</string>
+    <string name="shizuku_dialog_stopped">Shizuku is not running. Open Shizuku and start it (Wireless debugging), then come back.</string>
+    <string name="shizuku_dialog_unknown">Shizuku did not answer. Check that it is running and that Termux is allowed in Shizuku.</string>
+    <string name="shizuku_open">Open Shizuku</string>
     <string name="install">Install</string>
     <string name="open_lua_folder">Open Lua MOD working files folder</string>
     <string name="mod_note">Close PGR before applying. Needs Shizuku running (Wireless debugging; again after a reboot) with Termux allowed in it.</string>

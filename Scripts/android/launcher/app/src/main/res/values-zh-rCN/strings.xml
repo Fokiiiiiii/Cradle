@@ -78,6 +78,7 @@
     <string name="err_account">无法切换账号。请确认数据库正在运行。</string>
     <string name="err_launch">无法打开游戏。</string>
     <string name="err_mod_shizuku">Shizuku 未运行。请打开 Shizuku 并启动后,再次应用 MOD。</string>
+    <string name="err_mod_shizuku_auth">Shizuku 中未允许 Termux。请打开 Shizuku 允许 Termux 后,再次应用 MOD。</string>
     <string name="err_termux_disabled">Termux 已被停用。请到 Android 设置 → 应用 → Termux 启用,然后再试一次。</string>
     <string name="err_mod_phase">应用 MOD 时在以下阶段失败:%1$s。请导出日志并发送文件。</string>
     <string name="err_mod_generic">应用 MOD 失败。请导出日志并发送文件。</string>
@@ -153,6 +154,9 @@
     <string name="shizuku_running">运行中</string>
     <string name="shizuku_stopped">已停止。请打开 Shizuku 并启动(无线调试)</string>
     <string name="shizuku_checking">检查中…</string>
+    <string name="shizuku_dialog_stopped">Shizuku 未运行。请打开 Shizuku 并启动(无线调试)后返回。</string>
+    <string name="shizuku_dialog_unknown">Shizuku 没有响应。请确认它正在运行,且已在 Shizuku 中允许 Termux。</string>
+    <string name="shizuku_open">打开 Shizuku</string>
     <string name="install">安装</string>
     <string name="open_lua_folder">打开 Lua 模组工作文件夹</string>
     <string name="mod_note">请先关闭 PGR 再应用。需要 Shizuku 正在运行且已授权 Termux(通过无线调试启动,重启后需重新启动)。</string>

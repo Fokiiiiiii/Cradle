@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import os
 import subprocess
 import sys
@@ -12,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "runtime"))
 import modctl
 from modctl import (
     RishClient,
+    ShizukuUnavailable,
     bundle_target,
     install_bundle_script,
     install_script,
@@ -220,7 +224,7 @@ class ModControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             rish = root / "rish"
-            rish.write_text('#!/bin/sh\nif [ "$VALUE" = old ]; then touch "$STARTED"; while [ ! -e "$RELEASE" ]; do sleep 0.02; done; fi\nprintf "=== logcat pid 42 ===\\n%s\\n" "$VALUE"\nprintf "%s:0\\n" "$(printf "%s" "$2" | grep -o "__ASCNET_EXIT_[0-9a-f]*__" | tail -1)"\n', encoding="utf-8")
+            rish.write_text('#!/bin/sh\nif [ "$2" = id ]; then echo "uid=2000(shell) gid=2000(shell)"; exit 0; fi\nif [ "$VALUE" = old ]; then touch "$STARTED"; while [ ! -e "$RELEASE" ]; do sleep 0.02; done; fi\nprintf "=== logcat pid 42 ===\\n%s\\n" "$VALUE"\nprintf "%s:0\\n" "$(printf "%s" "$2" | grep -o "__ASCNET_EXIT_[0-9a-f]*__" | tail -1)"\n', encoding="utf-8")
             rish.chmod(0o700)
             source = Path(__file__).parents[1] / "runtime" / "modctl.py"
             old_id, new_id = "a" * 32, "b" * 32
@@ -264,7 +268,7 @@ class ModControlTests(unittest.TestCase):
             target = Path(temporary) / "client.log"
             args = ["modctl", "logcat", "--package", "com.kurogame.punishing.grayraven.en"]
             with patch.object(sys, "argv", args), patch.object(modctl, "CLIENT_LOG", str(target)), \
-                 patch.object(RishClient, "run", return_value="") as run:
+                 patch.object(RishClient, "connect"), patch.object(RishClient, "run", return_value="") as run:
                 self.assertNotEqual(0, modctl.main())
                 self.assertTrue(run.call_args.kwargs["verify_exit"])
             self.assertFalse(target.exists())
@@ -446,6 +450,80 @@ class ModControlTests(unittest.TestCase):
         for package in ("com.kurogame.punishing.grayraven.en", "com.herogame.gplay.punishing.grayraven.jp", "com.kurogame.punishing.grayraven.tw", "com.kurogame.punishing.grayraven.kr", "com.kurogame.haru.kuro"):
             with self.subTest(package=package):
                 self.assertIn(f"/Android/data/{package}/files/document/matrix", detector_script(package, "a" * 64))
+
+    def test_connect_succeeds_when_id_reports_the_shell_user(self):
+        with patch("modctl.subprocess.run") as run, patch("modctl.time.sleep") as sleep:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "uid=2000(shell) gid=2000(shell)\n"
+            run.return_value.stderr = ""
+            RishClient("rish").connect()
+        self.assertEqual(["rish", "-c", "id"], run.call_args[0][0])
+        self.assertEqual("com.termux", run.call_args[1]["env"]["RISH_APPLICATION_ID"])
+        self.assertEqual(1, run.call_count)
+        sleep.assert_not_called()
+
+    def test_connect_retries_then_succeeds(self):
+        answers = [("", "Server is not running"), ("uid=2000(shell)\n", "")]
+        def fake(*args, **kwargs):
+            stdout, stderr = answers.pop(0)
+            return subprocess.CompletedProcess(args[0], 0 if stdout else 1, stdout, stderr)
+        with patch("modctl.subprocess.run", side_effect=fake) as run, patch("modctl.time.sleep") as sleep:
+            RishClient("rish").connect(attempts=3, delay=0.5)
+        self.assertEqual(2, run.call_count)
+        sleep.assert_called_once_with(0.5)
+
+    def test_connect_names_why_shizuku_is_unavailable(self):
+        for stderr, expected in (
+            ("Server is not running", "not running"),
+            ("java.lang.SecurityException: permission denied", "authorize Termux"),
+            ("something else", "did not answer"),
+        ):
+            with self.subTest(stderr=stderr):
+                with patch("modctl.subprocess.run") as run, patch("modctl.time.sleep"):
+                    run.return_value.returncode = 1
+                    run.return_value.stdout = ""
+                    run.return_value.stderr = stderr
+                    with self.assertRaisesRegex(ShizukuUnavailable, expected):
+                        RishClient("rish").connect(attempts=2, delay=0)
+                self.assertEqual(2, run.call_count)
+
+    def test_connect_gives_up_on_timeout_and_missing_rish(self):
+        with patch("modctl.subprocess.run", side_effect=subprocess.TimeoutExpired("rish", 20)) as run, patch("modctl.time.sleep"):
+            with self.assertRaisesRegex(ShizukuUnavailable, "in time"):
+                RishClient("rish").connect(attempts=2, delay=0)
+        self.assertEqual(2, run.call_count)
+        with patch("modctl.subprocess.run", side_effect=FileNotFoundError(2, "No such file")) as run:
+            with self.assertRaisesRegex(ShizukuUnavailable, "cannot run"):
+                RishClient("rish").connect()
+        self.assertEqual(1, run.call_count)
+
+    def test_commands_do_not_run_when_shizuku_is_unavailable(self):
+        for command in (["ping"], ["probe", "--package", "com.kurogame.punishing.grayraven.en"], ["logcat", "--package", "com.kurogame.punishing.grayraven.en"]):
+            with self.subTest(command=command):
+                with patch("modctl.subprocess.run") as run, patch("modctl.time.sleep"), patch.object(sys, "argv", ["modctl", "--rish", "rish", *command]):
+                    run.return_value.returncode = 1
+                    run.return_value.stdout = ""
+                    run.return_value.stderr = "Server is not running"
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        code = modctl.main()
+                self.assertEqual(1, code)
+                payload = json.loads(out.getvalue())
+                self.assertTrue(payload["unavailable"])
+                self.assertFalse(payload["ok"])
+                self.assertEqual(3, run.call_count)
+                self.assertTrue(all(call[0][0] == ["rish", "-c", "id"] for call in run.call_args_list))
+
+    def test_ping_succeeds_when_shizuku_answers(self):
+        with patch("modctl.subprocess.run") as run, patch.object(sys, "argv", ["modctl", "--rish", "rish", "ping"]):
+            run.return_value.returncode = 0
+            run.return_value.stdout = "uid=2000(shell)\n"
+            run.return_value.stderr = ""
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = modctl.main()
+        self.assertEqual(0, code)
+        self.assertEqual({"ok": True}, json.loads(out.getvalue()))
 
     def test_rish_timeout_has_context(self):
         with patch("modctl.subprocess.run", side_effect=subprocess.TimeoutExpired("rish", 300)):

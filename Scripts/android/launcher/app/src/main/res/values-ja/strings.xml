@@ -78,6 +78,7 @@
     <string name="err_account">アカウントを切り替えられませんでした。データベースが起動しているか確認してください。</string>
     <string name="err_launch">ゲームを開けませんでした。</string>
     <string name="err_mod_shizuku">Shizukuが起動していません。Shizukuを開いて起動してから、もう一度MODを適用してください。</string>
+    <string name="err_mod_shizuku_auth">ShizukuでTermuxが許可されていません。Shizukuを開いてTermuxを許可してから、もう一度MODを適用してください。</string>
     <string name="err_termux_disabled">Termuxが無効になっています。Androidの設定 → アプリ → Termux を開いて有効にしてから、もう一度お試しください。</string>
     <string name="err_mod_phase">MODの適用が次の段階で失敗しました: %1$s。ログを書き出してファイルを送ってください。</string>
     <string name="err_mod_generic">MODの適用に失敗しました。ログを書き出してファイルを送ってください。</string>
@@ -153,6 +154,9 @@
     <string name="shizuku_running">起動中</string>
     <string name="shizuku_stopped">停止中です。Shizuku を開いて起動してください(ワイヤレスデバッグ)</string>
     <string name="shizuku_checking">確認中…</string>
+    <string name="shizuku_dialog_stopped">Shizukuが起動していません。Shizukuを開いて起動(ワイヤレスデバッグ)してから戻ってください。</string>
+    <string name="shizuku_dialog_unknown">Shizukuが応答しません。起動していることと、ShizukuでTermuxが許可されていることを確認してください。</string>
+    <string name="shizuku_open">Shizukuを開く</string>
     <string name="install">インストール</string>
     <string name="open_lua_folder">Lua MOD 作業ファイルのフォルダーを開く</string>
     <string name="mod_note">PGR を終了してから適用します。Shizuku が起動していて、その中で Termux が許可されている必要があります(ワイヤレスデバッグで起動、再起動後はやり直し)。</string>

@@ -254,9 +254,12 @@ test "$(cat "$root/var/lib/infinite-loop-packages.id")" = "$manifest_id"
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         body = setup[setup.index("shizuku-status)"):]
         body = body[:body.index(";;")]
+        self.assertIn('-c id', body)
+        self.assertIn("uid=2000(", body)
+        self.assertIn("for attempt in 1 2 3", body)
         self.assertIn("Server is not running", body)
-        self.assertIn("echo unknown", body)
-        self.assertIn("echo running", body)
+        self.assertIn("state=unknown", body)
+        self.assertIn("state=running", body)
 
     def test_mod_application_does_not_need_running_services(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")

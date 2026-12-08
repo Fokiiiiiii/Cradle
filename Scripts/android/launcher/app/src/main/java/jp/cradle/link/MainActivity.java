@@ -191,6 +191,9 @@ public final class MainActivity extends Activity {
     private boolean shizukuChecking;
     private long shizukuCheckedAt;
     private long shizukuOperationId;
+    /** A check the user asked for (row or Apply): when it ends without Shizuku answering, the dialog explains what to do. */
+    private boolean shizukuPrompt;
+    private boolean shizukuRecheck;
     private boolean modRestoring;
     private int modLabelRes = R.string.apply_mods;
     private boolean collectingClientLog;
@@ -918,7 +921,7 @@ public final class MainActivity extends Activity {
             : shizukuRunning == null ? null
             : getString(shizukuRunning ? R.string.shizuku_running : R.string.shizuku_stopped);
         int shizukuColor = !shizuku || Boolean.FALSE.equals(shizukuRunning) ? pal.boot : Boolean.TRUE.equals(shizukuRunning) ? pal.up : pal.sub;
-        content.addView(w.row("Shizuku", shizukuSub, shizukuColor, trailing, shizuku ? this::checkShizuku : null));
+        content.addView(w.row("Shizuku", shizukuSub, shizukuColor, trailing, shizuku ? () -> { shizukuPrompt = true; checkShizuku(); } : null));
         if (dependencyBusy) content.addView(thinBar("dependency", dependencyFraction));
         content.addView(w.divider());
         SharedPreferences prefs = getSharedPreferences("client-mods", MODE_PRIVATE);
@@ -949,9 +952,10 @@ public final class MainActivity extends Activity {
             String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
             String origin = mode.equals("local") ? "http://127.0.0.1:8080" : mode.equals("remote") ? customAddress() : "";
             if (origin == null) { reportError("MOD_GATE", getString(R.string.public_address_invalid)); return; }
+            if (Boolean.FALSE.equals(shizukuRunning)) { showShizukuDialog(); return; }
             runTermuxMods(new ModSelection(prefs.getBoolean("gm", false), prefs.getBoolean("lua", false), mode, origin));
         });
-        apply.setEnabled(shizuku && !Boolean.FALSE.equals(shizukuRunning) && updatePhase == Phase.IDLE && !modBusy);
+        apply.setEnabled(shizuku && updatePhase == Phase.IDLE && !modBusy);
         body.addView(apply);
         body.addView(w.paragraph(getString(shizuku ? R.string.mod_note : R.string.mod_need_shizuku), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
         content.addView(body);
@@ -2035,6 +2039,17 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Says why MODs cannot be applied yet and opens Shizuku; the state is checked again when the user comes back. */
+    private void showShizukuDialog() {
+        boolean stopped = Boolean.FALSE.equals(shizukuRunning);
+        showDialog("Shizuku", getString(stopped ? R.string.shizuku_dialog_stopped : R.string.shizuku_dialog_unknown), getString(R.string.shizuku_open), () -> {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(Dependencies.Kind.SHIZUKU.packageName);
+            if (launch == null) return;
+            shizukuRecheck = true;
+            startActivity(launch);
+        }, true);
+    }
+
     /** Asks Termux whether Shizuku's service is up; the answer arrives as SHIZUKU_ACTION. Silent when it cannot ask. */
     private void checkShizuku() {
         boolean inFlight = shizukuChecking && SystemClock.elapsedRealtime() - shizukuCheckedAt < SHIZUKU_CHECK_TIMEOUT_MS;
@@ -2044,7 +2059,10 @@ public final class MainActivity extends Activity {
             || checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
             shizukuChecking = false;
             shizukuRunning = null;
+            boolean ask = shizukuPrompt;
+            shizukuPrompt = false;
             if (screen == Screen.MOD) render();
+            if (ask && screen == Screen.MOD && visible) showShizukuDialog();
             return;
         }
         Intent command = new Intent("com.termux.RUN_COMMAND");
@@ -2265,7 +2283,10 @@ public final class MainActivity extends Activity {
                 shizukuRunning = null;
             }
             intent.removeExtra("result");
+            boolean ask = shizukuPrompt && !Boolean.TRUE.equals(shizukuRunning);
+            shizukuPrompt = false;
             if (screen == Screen.MOD) render();
+            if (ask && screen == Screen.MOD && visible) showShizukuDialog();
             return;
         }
         if (UNINSTALL_ACTION.equals(intent.getAction())) {
@@ -2681,6 +2702,10 @@ public final class MainActivity extends Activity {
         refreshWizard();
         checkServices();
         checkAppUpdate();
+        if (shizukuRecheck) {
+            shizukuRecheck = false;
+            if (screen == Screen.MOD) checkShizuku();
+        }
     }
 
     @Override

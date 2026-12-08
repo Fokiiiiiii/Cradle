@@ -87,7 +87,7 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
                            FAKE_REPAIRED=str(self.root / "repaired"), **extra)
         # BASH_FOR_TESTS: on Windows a plain "bash" can be the WSL launcher; point it at Git Bash.
         script = SCRIPT.read_text(encoding="utf-8").replace(
-            "/sdcard/Download/InfiniteLoop/update-progress.txt", str(self.root / "progress.txt"))
+            "/sdcard/Download/InfiniteLoop/update-progress.txt", (self.root / "progress.txt").as_posix())
         # Run from a file: on Windows a command line is cut at 8191 characters, which this script is longer than.
         path = self.root / f"update-runtime-{time.monotonic_ns()}.sh"
         path.write_text(script, encoding="utf-8", newline="\n")

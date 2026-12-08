@@ -22,6 +22,44 @@ function Copy-Runtime([string] $Source, [string] $Destination) {
     }
 }
 
+# The same files again as two smaller archives (update-runtime.sh): the runtime half (system packages and Python wheels)
+# only changes when the dependencies do, so the app keeps it and downloads it again only when its id changes. The id
+# covers the content of those files, not the archive, which differs on every build.
+function New-SplitArchives([string] $Package, [string] $Directory) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    function New-ZipFromFiles([string] $Path, [object[]] $Files) {
+        $archive = [IO.Compression.ZipFile]::Open($Path, 'Create')
+        try {
+            foreach ($file in $Files) {
+                # Payloads that are already compressed are stored: no work to undo them on the phone.
+                $level = if ($file.Name -match '\.(gz|deb|whl|apk)$') { 'NoCompression' } else { 'Optimal' }
+                $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.Full, $file.Name, $level)
+            }
+        } finally {
+            $archive.Dispose()
+        }
+    }
+    $runtimeParts = @('runtime/debs', 'runtime/wheels', 'runtime/requirements.lock')
+    $entries = @(Get-ChildItem -LiteralPath $Package -File -Recurse -Force | Where-Object { $_.Name -ne 'SHA256SUMS' } | ForEach-Object {
+        [pscustomobject]@{ Full = $_.FullName; Name = $_.FullName.Substring($Package.Length + 1).Replace('\', '/') }
+    })
+    $runtimeEntries = @($entries | Where-Object { $entry = $_; @($runtimeParts | Where-Object { $entry.Name -eq $_ -or $entry.Name.StartsWith("$_/") }).Count -gt 0 })
+    $serverEntries = @($entries | Where-Object { $runtimeEntries.Name -notcontains $_.Name })
+    if ($runtimeEntries.Count -eq 0 -or $serverEntries.Count -eq 0) { throw 'Cannot split the release archive.' }
+    $idLines = foreach ($entry in ($runtimeEntries | Sort-Object { $_.Name } -CaseSensitive)) {
+        "$( (Get-FileHash -LiteralPath $entry.Full -Algorithm SHA256).Hash.ToLowerInvariant() )  $($entry.Name)"
+    }
+    $idBytes = [Text.UTF8Encoding]::new($false).GetBytes((($idLines -join "`n") + "`n"))
+    $id = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($idBytes)) -replace '-', '').ToLowerInvariant()
+    $server = Join-Path $Directory 'Infinite-Loop-Server.zip'
+    $runtime = Join-Path $Directory 'Infinite-Loop-Runtime.zip'
+    $idFile = Join-Path $Directory 'Infinite-Loop-Runtime.id'
+    New-ZipFromFiles $server @($serverEntries | Sort-Object { $_.Name } -CaseSensitive)
+    New-ZipFromFiles $runtime @($runtimeEntries | Sort-Object { $_.Name } -CaseSensitive)
+    [IO.File]::WriteAllText($idFile, $id + "`n", [Text.UTF8Encoding]::new($false))
+    [pscustomobject]@{ Server = $server; Runtime = $runtime; IdFile = $idFile; Id = $id }
+}
+
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $out = (Resolve-Path -LiteralPath $OutputDirectory).Path
@@ -113,12 +151,20 @@ function Write-Manifest([string] $Directory, [string] $Path, [string[]] $Extra =
 Write-Manifest $package (Join-Path $package 'SHA256SUMS')
 $zip = Join-Path $stage 'Infinite-Loop-Android.zip'
 Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
+
+$split = New-SplitArchives $package $stage
+$serverZip = $split.Server
+$runtimeZip = $split.Runtime
+$runtimeIdFile = $split.IdFile
+
 foreach ($item in Get-ChildItem -LiteralPath $package) {
     if (Test-Path -LiteralPath (Join-Path $out $item.Name)) { throw "Output already exists: $($item.Name)" }
 }
-if (Test-Path -LiteralPath (Join-Path $out 'Infinite-Loop-Android.zip')) { throw 'Output already exists: Infinite-Loop-Android.zip' }
+foreach ($name in 'Infinite-Loop-Android.zip', 'Infinite-Loop-Server.zip', 'Infinite-Loop-Runtime.zip', 'Infinite-Loop-Runtime.id') {
+    if (Test-Path -LiteralPath (Join-Path $out $name)) { throw "Output already exists: $name" }
+}
 Copy-Item -Path (Join-Path $package '*') -Destination $out -Recurse
-Copy-Item -LiteralPath $zip -Destination $out
+Copy-Item -LiteralPath $zip, $serverZip, $runtimeZip, $runtimeIdFile -Destination $out
 Write-Manifest $out (Join-Path $out 'SHA256SUMS')
 Write-Output "Release package: $(Join-Path $out 'Infinite-Loop-Android.zip')"
 } finally {

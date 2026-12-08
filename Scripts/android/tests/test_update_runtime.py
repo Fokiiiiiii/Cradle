@@ -14,6 +14,9 @@ SCRIPT = Path(__file__).parents[1] / "launcher/app/src/main/assets/update-runtim
 REPO = "owner/repo"
 TAG = "android-v0.3.0"
 ARCHIVE = "Infinite-Loop-Android.zip"
+SERVER_ARCHIVE = "Infinite-Loop-Server.zip"
+RUNTIME_ARCHIVE = "Infinite-Loop-Runtime.zip"
+RUNTIME_ID = "Infinite-Loop-Runtime.id"
 
 # A stand-in curl: serves files from $FAKE_RELEASE by the URL's last segment and logs every URL it is asked for.
 FAKE_CURL = """#!/usr/bin/env bash
@@ -85,7 +88,10 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         # BASH_FOR_TESTS: on Windows a plain "bash" can be the WSL launcher; point it at Git Bash.
         script = SCRIPT.read_text(encoding="utf-8").replace(
             "/sdcard/Download/InfiniteLoop/update-progress.txt", str(self.root / "progress.txt"))
-        return subprocess.Popen([os.environ.get("BASH_FOR_TESTS", "bash"), "-c", script, "update-runtime", repo, tag, operation],
+        # Run from a file: on Windows a command line is cut at 8191 characters, which this script is longer than.
+        path = self.root / f"update-runtime-{time.monotonic_ns()}.sh"
+        path.write_text(script, encoding="utf-8", newline="\n")
+        return subprocess.Popen([os.environ.get("BASH_FOR_TESTS", "bash"), path.as_posix(), repo, tag, operation],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
 
     def run_script(self, repo=REPO, tag=TAG, operation="", **extra):
@@ -212,6 +218,72 @@ ln -s releases/test "$root/current"
         result = self.run_script()
         self.assertNotEqual(0, result.returncode)
         self.assertIn("incomplete", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def publish_split(self, runtime_id="a" * 64, lock="lock-1", runtime_hash=None):
+        """The release as pack.ps1 writes it: the full zip is not what this script installs from when the split files are listed."""
+        self.publish()
+        record = self.root.joinpath("seen-runtime").as_posix()
+        with zipfile.ZipFile(self.release / SERVER_ARCHIVE, "w") as bundle:
+            bundle.writestr("setup.sh", f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" > "{self.marker.as_posix()}"\n'
+                            f'dir=$(cd "$(dirname "$0")" && pwd)\n'
+                            f'{{ cat "$dir/runtime/requirements.lock"; ls "$dir/runtime/debs" "$dir/runtime/wheels"; }} > "{record}"\n')
+            bundle.writestr("server-arm64.tar.gz", "archive")
+            bundle.writestr("runtime/modctl.py", "# modctl")
+        with zipfile.ZipFile(self.release / RUNTIME_ARCHIVE, "w") as bundle:
+            bundle.writestr("runtime/debs/Packages", "packages")
+            bundle.writestr("runtime/wheels/one.whl", "wheel")
+            bundle.writestr("runtime/requirements.lock", lock + "\n")
+        (self.release / RUNTIME_ID).write_text(runtime_id + "\n", encoding="utf-8")
+        rows = [f"{'f' * 64}  Infinite-Loop.apk"]
+        for name in (ARCHIVE, SERVER_ARCHIVE, RUNTIME_ARCHIVE, RUNTIME_ID):
+            digest = hashlib.sha256((self.release / name).read_bytes()).hexdigest()
+            rows.append(f"{(runtime_hash or digest) if name == RUNTIME_ARCHIVE else digest}  {name}")
+        (self.release / "SHA256SUMS").write_bytes(("\r\n".join(rows) + "\r\n").encode("utf-8"))
+
+    def test_split_release_keeps_the_runtime_and_downloads_it_only_when_its_id_changes(self):
+        base = f"https://github.com/{REPO}/releases/download/{TAG}"
+        self.publish_split()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"], self.urls())
+        self.assertEqual("lock-1", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
+        self.assertTrue((self.home / ".cache/infinite-loop-runtime-cache/complete").exists())
+        # Same runtime id: only the server half is downloaded, and setup.sh still finds the runtime next to it.
+        (self.root / "curl.log").unlink()
+        (self.root / "seen-runtime").unlink()
+        self.marker.unlink()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}"], self.urls())
+        seen = (self.root / "seen-runtime").read_text(encoding="utf-8").split()
+        self.assertEqual("lock-1", seen[0])
+        self.assertIn("Packages", seen)
+        self.assertIn("one.whl", seen)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
+        # A new runtime id replaces the kept runtime.
+        (self.root / "curl.log").unlink()
+        self.publish_split(runtime_id="b" * 64, lock="lock-2")
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"], self.urls())
+        self.assertEqual("lock-2", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual("b" * 64, (self.home / ".cache/infinite-loop-runtime-cache/id").read_text(encoding="utf-8").strip())
+
+    def test_split_release_with_a_bad_runtime_checksum_installs_nothing_and_keeps_no_runtime(self):
+        self.publish_split(runtime_hash="0" * 64)
+        result = self.run_script()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Checksum mismatch", result.stderr)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.home / ".cache/infinite-loop-runtime-cache").exists())
+
+    def test_split_release_with_an_invalid_runtime_id_installs_nothing(self):
+        self.publish_split(runtime_id="not-an-id")
+        result = self.run_script()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("runtime id is invalid", result.stderr)
         self.assertFalse(self.marker.exists())
 
     def stub_apt(self, body):

@@ -51,6 +51,7 @@ exec 8>"$cache/infinite-loop-runtime.lock"
 flock -w 10 8 || die 'Another runtime operation is active.'
 owns_progress=1
 find "$operations" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
+find "$cache" -maxdepth 1 -name 'infinite-loop-runtime-cache.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null || true
 work=$(mktemp -d "$cache/infinite-loop-update.XXXXXXXX")
 note() {
     journal running
@@ -77,35 +78,85 @@ sha256() {
 }
 
 archive=Infinite-Loop-Android.zip
+# The same release also ships as two smaller archives. The runtime one (system packages and Python wheels, over half of
+# the full archive) only changes when its dependencies do, so it is kept on the phone and downloaded again only when its
+# id (listed in SHA256SUMS) differs. Older releases have no split archives: they install from the full one.
+server_archive=Infinite-Loop-Server.zip
+runtime_archive=Infinite-Loop-Runtime.zip
+runtime_id_file=Infinite-Loop-Runtime.id
+runtime_cache=$cache/infinite-loop-runtime-cache
 base=https://github.com/$repo/releases/download/$tag
 fetch() {
     timeout -k 5 900 curl --proto '=https' --proto-redir '=https' --max-redirs 5 \
         --connect-timeout 15 --speed-limit 1024 --speed-time 45 --max-time 900 \
         --retry 3 --retry-all-errors --retry-max-time 900 -fsSL -o "$2" "$base/$1"
 }
+# pack.ps1 writes SHA256SUMS on Windows with CRLF line ends: drop the CR or no file name would match.
+listed() { tr -d '\r' < "$work/SHA256SUMS" | awk -v name="$1" '$2 == name && $1 ~ /^[0-9a-fA-F]{64}$/ { print tolower($1); exit }'; }
+size_of() { curl --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 15 --max-time 30 -fsSLI "$base/$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'; }
+link_or_copy() { cp -al -- "$1" "$2" 2>/dev/null || cp -a -- "$1" "$2"; }
 
 note 'Checking release'
 fetch SHA256SUMS "$work/SHA256SUMS"
-# pack.ps1 writes SHA256SUMS on Windows with CRLF line ends: drop the CR or no file name would match.
-expected=$(tr -d '\r' < "$work/SHA256SUMS" | awk -v name="$archive" '$2 == name && $1 ~ /^[0-9a-fA-F]{64}$/ { print tolower($1); exit }')
-[[ -n $expected ]] || die "Release has no checksum for $archive."
-total=$(curl --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 15 --max-time 30 -fsSLI "$base/$archive" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }') || total=0
-note 'Downloading 0%'
-fetch "$archive" "$work/$archive" 5>&- 8>&- &
-download=$!
-while kill -0 "$download" 2>/dev/null; do
-    size=$(stat -c %s "$work/$archive" 2>/dev/null || echo 0)
-    if (( total > 0 )); then note "Downloading $(( size * 100 / total ))%"; else note "Downloading $(( size / 1048576 )) MB"; fi
-    sleep 1
+files=("$archive") split=0 reuse=0 runtime_id=
+if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(listed "$runtime_id_file") ]]; then
+    split=1
+    fetch "$runtime_id_file" "$work/$runtime_id_file"
+    [[ $(sha256 "$work/$runtime_id_file") == "$(listed "$runtime_id_file")" ]] || die 'Checksum mismatch; the update was not installed.'
+    runtime_id=$(tr -d '\r\n ' < "$work/$runtime_id_file")
+    [[ $runtime_id =~ ^[0-9a-f]{64}$ ]] || die 'Release runtime id is invalid.'
+    files=("$server_archive")
+    if [[ -f $runtime_cache/complete && $(cat "$runtime_cache/id" 2>/dev/null) == "$runtime_id" \
+        && -s $runtime_cache/runtime/debs/Packages && -s $runtime_cache/runtime/requirements.lock && -d $runtime_cache/runtime/wheels ]]; then
+        reuse=1
+    else
+        files+=("$runtime_archive")
+    fi
+fi
+total=0
+for name in "${files[@]}"; do
+    [[ -n $(listed "$name") ]] || die "Release has no checksum for $name."
+    part=$(size_of "$name") || part=0
+    total=$(( total + part ))
 done
-wait "$download"
+note 'Downloading 0%'
+received=0
+for name in "${files[@]}"; do
+    fetch "$name" "$work/$name" 5>&- 8>&- &
+    download=$!
+    while kill -0 "$download" 2>/dev/null; do
+        size=$(( received + $(stat -c %s "$work/$name" 2>/dev/null || echo 0) ))
+        if (( total > 0 )); then note "Downloading $(( size * 100 / total ))%"; else note "Downloading $(( size / 1048576 )) MB"; fi
+        sleep 1
+    done
+    wait "$download"
+    received=$(( received + $(stat -c %s "$work/$name") ))
+done
 note 'Verifying'
-actual=$(sha256 "$work/$archive")
-[[ $actual == "$expected" ]] || die 'Checksum mismatch; the update was not installed.'
+for name in "${files[@]}"; do
+    [[ $(sha256 "$work/$name") == "$(listed "$name")" ]] || die 'Checksum mismatch; the update was not installed.'
+done
 
 note 'Unpacking'
 mkdir "$work/package"
-unzip -q "$work/$archive" -d "$work/package"
+for name in "${files[@]}"; do
+    unzip -q "$work/$name" -d "$work/package"
+done
+if (( split && reuse )); then
+    mkdir -p "$work/package/runtime"
+    link_or_copy "$runtime_cache/runtime/." "$work/package/runtime/"
+elif (( split )); then
+    [[ -s $work/package/runtime/debs/Packages && -s $work/package/runtime/requirements.lock && -d $work/package/runtime/wheels ]] \
+        || die 'Release archive is incomplete.'
+    # Kept before installing, so that a failed install does not cost the download again.
+    keep=$(mktemp -d "$cache/infinite-loop-runtime-cache.XXXXXXXX")
+    mkdir "$keep/runtime"
+    for part in debs wheels requirements.lock; do link_or_copy "$work/package/runtime/$part" "$keep/runtime/"; done
+    printf '%s\n' "$runtime_id" > "$keep/id"
+    : > "$keep/complete"
+    rm -rf -- "$runtime_cache"
+    mv -T -- "$keep" "$runtime_cache" || rm -rf -- "$keep"
+fi
 [[ -f $work/package/setup.sh && -f $work/package/server-arm64.tar.gz ]] || die 'Release archive is incomplete.'
 note 'Installing'
 timeout -k 15 1050 bash "$work/package/setup.sh" install "$work/package/server-arm64.tar.gz" "${tag#android-v}" 5>&-

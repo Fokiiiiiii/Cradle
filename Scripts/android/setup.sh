@@ -91,6 +91,14 @@ install_guest_packages() (
     local -a roots repairs=()
     [[ -s $repo/Packages && -s $repo/install-roots.txt && -s $repo/MANIFEST.json ]] \
         || die 'The offline package set is missing from the release.'
+    # The manifest names every package by hash, so packages that were installed from this exact manifest need no new hashing
+    # and no `dpkg --verify` (which reads every file of every package). The stamp lives in /var, with the system view.
+    local stamp=/var/lib/infinite-loop-packages.id manifest_id
+    manifest_id=$(sha256sum < "$repo/MANIFEST.json" | cut -d' ' -f1)
+    if [[ -s $stamp && $(cat "$stamp") == "$manifest_id" ]]; then
+        phase 'System packages already installed' running
+        return 0
+    fi
     state=$(mktemp -d)
     trap 'rm -rf -- "$state"' EXIT
     mkdir -p "$state/lists/partial"
@@ -141,6 +149,7 @@ PY
     else
         phase 'System packages already installed' running
     fi
+    printf '%s\n' "$manifest_id" > "$stamp" 2>/dev/null || true
 )
 
 guest_install() (
@@ -161,19 +170,26 @@ guest_install() (
     install_guest_packages "${3:-0}"
 
     local mongo deb expected version
-    mongo=$(python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["mongodb"]; print(p["file"], p["sha256"], p["version"], sep="\t")' /mnt/guest-debs/MANIFEST.json)
-    IFS=$'\t' read -r deb expected version <<< "$mongo"
-    [[ $deb == mongodb-org-server_*_arm64.deb && $deb != */* ]] || die 'Invalid MongoDB package filename.'
-    deb=/mnt/guest-debs/$deb
-    [[ -f $deb ]] || die 'MongoDB package is missing from the release.'
-    [[ $(sha256sum < "$deb" | cut -d' ' -f1) == "$expected" && $(dpkg-deb -f "$deb" Version) == "$version" ]] \
-        || die 'MongoDB package does not match the release manifest.'
-    dpkg-deb -x "$deb" "$stage/mongo"
-    mkdir "$stage/server"
-    tar -xzf "$payload" --no-same-owner -C "$stage/server"
-    [[ -s $stage/server/AscNet.dll && -f $stage/server/relay.py && -d $stage/server/Configs && -d $stage/server/table ]] \
-        || die 'Server build is incomplete.'
-    mv "$stage/mongo" "$stage/server/mongo"
+    # `setup.sh install` has normally unpacked the server and MongoDB already, from Termux and not under proot (which
+    # traces every system call): the marker says so. Otherwise they are unpacked here.
+    if [[ -e $stage/.unpacked && -s $stage/server/AscNet.dll ]]; then
+        rm -f -- "$stage/.unpacked"
+    else
+        rm -rf -- "$stage/server" "$stage/mongo" "$stage/.unpacked"
+        mongo=$(python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["mongodb"]; print(p["file"], p["sha256"], p["version"], sep="\t")' /mnt/guest-debs/MANIFEST.json)
+        IFS=$'\t' read -r deb expected version <<< "$mongo"
+        [[ $deb == mongodb-org-server_*_arm64.deb && $deb != */* ]] || die 'Invalid MongoDB package filename.'
+        deb=/mnt/guest-debs/$deb
+        [[ -f $deb ]] || die 'MongoDB package is missing from the release.'
+        [[ $(sha256sum < "$deb" | cut -d' ' -f1) == "$expected" && $(dpkg-deb -f "$deb" Version) == "$version" ]] \
+            || die 'MongoDB package does not match the release manifest.'
+        dpkg-deb -x "$deb" "$stage/mongo"
+        mkdir "$stage/server"
+        tar -xzf "$payload" --no-same-owner -C "$stage/server"
+        [[ -s $stage/server/AscNet.dll && -f $stage/server/relay.py && -d $stage/server/Configs && -d $stage/server/table ]] \
+            || die 'Server build is incomplete.'
+        mv "$stage/mongo" "$stage/server/mongo"
+    fi
     # The Python runtime depends only on the dependency lock (it holds the hash of every bundled wheel): an update that
     # did not change it keeps the existing runtime instead of reinstalling it.
     local lock_hash old_venv=
@@ -244,7 +260,13 @@ runtime_control() {
     exec 9>"$base/run.lock"
     flock -n 9 || die 'Already running.'
     rm -f -- "$control/runtime-state" "$control/account-recovered"
-    verify_runtime "$app"
+    if [[ -s $app/.runtime-verified ]]; then
+        # Verified when it was installed (the imports, pip check and runtime listing take seconds on every start).
+        [[ -s $app/AscNet.dll && -f $app/relay.py && -d $app/Configs && -d $app/table && -x $app/mongo/usr/bin/mongod \
+            && -x $app/.venv/bin/python ]] || die 'Server runtime is incomplete.'
+    else
+        verify_runtime "$app"
+    fi
 }
 
 publish_runtime() {
@@ -793,6 +815,25 @@ case ${1:-} in
         if (( ${#packages[@]} )); then pkg install -y "${packages[@]}"; fi
         ensure_distro
         payload=$(realpath -- "$2")
+        # The server and MongoDB are unpacked here, as ordinary Termux processes: under proot every system call is traced and
+        # unpacking thousands of files takes several times longer. If anything fails, the guest unpacks them as before.
+        unpack_payloads() {
+            local mongo deb expected version
+            mongo=$(python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["mongodb"]; print(p["file"], p["sha256"], p["version"], sep="\t")' "$script_dir/runtime/debs/MANIFEST.json") || return 1
+            IFS=$'\t' read -r deb expected version <<< "$mongo"
+            [[ $deb == mongodb-org-server_*_arm64.deb && $deb != */* ]] || return 1
+            deb=$script_dir/runtime/debs/$deb
+            [[ -f $deb && $(sha256sum < "$deb" | cut -d' ' -f1) == "$expected" ]] || return 1
+            command -v dpkg-deb >/dev/null || return 1
+            mkdir "$stage/server" "$stage/mongo" || return 1
+            dpkg-deb -x "$deb" "$stage/mongo" || return 1
+            tar -xzpf "$payload" --no-same-owner -C "$stage/server" || return 1
+            [[ -s $stage/server/AscNet.dll && -f $stage/server/relay.py && -d $stage/server/Configs && -d $stage/server/table \
+                && -x $stage/mongo/usr/bin/mongod ]] || return 1
+            mv "$stage/mongo" "$stage/server/mongo" || return 1
+            : > "$stage/.unpacked"
+        }
+        if ! unpack_payloads 2>/dev/null; then rm -rf -- "$stage/server" "$stage/mongo" "$stage/.unpacked"; fi
         debs=(--bind "$script_dir/runtime/debs:/mnt/guest-debs")
         check_only=0
         if [[ -d $active/system ]] && proot-distro login "$distro" "${system_bind[@]}" "${debs[@]}" \
@@ -801,8 +842,17 @@ case ${1:-} in
             check_only=1
         else
             mkdir "$stage/system"
-            proot-distro login "$distro" "${system_bind[@]}" --bind "$stage/system:/mnt/infinite-loop-snapshot" \
-                -- /bin/bash -s -- --guest snapshot-system < "$0" 8>&-
+            # Copied from outside the guest when that works (the same files, without proot tracing every one of them).
+            rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
+            if [[ -d $rootfs/usr && -d $rootfs/etc && -d $rootfs/var ]] \
+                && cp -a -- "$rootfs/usr" "$rootfs/etc" "$rootfs/var" "$stage/system/" 2>/dev/null; then
+                :
+            else
+                rm -rf -- "$stage/system"
+                mkdir "$stage/system"
+                proot-distro login "$distro" "${system_bind[@]}" --bind "$stage/system:/mnt/infinite-loop-snapshot" \
+                    -- /bin/bash -s -- --guest snapshot-system < "$0" 8>&-
+            fi
         fi
         system_bind=()
         bind_system "$(realpath "$stage/system")"

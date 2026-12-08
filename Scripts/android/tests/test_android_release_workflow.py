@@ -31,6 +31,13 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(f"dist/{name}", self.text)
 
+    def test_the_release_carries_the_split_archives_and_checks_them(self):
+        for name in ("Infinite-Loop-Server.zip", "Infinite-Loop-Runtime.zip", "Infinite-Loop-Runtime.id"):
+            with self.subTest(name=name):
+                self.assertIn(f"dist/{name}", self.text)
+                self.assertIn(name, self.text.split("gh release create")[0])
+                self.assertIn(name, self.text.split("gh release create")[1].split("gh release create")[-1])
+
     def test_it_becomes_the_latest_release(self):
         self.assertIn('--notes "$notes" --latest', self.text)
 

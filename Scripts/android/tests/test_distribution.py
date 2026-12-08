@@ -78,12 +78,14 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         if not bash:
             self.skipTest("bash is unavailable")
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
-        delimiters = r"\(\n.*?^\)" if name in ("guest_install", "activate_release", "guest_relay_only") else r"\{\n.*?^\}"
+        delimiters = r"\(\n.*?^\)" if name in ("guest_install", "install_guest_packages", "activate_release", "guest_relay_only") else r"\{\n.*?^\}"
         match = re.search(r"(?ms)^" + name + r"\(\) " + delimiters, setup)
         self.assertIsNotNone(match, f"missing {name} helper")
         helpers = match.group()
         if name == "guest_install":
             helpers = helpers.replace("/mnt/", "$root/mnt/")
+        if name == "install_guest_packages":
+            helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
         return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
 
     def test_relay_only_rejects_empty_server_before_starting(self):
@@ -172,6 +174,61 @@ else
 fi
 ''')
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_system_packages_matching_the_installed_manifest_are_not_hashed_or_verified_again(self):
+        prelude = r'''root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+mkdir -p "$root/mnt/guest-debs" "$root/var/lib"
+for f in Packages install-roots.txt; do printf x > "$root/mnt/guest-debs/$f"; done
+printf '{}' > "$root/mnt/guest-debs/MANIFEST.json"
+manifest_id=$(sha256sum < "$root/mnt/guest-debs/MANIFEST.json" | cut -d' ' -f1)
+python3() { if [[ $1 == -c ]]; then return 0; fi; echo python3 >> "$root/called"; printf 'pkg\t1\tpkg.deb\n'; }
+dpkg-query() { printf 'install ok installed 1'; }
+dpkg() { echo dpkg >> "$root/called"; }
+apt-get() { echo apt-get >> "$root/called"; }
+phase() { printf '%s\n' "$1"; }
+die() { echo "$*" >&2; exit 1; }
+'''
+        stamped = self.run_setup_helper("install_guest_packages", prelude + '''printf '%s\\n' "$manifest_id" > "$root/var/lib/infinite-loop-packages.id"
+install_guest_packages
+test ! -e "$root/called"
+''')
+        self.assertEqual(stamped.returncode, 0, stamped.stderr)
+        self.assertIn("System packages already installed", stamped.stdout)
+        fresh = self.run_setup_helper("install_guest_packages", prelude + '''printf stale > "$root/var/lib/infinite-loop-packages.id"
+install_guest_packages
+grep -q python3 "$root/called"
+grep -q dpkg "$root/called"
+test "$(cat "$root/var/lib/infinite-loop-packages.id")" = "$manifest_id"
+''')
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+
+    def test_install_unpacks_from_termux_and_the_guest_unpacks_only_as_a_fallback(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        host = setup[setup.index("unpack_payloads() {"):setup.index("debs=(--bind")]
+        self.assertIn('dpkg-deb -x "$deb" "$stage/mongo"', host)
+        self.assertIn('tar -xzpf "$payload" --no-same-owner -C "$stage/server"', host)
+        self.assertIn('[[ -f $deb && $(sha256sum < "$deb" | cut -d\' \' -f1) == "$expected" ]] || return 1', host)
+        self.assertIn(': > "$stage/.unpacked"', host)
+        self.assertIn('if ! unpack_payloads 2>/dev/null; then rm -rf -- "$stage/server" "$stage/mongo" "$stage/.unpacked"; fi', host)
+        guest = setup[setup.index("guest_install() ("):setup.index("enable_client_debug() {")]
+        self.assertIn("if [[ -e $stage/.unpacked && -s $stage/server/AscNet.dll ]]; then", guest)
+        self.assertIn('tar -xzf "$payload" --no-same-owner -C "$stage/server"', guest)
+
+    def test_system_view_is_copied_natively_with_the_guest_snapshot_as_fallback(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        snapshot = setup[setup.index('rootfs=${PREFIX:-/data/data/com.termux/files/usr}'):setup.index("system_bind=()\n        bind_system")]
+        self.assertIn('cp -a -- "$rootfs/usr" "$rootfs/etc" "$rootfs/var" "$stage/system/"', snapshot)
+        self.assertIn("snapshot-system", snapshot)
+        self.assertLess(snapshot.index("cp -a --"), snapshot.index("snapshot-system"))
+
+    def test_start_skips_the_full_runtime_check_only_for_an_install_that_verified_itself(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        control = setup[setup.index("runtime_control() {"):setup.index("publish_runtime() {")]
+        self.assertIn("if [[ -s $app/.runtime-verified ]]; then", control)
+        self.assertIn("-x $app/.venv/bin/python", control)
+        self.assertIn('verify_runtime "$app"', control)
+        self.assertLess(control.index("-x $app/.venv/bin/python"), control.index('verify_runtime "$app"'))
 
     def require_real_symlinks(self):
         bash = str(Path("C:/Program Files/Git/bin/bash.exe")) if Path("C:/Program Files/Git/bin/bash.exe").exists() else shutil.which("bash")

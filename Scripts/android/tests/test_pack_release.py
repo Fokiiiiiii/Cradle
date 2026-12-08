@@ -108,6 +108,53 @@ class ReleasePackagingTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('keystore file not found', result.stderr)
 
+    def test_split_archives_split_the_runtime_from_the_server_and_id_follows_the_content(self):
+        script = Path(__file__).resolve().parents[1] / 'pack.ps1'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(os.path.realpath(temporary))
+            package = root / 'package'
+            files = {'setup.sh': b'setup', 'server-arm64.tar.gz': b'server', 'runtime/modctl.py': b'modctl',
+                     'runtime/debs/Packages': b'packages', 'runtime/debs/a.deb': b'deb',
+                     'runtime/wheels/one.whl': b'wheel', 'runtime/requirements.lock': b'lock', 'SHA256SUMS': b'sums'}
+            for name, body in files.items():
+                path = package / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+            env = os.environ.copy()
+            env.update(TEST_PACK_SCRIPT=str(script), TEST_PACKAGE=str(package), TEST_ROOT=str(root))
+            command = r"""
+                $ErrorActionPreference = 'Stop'
+                $tokens = $null; $errors = $null
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:TEST_PACK_SCRIPT, [ref]$tokens, [ref]$errors)
+                $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'New-SplitArchives' }, $true)
+                if (-not $function) { throw 'pack.ps1 has no New-SplitArchives' }
+                Invoke-Expression $function.Extent.Text
+                $first = New-Item -ItemType Directory (Join-Path $env:TEST_ROOT 'first')
+                $second = New-Item -ItemType Directory (Join-Path $env:TEST_ROOT 'second')
+                $one = New-SplitArchives $env:TEST_PACKAGE $first.FullName
+                # Same content, later timestamps: the archives differ, the id does not.
+                foreach ($file in Get-ChildItem -LiteralPath $env:TEST_PACKAGE -Recurse -File) { $file.LastWriteTime = [datetime]'2031-01-01' }
+                $two = New-SplitArchives $env:TEST_PACKAGE $second.FullName
+                if ($one.Id -ne $two.Id) { throw 'The runtime id changed with timestamps only' }
+                [IO.File]::WriteAllBytes((Join-Path $env:TEST_PACKAGE 'runtime/wheels/one.whl'), [byte[]](1, 2, 3))
+                $third = New-SplitArchives $env:TEST_PACKAGE (New-Item -ItemType Directory (Join-Path $env:TEST_ROOT 'third')).FullName
+                if ($third.Id -eq $one.Id) { throw 'The runtime id did not change with a wheel' }
+                [IO.File]::WriteAllBytes((Join-Path $env:TEST_PACKAGE 'server-arm64.tar.gz'), [byte[]](9, 9))
+                $fourth = New-SplitArchives $env:TEST_PACKAGE (New-Item -ItemType Directory (Join-Path $env:TEST_ROOT 'fourth')).FullName
+                if ($fourth.Id -ne $third.Id) { throw 'The runtime id changed with the server payload' }
+            """
+            result = subprocess.run(['pwsh', '-NoProfile', '-Command', command], env=env,
+                                    capture_output=True, text=True, encoding='utf-8', errors='replace')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with zipfile.ZipFile(root / 'first' / 'Infinite-Loop-Server.zip') as archive:
+                server = set(archive.namelist())
+            with zipfile.ZipFile(root / 'first' / 'Infinite-Loop-Runtime.zip') as archive:
+                runtime = set(archive.namelist())
+            self.assertEqual({'setup.sh', 'server-arm64.tar.gz', 'runtime/modctl.py'}, server)
+            self.assertEqual({'runtime/debs/Packages', 'runtime/debs/a.deb', 'runtime/wheels/one.whl', 'runtime/requirements.lock'}, runtime)
+            identifier = (root / 'first' / 'Infinite-Loop-Runtime.id').read_text(encoding='utf-8')
+            self.assertRegex(identifier, r'^[0-9a-f]{64}\n$')
+
 
 if __name__ == '__main__':
     unittest.main()

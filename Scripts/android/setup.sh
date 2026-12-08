@@ -387,27 +387,36 @@ MONGO_BOOTSTRAP
     "$mongod" --auth --bind_ip 127.0.0.1 --port 27017 \
         --dbpath "$base/db" --nounixsocket 3>&- 8>&- 9>&- > "$logs/mongodb.log" 2>&1 &
     db_pid=$!
-    for _ in {1..20}; do
+    for _ in {1..100}; do
         if listening 27017; then break; fi
         process_alive "$db_pid" || service_exited MongoDB "$db_pid"
-        sleep 1
+        sleep 0.2
     done
     listening 27017 || die "MongoDB did not start. See $logs/mongodb.log."
     phase 'MongoDB online'
 }
 
-relay_start() {
-    CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode regular --listen-host 127.0.0.1 --listen-port 18084 \
-        --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
+# The relay does not need MongoDB, so guest_start spawns it first and only waits for it after the database and the account
+# check, instead of starting it afterwards. Ports are polled every 0.2 s: a service that is up is noticed at once.
+relay_spawn() {
+    CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode regular --listen-host 127.0.0.1 --listen-port 18084         --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
     relay_pid=$!
-    for _ in {1..20}; do
+}
+
+relay_wait() {
+    for _ in {1..100}; do
         if listening 18084; then break; fi
         process_alive "$relay_pid" || service_exited Relay "$relay_pid"
-        sleep 1
+        sleep 0.2
     done
     listening 18084 || die "Relay did not start. See $logs/relay.log."
     process_alive "$relay_pid" || service_exited Relay "$relay_pid"
     phase 'Relay online'
+}
+
+relay_start() {
+    relay_spawn "$1" "$2"
+    relay_wait
 }
 
 cleanup_services() {
@@ -447,6 +456,7 @@ guest_start() {
     fifo=$(mktemp -d "$base/.run.XXXXXXXX")
     mkfifo -m 600 "$fifo/commands"
     exec 3<> "$fifo/commands"
+    relay_spawn "" local
     start_database
     export DOTNET_ROLL_FORWARD=Major ASCNET_GAME_BIND_ADDRESS=127.0.0.1 ASCNET_MANAGED_STDIN=1
     export ASCNET_ANDROID_MONGO_PASSWORD_FILE="$control/db-password"
@@ -465,17 +475,17 @@ guest_start() {
         die 'Could not check for pending account deletions.'
     fi
     phase 'Starting relay' running
-    relay_start "" local
+    relay_wait
     export ASCNET_GATE_FALLBACK_USERNAME='player' ASCNET_ANDROID_LOCAL_MODE=1 ASCNET_PUBLIC_HTTP_ORIGIN=http://127.0.0.1:8080
     enable_client_debug "$app/Configs/config.json"
     cd "$app"
     phase 'Starting AscNet' running
     dotnet ./AscNet.dll --urls http://127.0.0.1:8080 <&3 3>&- 8>&- 9>&- &
     game_pid=$!
-    for _ in {1..30}; do
+    for _ in {1..150}; do
         if listening 8080 && listening 2335; then break; fi
         process_alive "$game_pid" || service_exited AscNet "$game_pid"
-        sleep 1
+        sleep 0.2
     done
     listening 8080 && listening 2335 || die 'AscNet did not start. See start-cradle.log.'
     phase 'AscNet online'

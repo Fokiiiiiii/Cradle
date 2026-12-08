@@ -12,7 +12,7 @@ from pathlib import Path
 class RelayRuntimeTests(unittest.TestCase):
     def test_an_unrelated_listener_does_not_hide_an_exited_relay(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")
-        relay = re.search(r"(?ms)^relay_start\(\) \{\n.*?^\}", setup).group()
+        relay = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group() for name in ("relay_spawn", "relay_wait", "relay_start"))
         alive = re.search(r"(?ms)^process_alive\(\) \{\n.*?^\}", setup).group()
         bash = shutil.which("bash")
         if bash is None:
@@ -38,6 +38,15 @@ relay_start "" local
             result = subprocess.run([bash, "-c", script], env=dict(os.environ, app=directory, logs=directory), capture_output=True, text=True, timeout=10)
             self.assertEqual(9, result.returncode)
             self.assertNotIn("Relay online", result.stdout)
+
+    def test_the_relay_starts_beside_the_database_and_is_awaited_after_the_account_check(self):
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        start = setup[setup.index("guest_start() {"):setup.index("guest_relay_only() (")]
+        self.assertLess(start.index('relay_spawn "" local'), start.index("start_database\n"))
+        self.assertLess(start.index("--android-check-account-deletions"), start.index("relay_wait"))
+        self.assertLess(start.index("relay_wait"), start.index("phase 'Starting AscNet' running"))
+        self.assertNotIn("sleep 1\n", setup[setup.index("start_database() {"):setup.index("cleanup_services() {")])
+        self.assertNotIn("sleep 1\n", start[:start.index("local tick=0")])
 
     def test_stop_request_survives_guest_startup(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")

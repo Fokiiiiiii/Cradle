@@ -757,6 +757,11 @@ namespace AscNet.Test
                     ValidateArenaForge();
                     return;
                 }
+                if (args.Contains("--mentor-only"))
+                {
+                    ValidateMentorCompatibility();
+                    return;
+                }
                 if (args.Contains("--event-tasks-only"))
                 {
                     ValidateEventTasksCompatibility();
@@ -1767,6 +1772,7 @@ namespace AscNet.Test
                 Step("ValidateEventTasksCompatibility", () => ValidateEventTasksCompatibility());
                 Step("ValidateReformCompatibility", () => ValidateReformCompatibility());
                 Step("ValidateArenaForge", () => ValidateArenaForge());
+                Step("ValidateMentorCompatibility", () => ValidateMentorCompatibility());
                 Step("ValidateEquipmentSlotNotifications", () => ValidateEquipmentSlotNotifications());
                 Step("RunFangKuaiCompatibility", () => RunFangKuaiCompatibility());
                 Step("RunPunishaarCompatibility", () => RunPunishaarCompatibility());
@@ -25293,15 +25299,20 @@ namespace AscNet.Test
 
             ChallengeAreaTable legendChallenge = challenges.Single(row => row.ChallengeId == player.SimulatedBattlefield.ArenaChallengeId);
             int legendLevel = WzFirstNpcLevel(zoneAFight);
+            int heroLevel = WzFirstNpcLevel(WzPreFight(WzSelectTier(6)[0], 0));
+            ChallengeAreaTable wzHeroChallenge = challenges.Single(row => row.ChallengeId == player.SimulatedBattlefield.ArenaChallengeId);
             int vanguardLevel = WzFirstNpcLevel(WzPreFight(WzSelectTier(3)[0], 0));
             ChallengeAreaTable vanguardChallenge = challenges.Single(row => row.ChallengeId == player.SimulatedBattlefield.ArenaChallengeId);
             int leaderLevel = WzFirstNpcLevel(WzPreFight(WzSelectTier(5)[0], 0));
             ChallengeAreaTable leaderChallenge = challenges.Single(row => row.ChallengeId == 14);
             AssertEqual(14, player.SimulatedBattlefield.ArenaChallengeId, "War Zone captured tier probe uses the captured challenge");
             AssertEqual(520, leaderLevel, "War Zone captured tier keeps the captured NPC level");
-            AssertEqual((int)Math.Round(520d * legendChallenge.AvgScore / leaderChallenge.AvgScore), legendLevel, "War Zone Legend NPC level scales with the tier's AvgScore");
-            AssertEqual((int)Math.Round(520d * vanguardChallenge.AvgScore / leaderChallenge.AvgScore), vanguardLevel, "War Zone Vanguard NPC level scales with the tier's AvgScore");
-            AssertEqual(true, legendLevel > vanguardLevel, "War Zone Legend monsters are stronger than Vanguard");
+            double heroScoreRatio = (double)wzHeroChallenge.AvgScore / leaderChallenge.AvgScore;
+            double legendScoreRatio = (double)legendChallenge.AvgScore / leaderChallenge.AvgScore;
+            AssertEqual((int)Math.Round(520d * heroScoreRatio * heroScoreRatio * (wzHeroChallenge.MinWaveRate + wzHeroChallenge.MaxWaveRate) / (leaderChallenge.MinWaveRate + leaderChallenge.MaxWaveRate)), heroLevel, "War Zone Hero NPC level scales by WaveRate and squared AvgScore ratio");
+            AssertEqual((int)Math.Round(520d * legendScoreRatio * legendScoreRatio * (legendChallenge.MinWaveRate + legendChallenge.MaxWaveRate) / (leaderChallenge.MinWaveRate + leaderChallenge.MaxWaveRate)), legendLevel, "War Zone Legend NPC level scales by WaveRate and squared AvgScore ratio");
+            AssertEqual((int)Math.Round(520d * (vanguardChallenge.MinWaveRate + vanguardChallenge.MaxWaveRate) / (leaderChallenge.MinWaveRate + leaderChallenge.MaxWaveRate)), vanguardLevel, "War Zone Vanguard NPC level scales with the tier's WaveRate");
+            AssertEqual(true, legendLevel > heroLevel && heroLevel > leaderLevel && leaderLevel > vanguardLevel, "War Zone tiers scale strictly upward from Vanguard through Legend");
             player.SimulatedBattlefield.ArenaLevel = savedWzLevel;
             player.SimulatedBattlefield.ArenaChallengeId = savedWzChallengeId;
             player.SimulatedBattlefield.ArenaDistributeMaxPoints = savedWzDistribution;
@@ -27593,6 +27604,12 @@ namespace AscNet.Test
             private readonly TcpClient sessionSide;
 
             public Session Session { get; }
+
+            public void CloseClientTransportWithReset()
+            {
+                clientSide.LingerState = new LingerOption(true, 0);
+                clientSide.Close();
+            }
 
             public LoopbackSessionHarness(
                 AscNet.Common.Database.Character character,

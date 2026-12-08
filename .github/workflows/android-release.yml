@@ -103,7 +103,26 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache ARM64 runtime bundle
+        id: cache-arm-runtime
+        uses: actions/cache@v4
+        with:
+          path: runtime
+          key: arm-runtime-${{ hashFiles('Android/moddetect/Cargo.lock', 'Android/moddetect/src/**', 'AscNet.Launcher/src/bundle.rs', 'Android/runtime/requirements.txt', 'Android/wheelhouse.py', 'Android/debbundle.py') }}
+
+      - name: Cache Cargo dependencies
+        if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Android/moddetect/target
+          key: arm-cargo-${{ hashFiles('Android/moddetect/Cargo.lock') }}
+          restore-keys: arm-cargo-
+
       - name: Build the mod detector
+        if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -116,6 +135,7 @@ jobs:
           ! readelf -l runtime/moddetect-aarch64 | grep -q INTERP
 
       - name: Build and test offline Python and Ubuntu dependencies
+        if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends ubuntu-keyring gnupg
@@ -186,6 +206,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Cache Gradle and NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.nuget/packages
+          key: android-release-${{ runner.os }}-${{ hashFiles('Android/launcher/**/*.gradle*', 'Android/launcher/gradle.properties', '**/*.csproj') }}
+          restore-keys: |
+            android-release-${{ runner.os }}-
 
       - name: Run Android Java tests
         shell: pwsh

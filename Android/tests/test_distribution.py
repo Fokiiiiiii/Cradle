@@ -385,8 +385,8 @@ test "$(cat "$root/var/lib/infinite-loop-packages.id")" = "$manifest_id"
     def test_runtime_recovery_contract(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         self.assertNotIn('rm -rf "$termux_dir/Mods"', setup)
-        self.assertIn('for managed_mod in core gm-menu ascnet-menu', setup)
-        self.assertIn('cp -R -- "$script_dir/Mods/$managed_mod" "$stage/Mods/"', setup)
+        self.assertIn('for managed_mod in "$script_dir"/Mods/*', setup)
+        self.assertIn('cp -R -- "$managed_mod" "$stage/Mods/"', setup)
         self.assertNotIn('Incomplete runtime exists at $app', setup)
         self.assertIn('snapshot-system', setup)
         self.assertIn('mv -Tf -- "$next" "$release"', setup)

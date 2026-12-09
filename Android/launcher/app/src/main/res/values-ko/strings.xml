@@ -20,6 +20,8 @@
     <string name="stop_relay">릴레이 중지</string>
     <string name="gm_menu">GM 메뉴</string>
     <string name="lua_mods">Lua 모드</string>
+    <string name="gate_mod">게임 서버 연결</string>
+    <string name="gate_mod_reapply">게임을 시작하기 전에 모드 설정을 다시 적용하세요.</string>
     <string name="apply_mods">모드 적용</string>
     <string name="building">빌드 중…</string>
     <string name="restoring">복원 중…</string>

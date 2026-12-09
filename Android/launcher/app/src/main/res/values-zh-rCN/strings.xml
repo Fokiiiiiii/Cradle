@@ -20,6 +20,8 @@
     <string name="stop_relay">停止中继</string>
     <string name="gm_menu">GM 菜单</string>
     <string name="lua_mods">Lua 模组</string>
+    <string name="gate_mod">游戏服务器连接</string>
+    <string name="gate_mod_reapply">启动游戏前，请重新应用模组设置。</string>
     <string name="apply_mods">应用模组</string>
     <string name="building">构建中…</string>
     <string name="restoring">还原中…</string>

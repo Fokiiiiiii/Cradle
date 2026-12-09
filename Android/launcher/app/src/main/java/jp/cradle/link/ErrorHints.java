@@ -21,6 +21,7 @@ final class ErrorHints {
             case "ACCOUNT_SELECT": return R.string.err_account;
             case "ACCOUNT_ADD": return R.string.err_account_add;
             case "ACCOUNT_DELETE": return R.string.err_account_delete;
+            case "ACCOUNT_SYNC": return R.string.err_account_sync;
             case "LAUNCH": return R.string.err_launch;
             case "MOD_APPLY": return modApply(text);
             default: return 0;

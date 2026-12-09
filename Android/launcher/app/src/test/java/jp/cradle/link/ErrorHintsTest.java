@@ -22,6 +22,7 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_account, ErrorHints.messageFor("ACCOUNT_SELECT", "timed out"));
         assertEquals(R.string.err_account_add, ErrorHints.messageFor("ACCOUNT_ADD", "timed out"));
         assertEquals(R.string.err_account_delete, ErrorHints.messageFor("ACCOUNT_DELETE", "timed out"));
+        assertEquals(R.string.err_account_sync, ErrorHints.messageFor("ACCOUNT_SYNC", "Connection refused"));
     }
 
     @Test

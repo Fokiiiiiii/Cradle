@@ -175,7 +175,7 @@ fi
 ''')
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_system_packages_matching_the_installed_manifest_are_not_hashed_or_verified_again(self):
+    def test_system_packages_are_verified_even_with_a_matching_stamp(self):
         prelude = r'''root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 mkdir -p "$root/mnt/guest-debs" "$root/var/lib"
@@ -184,22 +184,34 @@ printf '{}' > "$root/mnt/guest-debs/MANIFEST.json"
 manifest_id=$(sha256sum < "$root/mnt/guest-debs/MANIFEST.json" | cut -d' ' -f1)
 python3() { if [[ $1 == -c ]]; then return 0; fi; echo python3 >> "$root/called"; printf 'pkg\t1\tpkg.deb\n'; }
 dpkg-query() { printf 'install ok installed 1'; }
-dpkg() { echo dpkg >> "$root/called"; }
-apt-get() { echo apt-get >> "$root/called"; }
+dpkg() { echo dpkg >> "$root/called"; [[ -e $root/healthy ]] || echo '??5.... /usr/bin/example'; }
+apt-get() { echo apt-get >> "$root/called"; [[ " $* " == *" install "* ]] && touch "$root/healthy"; return 0; }
 phase() { printf '%s\n' "$1"; }
 die() { echo "$*" >&2; exit 1; }
 '''
         stamped = self.run_setup_helper("install_guest_packages", prelude + '''printf '%s\\n' "$manifest_id" > "$root/var/lib/infinite-loop-packages.id"
+set +e
+(install_guest_packages 1)
+status=$?
+set -e
+test "$status" = 42
+grep -q dpkg "$root/called"
 install_guest_packages
-test ! -e "$root/called"
+grep -q apt-get "$root/called"
+test -e "$root/healthy"
 ''')
         self.assertEqual(stamped.returncode, 0, stamped.stderr)
-        self.assertIn("System packages already installed", stamped.stdout)
+        failed_repair = self.run_setup_helper("install_guest_packages", prelude + '''apt-get() { return 0; }
+install_guest_packages
+''')
+        self.assertNotEqual(failed_repair.returncode, 0)
+        self.assertIn("Package verification failed", failed_repair.stderr)
         fresh = self.run_setup_helper("install_guest_packages", prelude + '''printf stale > "$root/var/lib/infinite-loop-packages.id"
+touch "$root/healthy"
 install_guest_packages
 grep -q python3 "$root/called"
 grep -q dpkg "$root/called"
-test "$(cat "$root/var/lib/infinite-loop-packages.id")" = "$manifest_id"
+! grep -q apt-get "$root/called"
 ''')
         self.assertEqual(fresh.returncode, 0, fresh.stderr)
 

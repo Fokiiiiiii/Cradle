@@ -296,6 +296,28 @@ ln -s releases/test "$root/current"
         self.assertFalse(self.marker.exists())
         self.assertFalse((self.home / ".cache/infinite-loop-runtime-cache").exists())
 
+    def test_damaged_runtime_cache_is_downloaded_again(self):
+        base = f"https://github.com/{REPO}/releases/download/{TAG}"
+        for damage in ("missing", "modified", "extra"):
+            with self.subTest(damage=damage):
+                self.publish_split()
+                result = self.run_script()
+                self.assertEqual(0, result.returncode, result.stderr)
+                cache = self.home / ".cache/infinite-loop-runtime-cache/runtime"
+                wheel = cache / "wheels/one.whl"
+                if damage == "missing":
+                    wheel.unlink()
+                elif damage == "modified":
+                    wheel.write_text("damaged", encoding="utf-8")
+                else:
+                    (cache / "debs/extra.deb").write_text("extra", encoding="utf-8")
+                (self.root / "curl.log").unlink()
+                result = self.run_script()
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn(f"{base}/{RUNTIME_ARCHIVE}", self.urls())
+                self.assertEqual("wheel", (cache / "wheels/one.whl").read_text(encoding="utf-8"))
+                self.assertFalse((cache / "debs/extra.deb").exists())
+
     def test_split_release_with_an_invalid_runtime_id_installs_nothing(self):
         self.publish_split(runtime_id="not-an-id")
         result = self.run_script()

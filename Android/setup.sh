@@ -91,14 +91,6 @@ install_guest_packages() (
     local -a roots repairs=()
     [[ -s $repo/Packages && -s $repo/install-roots.txt && -s $repo/MANIFEST.json ]] \
         || die 'The offline package set is missing from the release.'
-    # The manifest names every package by hash, so packages that were installed from this exact manifest need no new hashing
-    # and no `dpkg --verify` (which reads every file of every package). The stamp lives in /var, with the system view.
-    local stamp=/var/lib/infinite-loop-packages.id manifest_id
-    manifest_id=$(sha256sum < "$repo/MANIFEST.json" | cut -d' ' -f1)
-    if [[ -s $stamp && $(cat "$stamp") == "$manifest_id" ]]; then
-        phase 'System packages already installed' running
-        return 0
-    fi
     state=$(mktemp -d)
     trap 'rm -rf -- "$state"' EXIT
     mkdir -p "$state/lists/partial"
@@ -145,11 +137,12 @@ PY
         while IFS=$'\t' read -r name version file; do
             [[ $(dpkg-query -W -f='${Status} ${Version}' "$name") == "install ok installed $version" ]] \
                 || die "Package was not installed at the release version: $name"
+            verification=$(dpkg --verify "$name") || die "Package verification failed: $name"
+            [[ -z $(awk '$2 != "c"' <<< "$verification") ]] || die "Package verification failed: $name"
         done <<< "$rows"
     else
         phase 'System packages already installed' running
     fi
-    printf '%s\n' "$manifest_id" > "$stamp" 2>/dev/null || true
 )
 
 guest_install() (

@@ -1,8 +1,4 @@
 set -Eeuo pipefail
-# Run by the launcher inside Termux: update-runtime <owner/repo> <android-v tag>
-# Downloads the release's Infinite-Loop-Android.zip, checks it against the release's SHA256SUMS, unpacks it and
-# runs the same `setup.sh install` that a manual update runs. setup.sh needs the files next to it
-# (runtime/, Mods/, pgr_*.py), which is why the whole archive is fetched rather than single files.
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
 repo=${1:-} tag=${2:-} operation=${3:-}
@@ -85,24 +81,45 @@ sha256() {
 }
 
 archive=Infinite-Loop-Android.zip
-# The same release also ships as two smaller archives. The runtime one (system packages and Python wheels, over half of
-# the full archive) only changes when its dependencies do, so it is kept on the phone and downloaded again only when its
-# id (listed in SHA256SUMS) differs. Older releases have no split archives: they install from the full one.
 server_archive=Infinite-Loop-Server.zip
 runtime_archive=Infinite-Loop-Runtime.zip
 runtime_id_file=Infinite-Loop-Runtime.id
 runtime_cache=$cache/infinite-loop-runtime-cache
 base=https://github.com/$repo/releases/download/$tag
-# -C - makes each retry continue the file it has: a connection that drops at 90% of 270 MB must not start over.
 fetch() {
     timeout -k 5 900 curl --proto '=https' --proto-redir '=https' --max-redirs 5 \
         --connect-timeout 15 --speed-limit 1024 --speed-time 45 --max-time 900 \
         --retry 3 --retry-all-errors --retry-max-time 900 -C - -fsSL -o "$2" "$base/$1"
 }
-# pack.ps1 writes SHA256SUMS on Windows with CRLF line ends: drop the CR or no file name would match.
 listed() { tr -d '\r' < "$work/SHA256SUMS" | awk -v name="$1" '$2 == name && $1 ~ /^[0-9a-fA-F]{64}$/ { print tolower($1); exit }'; }
 size_of() { curl --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 15 --max-time 30 -fsSLI "$base/$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'; }
 link_or_copy() { cp -al -- "$1" "$2" 2>/dev/null || cp -a -- "$1" "$2"; }
+runtime_digest() {
+    python3 - "$1" <<'PY'
+import hashlib
+import os
+import sys
+
+root = sys.argv[1]
+digest = hashlib.sha256()
+for current, dirs, files in os.walk(root, followlinks=False):
+    dirs.sort()
+    files.sort()
+    for name in dirs:
+        if os.path.islink(os.path.join(current, name)):
+            raise SystemExit(1)
+    for name in files:
+        path = os.path.join(current, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise SystemExit(1)
+        relative = os.path.relpath(path, root).replace(os.sep, "/").encode("utf-8")
+        digest.update(len(relative).to_bytes(8, "big"))
+        digest.update(relative)
+        with open(path, "rb") as source:
+            digest.update(hashlib.file_digest(source, "sha256").digest())
+print(digest.hexdigest())
+PY
+}
 
 note 'Checking release'
 fetch SHA256SUMS "$work/SHA256SUMS"
@@ -115,7 +132,9 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
     [[ $runtime_id =~ ^[0-9a-f]{64}$ ]] || die 'Release runtime id is invalid.'
     files=("$server_archive")
     if [[ -f $runtime_cache/complete && $(cat "$runtime_cache/id" 2>/dev/null) == "$runtime_id" \
-        && -s $runtime_cache/runtime/debs/Packages && -s $runtime_cache/runtime/requirements.lock && -d $runtime_cache/runtime/wheels ]]; then
+        && -s $runtime_cache/runtime/debs/Packages && -s $runtime_cache/runtime/requirements.lock && -d $runtime_cache/runtime/wheels \
+        && -s $runtime_cache/digest ]] && cached_digest=$(runtime_digest "$runtime_cache/runtime" 2>/dev/null) \
+        && [[ $cached_digest == "$(<"$runtime_cache/digest")" ]]; then
         reuse=1
     else
         files+=("$runtime_archive")
@@ -156,14 +175,18 @@ if (( split && reuse )); then
 elif (( split )); then
     [[ -s $work/package/runtime/debs/Packages && -s $work/package/runtime/requirements.lock && -d $work/package/runtime/wheels ]] \
         || die 'Release archive is incomplete.'
-    # Kept before installing, so that a failed install does not cost the download again.
     keep=$(mktemp -d "$cache/infinite-loop-runtime-cache.XXXXXXXX")
     mkdir "$keep/runtime"
     for part in debs wheels requirements.lock; do link_or_copy "$work/package/runtime/$part" "$keep/runtime/"; done
-    printf '%s\n' "$runtime_id" > "$keep/id"
-    : > "$keep/complete"
-    rm -rf -- "$runtime_cache"
-    mv -T -- "$keep" "$runtime_cache" || rm -rf -- "$keep"
+    if cached_digest=$(runtime_digest "$keep/runtime" 2>/dev/null); then
+        printf '%s\n' "$runtime_id" > "$keep/id"
+        printf '%s\n' "$cached_digest" > "$keep/digest"
+        : > "$keep/complete"
+        rm -rf -- "$runtime_cache"
+        mv -T -- "$keep" "$runtime_cache" || rm -rf -- "$keep"
+    else
+        rm -rf -- "$keep"
+    fi
 fi
 [[ -f $work/package/setup.sh && -f $work/package/server-arm64.tar.gz ]] || die 'Release archive is incomplete.'
 note 'Installing'

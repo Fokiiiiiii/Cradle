@@ -49,6 +49,29 @@ class ModTranslationTest(unittest.TestCase):
         for literal in ('or "CLEAR"', 't.text = "CLEAR TIME"', 'return "Always Open"', 'or "Arena Forge Clear"'):
             self.assertNotIn(literal, text)
 
+    def test_gm_menu_fragments_cover_every_language_and_keep_their_format_arguments(self):
+        text = source('gm-menu/XAscNet/XAscNetGmLabels.lua')
+        block = text[text.index('local FRAGMENTS = {'):text.index('local function fragmentsFor')]
+        rows = [re.findall(r'"((?:[^"\\]|\\.)*)"', line) for line in block.splitlines() if line.strip().startswith('{"')]
+        self.assertGreater(len(rows), 40)
+        self.assertEqual(len(rows), len({row[0] for row in rows}), 'duplicate fragment')
+        han = re.compile('[一-鿿]')
+        for row in rows:
+            self.assertEqual(5, len(row), row)
+            self.assertTrue(all(row), row)
+            for translated in row[1:]:
+                self.assertEqual(sorted(FORMAT.findall(row[0])), sorted(FORMAT.findall(translated)), row[0])
+            self.assertIsNone(han.search(row[1]), row[0])
+            self.assertIsNone(han.search(row[3]), row[0])
+        self.assertIn('labels._fragments = fragmentsFor(lang)', text)
+
+    def test_gm_menu_translates_the_games_messages_and_dialogs(self):
+        panel = source('gm-menu/XAscNet/XAscNetGmPanel.lua')
+        for name in ('TipMsg', 'TipMsgEnqueue', 'SystemDialogTip', 'UiFubenDialogTip'):
+            self.assertIn(f'"{name}"', panel)
+        self.assertIn('Panel.UiManager = uiManager', panel)
+        self.assertIn('local XUiManager = Panel.UiManager', source('gm-menu/XManager/XGmTestManager.diff'))
+
 
 if __name__ == '__main__':
     unittest.main()

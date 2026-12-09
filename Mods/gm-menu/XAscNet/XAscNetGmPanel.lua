@@ -44,8 +44,28 @@ local TEXT = {
 local function tr(key, ...)
     return I18n.Translator(TEXT)(key, ...)
 end
+-- An exact label first; otherwise the known pieces of it, for text the game builds at run time.
 local function translate(value)
-    return labels[value] or value
+    if type(value) ~= "string" then return value end
+    local exact = labels[value]
+    if exact then return exact end
+    for _, row in ipairs(labels._fragments or {}) do
+        if value:find(row[1], 1, true) then
+            value = (value:gsub((row[1]:gsub("%p", "%%%0")), (row[2]:gsub("%%", "%%%%"))))
+        end
+    end
+    return value
+end
+-- The game's messages and dialogs, translated the same way. XGmTestManager uses this in place of XUiManager.
+local uiManager = setmetatable({}, {__index = function(_, key) return rawget(_G, "XUiManager")[key] end})
+for _, name in ipairs({"TipMsg", "TipMsgEnqueue", "SystemDialogTip", "UiFubenDialogTip"}) do
+    uiManager[name] = function(...)
+        local args = table.pack(...)
+        for index = 1, args.n do
+            if type(args[index]) == "string" then args[index] = translate(args[index]) end
+        end
+        return rawget(_G, "XUiManager")[name](table.unpack(args, 1, args.n))
+    end
 end
 local Panel
 local function addModBoxes()
@@ -68,7 +88,7 @@ Panel = XAscNetPanel.New{
         for _, prefix in ipairs({"当前服务器", "已启动时间", "用户名", "客户端版本", "原版本", "现版本", "未登录"}) do
             value = value:gsub(prefix, function() return translate(prefix) end)
         end
-        return value
+        return translate(value)
     end,
     init = function()
         Panel.Safe(addModBoxes)
@@ -76,6 +96,7 @@ Panel = XAscNetPanel.New{
         Panel.Safe(Panel.AddAscNetMenu)
     end,
 }
+Panel.UiManager = uiManager
 -- AscNet tools next to the game's own menus. Hot reload uses the game's XHotReload (XHotReload.lua:110), which
 -- needs remote-config Debug and re-reads the module through the external loader; UI modules apply on next open.
 function Panel.AddAscNetMenu()

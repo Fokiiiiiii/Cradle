@@ -770,6 +770,64 @@ local ZH_TW = {
     ["通用跳转埋点测试"] = "通用跳轉埋點測試",
 }
 
+-- Pieces of text the game builds at run time (toasts, dialogs, formatted labels): {zh-CN, en, ja, ko, zh-TW}.
+-- Applied longest first, only when the whole text has no exact entry above.
+local FRAGMENTS = {
+    {"请先登录", "Log in first", "先にログインしてください", "먼저 로그인하세요", "請先登入"},
+    {"开启活动成功，重新登录生效", "Activities enabled. Log in again to apply.", "アクティビティを有効にしました。再ログインで反映されます", "이벤트를 활성화했습니다. 다시 로그인하면 적용됩니다", "開啟活動成功，重新登入後生效"},
+    {"版本号被改为", "Version changed to ", "バージョンを変更しました: ", "버전이 변경되었습니다: ", "版本號已改為"},
+    {"主干!(主干1.0.0，或不填重置)", " trunk! (trunk is 1.0.0; leave blank to reset)", " 幹! (幹は 1.0.0、空欄でリセット)", " 트렁크! (트렁크는 1.0.0, 비우면 초기화)", "主幹!(主幹1.0.0，或不填重置)"},
+    {"分支!(主干1.0.0，或不填重置)", " branch! (trunk is 1.0.0; leave blank to reset)", " ブランチ! (幹は 1.0.0、空欄でリセット)", " 브랜치! (트렁크는 1.0.0, 비우면 초기화)", "分支!(主幹1.0.0，或不填重置)"},
+    {"正在重置远程配置", "Resetting the remote config", "リモート設定をリセットしています", "원격 설정을 초기화하는 중입니다", "正在重置遠端設定"},
+    {"是否确定进行清库操作？\n操作后将无法恢复！", "Clear the database?\nThis cannot be undone!", "データベースを消去しますか？\n元に戻せません！", "데이터베이스를 비우시겠습니까?\n되돌릴 수 없습니다!", "確定要清空資料庫嗎？\n操作後將無法復原！"},
+    {"成功", "Success", "成功", "성공", "成功"},
+    {"请输入网络协议关键字", "Enter a network protocol keyword", "ネットワークプロトコルのキーワードを入力してください", "네트워크 프로토콜 키워드를 입력하세요", "請輸入網路協定關鍵字"},
+    {"添加成功，实用功能中开启网络调试日志即可查看", "Added. Turn on network debug logging in Utilities to view it.", "追加しました。便利機能でネットワークデバッグログを有効にすると確認できます", "추가했습니다. 유틸리티에서 네트워크 디버그 로그를 켜면 볼 수 있습니다", "新增成功，在實用功能中開啟網路除錯日誌即可查看"},
+    {"进战界面替换成spine动画成功，重登后恢复", "Battle screen replaced with the Spine animation. Log in again to restore it.", "戦闘画面を Spine アニメーションに置き換えました。再ログインで元に戻ります", "전투 화면을 Spine 애니메이션으로 교체했습니다. 다시 로그인하면 복원됩니다", "進戰介面已替換成 Spine 動畫，重新登入後恢復"},
+    {"距离上一次遮罩计时:", "Time since last mask: ", "前回のマスクからの経過時間: ", "마지막 마스크 이후 경과 시간: ", "距離上一次遮罩計時:"},
+    {"</color>秒", "</color> s", "</color> 秒", "</color>초", "</color>秒"},
+    {"帧率被改为", "Frame rate changed to ", "フレームレートを変更しました: ", "프레임 레이트가 변경되었습니다: ", "幀率已改為"},
+    {"请先输入robotId!", "Enter a robotId first!", "先に robotId を入力してください！", "먼저 robotId를 입력하세요!", "請先輸入 robotId！"},
+    {"robotId不正确，找不到对应配置，robotId: ", "Invalid robotId; no matching config found. robotId: ", "robotId が正しくないため、対応する設定が見つかりません。robotId: ", "robotId가 올바르지 않아 해당 설정을 찾을 수 없습니다. robotId: ", "robotId 不正確，找不到對應設定，robotId: "},
+    {", 配置路径: ", ", config path: ", "、設定パス: ", ", 설정 경로: ", ", 設定路徑: "},
+    {"机器人数据", "Robot data", "ロボットデータ", "로봇 데이터", "機器人資料"},
+    {"机器人战力: ", "Robot power: ", "ロボットの戦力: ", "로봇 전투력: ", "機器人戰力: "},
+    {"机器人伙伴战力: ", "Robot partner power: ", "ロボットのパートナー戦力: ", "로봇 파트너 전투력: ", "機器人夥伴戰力: "},
+    {"机器人伙伴攻击力: ", "Robot partner attack: ", "ロボットのパートナー攻撃力: ", "로봇 파트너 공격력: ", "機器人夥伴攻擊力: "},
+    {"武器/意识共鸣增加属性值: 详见LOG", "Weapon/Awareness resonance bonus: see the log", "武器/意識共鳴の加算値: ログを参照", "무기/의식 공명 추가 수치: 로그 참조", "武器/意識共鳴增加屬性值: 詳見 LOG"},
+    {"武器/意识共鸣增加属性值: 空", "Weapon/Awareness resonance bonus: none", "武器/意識共鳴の加算値: なし", "무기/의식 공명 추가 수치: 없음", "武器/意識共鳴增加屬性值: 空"},
+    {"意识超频增加属性值: 详见LOG", "Awareness overclock bonus: see the log", "意識オーバークロックの加算値: ログを参照", "의식 오버클럭 추가 수치: 로그 참조", "意識超頻增加屬性值: 詳見 LOG"},
+    {"意识超频增加属性值: 空", "Awareness overclock bonus: none", "意識オーバークロックの加算値: なし", "의식 오버클럭 추가 수치: 없음", "意識超頻增加屬性值: 空"},
+    {"请先输入conditionId!", "Enter a conditionId first!", "先に conditionId を入力してください！", "먼저 conditionId를 입력하세요!", "請先輸入 conditionId！"},
+    {"条件检查通过", "Condition check passed", "条件チェックに合格しました", "조건 검사 통과", "條件檢查通過"},
+    {"条件检查不通过: ", "Condition check failed: ", "条件チェックに不合格: ", "조건 검사 실패: ", "條件檢查不通過: "},
+    {"请输入正确的SkipId后操作", "Enter a valid SkipId first", "正しい SkipId を入力してから操作してください", "올바른 SkipId를 입력한 후 실행하세요", "請輸入正確的 SkipId 後再操作"},
+    {"请输入正确的TipId", "Enter a valid TipId", "正しい TipId を入力してください", "올바른 TipId를 입력하세요", "請輸入正確的 TipId"},
+    {"请填写CueId", "Enter a CueId", "CueId を入力してください", "CueId를 입력하세요", "請填寫 CueId"},
+    {"请填写SelectorName和LabelName", "Enter a SelectorName and a LabelName", "SelectorName と LabelName を入力してください", "SelectorName과 LabelName을 입력하세요", "請填寫 SelectorName 和 LabelName"},
+    {"全局Selector已设置: ", "Global selector set: ", "グローバルセレクターを設定しました: ", "글로벌 셀렉터를 설정했습니다: ", "全域 Selector 已設定: "},
+    {"运行模块: ", "Run module: ", "モジュールを実行: ", "모듈 실행: ", "執行模組: "},
+    {"（含全部用例）", " (all cases)", "（全ケースを含む）", " (모든 케이스 포함)", "（含全部用例）"},
+    {"【模块】", "[Module] ", "【モジュール】", "[모듈] ", "【模組】"},
+    {" 全部", " (all)", " 全部", " 전체", " 全部"},
+    {"版本标识", "version key", "バージョンキー", "버전 키", "版本標識"},
+    {"已重置：下次登录将视为版本内首次（完整播放+自动勾选跳过）", "Reset: the next login counts as the first one in this version (full playback, skip ticked automatically)", "リセットしました: 次回ログインはこのバージョンで初回扱いになります（完全再生＋スキップ自動チェック）", "초기화했습니다: 다음 로그인은 이 버전의 첫 로그인으로 처리됩니다(전체 재생 + 건너뛰기 자동 체크)", "已重置：下次登入將視為版本內首次（完整播放+自動勾選跳過）"},
+    {"已勾选跳过：下次登录仅播循环动画", "Skip ticked: the next login plays only the looping animation", "スキップをチェックしました: 次回ログインはループアニメのみ再生します", "건너뛰기를 체크했습니다: 다음 로그인에서는 반복 애니메이션만 재생합니다", "已勾選跳過：下次登入僅播放循環動畫"},
+    {"已取消跳过：下次登录播放完整动画", "Skip cleared: the next login plays the full animation", "スキップを解除しました: 次回ログインは完全なアニメを再生します", "건너뛰기를 해제했습니다: 다음 로그인에서는 전체 애니메이션을 재생합니다", "已取消跳過：下次登入播放完整動畫"},
+    {"已切回旧逻辑：总是开场+循环、无勾选框", "Switched to the legacy logic: always intro + loop, no tick box", "旧ロジックに切り替えました: 常にオープニング＋ループ、チェックボックスなし", "이전 로직으로 전환했습니다: 항상 오프닝 + 반복, 체크 박스 없음", "已切回舊邏輯：總是開場+循環、無勾選框"},
+    {"已切回新逻辑", "Switched to the new logic", "新ロジックに切り替えました", "새 로직으로 전환했습니다", "已切回新邏輯"},
+    {"已开启：每次登录播放判定都会打印原因", "On: the reason is printed for every login playback decision", "オン: ログイン時の再生判定ごとに理由を出力します", "켜짐: 로그인 재생 판정마다 이유를 출력합니다", "已開啟：每次登入播放判定都會列印原因"},
+    {"已关闭实时打印", "Live printing turned off", "リアルタイム出力をオフにしました", "실시간 출력을 껐습니다", "已關閉即時列印"},
+}
+
+local function fragmentsFor(language)
+    local column = ({en = 2, ja = 3, ko = 4, ["zh-TW"] = 5})[language] or 2
+    local list = {}
+    for _, row in ipairs(FRAGMENTS) do list[#list + 1] = {row[1], row[column]} end
+    table.sort(list, function(a, b) return #a[1] > #b[1] end)
+    return list
+end
+
 local BY_LANG = {en = EN, ja = JA, ko = KO, ["zh-TW"] = ZH_TW}
 local lang = I18n.Language()
 if lang == "zh-CN" then
@@ -777,4 +835,6 @@ if lang == "zh-CN" then
     for k in pairs(EN) do cn[k] = k end
     return cn
 end
-return BY_LANG[lang] or EN
+local labels = BY_LANG[lang] or EN
+labels._fragments = fragmentsFor(lang)
+return labels

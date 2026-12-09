@@ -250,6 +250,14 @@ test "$(cat "$root/var/lib/infinite-loop-packages.id")" = "$manifest_id"
         self.assertIn('> "$stage/server/.runtime-verified"', install)
         self.assertIn('mv -Tf -- "$next" "$release"', setup)
 
+    def test_the_database_keeps_a_small_cache_and_no_diagnostic_collector(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        body = setup[setup.index("start_database() {"):setup.index("# The relay does not need MongoDB")]
+        start = body[body.index('"$mongod" --auth'):]
+        start = start[:start.index("&\n")]
+        self.assertIn("--wiredTigerCacheSizeGB 0.25", start)
+        self.assertIn("--setParameter diagnosticDataCollectionEnabled=false", start)
+
     def test_shizuku_status_tells_stopped_from_unknown(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         body = setup[setup.index("shizuku-status)"):]

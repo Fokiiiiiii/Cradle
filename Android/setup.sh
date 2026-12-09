@@ -384,7 +384,10 @@ MONGO_BOOTSTRAP
         rm -f -- "$socket"
         printf "ready\n" > "$control/db-initialized"
     fi
-    "$mongod" --auth --bind_ip 127.0.0.1 --port 27017 \
+    # One player's data is tiny: the default cache (half the phone's RAM) only invites Android to kill Termux under memory
+    # pressure, and the diagnostic data collector is a thread that writes to the flash for nothing.
+    "$mongod" --auth --bind_ip 127.0.0.1 --port 27017 --wiredTigerCacheSizeGB 0.25 \
+        --setParameter diagnosticDataCollectionEnabled=false \
         --dbpath "$base/db" --nounixsocket 3>&- 8>&- 9>&- > "$logs/mongodb.log" 2>&1 &
     db_pid=$!
     for _ in {1..100}; do

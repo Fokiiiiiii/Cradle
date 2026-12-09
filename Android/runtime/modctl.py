@@ -85,6 +85,20 @@ def stopped_script(package_name: str) -> str:
     )
 
 
+def stop_package_script(package_name: str) -> str:
+    if not PACKAGE.fullmatch(package_name):
+        raise ValueError(f"unsupported package: {package_name}")
+    return (
+        f"if pidof '{package_name}' >/dev/null 2>&1; then "
+        f"am force-stop '{package_name}'; "
+        'i=0; while [ "$i" -lt 20 ]; do '
+        f"if ! pidof '{package_name}' >/dev/null 2>&1; then exit 0; fi; "
+        "sleep 0.1; i=$((i + 1)); "
+        "done; "
+        "echo 'Close PGR before changing MODs.' >&2; exit 20; fi"
+    )
+
+
 def detector_script(package_name: str, expected_hash: str) -> str:
     if not PACKAGE.fullmatch(package_name):
         raise ValueError(f"unsupported package: {package_name}")
@@ -383,6 +397,8 @@ def main() -> int:
     subcommands = parser.add_subparsers(dest="command", required=True)
     probe = subcommands.add_parser("probe")
     probe.add_argument("--package", required=True)
+    stop = subcommands.add_parser("stop")
+    stop.add_argument("--package", required=True)
     install = subcommands.add_parser("install")
     install.add_argument("--package", required=True)
     install.add_argument("--bundle")
@@ -409,6 +425,10 @@ def main() -> int:
         if args.command == "probe":
             output = connected_client(args.rish).run(probe_script(args.package))
             print(json.dumps({"ok": True, "package": args.package, "output": output}))
+            return 0
+        if args.command == "stop":
+            connected_client(args.rish, args.verified).run(stop_package_script(args.package), verify_exit=True)
+            print(json.dumps({"ok": True, "package": args.package, "stopped": True}))
             return 0
         if args.command == "install":
             script = install_bundle_script(args.package, args.bundle) if args.bundle else install_script(args.package)
@@ -444,7 +464,7 @@ def main() -> int:
             expected_hash = hashlib.sha256(detector.read_bytes()).hexdigest()
             Path(DETECTOR_SHARED).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(detector, DETECTOR_SHARED)
-            bundle_name = detected_bundle(connected_client(args.rish).run(detector_script(args.package, expected_hash)))
+            bundle_name = detected_bundle(connected_client(args.rish, args.verified).run(detector_script(args.package, expected_hash)))
             if args.plain:
                 print(bundle_name)
             else:

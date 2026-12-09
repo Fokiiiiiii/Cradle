@@ -709,7 +709,13 @@ apply_mods() {
     esac
     mkdir -p /sdcard/Download/InfiniteLoop/mod-staging/{source,bundles}
     phase 'Detecting client Lua bundle' running
-    if ! detect_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
+    local stop_output
+    if ! stop_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
+        stop --package "$package"); then
+        printf '%s\n' "$stop_output" >&2
+        return 1
+    fi
+    if ! detect_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         discover --plain --package "$package"); then
         printf '%s\n' "$detect_output" >&2
         return 1

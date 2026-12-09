@@ -28,6 +28,7 @@ from modctl import (
     detected_bundle,
     detector_script,
     stage_bundle_script,
+    stop_package_script,
     target_root,
 )
 
@@ -383,6 +384,29 @@ class ModControlTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             detected_bundle("../bad.uab\n")
+
+    def test_stop_package_script_checks_pidof_and_force_stops(self):
+        package_name = "com.herogame.gplay.punishing.grayraven.jp"
+        script = stop_package_script(package_name)
+        self.assertIn(f"pidof '{package_name}'", script)
+        self.assertIn(f"am force-stop '{package_name}'", script)
+        with self.assertRaises(ValueError):
+            stop_package_script("com.example.unknown")
+
+    def test_stop_cli_verifies_rish_and_runs_stop_script(self):
+        package_name = "com.herogame.gplay.punishing.grayraven.jp"
+        calls = []
+        with patch.object(modctl.RishClient, "connect", lambda self: calls.append("connect")), \
+             patch.object(modctl.RishClient, "run", lambda self, script, verify_exit=False: calls.append(("run", script, verify_exit)) or ""), \
+             patch.object(sys, "argv", ["modctl.py", "--rish", "/tmp/rish", "stop", "--package", package_name]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = modctl.main()
+        self.assertEqual(0, code)
+        self.assertEqual("connect", calls[0])
+        self.assertIn(f"am force-stop '{package_name}'", calls[1][1])
+        self.assertTrue(calls[1][2])
+        self.assertTrue(json.loads(buf.getvalue())["stopped"])
 
     def test_running_game_is_reported_on_stdout_not_by_exit_code(self):
         script = detector_script("com.herogame.gplay.punishing.grayraven.jp", "a" * 64)

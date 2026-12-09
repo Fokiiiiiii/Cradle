@@ -213,7 +213,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.nuget/packages
-          key: android-release-${{ runner.os }}-${{ hashFiles('Android/launcher/**/*.gradle*', 'Android/launcher/gradle.properties', '**/*.csproj') }}
+            ~/AppData/Local/cradle-gradle
+          key: android-release-${{ runner.os }}-${{ hashFiles('Android/launcher/**/*.gradle*', 'Android/launcher/gradle.properties', 'Android/gradle.ps1', '**/*.csproj') }}
           restore-keys: |
             android-release-${{ runner.os }}-
 

@@ -280,24 +280,6 @@ class ModControlTests(unittest.TestCase):
         self.assertNotIn("secretvalue", str(failure.exception))
         self.assertNotIn("uniqueid", str(failure.exception))
 
-    def test_target_root_supports_five_regions(self):
-        packages = (
-            "com.kurogame.punishing.grayraven.en",
-            "com.herogame.gplay.punishing.grayraven.jp",
-            "com.kurogame.punishing.grayraven.tw",
-            "com.kurogame.punishing.grayraven.kr",
-            "com.kurogame.haru.kuro",
-        )
-        for package_name in packages:
-            self.assertEqual(
-                target_root(package_name),
-                f"/sdcard/Android/data/{package_name}/files/Lua/Matrix",
-            )
-
-    def test_target_root_rejects_unknown_package(self):
-        with self.assertRaises(ValueError):
-            target_root("example.invalid")
-
     def test_probe_uses_fixed_target_and_removes_marker(self):
         script = probe_script("com.herogame.gplay.punishing.grayraven.jp")
         self.assertIn("/files/Lua/Matrix/.ascnet-shizuku-probe", script)
@@ -419,8 +401,13 @@ class ModControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             detector_script(package, "bad")
 
-    def test_store_builds_of_every_region_are_supported(self):
+    def test_every_region_and_store_build_is_supported(self):
         for package in (
+            "com.kurogame.punishing.grayraven.en",
+            "com.herogame.gplay.punishing.grayraven.jp",
+            "com.kurogame.punishing.grayraven.tw",
+            "com.kurogame.punishing.grayraven.kr",
+            "com.kurogame.haru.kuro",
             "com.kurogame.gplay.punishing.grayraven.en",
             "com.kurogame.gplay.punishing.grayraven.jp",
             "com.kurogame.gplay.punishing.grayraven.tw",
@@ -429,6 +416,7 @@ class ModControlTests(unittest.TestCase):
         ):
             with self.subTest(package=package):
                 self.assertEqual(f"/sdcard/Android/data/{package}/files/Lua/Matrix", target_root(package))
+                self.assertIn(f"/Android/data/{package}/files/document/matrix", detector_script(package, "a" * 64))
 
     def test_package_ids_that_could_reach_the_shell_are_rejected(self):
         for package in (
@@ -440,16 +428,12 @@ class ModControlTests(unittest.TestCase):
             "com.kurogame.punishing.grayraven.EN",
             "com.kurogame.punishing.grayraven.xx",
             "com.kurogame.wutheringwaves.global",
+            "example.invalid",
             "",
         ):
             with self.subTest(package=package):
                 with self.assertRaises(ValueError):
                     target_root(package)
-
-    def test_detector_covers_each_region(self):
-        for package in ("com.kurogame.punishing.grayraven.en", "com.herogame.gplay.punishing.grayraven.jp", "com.kurogame.punishing.grayraven.tw", "com.kurogame.punishing.grayraven.kr", "com.kurogame.haru.kuro"):
-            with self.subTest(package=package):
-                self.assertIn(f"/Android/data/{package}/files/document/matrix", detector_script(package, "a" * 64))
 
     def test_connect_succeeds_when_id_reports_the_shell_user(self):
         with patch("modctl.subprocess.run") as run, patch("modctl.time.sleep") as sleep:

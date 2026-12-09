@@ -20,10 +20,10 @@ class KnownBuildsTests(unittest.TestCase):
         self.assertEqual(known_builds(), queried, "Android 11+ hides undeclared apps: keep KNOWN_BUILDS and <queries> in step")
 
     def test_every_known_build_is_accepted_by_the_client_patterns(self):
+        self.assertRegex((ANDROID / "relay.py").read_text(encoding="utf-8"), r"kurogame\|herogame")
         for build in known_builds():
             with self.subTest(build=build):
                 self.assertRegex(build, CLIENT)
-                self.assertRegex((ANDROID / "relay.py").read_text(encoding="utf-8"), r"kurogame\|herogame")
 
     def test_the_confirmed_google_play_en_build_is_known(self):
         self.assertIn("com.kurogame.gplay.punishing.grayraven.en", known_builds())

@@ -13,6 +13,20 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void theReasonAboveTheFailureTrailerDecidesTheMessage() {
+        String trailer = "phase=Detecting client Lua bundle status=failed exit=1 line=1004 command=return 1";
+        String running = "{\"ok\": false, \"error\": \"Close PGR before changing MODs.\"}\n" + trailer;
+        assertEquals(R.string.err_mod_running, ErrorHints.messageFor("MOD_APPLY", running));
+        assertEquals("Close PGR before changing MODs. (Detecting client Lua bundle)", ErrorHints.display("MOD_APPLY", running));
+        assertEquals(R.string.err_run_install, ErrorHints.messageFor("MOD_APPLY", "Run install first.\n" + trailer));
+        assertEquals("Run install first. (Detecting client Lua bundle)", ErrorHints.display("MOD_APPLY", "Run install first.\n" + trailer));
+        assertEquals(R.string.err_mod_phase, ErrorHints.messageFor("MOD_APPLY", trailer));
+        assertEquals(trailer, ErrorHints.display("MOD_APPLY", trailer));
+        assertEquals("exit 1", ErrorHints.display("MOD_APPLY", "exit 1"));
+        assertEquals(trailer, ErrorHints.display("UPDATE_FAILED", trailer));
+    }
+
+    @Test
     public void aRunningGameIsToldToClose() {
         assertEquals(R.string.err_mod_running, ErrorHints.messageFor("MOD_APPLY", "Close PGR before changing MODs."));
     }

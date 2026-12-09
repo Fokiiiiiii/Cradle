@@ -2436,8 +2436,8 @@ public final class MainActivity extends Activity {
         } else {
             modLabelRes = R.string.apply_mods;
             String detail = !stderr.isEmpty() ? stderr : (!errorMessage.isEmpty() ? errorMessage : "exit " + exitCode);
-            int newline = detail.lastIndexOf('\n');
-            reportError("MOD_APPLY", newline >= 0 ? detail.substring(newline + 1) : detail);
+            // The whole tail, not the last line: that is always the "phase=... failed" trailer, and the reason is above it.
+            reportError("MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
         }
         intent.removeExtra("result");
     }
@@ -2569,9 +2569,10 @@ public final class MainActivity extends Activity {
     }
 
     private void reportError(String code, String detail) {
-        String shortDetail = detail != null && detail.length() > 400 ? "…" + detail.substring(detail.length() - 400) : detail;
+        String shown = ErrorHints.display(code, detail);
+        String shortDetail = shown != null && shown.length() > 400 ? "…" + shown.substring(shown.length() - 400) : shown;
         String message = code + " · " + shortDetail;
-        record("ERROR " + code + " · " + detail);
+        record("ERROR " + code + " · " + shown);
         int hint = ErrorHints.messageFor(code, detail);
         errorText = hint == 0 ? message : getString(hint, ErrorHints.phase(detail)) + "\n(" + message + ")";
         render();

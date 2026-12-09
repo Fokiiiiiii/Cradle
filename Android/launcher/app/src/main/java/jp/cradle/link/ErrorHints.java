@@ -53,6 +53,27 @@ final class ErrorHints {
         return R.string.err_mod_generic;
     }
 
+    /**
+     * What to show beside the explanation. A failed setup.sh always ends with a "phase=... status=failed" line, which says
+     * where it stopped but not why; the reason is the last line before it (or the "error" of a JSON line modctl printed).
+     */
+    static String display(String code, String detail) {
+        if (detail == null || !"MOD_APPLY".equals(code)) return detail;
+        String cause = "";
+        for (String line : detail.split("\\r?\\n")) {
+            String text = line.trim();
+            if (text.isEmpty() || text.startsWith("phase=")) continue;
+            java.util.regex.Matcher json = ERROR_FIELD.matcher(text);
+            cause = json.find() ? json.group(1).replace("\\\"", "\"") : text;
+        }
+        if (cause.isEmpty()) return detail;
+        String phase = phase(detail);
+        return phase.isEmpty() ? cause : cause + " (" + phase + ")";
+    }
+
+    private static final java.util.regex.Pattern ERROR_FIELD =
+        java.util.regex.Pattern.compile("^\\{.*\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+
     /** The phase named in the last "phase=... status=failed ..." line of the output, or empty. */
     static String phase(String detail) {
         if (detail == null) return "";

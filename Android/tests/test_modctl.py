@@ -514,6 +514,23 @@ class ModControlTests(unittest.TestCase):
                 self.assertEqual(3, run.call_count)
                 self.assertTrue(all(call[0][0] == ["rish", "-c", "id"] for call in run.call_args_list))
 
+    def test_verified_commands_do_not_start_rish_a_second_time_for_the_check(self):
+        package = "com.kurogame.punishing.grayraven.en"
+        for verb in ("stage", "remove"):
+            for verified, expected in ((True, ["sh -c"]), (False, ["id", "sh -c"])):
+                with self.subTest(command=verb, verified=verified):
+                    argv = ["modctl", "--rish", "rish"] + (["--verified"] if verified else []) + [verb, "--package", package, "--bundle", "e6b53fac297abd1a.uab"]
+                    with patch("modctl.subprocess.run") as run, patch.object(sys, "argv", argv):
+                        run.return_value.returncode = 0
+                        run.return_value.stderr = ""
+                        run.return_value.stdout = "uid=2000(shell)\n__ASCNET_EXIT_" + "a" * 32 + "__:0\n"
+                        with patch("modctl.secrets.token_hex", return_value="a" * 32), contextlib.redirect_stdout(io.StringIO()):
+                            self.assertEqual(0, modctl.main())
+                    commands = [call[0][0][2] for call in run.call_args_list]
+                    self.assertEqual(len(expected), len(commands))
+                    for part, sent in zip(expected, commands):
+                        self.assertTrue(sent.startswith(part), (part, sent))
+
     def test_ping_succeeds_when_shizuku_answers(self):
         with patch("modctl.subprocess.run") as run, patch.object(sys, "argv", ["modctl", "--rish", "rish", "ping"]):
             run.return_value.returncode = 0

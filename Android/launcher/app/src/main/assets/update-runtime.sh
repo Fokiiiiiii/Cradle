@@ -53,6 +53,13 @@ owns_progress=1
 find "$operations" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
 find "$cache" -maxdepth 1 -name 'infinite-loop-runtime-cache.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null || true
 work=$(mktemp -d "$cache/infinite-loop-update.XXXXXXXX")
+# The update downloads about 0.5 GB, unpacks it and stages a second copy of the server beside the working one. Running out of
+# space half-way ends in an unreadable tar or dpkg error: check first, before any download, and say how much is missing.
+min_free_mb=${INFINITE_LOOP_MIN_FREE_MB:-1536}
+free_mb=$(df -Pk "$cache" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }')
+if [[ $free_mb =~ ^[0-9]+$ ]] && (( free_mb < min_free_mb )); then
+    die "No space left on device: ${free_mb} MB free, ${min_free_mb} MB needed for the update."
+fi
 note() {
     journal running
     { mkdir -p "${progress%/*}" && printf '%s\n' "$1" > "$progress"; } 2>/dev/null || true
@@ -86,10 +93,11 @@ runtime_archive=Infinite-Loop-Runtime.zip
 runtime_id_file=Infinite-Loop-Runtime.id
 runtime_cache=$cache/infinite-loop-runtime-cache
 base=https://github.com/$repo/releases/download/$tag
+# -C - makes each retry continue the file it has: a connection that drops at 90% of 270 MB must not start over.
 fetch() {
     timeout -k 5 900 curl --proto '=https' --proto-redir '=https' --max-redirs 5 \
         --connect-timeout 15 --speed-limit 1024 --speed-time 45 --max-time 900 \
-        --retry 3 --retry-all-errors --retry-max-time 900 -fsSL -o "$2" "$base/$1"
+        --retry 3 --retry-all-errors --retry-max-time 900 -C - -fsSL -o "$2" "$base/$1"
 }
 # pack.ps1 writes SHA256SUMS on Windows with CRLF line ends: drop the CR or no file name would match.
 listed() { tr -d '\r' < "$work/SHA256SUMS" | awk -v name="$1" '$2 == name && $1 ~ /^[0-9a-fA-F]{64}$/ { print tolower($1); exit }'; }

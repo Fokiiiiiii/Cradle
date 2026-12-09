@@ -497,7 +497,10 @@ guest_start() {
     while [[ ! -e $control/stop ]]; do
         for service in "MongoDB:$db_pid:27017" "Relay:$relay_pid:18084" "AscNet:$game_pid:8080"; do
             IFS=: read -r name pid port <<< "$service"
-            process_alive "$pid" || service_exited "$name" "$pid"
+            # The server idles here for hours. kill -0 is a builtin; process_alive also runs ps (a process of its own, and
+            # a slow one under proot) to rule out a zombie, so that stricter check only runs every 5 seconds.
+            kill -0 "$pid" 2>/dev/null || service_exited "$name" "$pid"
+            (( tick % 10 )) || process_alive "$pid" || service_exited "$name" "$pid"
             # Each port check is a connection the server logs, so check them every 10 seconds, not every half second.
             (( tick % 20 )) || listening "$port" || die "$name port $port stopped listening."
         done
@@ -534,8 +537,11 @@ URL_CHECK
     supervise_services
     relay_start "$target" remote
     publish_runtime remote "$target"
+    local tick=0
     while [[ ! -e $control/stop ]]; do
-        process_alive "$relay_pid" || service_exited Relay "$relay_pid"
+        kill -0 "$relay_pid" 2>/dev/null || service_exited Relay "$relay_pid"
+        (( tick % 10 )) || process_alive "$relay_pid" || service_exited Relay "$relay_pid"
+        tick=$((tick + 1))
         sleep .5
     done
 )
@@ -549,8 +555,11 @@ guest_maintenance() (
     start_database
     publish_runtime maintenance
     local deadline=$((SECONDS + 900))
+    local tick=0
     while [[ ! -e $control/stop ]] && (( SECONDS < deadline )); do
-        process_alive "$db_pid" || service_exited MongoDB "$db_pid"
+        kill -0 "$db_pid" 2>/dev/null || service_exited MongoDB "$db_pid"
+        (( tick % 10 )) || process_alive "$db_pid" || service_exited MongoDB "$db_pid"
+        tick=$((tick + 1))
         sleep .5
     done
 )
@@ -665,7 +674,8 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             : > "$work_log"
             publish() { cp -f -- "$work_log" "$share/$1" 2>/dev/null || true; }
             rm -f -- "$share/$log_name.log.tmp" 2>/dev/null || true
-            ( while sleep 15; do publish "$log_name.log.tmp"; done ) 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
+            # An idle server writes nothing: copying an unchanged log to shared storage every 15 seconds only wears the flash.
+            ( while sleep 15; do [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
             syncer=$!
             # The inner run reports its own failure. Without this, the ERR trap would report the pipeline's last command
             # (tee) as the one that failed, whichever side of the pipe really did.
@@ -728,12 +738,12 @@ except (AssertionError, ValueError):
 GATE_URL_CHECK
     fi
     if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then
-        python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
+        python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             remove --package "$package" --bundle "$bundle"
         return
     fi
     phase 'Staging original Lua bundle' running
-    python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
+    python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle"
     phase 'Building selected MODs' running
     local managed=()
@@ -761,7 +771,7 @@ GATE_URL_CHECK
                 --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" "${options[@]}"
         '
     phase 'Installing selected MODs' running
-    python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
+    python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         install --package "$package" --bundle "$bundle"
 }
 

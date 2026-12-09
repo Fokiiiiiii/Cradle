@@ -84,31 +84,11 @@ final class AppUpdater {
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, UpdateChecker.APK);
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            HttpURLConnection connection = open(UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK));
-            try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(apk)) {
-                byte[] buffer = new byte[16 * 1024];
-                long total = 0;
-                long reported = 0;
-                long length = connection.getContentLengthLong();
-                for (int count; (count = in.read(buffer)) > 0; ) {
-                    total += count;
-                    if (total > MAX_APK_BYTES) throw new IOException("Update is too large");
-                    digest.update(buffer, 0, count);
-                    out.write(buffer, 0, count);
-                    if (total - reported >= (64 << 10)) {
-                        reported = total;
-                        progress.update(total, length);
-                    }
-                }
-            } finally {
-                connection.disconnect();
-            }
-            if (!hex(digest.digest()).equals(expected)) throw new IOException("Checksum mismatch");
+            String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
+            String actual = Retry.run(3, 2_000, () -> fetch(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress));
+            if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
             verifyPackage(context, apk);
             return apk;
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IOException(exception);
         } catch (IOException | RuntimeException exception) {
             apk.delete();
             throw exception;
@@ -147,35 +127,14 @@ final class AppUpdater {
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, kind.name().toLowerCase(Locale.ROOT) + ".apk");
-        MessageDigest digest;
+        String actual;
         try {
-            digest = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IOException(exception);
-        }
-        HttpURLConnection connection = open(asset.url);
-        try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(apk)) {
-            byte[] buffer = new byte[32 * 1024];
-            long total = 0;
-            long reported = 0;
-            long length = connection.getContentLengthLong();
-            for (int count; (count = in.read(buffer)) > 0; ) {
-                total += count;
-                if (total > MAX_DEPENDENCY_BYTES) throw new IOException("Download is too large");
-                digest.update(buffer, 0, count);
-                out.write(buffer, 0, count);
-                if (total - reported >= (128 << 10)) {
-                    reported = total;
-                    progress.update(total, length);
-                }
-            }
+            actual = Retry.run(3, 2_000, () -> fetch(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress));
         } catch (IOException | RuntimeException exception) {
             apk.delete();
             throw exception;
-        } finally {
-            connection.disconnect();
         }
-        if (expected != null && !hex(digest.digest()).equals(expected)) {
+        if (expected != null && !actual.equals(expected)) {
             apk.delete();
             throw new IOException("Checksum mismatch");
         }
@@ -228,7 +187,41 @@ final class AppUpdater {
         }
     }
 
+    /** Downloads {@code url} into {@code target} from the start and returns the SHA-256 of what was written. */
+    private static String fetch(String url, File target, long limit, String tooLarge, int step, Progress progress) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IOException(exception);
+        }
+        HttpURLConnection connection = open(url);
+        try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[32 * 1024];
+            long total = 0;
+            long reported = 0;
+            long length = connection.getContentLengthLong();
+            for (int count; (count = in.read(buffer)) > 0; ) {
+                total += count;
+                if (total > limit) throw new IOException(tooLarge);
+                digest.update(buffer, 0, count);
+                out.write(buffer, 0, count);
+                if (total - reported >= step) {
+                    reported = total;
+                    progress.update(total, length);
+                }
+            }
+        } finally {
+            connection.disconnect();
+        }
+        return hex(digest.digest());
+    }
+
     private static byte[] read(String url, int limit) throws IOException {
+        return Retry.run(3, 1_500, () -> readOnce(url, limit));
+    }
+
+    private static byte[] readOnce(String url, int limit) throws IOException {
         HttpURLConnection connection = open(url);
         try (InputStream in = connection.getInputStream()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -261,7 +254,7 @@ final class AppUpdater {
                 url = new URL(new URL(url), location).toString();
                 continue;
             }
-            throw new IOException("HTTP " + code);
+            throw new Retry.HttpStatus(code);
         }
         throw new IOException("Too many redirects");
     }

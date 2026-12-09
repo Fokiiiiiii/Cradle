@@ -250,6 +250,14 @@ test "$(cat "$root/var/lib/infinite-loop-packages.id")" = "$manifest_id"
         self.assertIn('> "$stage/server/.runtime-verified"', install)
         self.assertIn('mv -Tf -- "$next" "$release"', setup)
 
+    def test_mod_application_checks_shizuku_once_not_before_every_command(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        body = setup[setup.index("apply_mods() {"):setup.index("\nprune_releases() {")]
+        self.assertRegex(body, r'rish/rish" \\\n\s+discover ')
+        for verb in ("remove", "stage", "install"):
+            with self.subTest(command=verb):
+                self.assertRegex(body, rf'rish/rish" --verified \\\n\s+{verb} --package')
+
     def test_the_database_keeps_a_small_cache_and_no_diagnostic_collector(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         body = setup[setup.index("start_database() {"):setup.index("# The relay does not need MongoDB")]

@@ -28,6 +28,7 @@ while [[ $# -gt 0 ]]; do
         --version) [[ -z ${FAKE_CURL_BROKEN:-} || -f $FAKE_REPAIRED ]] && exit 0; echo 'CANNOT LINK EXECUTABLE "curl"' >&2; exit 127 ;;
         -o) out=$2; shift 2 ;;
         -fsSLI) head=1; shift ;;
+        -C) shift 2 ;;
         --proto|--proto-redir|--max-redirs|--retry|--connect-timeout|--speed-limit|--speed-time|--max-time|--retry-max-time) shift 2 ;;
         -*) shift ;;
         *) url=$1; shift ;;
@@ -190,6 +191,22 @@ ln -s releases/test "$root/current"
                         if process.poll() is None:
                             process.kill()
                         process.communicate(timeout=10)
+
+    def test_every_download_resumes_the_file_it_has_when_it_retries(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        fetch = script[script.index("fetch() {"):script.index("}", script.index("fetch() {"))]
+        self.assertIn("--retry-all-errors", fetch)
+        self.assertIn("-C -", fetch)
+
+    def test_an_update_stops_before_downloading_when_the_phone_is_nearly_full(self):
+        self.publish()
+        result = self.run_script(INFINITE_LOOP_MIN_FREE_MB="999999999")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("No space left on device", result.stderr)
+        self.assertIn("MB needed for the update", result.stderr)
+        self.assertEqual([], self.urls())
+        self.assertFalse(self.marker.exists())
+        self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
 
     def test_a_windows_made_manifest_with_crlf_line_ends_is_read(self):
         # pack.ps1 writes SHA256SUMS with the platform newline, which is CRLF when the release is built on Windows.

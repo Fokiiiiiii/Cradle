@@ -368,15 +368,18 @@ class RishClient:
         return "\n".join(part for part in (safe(stdout).strip(), stderr.strip()) if part)
 
 
-def connected_client(executable: str) -> RishClient:
+def connected_client(executable: str, verified: bool = False) -> RishClient:
+    """The check costs a rish start (over a second): a caller that has just run one passes verified=True to skip it."""
     client = RishClient(executable)
-    client.connect()
+    if not verified:
+        client.connect()
     return client
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rish", default=os.path.expanduser("~/.local/share/infinite-loop/rish/rish"))
+    parser.add_argument("--verified", action="store_true", help="Shizuku answered a moment ago in this operation; do not check again")
     subcommands = parser.add_subparsers(dest="command", required=True)
     probe = subcommands.add_parser("probe")
     probe.add_argument("--package", required=True)
@@ -409,16 +412,16 @@ def main() -> int:
             return 0
         if args.command == "install":
             script = install_bundle_script(args.package, args.bundle) if args.bundle else install_script(args.package)
-            connected_client(args.rish).run(script, verify_exit=True)
+            connected_client(args.rish, args.verified).run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": True}))
             return 0
         if args.command == "remove":
             script = remove_bundle_script(args.package, args.bundle) if args.bundle else remove_script(args.package)
-            connected_client(args.rish).run(script, verify_exit=True)
+            connected_client(args.rish, args.verified).run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
             return 0
         if args.command == "stage":
-            connected_client(args.rish).run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
+            connected_client(args.rish, args.verified).run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":

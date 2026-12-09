@@ -48,6 +48,34 @@ relay_start "" local
         self.assertNotIn("sleep 1\n", setup[setup.index("start_database() {"):setup.index("cleanup_services() {")])
         self.assertNotIn("sleep 1\n", start[:start.index("local tick=0")])
 
+    def test_idle_supervision_forks_no_ps_on_every_tick(self):
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        loops = {
+            "start": setup[setup.index("guest_start() {"):setup.index("guest_relay_only() (")],
+            "relay-only": setup[setup.index("guest_relay_only() ("):setup.index("guest_maintenance() (")],
+            "maintenance": setup[setup.index("guest_maintenance() ("):setup.index("if [[ ${1:-} == --guest ]]")],
+        }
+        for name, body in loops.items():
+            with self.subTest(loop=name):
+                loop = body[body.index("local tick=0"):]
+                # process_alive runs ps, a process of its own: only every 10th tick, after the builtin kill -0 check.
+                self.assertRegex(loop, r'kill -0 "\$\w+" 2>/dev/null \|\| service_exited')
+                self.assertRegex(loop, r'\(\( tick % 10 \)\) \|\| process_alive')
+                self.assertNotRegex(loop, r'(?m)^\s+process_alive "\$\w+" \|\| service_exited')
+
+    def test_a_service_that_exited_is_seen_by_kill_0_and_keeps_its_exit_status(self):
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash unavailable")
+        script = '(exit 7) & pid=$!; sleep 1; if kill -0 "$pid" 2>/dev/null; then echo alive; else wait "$pid"; echo "exit=$?"; fi'
+        result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=10)
+        self.assertEqual("exit=7", result.stdout.strip())
+
+    def test_the_log_is_copied_to_shared_storage_only_when_it_changed(self):
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        loop = re.search(r"\( while sleep 15; do (.*?); done \)", setup).group(1)
+        self.assertEqual('[[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"', loop)
+
     def test_stop_request_survives_guest_startup(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")
         function = re.search(r"(?ms)^runtime_control\(\) \{\n.*?^\}", setup).group()

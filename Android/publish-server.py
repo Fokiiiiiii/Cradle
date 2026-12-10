@@ -70,8 +70,16 @@ def publish(directory, repository, branch, commit):
             (not existing and remote_digest != f"sha256:{digest}")):
         raise ValueError("Invalid uploaded server payload")
 
+    previous = {}
+    if POINTER in listed:
+        previous = json.loads(gh("api", "-H", "Accept: application/octet-stream", f"{api}/releases/assets/{listed[POINTER]['id']}"))
+    version = previous.get("version", "0.0.0")
+    if not re.fullmatch(r"0\.0\.[0-9]+", version):
+        raise ValueError("Invalid server version")
+    if previous.get("commit") != commit:
+        version = f"0.0.{int(version[4:]) + 1}"
     candidate = directory / NEXT
-    candidate.write_text(json.dumps({"commit": commit, "sha256": remote_digest[7:]}) + "\n", encoding="utf-8")
+    candidate.write_text(json.dumps({"commit": commit, "sha256": remote_digest[7:], "version": version}) + "\n", encoding="utf-8")
     expected = "sha256:" + hashlib.sha256(candidate.read_bytes()).hexdigest()
     if listed.get(POINTER, {}).get("digest") != expected:
         gh("release", "upload", TAG, str(candidate), "--repo", repository, "--clobber")

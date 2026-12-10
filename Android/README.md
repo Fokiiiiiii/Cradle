@@ -27,11 +27,11 @@ Use this when the app cannot reach Termux. Everything runs in Termux; no app is 
    pkg install -y curl unzip
    ```
 
-2. Download the release archive and its checksums. Replace `1.3.5` with the version you want:
+2. Download the release archive and its checksums. Replace `1.5.1` with the version you want:
 
    ```sh
    cd ~
-   base=https://github.com/Fokiiiiiii/Cradle/releases/download/android-v1.3.5
+   base=https://github.com/Fokiiiiiii/Cradle/releases/download/android-v1.5.1
    curl -fLO "$base/Infinite-Loop-Android.zip"
    curl -fLO "$base/SHA256SUMS"
    ```
@@ -79,7 +79,7 @@ bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> <gm:0|1> <lua:0|1
 
 ## Updates
 
-**App.** The app checks GitHub Releases each time it is opened. When a newer version exists, a banner appears and **Download and install** fetches the APK, verifies its SHA-256 and opens the Android installer. A release counts when its tag is `android-v<versionName>` (for example `android-v1.3.5`), it is not a draft or pre-release, and it has `Infinite-Loop.apk` and `SHA256SUMS` attached. `versionName` must increase. The APK must be signed with the same key as the installed app, otherwise Android refuses it and you must uninstall first. The repository to read is `updateRepository` in `Android/launcher/gradle.properties` (override with `-PupdateRepository=owner/name`).
+**App.** The app checks GitHub Releases each time it is opened. When a newer version exists, a banner appears and **Download and install** fetches the APK, verifies its SHA-256 and opens the Android installer. A release counts when its tag is `android-v<versionName>` (for example `android-v1.5.1`), it is not a draft or pre-release, and it has `Infinite-Loop.apk` and `SHA256SUMS` attached. `versionName` must increase. The APK must be signed with the same key as the installed app, otherwise Android refuses it and you must uninstall first. The repository to read is `updateRepository` in `Android/launcher/gradle.properties` (override with `-PupdateRepository=owner/name`).
 
 **Server.** After the app is updated, **Update server** appears when the installed server is older than the app. It downloads `Infinite-Loop-Android.zip` from the release `android-v<app version>`, checks it against that release's `SHA256SUMS`, and runs `setup.sh install` from it, the same as the manual steps above. The database and custom mods are kept, and the server restarts. Termux needs internet access, and the release must have both files attached.
 
@@ -98,7 +98,7 @@ The first time, the app asks you to pick `Download/InfiniteLoop`, where the serv
 Releases are built by the **Android release** workflow, which signs the APK, tags the release `android-v<version>` and attaches `Infinite-Loop.apk`, `SHA256SUMS` and `Infinite-Loop-Android.zip`. The app's updater only offers releases with that tag and those assets.
 
 1. Once, add these repository secrets: `ASCNET_KEYSTORE_BASE64` (the release keystore on one line: `base64 -w0 release.jks`, or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))`), `ASCNET_KEYSTORE_PASSWORD`, `ASCNET_KEY_ALIAS` and `ASCNET_KEY_PASSWORD`. Use the same keystore as earlier releases, otherwise Android refuses to update installed copies.
-2. Raise `versionName` and `versionCode` in `launcher/app/build.gradle.kts`, commit, and push or merge to `master`. The workflow triggers automatically on push to `master` whenever `android-v<versionName>` does not exist yet (otherwise it skips cleanly), or it can be triggered manually from the Actions tab (*Run workflow*).
+2. Raise `versionName` and `versionCode` in `launcher/app/build.gradle.kts`, commit, and push or merge to `main`. The workflow triggers automatically on push to `main` whenever `android-v<versionName>` does not exist yet (otherwise it skips cleanly), or it can be triggered manually from the Actions tab (*Run workflow*).
 
 The built app updates from the repository that publishes it, so a fork or upstream needs no change to `gradle.properties`.
 

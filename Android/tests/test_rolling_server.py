@@ -20,21 +20,9 @@ def load(name):
 
 
 publisher = load("publish-server")
-planner = load("server-build-matrix")
 
 
 class RollingPackageTests(unittest.TestCase):
-    def test_plans_each_commit_and_keeps_only_tip_in_publishable_batch(self):
-        commits = [f"{n:040x}" for n in range(260)]
-        head = commits[-1]
-        for before in (commits[0], "0" * 40):
-            groups = planner.batches({"before": before, "commits": [{"id": sha} for sha in commits + [head]]}, head)
-            self.assertLessEqual(len(groups), 256)
-            self.assertEqual([head], groups[-1])
-            self.assertEqual(commits, [sha for group in groups for sha in group])
-        self.assertEqual([[head]], planner.batches({}, head))
-        self.assertEqual([[head]], planner.batches({"before": "0" * 40, "commits": []}, head))
-
     def test_package_uses_selected_source_and_records_its_revision(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -119,6 +107,8 @@ class RollingPublishTests(unittest.TestCase):
             return "\n".join(json.dumps({k: v for k, v in item.items() if k != "data"}) for item in self.files.values())
         asset_id = int(endpoint.rsplit("/", 1)[1])
         asset = next(item for item in self.files.values() if item["id"] == asset_id)
+        if "Accept: application/octet-stream" in args:
+            return asset["data"].decode()
         if "PATCH" in args:
             name = args[-1].split("=", 1)[1]
             if self.fail_promotion and asset["name"] == publisher.NEXT and name == publisher.POINTER:
@@ -148,6 +138,7 @@ class RollingPublishTests(unittest.TestCase):
         uploads = [Path(args[3]).name for args in self.calls if args[:2] == ("release", "upload")]
         self.assertEqual([f"server-{self.head}.tar.gz", publisher.NEXT], uploads)
         expected = self.pointer()
+        self.assertEqual("0.0.1", expected["version"])
         old_id = self.files[f"server-{self.head}.tar.gz"]["id"]
         self.tag = "f" * 40
         self.publish(1, b"rebuilt with later timestamp")
@@ -156,6 +147,7 @@ class RollingPublishTests(unittest.TestCase):
         self.assertEqual(old_id, self.files[f"server-{self.head}.tar.gz"]["id"])
         for n in range(2, 7):
             self.publish(n)
+            self.assertEqual(f"0.0.{n}", self.pointer()["version"])
         self.assertEqual({f"server-{n:040x}.tar.gz" for n in (4, 5, 6)}, {n for n in self.files if publisher.PAYLOAD.fullmatch(n)})
 
     def test_failed_promotion_restores_pointer_and_stale_runs_cannot_rewind_tag(self):

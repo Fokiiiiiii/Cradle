@@ -11,7 +11,7 @@ on:
       - ".github/workflows/android-release.yml"
       - ".github/workflows/android-server.yml"
   push:
-    branches: [main]
+    branches: [main, master]
     paths:
       - "Android/**"
       - "Scripts/pgr_*.py"

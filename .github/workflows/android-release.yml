@@ -7,7 +7,7 @@ name: Android release
 # runtime content): the app keeps the runtime half and downloads it again only when that id changes. Older apps still
 # use the full zip, so it stays.
 #
-# Triggers automatically on push to main whenever versionName in Android/launcher/app/build.gradle.kts has
+# Triggers automatically on push to the default branch whenever versionName in Android/launcher/app/build.gradle.kts has
 # no android-v<versionName> release yet (otherwise the check job skips build and release). Can also be run manually
 # via workflow_dispatch from the default branch.
 #
@@ -21,6 +21,7 @@ on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
     inputs:
       version:

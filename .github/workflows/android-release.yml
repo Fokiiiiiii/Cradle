@@ -281,11 +281,11 @@ jobs:
         run: |
           set -euo pipefail
           notes="${NOTES:-Infinite Loop for Android $VERSION}"
-          # Not "latest": the desktop launcher's release check reads releases/latest.
+          # "latest" only in this repository: upstream's desktop launcher reads releases/latest, so nowhere else.
           gh release create "android-v$VERSION" dist/Infinite-Loop.apk dist/SHA256SUMS dist/Infinite-Loop-Android.zip \
             dist/Infinite-Loop-Server.zip dist/Infinite-Loop-Runtime.zip dist/Infinite-Loop-Runtime.id \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Infinite Loop for Android $VERSION" \
-            --notes "$notes" --latest=false
+            --notes "$notes" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' }}
 
       - name: Verify the release is what the updater expects
         shell: bash

@@ -1,0 +1,61 @@
+name: Sentry overlay check
+
+# Builds main with the overlay and dummy DSNs. Publishes nothing and uses no secrets.
+on:
+  push:
+    branches: [sentry-overlay]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SENTRY_DSN_ANDROID: https://public@sentry.invalid/1
+      SENTRY_DSN_SERVER: https://public@sentry.invalid/2
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Server smoke test
+        run: python3 test/smoke.py
+
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Apply the overlay
+        run: |
+          git fetch --depth 1 origin "$GITHUB_SHA"
+          git show FETCH_HEAD:apply.sh | bash
+
+      - name: Publish the server as the release does
+        run: |
+          dotnet publish AscNet/AscNet.csproj -c Release -r linux-arm64 --self-contained false -o "$RUNNER_TEMP/server" --nologo
+          test -f "$RUNNER_TEMP/server/Sentry.dll"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Build a release APK with a throwaway key and check the manifest
+        run: |
+          set -euo pipefail
+          export ASCNET_KEYSTORE="$RUNNER_TEMP/check.jks" ASCNET_KEYSTORE_PASSWORD=checkcheck ASCNET_KEY_ALIAS=check ASCNET_KEY_PASSWORD=checkcheck
+          keytool -genkeypair -keystore "$ASCNET_KEYSTORE" -storepass checkcheck -keypass checkcheck -alias check -keyalg RSA -validity 1 -dname CN=check
+          gradle -p Android/launcher :app:assembleRelease --console=plain
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump xmltree --file AndroidManifest.xml \
+            Android/launcher/app/build/outputs/apk/release/app-release.apk > manifest.txt
+          grep -q 'sentry.invalid/1' manifest.txt
+          grep -q 'SentryInitProvider' manifest.txt

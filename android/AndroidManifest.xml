@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copied to app/src/release/ at release build time by the sentry-overlay branch; not part of main. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data android:name="io.sentry.dsn" android:value="${sentryDsn}" />
+    </application>
+</manifest>

@@ -1,0 +1,7 @@
+<Project>
+  <!-- Copied into AscNet/ at release build time by the sentry-overlay branch; not part of main. -->
+  <ItemGroup>
+    <PackageReference Include="Sentry" Version="7.1.0" />
+    <AssemblyMetadata Include="SentryDsn" Value="$(SENTRY_DSN_SERVER)" />
+  </ItemGroup>
+</Project>

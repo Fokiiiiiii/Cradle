@@ -29,6 +29,9 @@ class RollingPackageTests(unittest.TestCase):
             relay = root / "Scripts/android/relay.py"
             relay.parent.mkdir(parents=True)
             relay.write_bytes(b"selected commit relay")
+            outbound = root / "Android/outbound_proxy.py"
+            outbound.parent.mkdir(parents=True)
+            outbound.write_bytes(b"selected commit outbound proxy")
             script = r"""
                 function dotnet {
                     if ($args[0] -ne 'publish' -or $args[1] -ne (Join-Path $env:FIXTURE 'AscNet/AscNet.csproj') -or
@@ -50,6 +53,7 @@ class RollingPackageTests(unittest.TestCase):
             with tarfile.open(root / "server.tar.gz") as archive:
                 self.assertEqual(b"a" * 40 + b"\n", archive.extractfile("./server-revision").read())
                 self.assertEqual(relay.read_bytes(), archive.extractfile("./relay.py").read())
+                self.assertEqual(outbound.read_bytes(), archive.extractfile("./outbound_proxy.py").read())
                 self.assertTrue(archive.getmember("./table").isdir())
             result = subprocess.run(command, env=dict(env, INVALID_FILE="yes"), capture_output=True, text=True)
             self.assertNotEqual(0, result.returncode)

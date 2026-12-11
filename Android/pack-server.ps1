@@ -9,6 +9,8 @@ try {
     $relay = Join-Path $SourceDirectory 'Android/relay.py'
     if (-not (Test-Path -LiteralPath $relay)) { $relay = Join-Path $SourceDirectory 'Scripts/android/relay.py' }
     Copy-Item -LiteralPath $relay -Destination (Join-Path $publish 'relay.py')
+    $outbound = Join-Path $SourceDirectory 'Android/outbound_proxy.py'
+    if (Test-Path -LiteralPath $outbound) { Copy-Item -LiteralPath $outbound -Destination (Join-Path $publish 'outbound_proxy.py') }
     if ($Revision) { [IO.File]::WriteAllText((Join-Path $publish 'server-revision'), $Revision + "`n", [Text.UTF8Encoding]::new($false)) }
     if (Get-ChildItem -LiteralPath $publish -Recurse -Force -File | Where-Object {
         $_.Extension -in '.pcap','.pcapng','.wt','.bson','.log','.apk'

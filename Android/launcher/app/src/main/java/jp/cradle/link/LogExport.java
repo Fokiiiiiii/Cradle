@@ -23,6 +23,7 @@ final class LogExport {
     private static final String[][] SOURCES = {
         {"Server log", "start-cradle.log", "start-cradle.log.tmp"},
         {"Relay log", "relay.log"},
+        {"Outbound proxy log", "outbound-proxy.log"},
         {"MongoDB log", "mongodb.log"},
         {"Client log (logcat)", "client.log"},
         {"Client log command output", "client-log.log"},

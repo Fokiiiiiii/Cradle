@@ -249,4 +249,10 @@
     <string name="ex_partial">一部のログを収集できませんでした（%1$d 件）。collect-errors.txt を確認してください。</string>
     <string name="server_revision">サーバーのリビジョン %1$s</string>
     <string name="server_update_unavailable">サーバー更新情報を取得できません。オンラインになってから再試行してください。</string>
+    <string name="outbound_proxy">外部通信用プロキシ</string>
+    <string name="outbound_direct">直接接続</string>
+    <string name="outbound_proxy_note">空欄の場合は直接接続します。変更はサーバーの再起動後に反映されます。認証には対応していません。</string>
+    <string name="outbound_proxy_hint">http://ホスト:ポート または socks5://ホスト:ポート</string>
+    <string name="outbound_proxy_invalid">認証情報を含まない、ホストとポート付きの HTTP または SOCKS5 URL を入力してください。ローカルリレーのポート 18084 と 18085 は使用できません。</string>
+    <string name="outbound_save">保存</string>
 </resources>

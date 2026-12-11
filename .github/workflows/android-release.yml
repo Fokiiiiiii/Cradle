@@ -235,6 +235,7 @@ jobs:
           SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
         run: |
           set -euo pipefail
+          [[ -n "${SENTRY_DSN_ANDROID//[[:space:]]/}" && -n "${SENTRY_DSN_SERVER//[[:space:]]/}" ]] || { echo 'Sentry DSNs are missing.' >&2; exit 1; }
           git fetch --depth 1 origin sentry-overlay
           git show FETCH_HEAD:apply.sh | bash
 

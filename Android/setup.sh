@@ -408,7 +408,22 @@ MONGO_BOOTSTRAP
 # The relay does not need MongoDB, so guest_start spawns it first and only waits for it after the database and the account
 # check, instead of starting it afterwards. Ports are polled every 0.2 s: a service that is up is noticed at once.
 relay_spawn() {
-    CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode regular --listen-host 127.0.0.1 --listen-port 18084         --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
+    local mode=regular
+    if [[ -n ${outbound_proxy:-} ]]; then
+        [[ -f $app/outbound_proxy.py ]] || die 'Update the server before enabling the outbound proxy.'
+        listening 18085 && die 'Port 18085 is already in use.'
+        "$app/.venv/bin/python" "$app/outbound_proxy.py" "$outbound_proxy" 3>&- 8>&- 9>&- > "$logs/outbound-proxy.log" 2>&1 &
+        outbound_pid=$!
+        for _ in {1..100}; do
+            if listening 18085; then break; fi
+            process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
+            sleep 0.2
+        done
+        listening 18085 || die 'Outbound proxy did not start.'
+        process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
+        mode=upstream:http://127.0.0.1:18085
+    fi
+    CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode "$mode" --listen-host 127.0.0.1 --listen-port 18084         --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
     relay_pid=$!
 }
 
@@ -439,6 +454,7 @@ cleanup_services() {
     fi
     stop_child AscNet "$game_pid"
     stop_child Relay "$relay_pid"
+    stop_child 'Outbound proxy' "$outbound_pid"
     stop_child MongoDB "$db_pid"
     if [[ -n $fifo ]]; then
         exec 3>&-
@@ -450,7 +466,7 @@ cleanup_services() {
 }
 
 supervise_services() {
-    db_pid= game_pid= relay_pid= fifo=
+    db_pid= game_pid= relay_pid= outbound_pid= fifo=
     trap cleanup_services EXIT
     trap 'exit 0' INT TERM HUP
 }
@@ -510,6 +526,11 @@ guest_start() {
             # Each port check is a connection the server logs, so check them every 10 seconds, not every half second.
             (( tick % 20 )) || listening "$port" || die "$name port $port stopped listening."
         done
+        if [[ -n $outbound_pid ]]; then
+            kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
+            (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
+            (( tick % 20 )) || listening 18085 || die 'Outbound proxy stopped listening.'
+        fi
         (( tick % 20 )) || listening 2335 || die 'AscNet port 2335 stopped listening.'
         tick=$((tick + 1))
         sleep .5
@@ -547,6 +568,11 @@ URL_CHECK
     while [[ ! -e $control/stop ]]; do
         kill -0 "$relay_pid" 2>/dev/null || service_exited Relay "$relay_pid"
         (( tick % 10 )) || process_alive "$relay_pid" || service_exited Relay "$relay_pid"
+        if [[ -n $outbound_pid ]]; then
+            kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
+            (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
+            (( tick % 20 )) || listening 18085 || die 'Outbound proxy stopped listening.'
+        fi
         tick=$((tick + 1))
         sleep .5
     done
@@ -595,8 +621,8 @@ if [[ ${1:-} == --guest ]]; then
             # dpkg modifies /usr, /etc and /var. Preserve the previous system view as a single generation.
             cp -a /usr /etc /var /mnt/infinite-loop-snapshot/
             ;;
-        start) guest_start ;;
-        relay-only) guest_relay_only "${2:-}" ;;
+        start) outbound_proxy=${2:-}; guest_start ;;
+        relay-only) outbound_proxy=${3:-}; guest_relay_only "${2:-}" ;;
         maintenance) guest_maintenance ;;
         *) die 'Unknown container command.' ;;
     esac
@@ -925,7 +951,7 @@ case ${1:-} in
 
     start|relay-only|maintenance)
         command -v proot-distro >/dev/null || die 'Run install first.'
-        [[ $# == 1 || ( $1 == relay-only && $# == 2 ) ]] || die 'Invalid runtime arguments.'
+        [[ $# == 1 || ( $1 == start && $# == 2 ) || ( $1 == relay-only && ( $# == 2 || $# == 3 ) ) ]] || die 'Invalid runtime arguments.'
         mkdir -p "$control"
         log_dir=/sdcard/Download/InfiniteLoop
         if ! mkdir -p "$log_dir" 2>/dev/null || ! probe=$(mktemp "$log_dir/.write.XXXXXXXX" 2>/dev/null); then

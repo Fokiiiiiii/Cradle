@@ -249,4 +249,10 @@
     <string name="ex_partial">일부 로그를 수집하지 못했습니다(%1$d개). collect-errors.txt를 확인하세요.</string>
     <string name="server_revision">서버 리비전 %1$s</string>
     <string name="server_update_unavailable">서버 업데이트 정보를 가져올 수 없습니다. 온라인 상태에서 다시 시도하세요.</string>
+    <string name="outbound_proxy">외부 연결 프록시</string>
+    <string name="outbound_direct">직접 연결</string>
+    <string name="outbound_proxy_note">비워 두면 직접 연결합니다. 변경 사항은 서버를 다시 시작한 후 적용됩니다. 인증은 지원하지 않습니다.</string>
+    <string name="outbound_proxy_hint">http://호스트:포트 또는 socks5://호스트:포트</string>
+    <string name="outbound_proxy_invalid">인증 정보 없이 호스트와 포트가 포함된 HTTP 또는 SOCKS5 URL을 입력하세요. 로컬 릴레이 포트 18084와 18085는 사용할 수 없습니다.</string>
+    <string name="outbound_save">저장</string>
 </resources>

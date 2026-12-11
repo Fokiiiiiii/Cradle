@@ -197,8 +197,17 @@ final class Widgets {
             toggle.performClick();
             change.accept(toggle.isChecked());
         });
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(android.widget.Switch.class.getName());
+                info.setCheckable(true);
+                info.setChecked(toggle.isChecked());
+            }
+        });
         toggle.setClickable(false);
         toggle.setFocusable(false);
+        toggle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return row;
     }
 
@@ -225,8 +234,9 @@ final class Widgets {
         Button button = button(UiKit.TONAL, label, click);
         button.setTextSize(13);
         button.setPadding(dp(12), 0, dp(12), 0);
-        button.setMinimumHeight(dp(36));
-        button.setLayoutParams(params(WRAP, dp(36)));
+        button.setMinimumWidth(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setLayoutParams(params(WRAP, dp(48)));
         return button;
     }
 

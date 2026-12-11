@@ -11,6 +11,7 @@ on:
       - 'AscNet.Logging/**'
       - 'Resources/**'
       - 'Android/relay.py'
+      - 'Android/outbound_proxy.py'
       - 'Android/pack-server.ps1'
       - 'Android/publish-server.py'
       - 'Android/tests/test_rolling_server.py'
@@ -45,6 +46,7 @@ jobs:
           SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
         run: |
           set -euo pipefail
+          [[ -n "${SENTRY_DSN_SERVER//[[:space:]]/}" ]] || { echo 'Sentry server DSN is missing.' >&2; exit 1; }
           git fetch --depth 1 origin sentry-overlay
           git show FETCH_HEAD:apply.sh | bash
       - name: Package Android server

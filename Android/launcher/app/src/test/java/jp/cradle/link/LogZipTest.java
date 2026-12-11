@@ -30,6 +30,7 @@ public class LogZipTest {
     @Test
     public void onlyLogLikeFilesAreCollected() {
         assertTrue(LogZip.isLogFile("relay.log"));
+        assertTrue(LogZip.isLogFile("outbound-proxy.log"));
         assertTrue(LogZip.isLogFile("install.log.tmp"));
         assertTrue(LogZip.isLogFile("update-progress.txt"));
         assertTrue(LogZip.isLogFile("relay-only.log"));

@@ -249,4 +249,10 @@
     <string name="ex_partial">部分日誌無法收集（%1$d 項）。請查看 collect-errors.txt。</string>
     <string name="server_revision">伺服器版本 %1$s</string>
     <string name="server_update_unavailable">無法取得伺服器更新資訊，請連線後重試。</string>
+    <string name="outbound_proxy">外部連線代理</string>
+    <string name="outbound_direct">直接連線</string>
+    <string name="outbound_proxy_note">留空時直接連線。變更將在伺服器重新啟動後生效。不支援身分驗證。</string>
+    <string name="outbound_proxy_hint">http://主機:連接埠 或 socks5://主機:連接埠</string>
+    <string name="outbound_proxy_invalid">請輸入包含主機與連接埠且不含憑證的 HTTP 或 SOCKS5 URL。不能使用本機中繼連接埠 18084 和 18085。</string>
+    <string name="outbound_save">儲存</string>
 </resources>

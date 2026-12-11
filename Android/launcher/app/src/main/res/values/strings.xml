@@ -249,4 +249,10 @@
     <string name="ex_partial">Some logs could not be collected (%1$d). See collect-errors.txt.</string>
     <string name="server_revision">Server revision %1$s</string>
     <string name="server_update_unavailable">Server update information is unavailable. Retry when online.</string>
+    <string name="outbound_proxy">Outbound proxy</string>
+    <string name="outbound_direct">Direct</string>
+    <string name="outbound_proxy_note">Leave empty for a direct connection. Changes apply after restarting the server. Authentication is not supported.</string>
+    <string name="outbound_proxy_hint">http://host:port or socks5://host:port</string>
+    <string name="outbound_proxy_invalid">Enter an HTTP or SOCKS5 URL with a host and port, without credentials. Local relay ports 18084 and 18085 cannot be used.</string>
+    <string name="outbound_save">Save</string>
 </resources>

@@ -801,6 +801,12 @@ public final class MainActivity extends Activity {
         if (customServer()) regionSub += " · " + getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "");
         content.addView(w.row(getString(R.string.region), regionSub, pal.sub, w.chevronBox(), () -> go(Screen.REGION)));
         content.addView(w.divider());
+        String proxy = outboundProxy();
+        String proxyMode = proxy == null ? getString(R.string.outbound_proxy_invalid)
+            : proxy.isEmpty() ? getString(R.string.outbound_direct) : proxy;
+        content.addView(w.row(getString(R.string.outbound_proxy), proxyMode, proxy == null ? pal.bad : pal.sub,
+            w.chevronBox(), this::showOutboundProxyDialog));
+        content.addView(w.divider());
         content.addView(w.row(getString(R.string.set_display), themeLabel(Palette.theme(this)) + " · " + languageLabel(), pal.sub, w.chevronBox(), () -> go(Screen.DISPLAY)));
         content.addView(w.divider());
         SharedPreferences mods = getSharedPreferences("client-mods", MODE_PRIVATE);
@@ -831,6 +837,32 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.set_uninstall), null, pal.sub, w.chevronBox(), () -> go(Screen.UNINSTALL)));
         content.addView(w.divider());
+    }
+
+    private String outboundProxy() {
+        return OutboundProxy.normalize(getSharedPreferences("outbound-proxy", MODE_PRIVATE).getString("url", ""));
+    }
+
+    private void showOutboundProxyDialog() {
+        LinearLayout body = w.column();
+        TextView note = w.paragraph(getString(R.string.outbound_proxy_note), pal.sub);
+        note.setPadding(0, w.dp(12), 0, w.dp(12));
+        body.addView(note);
+        EditText field = accountField(getString(R.string.outbound_proxy_hint));
+        field.setContentDescription(getString(R.string.outbound_proxy));
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        field.setText(getSharedPreferences("outbound-proxy", MODE_PRIVATE).getString("url", ""));
+        body.addView(field);
+        showDialog(getString(R.string.outbound_proxy), body, getString(R.string.outbound_save), () -> {
+            String value = OutboundProxy.normalize(field.getText().toString());
+            if (value == null) {
+                field.setError(getString(R.string.outbound_proxy_invalid));
+                return false;
+            }
+            getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("url", value).apply();
+            render();
+            return true;
+        }, true, pal.ink);
     }
 
     private String themeLabel(String theme) {
@@ -2077,9 +2109,15 @@ public final class MainActivity extends Activity {
             render();
             return;
         }
+        String proxy = outboundProxy();
+        if (!stopRequested && proxy == null) {
+            errorText = getString(R.string.outbound_proxy_invalid);
+            playStep = 0;
+            render();
+            return;
+        }
         String[] args = stopRequested ? new String[] {"stop"}
-            : customServer() ? new String[] {"relay-only", target}
-            : new String[] {"start"};
+            : OutboundProxy.arguments(customServer(), target, proxy);
         if (!runSetupCommand(args, stopRequested ? null : new Intent(STACK_START_ACTION))) {
             reportError("TERMUX_SERVICE", "Termux service not found");
             return;

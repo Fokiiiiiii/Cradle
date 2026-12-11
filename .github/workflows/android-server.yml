@@ -38,6 +38,15 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Test Android server packaging
         run: python3 -m unittest discover -s Android/tests -p test_rolling_server.py
+      # Error reporting for this repository only. The SDK lives on the sentry-overlay branch, never on this one.
+      - name: Apply the Sentry overlay
+        if: github.repository == 'Fokiiiiiii/Cradle'
+        env:
+          SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin sentry-overlay
+          git show FETCH_HEAD:apply.sh | bash
       - name: Package Android server
         run: |
           out="$PWD/dist/$GITHUB_SHA"

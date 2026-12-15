@@ -788,7 +788,7 @@ Id	ChapterId	Order	Name	SubName	Icon	DescTitle	Desc	Condition	UnLockTime	StoryId
 132645	1037	22	Don't Look Back	37_22			Once again, with her own hands, she has set her child adrift on an uncertain future.	84103286		ZX06122EA	
 132646	1037	23	Cocoon of Love	37_23			She wove an enormous, intricate web to wrap the child inside it... and in doing so, became trapped herself.	84103287		ZX06123BA	ZX06123EA
 132647	1037	24	"Birth"	37_24			What does she want with Liv's M.I.N.D.? Why exactly... was she created?	84103288		ZX06124BA	
-132648	1037	25	ラディクス	37_25			He still remembers that dark and damp Golden Age.	84103289		ZX06125BA	
+132648	1037	25	Tree of Life	37_25			He still remembers that dark and damp Golden Age.	84103289		ZX06125BA	
 132649	1038	1	Fate of the Hacker	38_1			A pool of deep, glistening vital fluid soaks through pink synthetic hair. The young girl, Christina, lies broken and motionless.	84103290		ZX06201EA	
 132650	1038	2	Investigate	38_2			Oh, and these Yeti? They're apparently fungal crab-things.	84103291		ZX06202BA	ZX06202EA
 132651	1038	3	Bouquet	38_3			What were you looking at...	84103292		ZX06203BA	
@@ -2165,7 +2165,7 @@ Id	ChapterId	Order	Name	SubName	Icon	DescTitle	Desc	Condition	UnLockTime	StoryId
 800308	8003	10	Answer	EX03_8			Qu slowly closed her eyes upon hearing Huaxu's response.	84800308		ZX01508BA	
 800309	8003	11	Before the Storm	EX03_9			The once prosperous KCC is now long gone. A few pedestrians gather near the broadcast on the street.	84800309		ZX01509BA	
 800310	8003	12	Will of Kowloong	EX03_10			Kowloong is a crystal, nucleated from history. Kowloongers do not fear war, because war cannot break the will of Kowloong.	84800310		ZX01510BA	ZX01510EA
-800311	8003	13	継承	EX03_11			I will inherit your will.	84800311		ZX01511BA	ZX01511EA
+800311	8003	13	Legacy	EX03_11			I will inherit your will.	84800311		ZX01511BA	ZX01511EA
 800312	8003	14	Homecoming	EX03_12			You're home, Moyuan...	84800312		ZX01512BA	ZX01512EA
 800313	8003	15	Tabula Akasha	EX03_13			Our history will not end like this.	84800313		ZX01513BA	
 800314	8003	16	Unnamed War	EX03_14			Two Tai'E are activated in a deserted factory, only to find out that an apocalyptic war had broken out while they were hibernating.	84800314		ZX01514BA	

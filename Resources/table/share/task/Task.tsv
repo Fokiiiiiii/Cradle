@@ -745,7 +745,7 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 7702	7	9720	Karenina's Trial III	4 members reach Task Force II	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7702	4	77020	7702	Target													
 7801	71	10000	Beginner Guide Mission	Complete any <color=#009fe1>15</color> Main Story Normal stages	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7801	15	701221	7801	Target													
 7802	71	9990	Beginner Guide Mission	Complete any <color=#009fe1>18</color> Main Story Normal stages	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7802	18	701222	7802	Target													
-7803	71	9980	Beginner Guide Mission	任意の<color=#009fe1>3</color>名の隊員の<color=#009fe1>指南ステージ</color>を完了\n（ファイアマニュアル指南ステージを含む）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7803	3	701223	7803	Target													
+7803	71	9980	Beginner Guide Mission	Complete the <color=#009fe1>tutorial stage</color> of any <color=#009fe1>3</color> members\n(including Thunderbolt Manual tutorial stages)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7803	3	701223	7803	Target													
 7804	71	9970	Beginner Guide Mission	Research Basic <color=#009fe1>A Member Target</color> <color=#009fe1>10</color> times in total	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7804	10	701224	7804	Target													
 7805	71	9960	Beginner Guide Mission	Clear Simulated Battlefield <color=#009fe1>twice</color> (Unlocks at Lv.16)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7805	2	701225	7805	Target													
 7806	71	9950	Beginner Guide Mission	Train <color=#009fe1>3</color> members (including Uniframes)\nto Lv.<color=#009fe1>15</color>	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7806	3	701226	7806	Target													
@@ -764,7 +764,7 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 7822	71	9820	Beginner Guide Mission	Progress of Side Story Interlude - Lucia <color=#009fe1>Lotus</color>: reaches <color=#009fe1>6</color>	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7822	1	701239	7822	Target													
 7823	71	9810	Beginner Guide Mission	Clear <color=#009fe1>1</color> War Zone for the first time	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7823	1	701240	7823	Target													
 7824	71	9800	Beginner Guide Mission	Open <color=#009fe1>1</color> Supply Crate in Operation Guardians	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7824	1	701241	7824	Target													
-7825	71	9790	Beginner Guide Mission	<size=30>任意の隊員の信頼度がLv<color=#009fe1>2</color>に到達\n（宿舎で贈物を獲得可能）</size>	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7825	1	701242	7825	Target													
+7825	71	9790	Beginner Guide Mission	Any member reaches Affection <color=#009fe1>2</color> (Givable gifts can be obtained from the Dorm)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7825	1	701242	7825	Target													
 7826	71	9780	Beginner Guide Mission	Commandant Level reaches Lv.<color=#009fe1>35</color>	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7826	35	701243	7826	Target													
 7827	71	9770	Beginner Guide Mission	Train <color=#009fe1>3</color> members (including Uniframes)\nto Lv.<color=#009fe1>35</color>	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7827	3	701244	7827	Target													
 7828	71	9760	Beginner Guide Mission	Have <color=#009fe1>10</color> Memories of Lv.<color=#009fe1>35</color> or above	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7828	10	701245	7828	Target													
@@ -800,9 +800,9 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 7866	71	9460	Beginner Guide Mission	Your members have a total of\n<color=#009fe1>40</color> skills of Lv.<color=#009fe1>11</color> or above	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7866	40	701275	7866	Target													
 7867	71	9450	Beginner Guide Mission	<color=#009fe1>Pass</color> F.O.S. Rating Center <color=#009fe1>TC-A</color> License Upgrade Exam	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7867	1	701276	7867	Target													
 7868	71	9440	Beginner Guide Mission	Clear Memory Rescue Stage 7\n[<color=#009fe1>Heisen</color>]	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	7868	1	701277	7868	Target													
-8001	91	1000	Tutorial Mission	スキル特訓Ⅰをクリア	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8001	1	702000		Target													
-8002	91	999	Tutorial Mission	スキル特訓Ⅱをクリア	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8002	1	702001		Target													
-8003	91	998	Tutorial Mission	スキル特訓Ⅲをクリア	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8003	1	702002		Target													
+8001	91	1000	Tutorial Mission	Clear Lucia: Crimson Weave Training	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8001	1	702000		Target													
+8002	91	999	Tutorial Mission	Clear No. 21: Feral Training	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8002	1	702001		Target													
+8003	91	998	Tutorial Mission	Clear Nanami: Startrail Training	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8003	1	702002		Target													
 8004	91	997	Tutorial Mission	Clear Switch Training	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8004	1	702003		Target													
 8005	91	1000	BP Mission	Any character reaches Lv.2	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8005	1	702004	8005	Target													
 8006	91	999	BP Mission	Any weapon reaches Lv.2	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8006	1	702005	8006	Target													
@@ -811,36 +811,36 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 8009	91	996	BP Mission	Complete 1 Basic Research	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8009	1	702008	8009	Target													
 8010	91	1001	BP Mission	Complete Main Story Chapter 1 - Graffiti Art	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8010	1	702009	8010	Target													
 8011	91	997	BP Mission	Commandant reaches Lv.20	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8011	20	702010	8011	Target													
-8012	91	999	BP Mission	本編ノーマルの任意の1ステージを完了（第45章推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8012	1	702011	539	Target													
-8013	91	1000	BP Mission	ファイアマニュアルで深紅ノ影かルシア·誓焔の指南ステージをクリア	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8013	1	702012	8013	Target													
-8014	91	996	BP Mission	3名の隊員をLv15に育成（推奨：ルシア·誓焔）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8014	3	702013	8014	Target													
+8012	91	999	BP Mission	Complete any 1 Main Story Normal stage (Chapter 9 recommended)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8012	1	702011	539	Target													
+8013	91	1000	BP Mission	Clear the Crimson Weave Tutorial Stage in Thunderbolt Manual	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8013	1	702012	8013	Target													
+8014	91	996	BP Mission	Upgrade 3 members to Lv.15 (Recommended: Lucia: Crimson Weave)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8014	3	702013	8014	Target													
 8015	91	995	BP Mission	Pass F.O.S. Rating Committee - General Course C2 (Unlocked at Lv.30)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8015	1	702014	8015	Target													
-8016	91	998	BP Mission	指揮官Lvが11に到達	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8016	11	702015	539	Target													
-8017	91	1000	BP Mission	任意の隊員の装備目標完了度が50%に到達（ルシア·誓焔推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8017	1	702016	8017	Target													
-8018	91	999	BP Mission	任意の武器がLv30に到達（暁天炎翎推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8018	1	702017	8018	Target													
+8016	91	998	BP Mission	Complete any 3 Main Story Normal stages (Chapter 9 recommended)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8016	11	702015	539	Target													
+8017	91	1000	BP Mission	Crimson Weave - Signature Booster - Advanced gear reaches 50% completion	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8017	1	702016	8017	Target													
+8018	91	999	BP Mission	Crimson Weave's 6★ weapon Nightblaze reaches Lv.30	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8018	1	702017	8018	Target													
 8019	91	998	BP Mission	Conduct Dormitory Chores once	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8019	1	702018	8019	Target													
 8020	91	997	BP Mission	Join or create a guild	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8020	1	702019	8020	Target													
-8021	91	996	BP Mission	紛争戦区を2回クリア（ルシア·誓焔推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8021	2	702020	8021	Target													
+8021	91	996	BP Mission	Clear War Zone twice with Crimson Weave	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8021	2	702020	8021	Target													
 8022	91	1001	BP Mission	Complete any 5 Main Story Normal chapters (including Prologue)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8022	5	702021	8022	Target													
-8023	91	1000	BP Mission	深紅ノ影か誓焔躍進を完了し、任意の躍進スキルがLv18に到達	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8023	1	702022	8023	Target													
-8024	91	999	BP Mission	ファイアマニュアルの切替指南ステージをクリア	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8024	1	702023	8024	Target													
+8023	91	1000	BP Mission	Complete Crimson Weave's Leap and raise a Leap skill to Lv.18	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8023	1	702022	8023	Target													
+8024	91	999	BP Mission	Clear the Switch Tutorial Stage in Thunderbolt Manual	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8024	1	702023	8024	Target													
 8025	91	998	BP Mission	Clear Memory Rescue - Rescue Mission|Before	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8025	1	702024	8025	Target													
 8026	91	997	BP Mission	Pass all assessment subjects of the F.O.S. Rating Committee - Battle License TC-A	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8026	1	702025	8026	Target													
-8027	91	996	BP Mission	幻痛の檻を3回クリア（ルシア·誓焔推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8027	3	702026	8027	Target													
+8027	91	996	BP Mission	Clear Phantom Pain Cage 3 times with Crimson Weave	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8027	3	702026	8027	Target													
 8028	91	1001	BP Mission	Complete any 7 Main Story Normal chapters (including Prologue)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8028	7	702027	8028	Target													
 8029	91	1000	BP Mission	Commandant reaches Lv.60	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8029	60	702028	8029	Target													
 8030	91	999	BP Mission	Login for a total of 2 days	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8030	2	702029	8030	Target													
-8031	91	998	BP Mission	任意の隊員の戦闘力が6000に到達（ルシア·誓焔推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8031	1	702030	8031	Target													
+8031	91	998	BP Mission	Crimson Weave reaches 6000 BP	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8031	1	702030	8031	Target													
 8032	91	997	BP Mission	Clear Stronghold 2 - City 015 Center	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8032	1	702031	8032	Target													
 8033	91	996	BP Mission	Clear Norman Revival Plan a total of 2 times	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8033	2	702032	8033	Target													
 8034	91	1001	BP Mission	Complete any 8 Main Story Normal chapters (including Prologue)	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8034	8	702033	8034	Target													
 8035	91	970	BP Mission	Commandant reaches Lv.70	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8035	70	702034	8035	Target													
-8036	91	969	BP Mission	任意の隊員が「極」を解放（ルシア·誓焔推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8036	1	702035	8036	Target													
+8036	91	969	BP Mission	Awaken Crimson Weave's Ultima Rank	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8036	1	702035	8036	Target													
 8037	91	968	BP Mission	Clear Memory Rescue - Rescue Mission|After	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8037	1	702036	8037	Target													
 8038	91	967	BP Mission	Pass all assessment subjects of the F.O.S. Rating Committee - Battle License TC-S	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8038	1	702037	8038	Target													
 8039	91	966	BP Mission	Clear Border Pact - Bayside Fort in Mindscape Pact	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8039	1	702038	8039	Target													
 8040	91	965	BP Mission	Commandant reaches Lv.80	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8040	80	702039	8040	Target													
-8041	91	964	BP Mission	任意の隊員が「超」を解放（ルシア·誓焔推奨）	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8041	1	702040	8041	Target													
+8041	91	964	BP Mission	Awaken Crimson Weave's Infinitas Rank	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8041	1	702040	8041	Target													
 8042	91	963	BP Mission	Achieve a 3-win streak in Clash Reflection	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8042	3	702041	8042	Target													
 8043	91	962	BP Mission	Pass all assessment subjects of the F.O.S. Rating Committee - Battle License TC-X	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8043	1	702042	8043	Target													
 8044	91	961	BP Mission	Clear Border Pact - Cape Nohama Air Base in Mindscape Pact	Assets/Product/Texture/Image/IconTask/TaskIconCommon.png	8044	1	702043	8044	Target													
@@ -4129,7 +4129,7 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 80176	51	10000	Path of Buried Wishes	Clear 15 Arena stages for the first time	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80176	15	800037	80201	Event													
 80177	51	9900	Cat Grab	Used a total of 15 Modifications to complete the game	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80177	15	800038	20177	Event													
 80178	51	9800	Pathfinder	Obtain 30 stars in total	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80178	30	800039	20128	Event													
-80179	51	10000	Stellar Prediction	予想を累計6回行う	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80179	6	800037	89100	Event													
+80179	51	10000	Stellar Prediction	Complete 6 single match predictions in total	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80179	6	800037	89100	Event													
 80180	51	9900	The Godfall Revelation	Complete matches with at least 3 wins in Desperado Clash mode	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80180	3	800038	89092	Event													
 80181	51	9800	Fluffy Snooze	Obtain 1200 Dream Fluff in total	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80181	1200	800039	89075	Event													
 80182	51	10000	Event - Special Dispatch: Wasteland Merchant	Total Trial Prototypes used	Assets/Product/Texture/Image/IconTask/TaskIconLifu1.png	80182	50000	800037	80176	Event													
@@ -11040,7 +11040,7 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 120575	11	8400	A Love Story Across Time	Clear [The Dark Arena]	Assets/Product/Texture/Image/IconTask/TaskIconActiveLuxiyaEffectCoatingV302.png	120575	1	15215	20289	Event													
 120576	11	10000	Simulated Battlefield	Clear [Simulated Battlefield] 1 time	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120576	1	15215	20017	Event													
 120577	11	9900	Simulated Battlefield	Clear [Simulated Battlefield] 5 times	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120577	5	15215	20017	Event													
-120578	11	9800	Stellar Rush	予想を累計3回行う	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120578	3	15216	89100	Event													
+120578	11	9800	Stellar Rush	Complete 3 single match predictions in total	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120578	3	15216	89100	Event													
 120579	11	9700	The Godfall Revelation	Complete matches with at least 3 wins in Desperado Clash mode	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120579	1	15215	89092	Event													
 120580	11	9600	Fluffy Snooze	Obtain 200 Dream Fluff in total	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120580	200	15215	89075	Event													
 120581	11	9500	Tactical Analysis Compilation	Clear [The First Sight]	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLinev400.png	120581	1	15216	90010	Event													
@@ -11354,28 +11354,28 @@ Id	Type	Priority	Title	Desc	Icon	Condition[1]	Result	RewardId	SkipId	Suffix	Grou
 99956	11	8800	Permanent Material	Use a total of 1710 Serum in material stages	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLineV212.png	12549	1710	16536	20017	Event													
 99957	11	8700	Permanent Material	Use a total of 2820 Serum in material stages	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLineV212.png	12550	2820	16537	20017	Event													
 99958	11	8600	Permanent Material	Use a total of 4050 Serum in material stages	Assets/Product/Texture/Image/IconTask/TaskIconActiveMainLineV212.png	12551	4050	16538	20017	Event													
-99960	11	10000	Stellar Prediction	予想を累計3回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99960	3	67175		Event													
-99961	11	9900	Stellar Prediction	予想を累計6回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99961	6	67176		Event													
-99962	11	9800	Stellar Prediction	予想を累計9回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99962	9	67177		Event													
-99963	11	9700	Stellar Prediction	予想を累計12回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99963	12	67178		Event													
-99964	11	9600	Stellar Prediction	予想を累計15回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99964	15	67179		Event													
-99965	11	9500	Stellar Prediction	予想を累計18回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99965	18	67180		Event													
-99966	11	9400	Stellar Prediction	予想を累計21回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99966	21	67181		Event													
-99967	11	9300	Stellar Prediction	予想を累計24回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99967	24	67182		Event													
-99968	11	9200	Stellar Prediction	予想を累計27回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99968	27	67183		Event													
-99969	11	9100	Stellar Prediction	予想を累計30回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99969	30	67184		Event													
-99970	11	9000	Stellar Prediction	予想を累計33回行う	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99970	33	67185		Event													
-99971	11	8900	Stellar Prediction	累計1の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99971	1	67186		Event													
-99972	11	8800	Stellar Prediction	累計2の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99972	2	67187		Event													
-99973	11	8700	Stellar Prediction	累計3の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99973	3	67188		Event													
-99974	11	8600	Stellar Prediction	累計4の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99974	4	67189		Event													
-99975	11	8500	Stellar Prediction	累計5の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99975	5	67190		Event													
-99976	11	8400	Stellar Prediction	累計6の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99976	6	67191		Event													
-99977	11	8300	Stellar Prediction	累計7の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99977	7	67192		Event													
-99978	11	8200	Stellar Prediction	累計8の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99978	8	67193		Event													
-99979	11	8100	Stellar Prediction	累計9の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99979	9	67194		Event													
-99980	11	8000	Stellar Prediction	累計10の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99980	10	67195		Event													
-99981	11	7900	Stellar Prediction	累計11の異なる試合を観戦（リプレイを含む）	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99981	11	67196		Event													
+99960	11	10000	Stellar Prediction	Make 3 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99960	3	67175		Event													
+99961	11	9900	Stellar Prediction	Make 6 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99961	6	67176		Event													
+99962	11	9800	Stellar Prediction	Make 9 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99962	9	67177		Event													
+99963	11	9700	Stellar Prediction	Make 12 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99963	12	67178		Event													
+99964	11	9600	Stellar Prediction	Make 15 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99964	15	67179		Event													
+99965	11	9500	Stellar Prediction	Make 18 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99965	18	67180		Event													
+99966	11	9400	Stellar Prediction	Make 21 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99966	21	67181		Event													
+99967	11	9300	Stellar Prediction	Make 24 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99967	24	67182		Event													
+99968	11	9200	Stellar Prediction	Make 27 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99968	27	67183		Event													
+99969	11	9100	Stellar Prediction	Make 30 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99969	30	67184		Event													
+99970	11	9000	Stellar Prediction	Make 33 single match predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99970	33	67185		Event													
+99971	11	8900	Stellar Prediction	Watch 1 match in total (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99971	1	67186		Event													
+99972	11	8800	Stellar Prediction	Watch 2 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99972	2	67187		Event													
+99973	11	8700	Stellar Prediction	Watch 3 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99973	3	67188		Event													
+99974	11	8600	Stellar Prediction	Watch 4 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99974	4	67189		Event													
+99975	11	8500	Stellar Prediction	Watch 5 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99975	5	67190		Event													
+99976	11	8400	Stellar Prediction	Watch 6 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99976	6	67191		Event													
+99977	11	8300	Stellar Prediction	Watch 7 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99977	7	67192		Event													
+99978	11	8200	Stellar Prediction	Watch 8 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99978	8	67193		Event													
+99979	11	8100	Stellar Prediction	Watch 9 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99979	9	67194		Event													
+99980	11	8000	Stellar Prediction	Watch 10 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99980	10	67195		Event													
+99981	11	7900	Stellar Prediction	Watch 11 different matches (including replays)	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99981	11	67196		Event													
 99982	11	7800	Stellar Prediction	Make 3 knockout round predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99982	3	67197		Event													
 99983	11	7700	Stellar Prediction	Make 6 knockout round predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99983	6	67198		Event													
 99984	11	7600	Stellar Prediction	Make 9 knockout round predictions in total	Assets/Product/Texture/Image/UiKotodama/UiKotodamaTiao.png	99984	9	67199		Event													

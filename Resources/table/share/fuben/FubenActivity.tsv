@@ -13,7 +13,7 @@ Id	Name	ManagerName	Icon	TimeId	FunctionNameId	SkipId	Order	RedPointConditions[1
 13	Palette Clash	ColorTableManager	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner94.png	0	0	0	0	CONDITION_COLORTABLE_ENTRANCE		0	Palette Clash	0	0	0	
 14	Blazing Trails		Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner92.png	0	10439	89001	0			0	Lazer Event	0	0	0	
 15	Memory Rescue - Canvas Chronicle	MemorySaveManager	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner91.png	0	10351	88005	0	CONDITION_MEMORYSAVE_ALL_RED_POINT		0	Memory Rescue	0	0	0	
-16	夢果ての破願	FubenNewCharActivityManager	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner248.png	52805	10325	20235	2	CONDITION_KOROMCHARACTIVITYMAINRED		0	Character Trial Stage	0	0	0	54
+16	Endeavorer's Charm	FubenNewCharActivityManager	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner248.png	52805	10325	20235	2	CONDITION_KOROMCHARACTIVITYMAINRED		0	Character Trial Stage	0	0	0	54
 17	Ultimate Brawl - Deadlocked		Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner99.png	0	10350	20104	0			0	Ultimate Brawl	0	0	0	
 18	Crafting Lulu	XRestaurantAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner142.png	0	10443	89008	0	CONDITION_RESTAURANT_ENTRANCE		0	Simulated Restaurant	1	0	0	
 19	Arcade Anima: Noan	CharacterTowerManager	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner124.png	0	10436	11795	0			0	Arcade Anima	0	0	0	
@@ -38,7 +38,7 @@ Id	Name	ManagerName	Icon	TimeId	FunctionNameId	SkipId	Order	RedPointConditions[1
 38	Alternate World: Spice and Salt	XRogueSimAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner132.png	0	10457	89044	0	CONDITION_ROGUESIM_ACTIVITY		0	Roguelike Merchant Simulation	1	0	0	
 39	Magic Square Bounce	XDlcCasualAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner73.png	0	10458	89045	0	CONDITION_DLC_CASUAL_ACTIVITY		0	DLC Cube	1	0	0	
 40	Pulao's Cultivation	XKotodamaActivityAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner145.png	0	10459	89050	0	CONDITION_KOTODAMA_MAIN		0	Pulao's Cultivation	1	0	0	
-41	フワフワ	XFangKuaiAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner243.png	50801	10461	89049	0	CONDITION_FANGKUAI_MAIN		0	Remove Space	1	0	1	
+41	Wreck-It Huhu	XFangKuaiAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner243.png	50801	10461	89049	0	CONDITION_FANGKUAI_MAIN		0	Remove Space	1	0	1	
 42	Spring Gala	XTempleAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner137.png	0	10463	89052	0	CONDITION_TEMPLE_MAIN		0	Decorate the Temple Fair	1	0	0	
 43	Nexus Trek	XLinkCraftActivityAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner140.png	0	10465	89058	0	CONDITION_LINKCRAFT_MAIN		0	Nexus Trek	1	0	0	
 44	Trial of Simulacrums	XBossInshotAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner178.png	48501	10467	89061	0	CONDITION_BOSS_INSHOT		0	Boss Leap	1	0	1	
@@ -90,7 +90,7 @@ Id	Name	ManagerName	Icon	TimeId	FunctionNameId	SkipId	Order	RedPointConditions[1
 94	Lost in Whitebloom: Rerun		Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner102.png	0	1308	20353	0			0	Coating Story	0	863249	0	
 95	Retro Arcade		Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner227.png	47501	10503	1300640	7	CONDITION_GAMECOLLECTION_CAN_REWARD_OR_BUY		0	Retro Arcade	0	774800	1	
 96	Path of Unclouded Hearts		Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner230.png	47911	1308	20364	3			0	Coating Story	0	0	0	
-97	緋に鋳づく夜	XDyeMergeGameAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner236.png	52301	10504	89105	0	CONDITION_DYEMERGE_MAIN		0	Grand Dyeing	1	0	1	
+97	Huhu's Fantastic Garden	XDyeMergeGameAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner236.png	52301	10504	89105	0	CONDITION_DYEMERGE_MAIN		0	Grand Dyeing	1	0	1	
 98	Tidal Wishes	XFashionStoryAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner232.png	48820	10341	89106	3	CONDITION_FASHION_STORY_ENTRANCE		0	4.6+4.7 Summer Coating Story	1	0	0	
 99	Love's Leisure Hour	XEnvelopeGuessingAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner242.png	49201	10507	89113	0	CONDITION_ENVELOPE_GUESSING_ENTRANCE		0	Double Seventh Festival Card Opening	1	0	1	
 100	Dimensional Tuner	XConcertPreHeatingAgency	Assets/Product/Texture/Image/UiFubenActivityBanner/FubenActivityBanner235.png	48801	10505	90068	0	CONDITION_CONCERT_PRE_HEATING_MAIN		0	4.6+4.7音乐会预热	1	774800	0	

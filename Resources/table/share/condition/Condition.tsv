@@ -769,7 +769,7 @@ Id	Type	Params[1]	Params[2]	Params[3]	Params[4]	Params[5]	Params[6]	Params[7]	Pa
 6127	10102	1301002																																Unlock Omniframe Bridget: Ardeo to activate	
 6128	10102	1311002																																Unlock Omniframe Yata: Fulgor to activate	
 6129	10102	1341002																																Unlock Omniframe Jetavie: Daybreak to activate	
-6130	10102	1371002																																<size=25>汎用機体シュエット·裁断をアンロックで開放</size>	
+6130	10102	1371002																																Unlock Omniframe Discord: Secator to activate	
 7200	13103	80																																Lucia: Dawn reaches Lv.80	
 7201	10101	52																																Reach Commandant Level 52.	
 7202	13116	155328	9																															[Dragon Claw Spin] reaches Lv.9.	
@@ -1602,14 +1602,14 @@ Id	Type	Params[1]	Params[2]	Params[3]	Params[4]	Params[5]	Params[6]	Params[7]	Pa
 14000005	11117	14000005																																Own the scene [Lost in Whitebloom]	
 14000006	11117	14000006																																Own the scene [Homeland]	
 14000007	11117	14000007																																Own the scene [Sinking Mermaid]	
-776001	11121	14000001																																所持済	
-776002	11121	14000002																																所持済	
-776003	11121	14000003																																所持済	
-776004	11121	14000004																																所持済	
-776005	11121	14000005																																所持済	
-776006	11121	14000006																																所持済	
-776007	11121	14000007																																所持済	
-776008	11121	14000008																																所持済	
+776001	11121	14000001																																Scene owned	
+776002	11121	14000002																																Scene owned	
+776003	11121	14000003																																Scene owned	
+776004	11121	14000004																																Scene owned	
+776005	11121	14000005																																Scene owned	
+776006	11121	14000006																																Scene owned	
+776007	11121	14000007																																Scene owned	
+776008	11121	14000008																																Scene owned	
 850000	10101	1																																Unlocked when Commandant reaches Lv.1	
 850101	10105	10010102																																Complete Normal Story 1-2 to unlock	
 850102	10105	10010102																																Complete Normal Story 1-2 to unlock	
@@ -7941,7 +7941,7 @@ Id	Type	Params[1]	Params[2]	Params[3]	Params[4]	Params[5]	Params[6]	Params[7]	Pa
 1007139	10105	10360123																																Clear prerequisite Main Story [Normal Story 37-23]	
 1007140	15204	10360121	1036223	1																														Clear prerequisite Main Story [Normal Story 37-21]	
 1007141																																			1007139|1007140
-1007142	10101	200																																分割ダウンロードのガイド入り口を非表示	
+1007142	10101	200																																The full asset download prompt will no longer appear after clearing Stage 1–12.	
 1007143	10105	10370121																																Clear prerequisite Main Story [Normal Story 38-21]	
 1007144	10105	10370101																																主线彩蛋奖励测试条件	
 1007145	15204	10370107	10370207	1																														Clear prerequisite Main Story [Normal Story 38-7]	
@@ -8076,9 +8076,9 @@ Id	Type	Params[1]	Params[2]	Params[3]	Params[4]	Params[5]	Params[6]	Params[7]	Pa
 1008149	20114	5035																																Download story video resources pack	
 1008150	20114	202																																Complete the download of Main Story Pack 2	
 1008151	20114	9999																																Complete the download of required resource packs	
-1008152	10210	30165521	6000																															第12ステージクリアでアンロック	
-1008153	10210	30165522	120																															120秒以内に第13ステージをクリアでアンロック	
-1008154	10210	30165523	6000																															第14ステージクリアでアンロック	
+1008152	10210	30165521	6000																															Download story video resources pack	
+1008153	10210	30165522	120																															Download story video resources pack	
+1008154	10210	30165523	6000																															Download story video resources pack	
 1008155	20114	5039																																Download story video resources pack	
 1008156	20114	5040																																Download story video resources pack	
 1008157	20114	5515																																Download story video resources pack	
@@ -8611,9 +8611,9 @@ Id	Type	Params[1]	Params[2]	Params[3]	Params[4]	Params[5]	Params[6]	Params[7]	Pa
 862416	10153	1764864000	1																															Register before 12/5 to unlock	
 862417																																			862415&862416
 862418	20112	201																																Download data pack 201	
-862419	20112	9999																																下载全包	
-862420	20112	9999																																下载全包	
-862421	20112	9999																																下载全包	
+862419	20112	9999																																Download data pack 202	
+862420	20112	9999																																Download data pack 203	
+862421	20112	9999																																Download data pack 204	
 862422	10401	31																																Clear ST-05 to unlock	
 862423	10401	36																																Clear ST-10 to unlock	
 862424	10401	40																																Clear EX-04 to unlock	
@@ -10243,7 +10243,7 @@ Id	Type	Params[1]	Params[2]	Params[3]	Params[4]	Params[5]	Params[6]	Params[7]	Pa
 990421	23001	912																																Not yet available	
 386	10102	1431003																																Own Omniframe Leia: Fortunaster	
 60485	11102	1431003	4																															Awaken Fortunaster's Ultima Rank	
-770308	17438																																	サンダーマニュアル無料の部分が未完成	
+770308	17438																																	Thunderbolt Manual completed	
 770309	0																																	Conditions to unlock the entry displayed in the top left corner of the Thunderbolt Manual main interface.	770310&770308
 853028	10105	10430101																																Placeholder_通关主线普通剧情44-1后解锁	
 853029	10102	1431003																																Placeholder_解锁成员莱亚·祈星	

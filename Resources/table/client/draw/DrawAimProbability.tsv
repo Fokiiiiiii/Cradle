@@ -1,5 +1,5 @@
 Id	Priority	UpProbability	Bg	ProbabilityBg	UpProbabilityDesc	UpProbabilityPercent	IsChangePos	IconPosX	IconPosY	IsChangeSize	IconWidth	IconHeight	IsChangeRot	RotZ	NewTimeId
-101	10000	<size=25><color=#26bbf9>ランダム汎用隊員</color></size>	Assets/Product/Texture/Image/UiDrawLog/RandomACharDrawNew.png	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog4.png			0	0.0	0.0	0	0.0	0.0	0	0.0	0
+101	10000	Basic Mode	Assets/Product/Texture/Image/UiDrawLog/RandomACharDrawNew.png	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog4.png			0	0.0	0.0	0	0.0	0.0	0	0.0	0
 301	8170	<color=#26bbf9>80% rate in 6★ pool</color>	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog15.png	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog4.png	Rate in 6★ pool:	80%	1	18.0	5.0	1	706.51	764.5999	1	-10.0	0
 302	8160	<color=#26bbf9>80% rate in 6★ pool</color>	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog15.png	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog4.png	Rate in 6★ pool:	80%	1	-8.0	8.0	1	481.13	520.6799	1	-10.0	0
 303	8150	<color=#26bbf9>80% rate in 6★ pool</color>	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog15.png	Assets/Product/Texture/Image/UiDrawLog/UiDrawLog4.png	Rate in 6★ pool:	80%	1	-8.0	8.0	1	481.13	520.6799	1	-10.0	0

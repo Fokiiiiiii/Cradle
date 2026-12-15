@@ -12,10 +12,10 @@ Id	Priority	Ignore	Desc	GuideType	ConditionId[1]	ConditionId[2]	ConditionId[3]	C
 50203	50203	0	Complete 1-4 Guide: Lucia Upgrade (Originally Lucia Skill Upgrade)	1	70102	863074			50203	UiBattleRoleRoom		0	50201
 50301	50301	0	Complete 1-4 Guide: Lucia Upgrade (Originally Lucia Skill Upgrade)	1	70103				50301	UiMain		0	50301
 50610	50610	0	Complete 1-4 Guide: Thunderbolt Manual	1	84100111	863057			50610	UiMain		0	50610
-50611	50611	0	1-4 ガイドファイアマニュアルを完了	1	70103	863057			50611	UiMain	GridBtnActivity13	0	50611
+50611	50611	0	Complete 1-4 Guide: Thunderbolt Manual	1	70103	863057			50611	UiMain	GridBtnActivity13	0	50611
 50612	50612	0	Complete 1-6 Guide: Memory Equipment (Originally 1-8 Guide: Promotion)	1	863065	863066			50612	UiMain		0	50612
-50613	50613	0	1-12 ガイドファイアマニュアル 火ルシア受取を完了	1	84100112	863060			50613	UiMain	GridBtnActivity13	0	50613
-50614	50614	0	1-12 ガイドファイアマニュアル 火ルシア指南を完了	1	84100112	863280	863284	363	50614	UiWheelchairManualMain		0	50614
+50613	50613	0	Complete 1-8 Guide: Member Info (Originally 2-1 Return to Main Story Guide)	1	84100112	863060			50613	UiMain	GridBtnActivity13	0	50613
+50614	50614	0	Complete 1-8 Guide: Check Research	1	84100112	863280	863284	363	50614	UiWheelchairManualMain		0	50614
 50615	50615	0	1-12 ガイドファイアマニュアル 火ヴィラフォローを完了	1	84100112	863281	863285		50615	UiWheelchairManualMain		0	50615
 50616	50616	0	Lv11 任務画面から 火ヴィラを受取	1	770417	863106			50616	UiFubenMainLineChapter|UiMain		0	50616
 50617	50617	0	Lv11 ファイアマニュアル 火ヴィラの指南に進む	1	863090	863282			50617	UiWheelchairManualMain		0	50617

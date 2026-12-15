@@ -1451,16 +1451,16 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 8011	6	UiTask		Go to Mission (Guide)	10435	1	1	0	0										
 8012	7	OnOpenMainLineStage		Main Story Chapter 9		1	10090101												
 8013	7	SkipToWheelchairManualMainUi		Clear the Lucia: Crimson Weave Tutorial Stage in the manual		1	0	7											
-8014	7	SkipToCharacterV2P6		隊員機能-誓焔へ	101	1	1021006												
+8014	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
 8015	1	UiCourseMain		Go to Exam Course Screen	1802	1							1						
 8016	7	OnOpenMainLineStage		Main Story Chapter 9		1	10090101												
 8017	7	SkipToTeamRecommendView	0	Go to Team Upgrade Recommendations	0	1	1021006					0	0	0					
-8018	7	SkipToCharacterV2P6		隊員機能-誓焔へ	101	1	1021006												
+8018	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
 8019	8	SkipDormWork		Go to Chores	902	1													
 8020	7	OnOpenGuild		Go to Guild	1901	1							1						
 8021	7	OnOpenUiArena		War Zone	10204	1							1						
 8022	1	UiNewFuben		Go to Main Stage		1													
-8023	7	SkipToCharacterV2P6		隊員機能-誓焔へ	101	1	1021006												
+8023	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
 8024	7	SkipToWheelchairManualMainUi		Clear all Tutorial Stages in the manual		1	0	7											
 8025	1	UiTrial		Go to Memory Rescue	1601	1	22						1						
 8026	1	UiCourseCombatlicense		Go to Exam Screen	1802	1							1						
@@ -1468,17 +1468,17 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 8028	1	UiNewFuben		Go to Main Stage		1													
 8029	1	UiNewFuben		Go to Commandant Level Up (new battle screen)		1													
 8030	4	UiMain		Go to Main Screen (login for 7 days)		1													
-8031	7	SkipToCharacterV2P6		隊員機能-誓焔へ	101	1	1021006												
+8031	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
 8032	7	SkipUiNewFubenChapterBfrt	1	Go to Stronghold Chapter List (Jump to the latest chapter)	10103	1													
 8033	7	SkipToStrongholdMain		Norman Revival Plan	10205	1													
 8034	1	UiNewFuben		Go to Main Stage		1													
 8035	1	UiNewFuben		Go to Commandant Level Up (new battle screen)		1													
-8036	7	SkipToCharacterV2P6		隊員機能-誓焔へ	101	1	1021006												
+8036	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
 8037	1	UiTrial		Go to Memory Rescue	1601	1	22						1						
 8038	1	UiCourseCombatlicense		Go to Exam Screen	1802	1							1						
 8039	7	SkipToFubenAssign		Advance to Border Pact	10311	1													
 8040	1	UiNewFuben		Go to Commandant Level Up (new battle screen)		1													
-8041	7	SkipToCharacterV2P6		隊員機能-誓焔へ	101	1	1021006												
+8041	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
 8042	7	SkipToTransfinite		Clash Reflection	10451														
 8043	1	UiCourseCombatlicense		Go to Exam Screen	1802	1							1						
 8044	7	SkipToFubenAssign		Advance to Border Pact	10311	1													

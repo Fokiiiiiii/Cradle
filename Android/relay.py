@@ -206,7 +206,6 @@ def _apply_jp_preload_config(lines: list[str]) -> tuple[list[str], bool]:
         "DocumentVersion": preload_ver,
         "LeastVersionFile": JP_PRELOAD_TARGET_SVN,
         "IndexSha1": preload_sha,
-        "PreloadSha": "",
     }
     if preload_size:
         overrides["IndexSize"] = preload_size
@@ -217,6 +216,8 @@ def _apply_jp_preload_config(lines: list[str]) -> tuple[list[str], bool]:
         content = line.rstrip("\r\n")
         suffix = line[len(content):]
         cols = content.split("\t", 3)
+        if len(cols) >= 3 and cols[0] == "PreloadSha":
+            continue
         if len(cols) >= 3 and cols[0] in overrides:
             cols[2] = overrides[cols[0]]
             seen.add(cols[0])

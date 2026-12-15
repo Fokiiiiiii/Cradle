@@ -257,7 +257,7 @@ class JpPreloadTests(unittest.TestCase):
         self.assertEqual("1829549", rows["LeastVersionFile"])
         self.assertEqual("7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159", rows["IndexSha1"])
         self.assertEqual("9708725", rows["IndexSize"])
-        self.assertEqual("", rows["PreloadSha"])
+        self.assertNotIn("PreloadSha", rows)
         self.assertIn("/api/Login/Login-jp-android", rows["ServerListStr"])
 
     def test_jp_preload_patch_metadata_adds_missing_svns_and_retires_when_live(self):

@@ -246,9 +246,7 @@ namespace AscNet.SDKServer.Controllers
             }
 
             JArray order = doc["VersionOrder"] as JArray ?? new JArray();
-            doc["VersionOrder"] = order;
             JObject paths = doc["VersionPath"] as JObject ?? new JObject();
-            doc["VersionPath"] = paths;
             JObject basePath = paths["1824259"] as JObject ?? new JObject { ["version"] = "4.9.0", ["key"] = cdnKey };
             if (!order.Any(token => token.Value<string>() == "1829549"))
             {
@@ -261,6 +259,8 @@ namespace AscNet.SDKServer.Controllers
                         paths[svn] = basePath.DeepClone();
                 }
             }
+            doc["VersionOrder"] = order;
+            doc["VersionPath"] = paths;
             string json = doc.ToString(Formatting.Indented);
             cachedJpLastBuildVersion = json;
             return Results.Text(json, "application/json; charset=utf-8");

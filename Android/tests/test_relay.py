@@ -247,9 +247,14 @@ class JpPreloadTests(unittest.TestCase):
             "PreloadSize\tint\t9708725\n"
             "PreloadSvnVersion\tstring\t1829549\n"
         ).encode("utf-8")
-        req = request("com.kurogame.punishing.grayraven.jp", host="prod-jpcdn-ak.pgr-game.com", version="4.9.0")
+        req = request("com.kurogame.punishing.grayraven.jp", host="prod-jpcdn-ak.pgr-game.com", cdn_key="jp-test-key")
         flow = SimpleNamespace(request=req, response=self.make_response(body))
-        relay.response(flow)
+        with unittest.mock.patch.object(relay, "_preload_server", SimpleNamespace(server_port=18086)), \
+             unittest.mock.patch.object(relay, "_load_jp_preload", return_value={"LastBuildVersion.json": b"{}"}), \
+             unittest.mock.patch.dict(relay._preload_routes, clear=True):
+            relay.response(flow)
+            self.assertIn("/prod/client/patch/jp-test-key/com.kurogame.punishing.grayraven.jp/4.9.0/android/Release",
+                          relay._preload_routes)
         rows = {
             line.split("\t")[0]: line.split("\t")[2]
             for line in flow.response.content.decode("utf-8").splitlines()
@@ -260,45 +265,73 @@ class JpPreloadTests(unittest.TestCase):
         self.assertEqual("7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159", rows["IndexSha1"])
         self.assertEqual("9708725", rows["IndexSize"])
         self.assertNotIn("PreloadSha", rows)
-        self.assertEqual("http://127.0.0.1:8080/prod", rows["PrimaryCdns"])
-        self.assertEqual("http://prod-jpcdn-ak.pgr-game.com/prod", rows["SecondaryCdns"])
+        self.assertEqual("http://127.0.0.1:18086/prod", rows["PrimaryCdns"])
+        self.assertEqual("http://prod-jpcdn-aliyun.kurogame.net/prod", rows["SecondaryCdns"])
         self.assertIn("/api/Login/Login-jp-android", rows["ServerListStr"])
 
-    def test_jp_preload_patch_metadata_adds_missing_svns_and_retires_when_live(self):
-        ver_body = (
-            '{"LeastVersionFile":"1824259","VersionOrder":["1824259"],'
-            '"VersionPath":{"1824259":{"version":"4.9.0","key":"u6ubWH4wy50y8LDz"}}}'
-        ).encode("utf-8")
-        ver_req = SimpleNamespace(
-            scheme="http", method="GET", host="prod-jpcdn-ak.pgr-game.com",
-            path="/prod/client/patch/u6ubWH4wy50y8LDz/com.kurogame.punishing.grayraven.jp/4.9.0/android/Release/LastBuildVersion.json",
-        )
-        ver_flow = SimpleNamespace(request=ver_req, response=self.make_response(ver_body))
-        relay.response(ver_flow)
-        import json as _json
-        ver_data = _json.loads(ver_flow.response.content.decode("utf-8"))
-        self.assertEqual("1829549", ver_data["LeastVersionFile"])
-        for svn in ("1786902", "1790090", "1822914", "1829549"):
-            self.assertIn(svn, ver_data["VersionOrder"])
-            self.assertEqual("4.9.0", ver_data["VersionPath"][svn]["version"])
+    def test_live_or_inactive_preload_keeps_official_update_settings(self):
+        req = request("com.kurogame.punishing.grayraven.jp", host="prod-jpcdn-ak.pgr-game.com")
+        for base, moves in (("240", "1"), ("200", "0")):
+            fields = {"LeastVersionFile": base, "PreloadSvnVersion": "240",
+                      "PreloadVersion": "7.2.0", "PreloadSha": "a" * 40,
+                      "PreloadSize": "1200", "PreloadEnable": "1", "PreloadMoveCount": moves}
+            lines = [f"{key}\tstring\t{value}\n" for key, value in fields.items()]
+            with unittest.mock.patch.object(relay, "_preload_server", SimpleNamespace(server_port=18086)), \
+                 unittest.mock.patch.object(relay, "_load_jp_preload") as load:
+                self.assertEqual((lines, False), relay._apply_jp_preload_config(lines, req))
+                load.assert_not_called()
 
-        cdn_body = (
-            '{"1824259":{"SvnVersion":"1824259","GameVersion":"4.9.0","PatchVersion":"4.9.12"}}'
-        ).encode("utf-8")
-        cdn_req = SimpleNamespace(
-            scheme="http", method="GET", host="prod-jpcdn-aliyun.kurogame.net",
-            path="/prod/client/patch/u6ubWH4wy50y8LDz/com.kurogame.punishing.grayraven.jp/4.9.0/android/Release/Client2Cdn.json",
-        )
-        cdn_flow = SimpleNamespace(request=cdn_req, response=self.make_response(cdn_body))
-        relay.response(cdn_flow)
-        cdn_data = _json.loads(cdn_flow.response.content.decode("utf-8"))
-        self.assertEqual("7.0.3", cdn_data["1829549"]["PatchVersion"])
+    def test_native_downloader_can_read_metadata_directly_from_loopback(self):
+        from urllib.request import ProxyHandler, build_opener
 
-        # Already live: untouched
-        live_flow = SimpleNamespace(request=ver_req, response=self.make_response(ver_flow.response.content))
-        before = live_flow.response.content
-        relay.response(live_flow)
-        self.assertEqual(before, live_flow.response.content)
+        release = "/prod/client/patch/jpkey/com.kurogame.punishing.grayraven.jp/5.1.0/android/Release"
+        body = b'{"LeastVersionFile":"240"}'
+        with unittest.mock.patch.dict(relay.os.environ, {"CRADLE_RELAY_MODE": "local"}):
+            relay.running()
+            try:
+                relay._preload_routes[release] = {"LastBuildVersion.json": body}
+                base = f"http://127.0.0.1:{relay._preload_server.server_port}"
+                with build_opener(ProxyHandler({})).open(base + release + "/LastBuildVersion.json", timeout=2) as result:
+                    self.assertEqual(200, result.status)
+                    self.assertEqual(body, result.read())
+            finally:
+                relay.done()
+
+    def test_jp_prerelease_checks_downloaded_index_before_promoting(self):
+        import hashlib
+        import json
+        last = b'{"LeastVersionFile":"200","LeastLaunchVersion":"199","VersionOrder":["200"],"VersionPath":{"200":{"key":"jpkey","version":"5.1.0"}}}'
+        cdn = b'{"200":{"SvnVersion":"200","PatchVersion":"7.1.0","GameVersion":"5.1.0"}}'
+        index = b"matrix index fixture"
+        release = "/prod/client/patch/jpkey/com.kurogame.punishing.grayraven.jp/5.1.0/android/Release"
+        with unittest.mock.patch.object(relay, "_get_jp_cdn", side_effect=[last, cdn, index]), \
+             unittest.mock.patch.object(relay, "_preload_versions") as parse:
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                relay._load_jp_preload(release, "200", "240", "7.2.0", len(index), "0" * 40)
+            parse.assert_not_called()
+        with unittest.mock.patch.object(relay, "_get_jp_cdn", side_effect=[last, cdn, index]), \
+             unittest.mock.patch.object(relay, "_preload_versions", return_value={230, 240}):
+            metadata = relay._load_jp_preload(release, "200", "240", "7.2.0", len(index), hashlib.sha1(index).hexdigest())
+            self.assertEqual("240", json.loads(metadata["LastBuildVersion.json"])["LeastVersionFile"])
+            self.assertIn("230", json.loads(metadata["Client2Cdn.json"]))
+
+
+    def test_prerelease_metadata_uses_index_versions_without_updating_launch(self):
+        last = {"LeastVersionFile": "200", "LeastLaunchVersion": "199",
+                "VersionOrder": ["100", "200"],
+                "VersionPath": {"100": {"version": "4.9.0", "key": "old"},
+                                "200": {"version": "5.1.0", "key": "jpkey"}}}
+        cdn = {"200": {"SvnVersion": "200", "PatchVersion": "7.1.0", "GameVersion": "5.1.0"}}
+        updated, routes = relay._jp_preload_metadata(last, cdn, "200", "240", "7.2.0",
+                                                       {100, 180, 200, 230, 240})
+        self.assertEqual(["100", "180", "200", "230", "240"], updated["VersionOrder"])
+        self.assertEqual("199", updated["LeastLaunchVersion"])
+        self.assertEqual("240", updated["LeastVersionFile"])
+        self.assertEqual("jpkey", updated["VersionPath"]["230"]["key"])
+        self.assertEqual("7.2.0", routes["240"]["PatchVersion"])
+        self.assertEqual("200", cdn["200"]["SvnVersion"])
+        self.assertNotIn("240", cdn)
+        self.assertNotIn("240", last["VersionPath"])
 
 
 if __name__ == "__main__":

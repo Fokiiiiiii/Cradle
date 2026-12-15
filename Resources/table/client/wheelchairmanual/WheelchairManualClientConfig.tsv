@@ -18,7 +18,7 @@ ExmainEntranceBubbleResPath	Assets/Product/Ui/Prefab/CommonRewardLeftTips.prefab
 BpBuyCountdownFormat	Ends in: {0}	
 BpLimitedTag	Time-limited	
 BpLimitedBuyTag	Limited-Time Offer	
-BpPurchasePermanentTip	[Advanced Protocol] Permanently claimable after purchase	
+BpPurchasePermanentTip	<size=26>「昇級議定」を購入すると常設で受け取れます</size>	
 BpUnlockLabel	Tap To Unlock	
 BpSaleEndedLabel	No Longer Available	
 BpSaleEndedTip	Advanced Protocol is no longer available	
@@ -26,3 +26,9 @@ BpBuyUnavailableTip	Advanced Protocol is currently unavailable for purchase
 BpBuyLabel	Purchase	
 BpOwnedLabel	Owned	
 BpUnavailableLabel	Unavailable	
+PlanLimitedRewardTips	期間限定報酬は{0}後販売終了	913
+CoreRewardTitle	目玉報酬	
+BpSwitchTip	タップで異なる協議に切り替える	
+BpPastRewardTip	<color=#FF8673>購入済みの協議報酬</color>は保留され、報酬受取の時にまとめて受け取れます	
+LottoCountdownFormat	終了カウントダウン：{0}	
+LimitedRewardCountdownFormat	期間限定報酬：{0}	

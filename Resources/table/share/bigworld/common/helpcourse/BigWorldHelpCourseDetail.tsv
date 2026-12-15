@@ -53,3 +53,22 @@ Id	HelpCourseId	Index	Name	Image	Desc
 302004	3020	4	Battle Tutorial - Enhanced Skills	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachCombat04.png	Cast basic attacks or skills to accumulate Quench Value. When Quench Value is full, press and hold the Basic Attack button to cast the skill "Aura Blast"
 302005	3020	5	Battle Tutorial - Signature Move	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachCombat05.png	Deal DMG to enemies to accumulate Energy. When Energy is full, cast the Signature Move "Eclipse Daybreak"
 200501	2005	1	Supply Search	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachReward02.png	Terminal beacons have been upgraded. They can now detect supply crates in the current area and automatically mark them on the map. Interact with a nearby beacon to start scanning.
+701020101	7010201	1	蝕流截断		モササウルスが汚染模倣因子を巻き上げ、穴だらけとなった迷宮に沿って迫りつつある
+701020102	7010201	2	蝕流截断		虚実置換の能力で迷宮内の穴を塞ぎ、汚染模倣因子の合流を遅延させよ。置換を行うか否かによって、背後から迫る汚染模倣因子の速度が変化する。迷宮が汚染模倣因子に呑み込まれる前に、速やかに脱出せよ
+701020104	7010202	1	戦闘指南-基本操作	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachJumpPlayer01.png	卡俄斯战斗教学1（占坑）
+701020105	7010202	2	戦闘指南-基本操作	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachJumpPlayer08.png	卡俄斯战斗教学2（占坑）
+701020106	7010202	3	戦闘指南-ジャンプ状態	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachJumpPlayer01.png	卡俄斯战斗教学3（占坑）
+701020107	7010202	4	戦闘指南-強化スキル	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachJumpPlayer08.png	卡俄斯战斗教学4（占坑）
+701020108	7010202	5	戦闘指南-必殺技	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachJumpPlayer08.png	卡俄斯战斗教学5（占坑）
+701020109	7010203	1	界間同調	Assets/Product/Texture/Image/Haru2/Common/UiHaru2TeachPicture/UiBigWorldTeachStorySkill01.png	マインドビーコンを通じて指揮官との意識リンクを維持する。エネルギーが最大になると、協同攻撃を発動可能。\n攻撃時に強力な衝撃波を放ち、フィールド全ての目標に甚大なダメージを与えられる
+701020112	7010204	1	赤い糸の牽制		マインドビーコンを起動し、カイウスに敵を拘束させ、その行動を制限する
+701020501	7010205	1	共鳴協戦		マインドビーコンのリンクを強化し、戦闘をカイウスに任せると、彼女が強力な攻撃を仕掛ける
+701020502	7010205	2	弱点狙撃		敵が青く光るスキルを発動した時、銃で弱点を破壊すると、短時間スタン状態にできる
+701010101	7010101	1	「超限プロトコル」指南		超限値が最大になったら、「超限プロトコル」ボタンをタップして、「超限プロトコル」状態に移行し、状態中は隊員の全ての攻撃で敵の<color=#D91414>態勢</color>を無視して中断でき、与えるダメージと弱点ダメージが上昇し、「ビーコン特勢プロトコル」はジャスト入力しなくても素早く発動できる。
+701010201	7010102	1	体勢崩し指南	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachCombat02.png	通常攻撃を連続で浴びせると敵は体勢を崩します。その際に終決ボタンをタップすると、敵に大ダメージを与えられます
+701010202	7010102	2	体勢崩し指南	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachCombat03.png	赤シグナルを使用すると、敵のブロックを崩して体勢を大幅に崩せます
+701010301	7010103	1	反撃指南	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachCombat04.png	敵の攻撃に合わせて回避/ブロックを使用すると、即座に反撃できます
+701010401	7010104	1	遠隔武器指南	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachCombat05.png	青シグナルを長押しすると、銃形態に切り替わり、照準射撃ができるようになります
+701010501	7010105	1	敵のブロック状態	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachGuard.png	敵はこの状態で受けた攻撃をブロックし、複数回ブロックすると強力な反撃を仕掛けてくる；\n「赤シグナルスキル-連鋒プロトコル」、「通常攻撃長押し-ビーコンバースト」および「超限プロトコルの発動」でブロック状態を中断できる。
+701010502	7010105	2	敵の回避状態	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachDodge.png	敵はこの状態で受けた攻撃を回避し、複数回回避すると高速空間と強力な反撃を発動する；\n「青シグナルスキル-定標プロトコル」、「通常攻撃長押し-ビーコンバースト」および「超限プロトコルの発動」で回避状態を中断できる。
+701010503	7010105	3	敵の頑強状態	Assets/Product/Texture/Image/BigWorld/Common/UiBigWorldTeachPicture/UiBigWorldTeachSuperArmor.png	敵が頑強チャージ状態に入ると、黄色に光る強勢攻撃を3回仕掛けてくる；\n「赤シグナルスキル-連鋒プロトコルによる斬返し」、「回避長押しで瞬影状態に移行」、「通常攻撃長押し-ビーコンバースト」および「超限プロトコルの発動」で強勢攻撃に対処できる。

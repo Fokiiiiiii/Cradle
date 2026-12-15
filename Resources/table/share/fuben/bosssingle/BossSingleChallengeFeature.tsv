@@ -86,3 +86,4 @@ Id	FightEventIds[1]	Type	ScoreRate	Name	Desc
 1015	2301015	2	1550	Web of Fate III	Boss HP increases by 70%.
 71	2300071	1	0	Frostbound Chasm V	For each orb pinged, significantly increases Ice DMG taken by the Boss for 10s, stacking up to 3 times. Duration resets every time it is triggered.
 72	2300072	1	0	Greedy Frost III	When the Glaciation effect deals DMG, the Boss takes significantly increased Glaciation DMG for 10s, stacking up to 5 times. Duration resets every time the effect is triggered.
+73	2300073	1	0	幻宙失調Ⅴ	BOSSは最大生命の50%に相当する恒常性シールドを追加で獲得。恒常性シールドを破壊すると、BOSSの空属性被ダメージが著しく上昇。

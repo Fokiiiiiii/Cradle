@@ -133,3 +133,9 @@ StrengthenId	EventId	Title	Des	Img
 132	4230	Doomed Eclipse	Ezette is immune to Matrix effects. Each hit on the target increases ATK by 10%. Entering the Matrix clears this effect.	Assets/Product/Texture/Image/IconAffix/AffixIconHeidong2.png
 133	4231	Devouring Blaze	Tavis Spelmin is immune to Matrix effects. When a Parry skill hits the target, ATK increases by 20%. Entering the Matrix clears this effect.	Assets/Product/Texture/Image/IconAffix/AffixIconHeidong2.png
 134	4232	Starfire Temper	Every Signal Orb pinged increases All Elemental DMG by 2% for 10s, stacking up to 10 times. Switching characters does not reset this effect.	Assets/Product/Texture/Image/UiTransfinite/UiTransfiniteEnvirImg18.png
+135	4234	燃星淬鋒	シグナル1つをショットする度、全属性ダメージが2%上昇。10秒持続、効果は最大で10回まで重ねられる。また効果は隊員切替でリセットされない	Assets/Product/Texture/Image/UiTransfinite/UiTransfiniteEnvirImg19.png
+136	4235	余響月蝕	隊員が必殺技スキルを発動すると、5秒間だけ全属性ダメージが25%上昇。重ねて発動すると持続時間がリセットされる	Assets/Product/Texture/Image/IconAffix/AffixIconQianghua2.png
+137	4236	拾星掠影	隊員が回避に成功するとシグナル1セットを獲得。更に10秒間だけ全属性ダメージが20%上昇。重ねて発動すると持続時間がリセットされる	Assets/Product/Texture/Image/IconAffix/AffixIconTime.png
+138	4237	破空層鳴	目標の空属性シールドを破壊すると、高速空間に突入しつつ全隊の攻撃が30%上昇。20秒持続	Assets/Product/Texture/Image/IconAffix/AffixIconBihuan2.png
+139	4238	沈限初墜	「皇帝」は高速空間の影響を受けない。空属性シールドを所持している状態での攻撃を受けた場合は、最大生命値が20%減少。シールドが破壊されると最大生命は元に戻るが、失われた生命は回復しない	Assets/Product/Texture/Image/IconAffixUnionKill/UiUnionKillBUFFIcon023.png
+140	4239	沈限深墜	「カイウス」は高速空間の影響を受けない。空属性シールドを所持している状態での攻撃を受けた場合は、最大生命値が30%減少。シールドが破壊されると最大生命は元に戻るが、失われた生命は回復しない	Assets/Product/Texture/Image/UiFight/UIFightV45FogDebuff.png

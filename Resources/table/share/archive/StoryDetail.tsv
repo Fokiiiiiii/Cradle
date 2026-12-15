@@ -788,7 +788,7 @@ Id	ChapterId	Order	Name	SubName	Icon	DescTitle	Desc	Condition	UnLockTime	StoryId
 132645	1037	22	Don't Look Back	37_22			Once again, with her own hands, she has set her child adrift on an uncertain future.	84103286		ZX06122EA	
 132646	1037	23	Cocoon of Love	37_23			She wove an enormous, intricate web to wrap the child inside it... and in doing so, became trapped herself.	84103287		ZX06123BA	ZX06123EA
 132647	1037	24	"Birth"	37_24			What does she want with Liv's M.I.N.D.? Why exactly... was she created?	84103288		ZX06124BA	
-132648	1037	25	Tree of Life	37_25			He still remembers that dark and damp Golden Age.	84103289		ZX06125BA	
+132648	1037	25	ラディクス	37_25			He still remembers that dark and damp Golden Age.	84103289		ZX06125BA	
 132649	1038	1	Fate of the Hacker	38_1			A pool of deep, glistening vital fluid soaks through pink synthetic hair. The young girl, Christina, lies broken and motionless.	84103290		ZX06201EA	
 132650	1038	2	Investigate	38_2			Oh, and these Yeti? They're apparently fungal crab-things.	84103291		ZX06202BA	ZX06202EA
 132651	1038	3	Bouquet	38_3			What were you looking at...	84103292		ZX06203BA	
@@ -2165,7 +2165,7 @@ Id	ChapterId	Order	Name	SubName	Icon	DescTitle	Desc	Condition	UnLockTime	StoryId
 800308	8003	10	Answer	EX03_8			Qu slowly closed her eyes upon hearing Huaxu's response.	84800308		ZX01508BA	
 800309	8003	11	Before the Storm	EX03_9			The once prosperous KCC is now long gone. A few pedestrians gather near the broadcast on the street.	84800309		ZX01509BA	
 800310	8003	12	Will of Kowloong	EX03_10			Kowloong is a crystal, nucleated from history. Kowloongers do not fear war, because war cannot break the will of Kowloong.	84800310		ZX01510BA	ZX01510EA
-800311	8003	13	Legacy	EX03_11			I will inherit your will.	84800311		ZX01511BA	ZX01511EA
+800311	8003	13	継承	EX03_11			I will inherit your will.	84800311		ZX01511BA	ZX01511EA
 800312	8003	14	Homecoming	EX03_12			You're home, Moyuan...	84800312		ZX01512BA	ZX01512EA
 800313	8003	15	Tabula Akasha	EX03_13			Our history will not end like this.	84800313		ZX01513BA	
 800314	8003	16	Unnamed War	EX03_14			Two Tai'E are activated in a deserted factory, only to find out that an apocalyptic war had broken out while they were hibernating.	84800314		ZX01514BA	
@@ -2871,3 +2871,39 @@ Id	ChapterId	Order	Name	SubName	Icon	DescTitle	Desc	Condition	UnLockTime	StoryId
 605108	6051	8	With Nirvatia				With Nirvatia	1002912	2027/11/13 5:02	HD05707BA	
 605109	6051	9	With Rosetta				With Rosetta	1002912	2027/11/13 5:02	HD05708BA	
 605110	6051	10	With Teddy				With Teddy	1002912	2027/11/13 5:02	HD05709BA	
+132823	1045	1	目覚め	45_1			――あなたはもう、時間の鎖から離脱したのですから	84103535		ZX07201EA	
+132824	1045	2	疫病の夜	45_2			窮地に陥ったその人は、ついに長い昏睡から目覚めた。そしてたった独りで、未知の残酷に直面していた	84103536		ZX07202BA	
+132825	1045	3	将、王翼を折る	45_3			同時に、空中庭園の反撃が始まった	84103537		ZX07203BA	
+132826	1045	4	オフブルッヒェン	45_4			先にあなたを倒す、アーレウス！	84103538		ZX07204BA	ZX07204EA
+132827	1045	5	腐敗	45_5			彼の胸中で、恐ろしい推測が鎌首をもたげた	84103539		ZX07205BA	
+132828	1045	6	向かうべき地	45_6			ルシア、これは僕たちが一緒に下した判断です	84103540		ZX07206BA	
+132829	1045	7	遼遠の星々	45_7			その光を収めよ、我が深く秘めた欲望を押し隠すのだ	84103541		ZX07207BA	
+132830	1045	8	玉砕	45_8			あなたには死体すら残らない、「英雄」	84103542		ZX07208BA	
+132831	1045	9	飛んで火に入る	45_9			賭ける度胸はあるか、代行者？	84103543		ZX07209BA	
+132832	1045	10	天人五衰	45_10			マーシー、痛い……	84103544		ZX07210BA	
+132833	1045	11	遅い審判	45_11			善人は自らの過ちに苦痛を感じる。それこそが彼に対する罰であり、苦役以外の罰である	84103545		ZX07211BA	
+132834	1045	12	報いるは今	45_12			星々を目指す者は誰もが、自らを燃やす覚悟を決めている	84103546		ZX07212BA	
+132835	1045	13	微細なる紅糸	45_13			朽ち木と良材の境界とは何なのだろう？	84103547		ZX07213BA	
+132836	1045	14	人々自身	45_14			ようやく……1世紀にもわたった難問を解く時がきた	84103548		ZX07214BA	
+132837	1045	15	暁をもたらす者	45_15			もしあの日、自分が無茶をしたせいでこんな状況になるとわかっていたら、君は同じことをしたかな？ん？	84103549		ZX07215BA	
+132838	1045	16	煉獄	45_16			待ちかねたぞ	84103550		ZX07216BA	
+132839	1045	17	弦の残響	45_17			ラディクスの下。最初に死へと赴く「天才」、最後に死へと赴く「凡人」	84103551		ZX07217BA	
+132840	1045	18	殺戮の果て	45_18			生み出されたものこそが本人、自分自身であり、本編をしたためる者である	84103552		ZX07218EA	
+132841	1045	19	無望回廊	45_19			自らの死に、まだ気付いていないのでしょう？	84103553		ZX07219BA	
+132842	1045	20	災誕	45_20			この人生をどう紡ごうと、あるいは生まれる前をどう想像しようとも、自らを解放できはしない	84103554		ZX07220BA	
+132843	1045	21	運命	45_21			赤ちゃんはいつ生まれるの？弟かな、それとも妹かな？	84103555		ZX07221BA	
+132844	1045	22	模索	45_22			それは文字か、数字か？陰謀か、偶然か？	84103556		ZX07222BA	
+132845	1045	23	障壁	45_23			定められた時は、誰かの到来によって揺らぐことはない	84103557		ZX07223BA	
+132846	1045	24	祈旅	45_24			カイウス――彼女が自分で自分に名前を付けるまで、これを仮の名にしましょう	84103558		ZX07224BA	
+132847	1045	25	群青	45_25			この世に神などいない。私たちは自らの意志でこの道を選んだ	84103559		ZX07225BA	
+132848	1045	26	大智度論	45_26			私たちは必ず蘇る。必ず再び出会って、大喜びしながら、お互いが経験したことを話し合うの	84103560		ZX07226BA	
+132849	1045	27	ラディクス	45_27			グレイレイヴン、答えの添削を頼むよ	84103561		ZX07227BA	
+132850	1045	29	明日に響く産声を	45_29			全ての人<//カイウス>があなたのために願ったこと	84103563		ZX07229BA	
+132851	1045	30	新たな航路	45_30			これは全人類から君への感謝と期待だ、おめでとう	84103564		ZX07230BA	
+132852	1045	31	善人得がたし	45_31			あなたは女性を撃てはしないでしょう！だって、良家のお嬢様だものね！	84103565		ZX07231BA	
+605201	6052	1	此始				「これはある剣の物語。いや、ただ1本の剣だけの物語ではない」	84602907	2027/1/28 5:00	HD05801BA	
+605202	6052	2	長梧				記憶は消えても、受け取った理念は消えないわ	84602908	2027/1/28 5:00	HD05802BA	
+605203	6052	3	択剣				あいにく、時も場所も悪すぎた――今年は、αが死に赴くと決めた年だった	84602909	2027/1/28 5:00	HD05803BA	
+605204	6052	4	問心				彼女の知らないところで、運命の枝は新たな芽を吹き始めていた	84602910	2027/1/28 5:00	HD05804BA	
+605205	6052	5	問剣				神も、仏も、運命も、もう必要ない。ただ、あなたに、そして私自身にこの願いを告げる	84602911	2027/1/28 5:00	HD05805BA	
+605206	6052	6	此終				物語は山と剣とひとりの人から始まった。ならば、その結びもまた、ここにあるべきだろう	84602912	2027/1/28 5:00	HD05806BA	HD05806EA

@@ -42,7 +42,7 @@ Id	Name	Priority	Hint	Condition[1]	Condition[2]	Type	FunctionType
 601	Team	23				1	1
 602	Squad - Brand (Not found, likely discontinued)	24		862836		1	1
 603	Team - Achievement	25				1	1
-604	Team - Review	26				1	1
+604	Team - Review	26		862427		1	1
 701	Mail	27				1	1
 801	Friends	28		770409		1	1
 802	Chat Channel	29		770409		1	1
@@ -304,3 +304,10 @@ Id	Name	Priority	Hint	Condition[1]	Condition[2]	Type	FunctionType
 10513	4.8联动开启	135	0	100001		1	1
 10511	Member - Quick Upgrade	11	0	30404		1	1
 10515	Quick Upgrade Available for Memory Resonances	1360	0	10436071		1	1
+10520	指揮官システム-全体	70	0	774800		1	1
+10521	指揮官システム-イメージ	70	0	774800		1	1
+210001	本編アルバム	70	0			1	2
+210002	本編メッセージ	70	0			1	2
+210003	本編指南	70	0			1	2
+210004	本編設定	70	0			1	2
+10516	7周年回顧	1	0	862429		1	1

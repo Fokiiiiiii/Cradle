@@ -477,7 +477,7 @@ Id	Name	Model	UseDistanceDither	ScriptId	InteractEffectNames[1]	InteractEffectNa
 444	法奥斯地板logo	Assets/Product/BigWorld/SkyGarden/SceneObjectPrefabs/Scene_Faos01/FxSkyGardenConvertToLogo01.prefab	1									
 445	法奥斯操作台	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TR_WG_Caozuotai02.prefab	1									
 446	法奥斯小门	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TR_BD_Door02.prefab	1									
-447	F.O.S. Gate	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TR_BD_Door01.prefab	1									
+447	F.O.S. Gate	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TR_BD_Door01.prefab	1									SG_TR_BD_Door01
 448	万事邀约-终端机	Assets/Product/BigWorld/SkyGarden/SceneObjectPrefabs/Scene_Faos01/SG_TH_JH_Explaine.prefab	1									
 700321	雕像鸽子-剧情用	Assets/Product/BigWorld/SkyGarden/SceneObjectPrefabs/Scene_Faos01/SG_MS_JH_Pigeon01.prefab	1									
 449	法奥斯粉笔	Assets/Product/BigWorld/SkyGarden/SceneObjectPrefabs/Scene_Faos01/SG_TR_JH_Chalk.prefab	1									SG_TR_JH_Chalk.prefab
@@ -503,3 +503,119 @@ Id	Name	Model	UseDistanceDither	ScriptId	InteractEffectNames[1]	InteractEffectNa
 201505	法奥斯长椅	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TH_WG_Zuoyi01.prefab	1									
 201506	阿尔法小刀	Assets/Product/Role/DlcEquipPrefab/E3KodachiMd010011RM.prefab	1									
 201507	阿尔法大刀	Assets/Product/Role/DlcEquipPrefab/E3DachiMd010011RM.prefab	1									
+470	几何球空间	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_write.prefab	1	0			0	0	0			
+471	跑酷用建筑1	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_BuildingA.prefab	1	0			0	0	0			
+472	跑酷用建筑2	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_BuildingB.prefab	1	0			0	0	0			
+473	跑酷用建筑3	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_Floor01.prefab	1	0			0	0	0			S0700_07_Ani_Floor01
+474	跑酷用爆炸特效	Assets/Product/Effect/DlcPrefab/BigWorld/SkyGarden/Prefab/FxSkyGardenTask/FxSkyGardenBCshoot03.prefab	1	0			0	0	0			
+475	道路显现测试用	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Stone01.prefab	1	0			0	0	0			
+476	引路关卡烟雾2	Assets/Product/Effect/DlcPrefab/BigWorld/SkyGarden/Prefab/FxSkyGardenDrama/FxSkyGarden1002017Smoke_linshi.prefab	1	0			0	0	0			
+477	時空遡行	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level07/S0700_07_GD_Dimian12.prefab	1	0			0	0	0			
+478	滑动指令	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level07/S0700_07_PR_Stone10.prefab	1	0			0	0	0			
+479	序列传送	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_JiGuan_LOD0.prefab	1	0			0	0	0			
+480	红潮结晶3	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal03.prefab	1	0			0	0	0			
+481	红潮结晶4	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal04.prefab	1	0			0	0	0			S0700_07_JH_Crystal04
+482	红潮结晶5	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal05.prefab	1	0			0	0	0			S0700_07_JH_Crystal05
+483	红潮结晶6	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal07.prefab	1	0			0	0	0			
+484	红潮结晶7	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal08.prefab	1	0			0	0	0			
+485	红潮结晶1	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal01.prefab	1	0			0	0	0			
+486	红潮结晶2	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal02.prefab	1	0			0	0	0			
+7010201	面具普通	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level08/S0700_08_BD_Head01.prefab	1	0			0	0	0			
+7010202	面具喜	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level08/S0700_08_BD_Head02.prefab	1	0			0	0	0			
+7010203	面具怒	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level08/S0700_08_BD_Head03.prefab	1	0			0	0	0			
+487	几何树	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Shuzhi.prefab	1	0			0	0	0			
+7010204	虚实交互墙（大红）	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Wall01.prefab	1	0			0	0	0			
+7010205	虚实交互墙（小红）	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Wall02.prefab	1	0			0	0	0			
+10010401	鱼鱼	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Fish01.prefab	1	0			0	0	0			
+10010402	扉	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_Ani_Men01.prefab	1	0			0	0	0			
+10010403	空白の仮想壁	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/Scene0700_Level06_VirtualWall01.prefab	1	0			0	0	0			
+10010404	枠付きの仮想壁	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/Scene0700_Level06_VirtualWall02.prefab	1	0			0	0	0			
+10010405	昼の雰囲気	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/Scene0700_Level06_Volume_A.prefab	1	0			0	0	0			
+10010406	赤月の雰囲気	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/Scene0700_Level06_Volume_B.prefab	1	0			0	0	0			
+10010407	夜の雰囲気	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/Scene0700_Level06_Volume_C.prefab	1	0			0	0	0			
+10010306	焦尸6	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level12/S06402_JiaoShi06_Copy.prefab	1	0			0	0	0			
+488	迷宫机关门	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_Door01.prefab	1	0			0	0	0			S0700_07_Ani_Door01_Controller
+489	迷宫机关小	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_MovableBlock01.prefab	1	0			0	0	0			S0700_07_Ani_MovableBlock01_Controller
+490	迷宫机关隧道1	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_SuiDao01.prefab	1	0			0	0	0			
+491	迷宫机关隧道2	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_SuiDao02.prefab	1	0			0	0	0			
+492	迷宫机关隧道3	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_SuiDao03.prefab	1	0			0	0	0			
+493	迷宫机关隧道4	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_SuiDao04.prefab	1	0			0	0	0			S0700_07_Ani_SuiDao04_Controller
+494	跑酷用建筑4	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_Floor02.prefab	1	0			0	0	0			S0700_07_Ani_Floor02
+495	跑酷用建筑A	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_BuildingA.prefab	1	0			0	0	0			
+496	跑酷用建筑B	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_BuildingB.prefab	1	0			0	0	0			
+497	跑酷用建筑C	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Crystal09.prefab	1	0			0	0	0			
+498	几何门	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_06_JH_Menkuang01.prefab	1	0			0	0	0			
+499	卡厄斯蝴蝶	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/FxV70HudieLoop01.prefab	1	0			0	0	0			
+500	漂浮石头	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Dimian15.prefab	1	0			0	0	0			
+501	階段	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_JiGuan01.prefab	1	0			0	0	0			
+502	红潮雾	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/FxV70hongchaowu01Loop.prefab	1	0			0	0	0			
+3508001	7.0空战测试物件	Assets/Product/Effect/DlcPrefab/FxMb1StarknightPrefabRM/FxMb1StarknightAtk13Dandao.prefab	0	0			0	0	0			
+10010201	卡俄斯羽毛	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level05/R3Chaos_featherMd010011.prefab	1	0			0	0	0			R3Chaos_featherMd010011
+7010206	剧情用模因污染传送门	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level08/S0700_08_BD_Door01.prefab	1	0			0	0	0			
+504	单面墙挤压	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level08/S0700_08_Ani_MianJu01.prefab	1	0			0	0	0			S0700_08_Ani_MianJu01_Controller
+505	双面墙挤压	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level08/S0700_08_Ani_MianJu02.prefab	1	0			0	0	0			S0700_08_Ani_MianJu02_Controller
+506	房间扩张	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level08/S0700_08_Ani_MianJu03.prefab	1	0			0	0	0			S0700_08_Ani_MianJu03_Controller
+7010207	虚实交互墙（大无）	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Wall01a.prefab	1	0			0	0	0			
+3510101	3510 普通红占位 1次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510102	3510 普通蓝占位 1次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510103	3510 普通黄占位 1次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510104	3510 能量轻型 3次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510105	3510 能量中型 5次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510106	3510 能量重型 8次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510107	3510 飞船占位 12次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510108	3510 超大能量球占位 20次击破占位；2026-10-12	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+7010208	演出用藤蔓	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/Mb1Chaos_tengwanMd010001.prefab	1	0			0	0	0			Mb1Chaos_tengwanMd010001
+7010209	演出用红绳	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/R3Chaos_redlineMd010011SG.prefab	1	0			0	0	0			R3Chaos_redlineMd010011SG
+10010408	光を通す鏡	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Jingzi01.prefab	1	0			0	0	0			
+10010409	光を通さない鏡	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Jingzi02.prefab	1	0			0	0	0			
+10010410	リーフの花	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_LifuSymbol01.prefab	1	0			0	0	0			
+10010411	小露の草	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_LuxiyaSymbol01.prefab	1	0			0	0	0			
+10010412	镜子碎掉的墙	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Jingzi03.prefab	1	0			0	0	0			
+10010413	老冯的杯子	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level06/S0700_06_WG_Chaju02.prefab	1	0			0	0	0			
+507	長い廊下	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level08/S0700_07_Ani_Changlang01.prefab	1	0			0	0	0			S0700_07_Ani_Changlang01_Controller
+7010210	背后红潮	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70HonchaoSmoke.prefab	1	0			0	0	0			
+7010211	面具哀伤	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level08/S0700_08_BD_Head04.prefab	1	0			0	0	0			
+10010101	大楼+摩天轮	Assets/Product/BigWorld/SkyGarden/SceneObjectPrefabs/building01.prefab	1	0			0	0	0			building01
+508	跑酷用建筑B02	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_BuildingB02.prefab	1	0			0	0	0			S0700_07_JH_BuildingB02
+509	跑酷用建筑D	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_BuildingD.prefab	1	0			0	0	0			S0700_07_JH_BuildingD
+510	红潮特效	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70HonchaoSmoke01.prefab	1	0			0	0	0			
+7010212	交互几何体A	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Stone11A.prefab	1	0			0	0	0			S0700_07_JH_Stone11A
+10010414	药瓶	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TH_WG_Shiwu19.prefab	1	0			0	0	0			
+10010415	高脚杯	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Beizi01.prefab	1	0			0	0	0			
+511	跑酷地板	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_Floor.prefab	1	0			0	0	0			
+7010213	生命树的草1	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level07/S0700_07_PLT_Grass01.prefab	1	0			0	0	0			
+7010214	生命树的草2	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level07/S0700_07_PLT_Grass02.prefab	1	0			0	0	0			
+7010215	有动画的面具脸	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level08/S0700_08_Ani_Head01.prefab	1	0			0	0	0			S0700_08_Head01_Controller
+3510001	3510 陨石子弹（普通弹行为，1次击毁）	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510204	3510 蓝色轻能量弹	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510205	3510 蓝色中能量弹	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510206	3510 蓝色重能量弹	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510304	3510 黄色轻能量弹	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510305	3510 黄色中能量弹	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+3510306	3510 黄色重能量弹	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			
+10010416	楼梯01	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Louti01.prefab	1	0			0	0	0			S0700_07_JH_Louti01
+512	廊道倒塌	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level08/S0700_08_Ani_DaoTa01.prefab	1	0			0	0	0			S0700_08_Ani_DaoTa_Controller
+7010218	交互几何体B	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Stone11B.prefab	1	0			0	0	0			S0700_07_JH_Stone11B
+7010216	洞口红潮	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70HonchaoSmoke01.prefab	1	0			0	0	0			
+7010217	黑色飞羽	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Yumao01.prefab	1	0			0	0	0			
+10010417	リンゴ	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Apple01.prefab	1	0			0	0	0			
+10010301	7.0主线用欧米伽核心	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level12/S0700_12_JH_Zhuangzhi01.prefab	1	0			0	0	0			
+10010202	生命树画框	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/S0700_06_JH_Hua01.prefab	1	0			0	0	0			
+7010219	面具普通血泪左	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70MianjuLoop01Left.prefab	1	0			0	0	0			
+7010220	面具普通血泪右	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70MianjuLoop01Right.prefab	1	0			0	0	0			
+7010221	面具喜血泪左	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70MianjuLoop02Left.prefab	1	0			0	0	0			
+7010222	面具喜血泪右	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70MianjuLoop02Right.prefab	1	0			0	0	0			
+7010223	面具怒血泪左	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70MianjuLoop03Left.prefab	1	0			0	0	0			
+7010224	面具怒血泪右	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70MianjuLoop03Right.prefab	1	0			0	0	0			
+7010225	面具泣血	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/Fxv70Mianju.prefab	1	0			0	0	0			
+7010226	面具恐	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level08/S0700_08_BD_Head07.prefab	1	0			0	0	0			
+7010227	基本石块	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_JH_Stone11.prefab	1	0			0	0	0			
+10010302	士兵步枪	Assets/Product/BigWorld/SkyGarden/TempPrefabs/Scene_Faos01/SG_TR_WG_Weapon05.prefab	1	0			0	0	0			
+7010228	石像面具眼睛特效	Assets/Product/Effect/Prefab/FxSceneEffect/FxScene07008Prefab/FxScene07008YanJing01.prefab	1	0			0	0	0			
+513	金色传送门	Assets/Product/Effect/DlcPrefab/FxGuanqia/FxV70/FxV70ChuansongmenGold.prefab	1	0			0	0	0			
+10010418	心脏苹果	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level06/R3Chaos_appleMd010011.prefab	1	0			0	0	0			
+10010501	加百列小书	Assets/Product/BigWorld/NewScene0700/TempPrefabs/Level06/S0700_06_WG_Shu05.prefab	1	0			0	0	0			
+514	红潮结晶合并	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_BD_Obsidian03C.prefab	1	0			0	0	0			S0700_08_BD_Door01
+515	boss战倒塌	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_08_JH_Stone04.prefab	1	0			0	0	0			
+516	回溯石头门	Assets/Product/BigWorld/NewScene0700/SceneObjectPrefabs/Level07/S0700_07_Ani_Door03.prefab	1	0			0	0	0			S0700_07_Ani_Door03_Controller
+3510188	二阶段大恒星独立血量9000	Assets/Product/Scene/DlcSceneObjectPrefab/SoGeneralEmptyWithCollider.prefab	1	0			0	0	0			

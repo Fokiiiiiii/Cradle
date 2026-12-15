@@ -315,7 +315,68 @@ Id	Type	IsInit	Name	ImgSrc	LockDesc	ConvertItemId	ConvertItemCount	Description	W
 9010311	1	0	Fading Reverie	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Nietiya6.png	Unlocked by purchasing [Fading Reverie Coating Bundle]	1	10000	Player Portrait	In a dream bathed in deep blue moonlight, we meet again.	3299	4	2026/9/24 5:00		0	0	0	0	0
 9010312	1	0	Calamity's End	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Adelaide5.png	Unlocked by purchasing [Calamity's End Coating Bundle]	1	10000	Player Portrait	In the boundless sky lies the freedom granted by the gods.	3300	4	2026/9/24 5:00		0	0	0	0	0
 9091052	1	0	Ember Ceremony	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR2Jietawei5.png	Awarded to participants of the sign-in event [Visitor from Afar]	1	10000	Player Portrait	This dance of hers is far from over.	4359	4	2026/9/24 5:00		0	0	0	0	0
-9090027	2	0	Portrait Frame - Lingering Melody	Assets/Product/Texture/Image/RolePlayerSp/HeadMusicFeasival02.png	Obtained by purchasing the [One Heart, One Hertz Series Audio-Visual Double Album Gift Box]	1	10000	Portrait Frame	Whenever we hear this frequency, we'll find each other again.	2119	5	2026/12/17 5:00		0	0	0	0	0
+9090027	2	0	Portrait Frame - Lingering Melody	Assets/Product/Texture/Image/RolePlayerSp/HeadMusicFeasival02.png	Obtained by purchasing the [One Heart, One Hertz Series Audio-Visual Double Album Gift Box]	1	10000	Portrait Frame	Whenever we hear this frequency, we'll find each other again.	2119	5	2099/12/17 5:00		0	0	0	0	0
 9011066	1	0	Portrait - Fortunaster	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Laiya4.png	Available after Ultima Awakening the Construct	1	10000	Player Portrait	The final developed form of Ultima Awakened Constructs after countless battles.	1089	4			0	0	0	0	0
 9010313	1	0	Brilliant Instant	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Laiya5.png	Unlocked by purchasing [Brilliant Instant Coating Bundle]	1	10000	Player Portrait	Say cheese! Three, two, one...	3301	4	2026/11/5 5:00		0	0	0	0	0
 9010314	1	0	Cradled Moonfrost	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Cibeizhe8.png	Unlocked by purchasing [Cradled Moonfrost Coating Bundle]	1	10000	Player Portrait	In this fleeting glance, my heart churned like fire.	3302	4	2026/11/5 5:00		0	0	0	0	0
+9011067	1	0	アイコン-カイウス	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Chaos4.png	隊員の「極」解放で獲得	1	10000	プレイヤーアイコン	数多の戦闘を経験して成長し、ついに「極」を解放した隊員の姿。	1090	4			0	0	0	0	0
+9011068	1	0	アイコン-深淵ノ紅·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadluxiyaaerfa5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1091	6			0	0	0	0	0
+9011069	1	0	アイコン-鴉羽·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Luxiya5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1092	6			0	0	0	0	0
+9011070	1	0	アイコン-来光·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadLifu5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1093	6			0	0	0	0	0
+9011071	1	0	アイコン-乱数·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadLi5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1094	6			0	0	0	0	0
+9011072	1	0	アイコン-波動·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadYongyechao5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1095	6			0	0	0	0	0
+9011073	1	0	アイコン-灼熱·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadKalienina5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1096	6			0	0	0	0	0
+9011074	1	0	アイコン-暗力·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadShenwei5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1097	6			0	0	0	0	0
+9011075	1	0	アイコン-真理·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadBianka5SS.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1098	6			0	0	0	0	0
+9011076	1	0	アイコン-凛烈·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadLuosaita5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1099	6			0	0	0	0	0
+9011077	1	0	アイコン-銀冠·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadLuna4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1100	6			0	0	0	0	0
+9011078	1	0	アイコン-栄光·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Kuluomu5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1101	6			0	0	0	0	0
+9011079	1	0	アイコン-緋耀·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Weila5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1102	6			0	0	0	0	0
+9011080	1	0	アイコン-白夜·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Lifu5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1103	6			0	0	0	0	0
+9011081	1	0	アイコン-幻奏·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Sailinna5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1104	6			0	0	0	0	0
+9011082	1	0	アイコン-遥星·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR5Yongyechao5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1105	6			0	0	0	0	0
+9011083	1	0	アイコン-輝暁·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Kalienina5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1106	6			0	0	0	0	0
+9011084	1	0	アイコン-深痕·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Bianka5.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1107	6			0	0	0	0	0
+9011085	1	0	アイコン-超刻·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Li4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1108	6			0	0	0	0	0
+9011086	1	0	アイコン-万華·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Aila4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1109	6			0	0	0	0	0
+9011087	1	0	アイコン-深紅ノ影·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR5Luxiya4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1110	6			0	0	0	0	0
+9011088	1	0	アイコン-森息·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Twentyone4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1111	6			0	0	0	0	0
+9011089	1	0	アイコン-エコー·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Yalisha4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1112	6			0	0	0	0	0
+9011090	1	0	アイコン-深謡·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Lamiya4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1113	6			0	0	0	0	0
+9011091	1	0	アイコン-塵銘·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Dubian4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1114	6			0	0	0	0	0
+9011092	1	0	アイコン-啓明·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Qu4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1115	6			0	0	0	0	0
+9011093	1	0	アイコン-終焉·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Luna4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1116	6			0	0	0	0	0
+9011094	1	0	アイコン-檀心·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Hanying4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1117	6			0	0	0	0	0
+9011095	1	0	アイコン-明晰夢·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Wanshi4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1118	6			0	0	0	0	0
+9011096	1	0	アイコン-誓焔·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR6Luxiya4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1119	6			0	0	0	0	0
+9011097	1	0	アイコン-芒星·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR6Yongyechao4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1120	6			0	0	0	0	0
+9011098	1	0	アイコン-幻日·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Cibeizhe4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1121	6			0	0	0	0	0
+9011099	1	0	アイコン-万魔·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Lilith4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1122	6			0	0	0	0	0
+9011100	1	0	アイコン-希声·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR5Sailinna4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1123	6			0	0	0	0	0
+9011101	1	0	アイコン-灼魍·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Weila4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1124	6			0	0	0	0	0
+9011102	1	0	アイコン-陽昏·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR5Bianka4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1125	6			0	0	0	0	0
+9011103	1	0	アイコン-竜骨·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Weiluonika4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1126	6			0	0	0	0	0
+9011104	1	0	アイコン-醒夢·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR5Lifu4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1127	6			0	0	0	0	0
+9011105	1	0	アイコン-驚影·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Buouxiong4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1128	6			0	0	0	0	0
+9011106	1	0	アイコン-極鋒·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Luosaita4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1129	6			0	0	0	0	0
+9011107	1	0	アイコン-亡詩·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Nietiya4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1130	6			0	0	0	0	0
+9011108	1	0	アイコン-暉力·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR4Shenwei4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1131	6			0	0	0	0	0
+9011109	1	0	アイコン-逆冠·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR7Luxiya4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1132	6			0	0	0	0	0
+9011110	1	0	アイコン-鎮魂·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Helentine4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1133	6			0	0	0	0	0
+9011111	1	0	アイコン-灯航·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR5Kalienina4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1134	6			0	0	0	0	0
+9011112	1	0	アイコン-破淵·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Adelaide4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1135	6			0	0	0	0	0
+9011113	1	0	アイコン-祈星·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Laiya4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1136	6			0	0	0	0	0
+9011114	1	0	アイコン-カイウス·匯変	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Chaos4.png	隊員がSSS+クラスに到達するとアンロック	1	10000	プレイヤーアイコン	幾多の困難な戦いを経て、隊員が新たな段階の力を手にした姿	1137	6			0	0	0	0	0
+9010315	1	0	レギオンピルグリム	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Chaos5.png	期間限定「レギオンピルグリム塗装パック」購入で獲得	1	10000	プレイヤーアイコン	海面の上と下、赤い糸の両端にいる「吾」が、敬服する。	3303	4	2026/12/17 5:00		0	0	0	0	0
+9010316	1	0	ハードカーテシー	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR3Helentine6.png	期間限定「ハードカーテシー塗装パック」購入で獲得	1	10000	プレイヤーアイコン	「邪魔者は全員片付けたし、手も汚れなかった。どうぞ、ここからはアフタヌーンティーよ」	3304	4	2026/12/17 5:00		0	0	0	0	0
+9010317	1	0	拭剣問塵	Assets/Product/Texture/Image/RolePlayerSp/RoleHeadR7Luxiya6.png	期間限定イベント「拭剣問塵」で獲得	1	10000	プレイヤーアイコン	懐梧の一念、瞳に千秋を宿す。剣を収め、鞘に納めるその時、衣新たに、人は古きに。	3305	4	2026/12/17 5:00		0	0	0	0	0
+9091053	1	0	スペシャルID·密約	Assets/Product/Texture/Image/RolePlayerSp/RolePlayer05.png	累計160000JPYで獲得	1	10000	プレイヤーアイコン	「あの名前は、あなたと私の間だけで――ふたりだけの最高機密」	4360	6			0	0	0	0	0
+9091054	1	0	純白の祈り·応願	Assets/Product/Texture/Image/RolePlayerSp/RolePlaySuper02.png	累計480000JPYで獲得	1	10000	プレイヤーアイコン	少女の祈りが届く――今、真っ白な想いに返る音	4361	6			0	0	0	0	0
+9091055	1	0	純白の花·綻光	Assets/Product/Texture/Image/RolePlayerSp/RolePlaySuper03.png	特定イベントに参加で獲得	1	10000	プレイヤーアイコン	希望の花が綻んだ、あの深い闇が遠くへと退く	4362	6			0	0	0	0	0
+9091057	1	0	セブンスレター	Assets/Product/Texture/Image/RolePlayerSp/RolePlayBirthday07.png	「明日に響く産声を」ログインイベントで獲得	1	10000	プレイヤーアイコン	蝋燭がケーキを照らす。写真の中の見慣れた笑顔をも照らし出す。7年の月日をともにしてきた笑い声は、今も変わらず耳に残っている。今日は揺れる灯火の前で手を合わせ、過ごしてきた思い出を胸にもう一度願おう――明日も隣で歩んでいけますように。	4363	5	2026/12/17 5:00		0	0	0	0	0
+9091058	1	0	星間漫遊	Assets/Product/Texture/Image/RolePlayerSp/HeadRaceTeam1.png	期間限定イベント「星間疾走」で獲得	1	10000	プレイヤーアイコン	パワーとサーキット！スピードとパッション！エンジンは轟き歓声が響く！	4364	5	2026/12/17 5:00		0	0	0	0	0
+9091059	1	0	宇宙疾走	Assets/Product/Texture/Image/RolePlayerSp/HeadRaceTeam2.png	期間限定イベント「星間疾走」で獲得	1	10000	プレイヤーアイコン	パワーとサーキット！スピードとパッション！エンジンは轟き歓声が響く！	4365	5	2026/12/17 5:00		0	0	0	0	0
+9090028	2	0	アイコン枠-祝福·祈り	Assets/Product/Texture/Image/RolePlayerSp/HeadFrame27.png	累計480000JPYで獲得	1	10000	アイコン枠	指揮官、あなたのこれからの出征、どうか私の祝福をお供に	2120	6			0	0	0	0	0
+9090029	2	0	アイコン枠-拭剣問塵	Assets/Product/Texture/Image/RolePlayerSp/HeadFrame39.png	期間限定イベント「拭剣問塵」で獲得	1	10000	アイコン枠	物語は山と剣とひとりの人から始まった。ならば、その結びもまた、ここにあるべきだろう	2121	5			0	0	0	0	0
+9090030	2	0	アイコン枠-金枝の果実	Assets/Product/Texture/Image/RolePlayerSp/V4P9CumulativeRecharge.png	「翼求と成りて」イベントに参加で獲得	1	10000	アイコン枠	金の枝垂れ降り、混沌は萌芽す。新生は在りし日の残響を抱き、凋落はもはや物語の終幕たりえない。	2122	6	2026/12/17 5:00		0	0	0	0	0
+9090031	2	0	アイコン枠-風を追う光	Assets/Product/Texture/Image/RolePlayerSp/HeadFrame38.png	期間限定イベント「星間疾走」で獲得	1	10000	アイコン枠	境界はない、限界もない、進む先は直感に任せよう	2123	5	2026/12/17 5:00		0	0	0	0	0

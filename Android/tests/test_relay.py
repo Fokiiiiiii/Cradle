@@ -224,5 +224,78 @@ class SdkForwardTests(unittest.TestCase):
             self.assertEqual("sdkapi.kurogame.com", flow.request.host)
 
 
+class JpPreloadTests(unittest.TestCase):
+    def make_response(self, content: bytes, status_code: int = 200):
+        resp = SimpleNamespace(status_code=status_code, content=content)
+        resp.get_content = lambda strict=True: resp.content
+        return resp
+
+    def test_jp_preload_config_promotes_to_target_svn_and_clears_preload_sha(self):
+        body = (
+            "Key\tType\tValue\n"
+            "ApplicationVersion\tstring\t4.9.0\n"
+            "DocumentVersion\tstring\t4.9.12\n"
+            "ServerListStr\tstring\tJP#http://8.209.200.222:2333/api/Login/Login\n"
+            "IndexSha1\tstring\toldsha\n"
+            "LeastVersionFile\tstring\t1824259\n"
+            "PreloadEnable\tint\t1\n"
+            "PreloadMoveCount\tint\t1\n"
+            "PreloadVersion\tstring\t7.0.3\n"
+            "PreloadSha\tstring\t7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159\n"
+            "PreloadSize\tint\t9708725\n"
+            "PreloadSvnVersion\tstring\t1829549\n"
+        ).encode("utf-8")
+        req = request("com.kurogame.punishing.grayraven.jp", host="prod-jpcdn-ak.pgr-game.com", version="4.9.0")
+        flow = SimpleNamespace(request=req, response=self.make_response(body))
+        relay.response(flow)
+        rows = {
+            line.split("\t")[0]: line.split("\t")[2]
+            for line in flow.response.content.decode("utf-8").splitlines()
+            if "\t" in line
+        }
+        self.assertEqual("7.0.3", rows["DocumentVersion"])
+        self.assertEqual("1829549", rows["LeastVersionFile"])
+        self.assertEqual("7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159", rows["IndexSha1"])
+        self.assertEqual("9708725", rows["IndexSize"])
+        self.assertEqual("", rows["PreloadSha"])
+        self.assertIn("/api/Login/Login-jp-android", rows["ServerListStr"])
+
+    def test_jp_preload_patch_metadata_adds_missing_svns_and_retires_when_live(self):
+        ver_body = (
+            '{"LeastVersionFile":"1824259","VersionOrder":["1824259"],'
+            '"VersionPath":{"1824259":{"version":"4.9.0","key":"u6ubWH4wy50y8LDz"}}}'
+        ).encode("utf-8")
+        ver_req = SimpleNamespace(
+            scheme="http", method="GET", host="prod-jpcdn-ak.pgr-game.com",
+            path="/prod/client/patch/u6ubWH4wy50y8LDz/com.kurogame.punishing.grayraven.jp/4.9.0/android/Release/LastBuildVersion.json",
+        )
+        ver_flow = SimpleNamespace(request=ver_req, response=self.make_response(ver_body))
+        relay.response(ver_flow)
+        import json as _json
+        ver_data = _json.loads(ver_flow.response.content.decode("utf-8"))
+        self.assertEqual("1829549", ver_data["LeastVersionFile"])
+        for svn in ("1786902", "1790090", "1822914", "1829549"):
+            self.assertIn(svn, ver_data["VersionOrder"])
+            self.assertEqual("4.9.0", ver_data["VersionPath"][svn]["version"])
+
+        cdn_body = (
+            '{"1824259":{"SvnVersion":"1824259","GameVersion":"4.9.0","PatchVersion":"4.9.12"}}'
+        ).encode("utf-8")
+        cdn_req = SimpleNamespace(
+            scheme="http", method="GET", host="prod-jpcdn-aliyun.kurogame.net",
+            path="/prod/client/patch/u6ubWH4wy50y8LDz/com.kurogame.punishing.grayraven.jp/4.9.0/android/Release/Client2Cdn.json",
+        )
+        cdn_flow = SimpleNamespace(request=cdn_req, response=self.make_response(cdn_body))
+        relay.response(cdn_flow)
+        cdn_data = _json.loads(cdn_flow.response.content.decode("utf-8"))
+        self.assertEqual("7.0.3", cdn_data["1829549"]["PatchVersion"])
+
+        # Already live: untouched
+        live_flow = SimpleNamespace(request=ver_req, response=self.make_response(ver_flow.response.content))
+        before = live_flow.response.content
+        relay.response(live_flow)
+        self.assertEqual(before, live_flow.response.content)
+
+
 if __name__ == "__main__":
     unittest.main()

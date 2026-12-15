@@ -255,4 +255,11 @@
     <string name="outbound_proxy_hint">http://主機:連接埠 或 socks5://主機:連接埠</string>
     <string name="outbound_proxy_invalid">請輸入包含主機與連接埠且不含憑證的 HTTP 或 SOCKS5 URL。不能使用本機中繼連接埠 18084 和 18085。</string>
     <string name="outbound_save">儲存</string>
+    <string name="client_cdn_title">官方下載</string>
+    <string name="client_cdn_loading">正在取得 %1$s 官方 CDN 資料…</string>
+    <string name="client_cdn_summary">目前資源 %1$s\n預下載資源 %2$s\n啟動資源 %3$s\n已儲存的檔案\n%4$s</string>
+    <string name="client_cdn_open">開啟 Android 下載頁面</string>
+    <string name="client_cdn_open_failed">無法開啟下載頁面。</string>
+    <string name="client_cdn_failed">無法取得並驗證 %1$s 官方 CDN 資料。</string>
+    <string name="client_cdn_unavailable">無法取得</string>
 </resources>

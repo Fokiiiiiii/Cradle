@@ -255,4 +255,11 @@
     <string name="outbound_proxy_hint">http://호스트:포트 또는 socks5://호스트:포트</string>
     <string name="outbound_proxy_invalid">인증 정보 없이 호스트와 포트가 포함된 HTTP 또는 SOCKS5 URL을 입력하세요. 로컬 릴레이 포트 18084와 18085는 사용할 수 없습니다.</string>
     <string name="outbound_save">저장</string>
+    <string name="client_cdn_title">공식 다운로드</string>
+    <string name="client_cdn_loading">%1$s 공식 CDN 데이터를 가져오는 중…</string>
+    <string name="client_cdn_summary">현재 리소스 %1$s\n사전 다운로드 리소스 %2$s\n시작 리소스 %3$s\n저장된 파일\n%4$s</string>
+    <string name="client_cdn_open">Android 다운로드 열기</string>
+    <string name="client_cdn_open_failed">다운로드 페이지를 열 수 없습니다.</string>
+    <string name="client_cdn_failed">%1$s 공식 CDN 데이터를 확인하고 가져오지 못했습니다.</string>
+    <string name="client_cdn_unavailable">사용할 수 없음</string>
 </resources>

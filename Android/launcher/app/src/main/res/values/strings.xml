@@ -255,4 +255,11 @@
     <string name="outbound_proxy_hint">http://host:port or socks5://host:port</string>
     <string name="outbound_proxy_invalid">Enter an HTTP or SOCKS5 URL with a host and port, without credentials. Local relay ports 18084 and 18085 cannot be used.</string>
     <string name="outbound_save">Save</string>
+    <string name="client_cdn_title">Official downloads</string>
+    <string name="client_cdn_loading">Fetching official CDN data for %1$s…</string>
+    <string name="client_cdn_summary">Current resources %1$s\nPreload resources %2$s\nLaunch resources %3$s\nSaved package\n%4$s</string>
+    <string name="client_cdn_open">Open Android download</string>
+    <string name="client_cdn_open_failed">The download page could not be opened.</string>
+    <string name="client_cdn_failed">Could not obtain verified CDN data for %1$s.</string>
+    <string name="client_cdn_unavailable">Unavailable</string>
 </resources>

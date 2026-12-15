@@ -882,6 +882,57 @@ public final class MainActivity extends Activity {
         return getString(R.string.theme_system);
     }
 
+    private boolean clientCdnBusy;
+
+    private void showClientCdnRegions() {
+        if (clientCdnBusy) return;
+        String[] regions = new String[REGIONS.length];
+        for (int i = 0; i < REGIONS.length; i++) regions[i] = REGIONS[i].name;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.client_cdn_title)
+            .setItems(regions, (dialog, index) -> fetchClientCdn(REGIONS[index]))
+            .show();
+    }
+
+    private void fetchClientCdn(RegionProfile region) {
+        if (clientCdnBusy) return;
+        String version = null;
+        try {
+            version = getPackageManager().getPackageInfo(clientPackage(region), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        String installedVersion = version;
+        File root = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+        File directory = new File(root == null ? getFilesDir() : root, "official-cdn");
+        clientCdnBusy = true;
+        Toast.makeText(this, getString(R.string.client_cdn_loading, region.name), Toast.LENGTH_SHORT).show();
+        executeIfActive(updateExecutor, () -> {
+            try {
+                ClientCdn.Result result = ClientCdn.fetch(region.name, installedVersion, directory);
+                postIfActive(() -> {
+                    clientCdnBusy = false;
+                    String unavailable = getString(R.string.client_cdn_unavailable);
+                    String details = getString(R.string.client_cdn_summary, result.liveBuild,
+                        result.preloadBuild == null ? unavailable : result.preloadBuild,
+                        result.launchBuild == null ? unavailable : result.launchBuild, result.archive.getAbsolutePath());
+                    showDialog(getString(R.string.client_cdn_title) + " · " + region.name, details,
+                        getString(R.string.client_cdn_open), () -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(result.androidSource.toString())));
+                            } catch (android.content.ActivityNotFoundException error) {
+                                reportError("CLIENT_CDN", getString(R.string.client_cdn_open_failed));
+                            }
+                        }, true);
+                });
+            } catch (java.io.IOException error) {
+                postIfActive(() -> {
+                    clientCdnBusy = false;
+                    reportError("CLIENT_CDN", getString(R.string.client_cdn_failed, region.name));
+                });
+            }
+        });
+    }
+
     private void renderRegion() {
         addSubScreenBar(getString(R.string.region));
         content.addView(w.divider());
@@ -895,6 +946,9 @@ public final class MainActivity extends Activity {
             }));
             content.addView(w.divider());
         }
+        content.addView(w.row(getString(R.string.client_cdn_title), null, pal.sub, w.chevronBox(),
+            this::showClientCdnRegions));
+        content.addView(w.divider());
         SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
         boolean enabled = prefs.getBoolean("enabled", false);
         LinearLayout body = padded(18);

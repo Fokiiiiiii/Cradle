@@ -29,6 +29,8 @@ final class LogExport {
         {"Client log command output", "client-log.log"},
         {"Server install log", "install.log", "install.log.tmp"},
         {"MOD apply log", "mod-apply.log"},
+        {"CDN apply log", "cdn-apply.log"},
+        {"Game file check log", "cdn-audit.log"},
     };
 
     private LogExport() { }

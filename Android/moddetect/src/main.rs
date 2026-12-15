@@ -9,9 +9,11 @@ mod local {
     }
 }
 
-#[path = "../../../AscNet.Launcher/src/bundle.rs"]
 #[allow(dead_code)]
-mod bundle;
+mod bundle {
+    include!("../../../AscNet.Launcher/src/bundle.rs");
+    include!("matrix_audit.rs");
+}
 
 const LOGICAL: &str = "assets/temp/lua/matrix.ab";
 
@@ -230,6 +232,48 @@ fn write_cache(cache: &Path, path: &Path, index_hash: &str, state: &str) -> Resu
     fs::write(cache, format!("{name}\n{index_hash}\n{state}\n{hash}\n")).with_context(|| format!("write cache {}", cache.display()))
 }
 
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn publish_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let source = CString::new(source.as_os_str().as_bytes())?;
+    let destination = CString::new(destination.as_os_str().as_bytes())?;
+    if unsafe {
+        libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, source.as_ptr(),
+                      libc::AT_FDCWD, destination.as_ptr(), libc::RENAME_NOREPLACE)
+    } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn publish_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::hard_link(source, destination)
+}
+
+fn publish_missing(source: &Path, destination: &Path, entry: &bundle::Entry) -> Result<()> {
+    let root = destination.parent().context("destination has no parent")?;
+    let temp = root.join(format!(".cradle-repair-{}.tmp", uuid::Uuid::new_v4()));
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let result = (|| -> Result<()> {
+        std::io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        if !bundle::matches_entry(&temp, entry)? { bail!("repair copy failed verification"); }
+        match publish_new(&temp, destination) {
+            Ok(()) => println!("restored"),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error).context("publish repair without overwriting"),
+        }
+        Ok(())
+    })();
+    if temp.exists() { fs::remove_file(temp)?; }
+    result
+}
+
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let first = args.next().context("usage: ascnet-moddetect <matrix-dir> [cache-file] | --verify <bundle>")?;
@@ -239,6 +283,42 @@ fn run() -> Result<()> {
         let destination = args.next().map(PathBuf::from);
         if args.next().is_some() || (first == "--stage-original") != destination.is_some() { bail!("invalid backup arguments"); }
         return backup_action(&root, &name, first.to_str().context("invalid action")?, destination.as_deref());
+    }
+    if first == "--publish-missing" {
+        let source = args.next().map(PathBuf::from).context("missing repair source")?;
+        let destination = args.next().map(PathBuf::from).context("missing repair destination")?;
+        let size = args.next().context("missing size")?.to_string_lossy().parse()?;
+        let sha1 = args.next().context("missing SHA-1")?.to_string_lossy().into_owned();
+        if args.next().is_some() || sha1.len() != 40 || !sha1.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("invalid repair arguments");
+        }
+        let entry = bundle::Entry { file: String::new(), sha1, size, svn: 0, flag: 0 };
+        return publish_missing(&source, &destination, &entry);
+    }
+    if first == "--audit-matrix" {
+        let index = args.next().map(PathBuf::from).context("missing matrix index")?;
+        let packaged = args.next().map(PathBuf::from).context("missing packaged index")?;
+        let root = args.next().map(PathBuf::from).context("missing matrix directory")?;
+        let mode = args.next().context("missing audit mode")?;
+        let progress = args.next().map(PathBuf::from);
+        if args.next().is_some() || (mode != "full" && mode != "missing") {
+            bail!("invalid matrix audit arguments");
+        }
+        return bundle::audit_matrix(&index, &packaged, &root, mode == "full", progress.as_deref());
+    }
+    if first == "--index-rows" {
+        let path = args.next().map(PathBuf::from).context("missing index path")?;
+        if args.next().is_some() { bail!("too many arguments"); }
+        for row in bundle::index_table(&bundle::read_bounded(&path)?)? {
+            if row.file.is_empty() || !row.file.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                || row.file == "." || row.file == ".." || row.sha1.len() != 40
+                || !row.sha1.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                bail!("invalid client resource index row");
+            }
+            println!("{}\t{}\t{}\t{}\t{}", row.file, row.sha1, row.size, row.svn, row.flag);
+        }
+        return Ok(());
     }
     if first == "--verify" {
         let path = args.next().map(PathBuf::from).context("missing bundle path")?;

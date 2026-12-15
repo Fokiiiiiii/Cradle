@@ -354,7 +354,7 @@ class RishClient:
                 time.sleep(delay)
         raise ShizukuUnavailable(reason)
 
-    def run(self, script: str, redact: bool = False, verify_exit: bool = False) -> str:
+    def run(self, script: str, redact: bool = False, verify_exit: bool = False, timeout: int = 300) -> str:
         env = os.environ.copy()
         env["RISH_APPLICATION_ID"] = "com.termux"
         nonce = secrets.token_hex(16) if verify_exit else None
@@ -372,7 +372,7 @@ class RishClient:
                 encoding="utf-8",
                 errors="replace",
                 env=env,
-                timeout=300,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as error:
             raise RuntimeError(f"rish timed out after {error.timeout}s; stdout: {safe(error.stdout)!r}; stderr: {safe(error.stderr)!r}") from None
@@ -443,6 +443,20 @@ def main() -> int:
     logcat = subcommands.add_parser("logcat")
     logcat.add_argument("--package", required=True)
     logcat.add_argument("--capture-id")
+    cdn = subcommands.add_parser("cdn-apply")
+    cdn.add_argument("package")
+    cdn.add_argument("region")
+    cdn.add_argument("version")
+    cdn.add_argument("build")
+    cdn.add_argument("matrix_sha")
+    audit = subcommands.add_parser("cdn-audit")
+    audit.add_argument("package")
+    audit.add_argument("region")
+    audit.add_argument("version")
+    audit.add_argument("plan", nargs="?")
+    audit.add_argument("selected", nargs="?")
+    audit.add_argument("--missing-only", action="store_true")
+    audit.add_argument("--close-game", action="store_true")
     subcommands.add_parser("ping")
     discover = subcommands.add_parser("discover")
     discover.add_argument("--package", required=True)
@@ -489,6 +503,41 @@ def main() -> int:
                 prune_captures(target.parent, target)
             print(json.dumps({"ok": True, "package": args.package, "lines": output.count("\n") + 1}))
             return 0
+        if args.command in ("cdn-apply", "cdn-audit"):
+            import clientcdn
+
+            if not PACKAGE.fullmatch(args.package) or args.region not in clientcdn.REGIONS:
+                raise ValueError("Unsupported client region or package")
+            canonical = clientcdn.REGIONS[args.region][0]
+            if args.region == "cn":
+                compatible = args.package in ("com.kurogame.haru.hero", "com.kurogame.haru.kuro")
+            else:
+                compatible = canonical.rsplit(".", 1)[1] == args.package.rsplit(".", 1)[1]
+            if not compatible or not re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){2}", args.version):
+                raise ValueError("Invalid official CDN request")
+            if args.command == "cdn-apply":
+                if not re.fullmatch(r"[0-9]{1,10}", args.build) or not clientcdn.SHA1.fullmatch(args.matrix_sha):
+                    raise ValueError("Invalid official CDN preload request")
+            elif args.plan is not None and (args.missing_only or not re.fullmatch(r"[0-9a-f]{64}", args.plan)):
+                raise ValueError("Invalid repair plan")
+            elif args.close_game and args.plan is None:
+                raise ValueError("Closing the game requires an explicit repair plan")
+            elif args.selected is not None and not clientcdn.FILE.fullmatch(args.selected):
+                raise ValueError("Invalid selected resource name")
+            client = connected_client(args.rish)
+            detector = Path(__file__).with_name("moddetect-aarch64")
+            digest = hashlib.sha256(detector.read_bytes()).hexdigest()
+            Path(DETECTOR_SHARED).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(detector, DETECTOR_SHARED)
+            client.run(f"set -eu; cp -f '{DETECTOR_SHARED}' '{DETECTOR_EXECUTABLE}'; "
+                       f"test \"$(sha256sum '{DETECTOR_EXECUTABLE}' | cut -d ' ' -f1)\" = '{digest}'; "
+                       f"chmod 0755 '{DETECTOR_EXECUTABLE}'", verify_exit=True)
+            if args.command == "cdn-apply":
+                clientcdn.apply(client, DETECTOR_EXECUTABLE, args.package, args.region, args.version,
+                                args.build, args.matrix_sha.lower())
+            else:
+                clientcdn.audit(client, DETECTOR_EXECUTABLE, args.package, args.region, args.version, args.plan, args.selected, args.missing_only, args.close_game)
+            return 0
         if args.command == "discover":
             detector = Path(__file__).with_name("moddetect-aarch64")
             if not detector.is_file():
@@ -503,6 +552,8 @@ def main() -> int:
                 print(json.dumps({"ok": True, "package": args.package, "bundle": bundle_name}))
             return 0
     except ShizukuUnavailable as error:
+        if args.command == "cdn-audit":
+            print("CRADLE_AUDIT_SHIZUKU_UNAVAILABLE", flush=True)
         print(json.dumps({"ok": False, "unavailable": True, "error": str(error)}))
         return 1
     except (OSError, RuntimeError, ValueError) as error:

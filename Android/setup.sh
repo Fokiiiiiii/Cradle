@@ -664,14 +664,14 @@ case ${1:-} in
 esac
 
 case ${1:-} in
-    mod-probe|mod-install|mod-remove|mod-apply)
+    mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply)
         mod_operation_lock "$HOME/.cache/infinite-loop-mod.lock"
         ;;
 esac
 
 # MOD commands may run alongside the server. Hold their release files in place while they use them.
 case ${1:-} in
-    install|mod-probe|mod-install|mod-remove|mod-apply|client-log|shizuku-status|status|account-create)
+    install|mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply|client-log|shizuku-status|status|account-create)
         if command -v flock >/dev/null; then
             component_lock="$HOME/.cache/infinite-loop-components.lock"
             mkdir -p "${component_lock%/*}"
@@ -692,9 +692,25 @@ if [[ -d $release/server ]]; then
     fi
 fi
 
+case ${1:-} in
+    cdn-run)
+        [[ $# -ge 4 && $2 =~ ^[0-9a-f]{32}$ && ( $3 == cdn-audit || $3 == cdn-apply ) ]] \
+            || die 'Invalid CDN operation'
+        export CRADLE_CDN_JOB=$2
+        shift 2
+        exec bash "$0" "$@"
+        ;;
+    cdn-progress)
+        [[ $# == 2 && $2 =~ ^[0-9a-f]{32}$ ]] || die 'Invalid CDN progress request'
+        status_file="$HOME/.cache/infinite-loop-logs/.cdn-$2.progress"
+        [[ ! -s $status_file ]] || cat -- "$status_file"
+        exit 0
+        ;;
+esac
+
 if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
     case ${1:-} in
-        install|start|relay-only|maintenance|client-log|mod-probe|mod-install|mod-remove|mod-apply)
+        install|start|relay-only|maintenance|client-log|mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply)
             log_name=$1
             [[ $log_name != start ]] || log_name=start-cradle
             share=/sdcard/Download/InfiniteLoop
@@ -719,10 +735,14 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             kill "$syncer" 2>/dev/null || true
             wait "$syncer" 2>/dev/null || true
             rm -f -- "$share/$log_name.log.tmp" 2>/dev/null || true
-            if (( code == 0 )) && [[ $log_name != start-cradle ]]; then
+            if (( code == 0 )) && [[ $log_name != start-cradle && $log_name != cdn-audit && $log_name != cdn-apply ]]; then
                 rm -f -- "$work_log" "$share/$log_name.log" 2>/dev/null || true
             else
                 publish "$log_name.log"
+            fi
+            if [[ ${CRADLE_CDN_JOB:-} =~ ^[0-9a-f]{32}$ ]]; then
+                rm -f -- "$HOME/.cache/infinite-loop-logs/.cdn-$CRADLE_CDN_JOB.progress" \
+                    "$HOME/.cache/infinite-loop-logs/.cdn-$CRADLE_CDN_JOB.tmp"
             fi
             exit "$code"
             ;;
@@ -859,7 +879,7 @@ case ${1:-} in
         trap 'exit 129' HUP
         mkdir -p "$stage/runtime" "$stage/rish" "$stage/builder/wheels" "$stage/Mods"
         install -m 0700 "$0" "$stage/setup.sh"
-        install -m 0700 "$script_dir/runtime/"{modctl.py,moddetect-aarch64} "$stage/runtime/"
+        install -m 0700 "$script_dir/runtime/"{modctl.py,clientcdn.py,moddetect-aarch64} "$stage/runtime/"
         install -m 0700 "$script_dir/runtime/rish/rish" "$stage/rish/"
         install -m 0600 "$script_dir/runtime/rish/"{rish_shizuku.dex,LICENSE} "$stage/rish/"
         install -m 0700 "$script_dir/pgr_gm_bundle.py" "$stage/builder/"
@@ -1047,6 +1067,14 @@ case ${1:-} in
         [[ ( $# == 4 || $# == 6 ) && $3 =~ ^[01]$ && $4 =~ ^[01]$ && ( $# == 4 || $5 == local || $5 == remote ) ]] \
             || die 'Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>'
         apply_mods "$2" "$3" "$4" "${5:-off}" "${6:-}"
+        ;;
+    cdn-audit)
+        [[ $# -ge 4 && $# -le 7 ]] || die 'Usage: setup.sh cdn-audit <package> <region> <version> [--missing-only | repair-plan [filename] [--close-game]]'
+        python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" "$@"
+        ;;
+    cdn-apply)
+        [[ $# == 6 ]] || die 'Usage: setup.sh cdn-apply <package> <region> <version> <build> <matrix-sha1>'
+        python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" cdn-apply "$2" "$3" "$4" "$5" "$6"
         ;;
     shizuku-status)
         # "running": rish reaches Shizuku (`id` reports the shell user). "stopped": Shizuku says its server is not running.

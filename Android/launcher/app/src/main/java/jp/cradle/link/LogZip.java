@@ -52,7 +52,8 @@ final class LogZip {
     static boolean isLogFile(String name) {
         return java.util.Arrays.asList("start-cradle.log", "start-cradle.log.tmp", "relay.log", "outbound-proxy.log", "mongodb.log",
             "client.log", "client-log.log", "client-log.log.tmp", "install.log", "install.log.tmp",
-            "update-progress.txt", "mod-apply.log", "mod-apply.log.tmp", "mod-install.log",
+            "update-progress.txt", "mod-apply.log", "mod-apply.log.tmp", "mod-install.log", "cdn-apply.log", "cdn-apply.log.tmp",
+            "cdn-audit.log", "cdn-audit.log.tmp",
             "mod-remove.log", "mod-remove.log.tmp", "mod-install.log.tmp", "mod-probe.log", "mod-probe.log.tmp",
             "relay-only.log", "relay-only.log.tmp", "maintenance.log", "maintenance.log.tmp").contains(name);
     }

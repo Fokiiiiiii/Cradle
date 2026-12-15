@@ -167,7 +167,10 @@ final class Widgets {
         LinearLayout group = new LinearLayout(context);
         group.setGravity(Gravity.CENTER_VERTICAL);
         for (int index = 0; index < views.length; index++) {
-            LinearLayout.LayoutParams layout = params(WRAP, WRAP);
+            ViewGroup.LayoutParams size = views[index].getLayoutParams();
+            int width = size != null && size.width > 0 ? size.width : WRAP;
+            int height = size != null && size.height > 0 ? size.height : WRAP;
+            LinearLayout.LayoutParams layout = params(width, height);
             if (index > 0) layout.leftMargin = dp(10);
             group.addView(views[index], layout);
         }

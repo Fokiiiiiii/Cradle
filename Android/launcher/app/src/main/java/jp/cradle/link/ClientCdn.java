@@ -1,16 +1,11 @@
 package jp.cradle.link;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.LinkedHashMap;
@@ -20,8 +15,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 final class ClientCdn {
     private static final int TEXT_LIMIT = 256 * 1024;
@@ -77,15 +70,15 @@ final class ClientCdn {
     }
 
     static final class Result {
-        final File archive;
+        final String applicationVersion;
         final String liveBuild;
         final String preloadBuild;
         final String matrixHash;
         final String launchBuild;
         final URI androidSource;
 
-        Result(File archive, String liveBuild, String preloadBuild, String matrixHash, String launchBuild, URI androidSource) {
-            this.archive = archive;
+        Result(String applicationVersion, String liveBuild, String preloadBuild, String matrixHash, String launchBuild, URI androidSource) {
+            this.applicationVersion = applicationVersion;
             this.liveBuild = liveBuild;
             this.preloadBuild = preloadBuild;
             this.matrixHash = matrixHash;
@@ -96,15 +89,28 @@ final class ClientCdn {
 
     private ClientCdn() {}
 
-    static Result fetch(String region, String installedVersion, File directory) throws IOException {
-        return fetch(region, installedVersion, directory, ClientCdn::readWithMirror);
+    static URI downloadPage(String code) {
+        return androidSource(REGIONS.get(code), null);
     }
 
-    static Result fetch(String code, String installedVersion, File directory, Fetcher fetcher) throws IOException {
+    static Result fetchMetadata(String region, String installedVersion) throws IOException {
+        return fetchMetadata(region, installedVersion, ClientCdn::readWithMirror);
+    }
+
+    static Result fetchMetadata(String code, String installedVersion, Fetcher fetcher) throws IOException {
+        return fetch(code, installedVersion, fetcher, false);
+    }
+
+    static Result fetch(String code, String installedVersion, Fetcher fetcher) throws IOException {
+        return fetch(code, installedVersion, fetcher, true);
+    }
+
+    private static Result fetch(String code, String installedVersion, Fetcher fetcher, boolean verifyIndexes) throws IOException {
         Region region = REGIONS.get(code);
         if (region == null) throw new IOException("Unsupported client region");
         byte[] config = null;
         String route = null;
+        String appVersion = null;
         Set<String> versions = new LinkedHashSet<>();
         if (installedVersion != null) {
             Matcher version = APP_VERSION.matcher(installedVersion);
@@ -118,6 +124,7 @@ final class ClientCdn {
                 byte[] body = fetcher.read(region.origin() + "client/config/" + candidate + "config.tab", TEXT_LIMIT);
                 if (build(rows(body).get("LeastVersionFile")) == null) continue;
                 config = body;
+                appVersion = version;
                 route = region.origin() + "client/patch/" + candidate + "Release/";
                 break;
             } catch (IOException ignored) {
@@ -135,47 +142,38 @@ final class ClientCdn {
         if (sha == null || !sha.matches("(?i)[a-f0-9]{40}")) throw new IOException("Matrix SHA-1 missing");
         sha = sha.toLowerCase(Locale.ROOT);
         int size = preloading ? positiveSize(fields.get("PreloadSize")) : INDEX_LIMIT;
-        byte[] matrix = fetcher.read(route + matrixBuild + "/matrix/index", size);
-        if (!sha.equals(sha1(matrix)) || (preloading && size != matrix.length)) {
-            throw new IOException("Matrix index failed official integrity verification");
+        if (verifyIndexes) {
+            byte[] matrix = fetcher.read(route + matrixBuild + "/matrix/index", size);
+            if (!sha.equals(sha1(matrix)) || (preloading && size != matrix.length)) {
+                throw new IOException("Matrix index failed official integrity verification");
+            }
         }
 
-        Map<String, byte[]> archive = new LinkedHashMap<>();
-        archive.put("config.tab", config);
-        archive.put("matrix/" + matrixBuild + "/index", matrix);
-        byte[] updates = optional(fetcher, route + "LastBuildVersion.json", TEXT_LIMIT);
-        if (updates != null) archive.put("LastBuildVersion.json", updates);
-        byte[] cdn = optional(fetcher, route + "Client2Cdn.json", TEXT_LIMIT);
-        if (cdn != null) archive.put("Client2Cdn.json", cdn);
         byte[] store = optional(fetcher, region.origin() + "client/patch/config.js", TEXT_LIMIT);
-        if (store != null) archive.put("config.js", store);
 
         String launchBuild = build(fields.get("LeastLaunchVersion"));
         if (preloading) {
             byte[] prerelease = optional(fetcher, route + target + "/LastBuildVersion.json", TEXT_LIMIT);
             if (prerelease != null) {
-                archive.put(target + "/LastBuildVersion.json", prerelease);
                 Matcher launch = LAUNCH_VERSION.matcher(new String(prerelease, StandardCharsets.UTF_8));
                 if (launch.find()) launchBuild = build(launch.group(1));
             }
-            byte[] prereleaseCdn = optional(fetcher, route + target + "/Client2Cdn.json", TEXT_LIMIT);
-            if (prereleaseCdn != null) archive.put(target + "/Client2Cdn.json", prereleaseCdn);
         }
-        if (launchBuild == null && updates != null) {
-            Matcher launch = LAUNCH_VERSION.matcher(new String(updates, StandardCharsets.UTF_8));
-            if (launch.find()) launchBuild = build(launch.group(1));
+        if (launchBuild == null) {
+            byte[] updates = optional(fetcher, route + "LastBuildVersion.json", TEXT_LIMIT);
+            if (updates != null) {
+                Matcher launch = LAUNCH_VERSION.matcher(new String(updates, StandardCharsets.UTF_8));
+                if (launch.find()) launchBuild = build(launch.group(1));
+            }
         }
-        if (launchBuild != null) {
+        if (launchBuild != null && verifyIndexes) {
             byte[] launch = optional(fetcher, route + launchBuild + "/launch/index", TEXT_LIMIT);
-            if (launch != null && new String(launch, StandardCharsets.US_ASCII).startsWith("UnityFS\0")) {
-                archive.put("launch/" + launchBuild + "/index", launch);
-            } else launchBuild = null;
+            if (launch == null || !new String(launch, StandardCharsets.US_ASCII).startsWith("UnityFS\0")) {
+                launchBuild = null;
+            }
         }
 
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Could not create CDN folder");
-        File file = new File(directory, code + "-official-cdn.zip");
-        writeArchive(file, archive);
-        return new Result(file, live, preloading ? target : null, sha, launchBuild, androidSource(region, store));
+        return new Result(appVersion, live, preloading ? target : null, sha, launchBuild, androidSource(region, store));
     }
 
     private static Map<String, String> rows(byte[] body) {
@@ -283,24 +281,4 @@ final class ClientCdn {
         }
     }
 
-    private static void writeArchive(File destination, Map<String, byte[]> files) throws IOException {
-        File temporary = File.createTempFile("official-cdn-", ".tmp", destination.getParentFile());
-        try {
-            try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(temporary))) {
-                for (Map.Entry<String, byte[]> item : files.entrySet()) {
-                    zip.putNextEntry(new ZipEntry(item.getKey()));
-                    zip.write(item.getValue());
-                    zip.closeEntry();
-                }
-            }
-            try {
-                Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary.toPath());
-        }
-    }
 }

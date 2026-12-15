@@ -52,4 +52,12 @@ public final class ClientPackagesTest {
         assertEquals(-1, ClientPackages.detect(REGIONS, Collections.singletonList("com.termux")));
         assertEquals(-1, ClientPackages.detect(REGIONS, Collections.emptyList()));
     }
+    @Test
+    public void aPreferredRegionIsKeptOnlyWhenItsClientIsInstalled() {
+        String en = "com.kurogame.gplay.punishing.grayraven.en";
+        String jp = "com.herogame.gplay.punishing.grayraven.jp";
+        assertEquals(1, ClientPackages.detect(REGIONS, Arrays.asList(en, jp), 1));
+        assertEquals(0, ClientPackages.detect(REGIONS, Collections.singletonList(en), 1));
+        assertEquals(-1, ClientPackages.detect(REGIONS, Collections.emptyList(), 1));
+    }
 }

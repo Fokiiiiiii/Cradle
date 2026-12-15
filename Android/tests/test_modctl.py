@@ -34,6 +34,16 @@ from modctl import (
 
 
 class ModControlTests(unittest.TestCase):
+    def test_client_audit_requires_live_shizuku_before_staging_the_detector(self):
+        argv = ["modctl", "--verified", "cdn-audit", "com.herogame.gplay.punishing.grayraven.jp", "jp", "4.9.1"]
+        with patch.object(sys, "argv", argv), \
+                patch.object(modctl, "connected_client", side_effect=ShizukuUnavailable("unavailable")) as connect, \
+                patch.object(modctl.shutil, "copyfile") as copyfile, contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(1, modctl.main())
+        connect.assert_called_once_with(os.path.expanduser("~/.local/share/infinite-loop/rish/rish"))
+        copyfile.assert_not_called()
+        self.assertIn("CRADLE_AUDIT_SHIZUKU_UNAVAILABLE", output.getvalue())
+
     def test_logcat_follows_the_game_process_or_filters_by_package(self):
         script = logcat_script("com.kurogame.punishing.grayraven.en")
         self.assertIn('package=com.kurogame.punishing.grayraven.en', script)

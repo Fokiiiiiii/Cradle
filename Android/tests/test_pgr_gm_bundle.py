@@ -143,8 +143,8 @@ class GmBundleTests(unittest.TestCase):
     def test_four_mod_selections_are_independent(self):
         self.assertEqual([], selected_mod_ids(MODS, gm=False, lua=False))
         self.assertEqual(["core", "gm-menu"], selected_mod_ids(MODS, gm=True, lua=False))
-        self.assertEqual(["arena-forge", "ascnet-menu", "core"], selected_mod_ids(MODS, gm=False, lua=True))
-        self.assertEqual(["arena-forge", "ascnet-menu", "core", "gm-menu"], selected_mod_ids(MODS, gm=True, lua=True))
+        self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "core"], selected_mod_ids(MODS, gm=False, lua=True))
+        self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "core", "gm-menu"], selected_mod_ids(MODS, gm=True, lua=True))
 
     def test_preload_runtime_contains_only_selected_modules(self):
         gm = build_preload_runtime(MODS, gm=True, lua=False)
@@ -161,6 +161,8 @@ class GmBundleTests(unittest.TestCase):
         self.assertIn('__ascnetPreload["XAscNet/XAscNetMenuBoot"]', both)
         self.assertIn('__ascnetPreload["XAscNet/XAscNetI18n"]', both)
         self.assertIn('__ascnetPreload["XAscNet/XAscNetArenaForgeBoot"]', both)
+        self.assertIn('__ascnetPreload["XAscNet/XAscNetLegacyLobbyBoot"]', lua)
+        self.assertNotIn('__ascnetPreload["XAscNet/XAscNetLegacyLobbyBoot"]', gm)
 
     def test_protected_lz4_transform_round_trips(self):
         import lz4.block

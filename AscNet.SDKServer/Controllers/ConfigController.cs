@@ -191,8 +191,10 @@ namespace AscNet.SDKServer.Controllers
             app.MapGet("/prod/client/notice/pic/{fileName}", HandleNoticePicRequest);
             app.MapGet("/prod/client/notice/html/{fileName}", HandleNoticeHtmlRequest);
 
-            app.MapGet("/prod/client/patch/{cdnKey}/{package}/4.9.0/android/Release/LastBuildVersion.json", HandleJpPreloadLastBuildVersionRequest);
-            app.MapGet("/prod/client/patch/{cdnKey}/{package}/4.9.0/android/Release/Client2Cdn.json", HandleJpPreloadClient2CdnRequest);
+            app.MapGet("/prod/client/patch/{cdnKey}/{package}/4.9.0/android/Release/LastBuildVersion.json",
+                (Delegate)HandleJpPreloadLastBuildVersionRequest);
+            app.MapGet("/prod/client/patch/{cdnKey}/{package}/4.9.0/android/Release/Client2Cdn.json",
+                (Delegate)HandleJpPreloadClient2CdnRequest);
             app.MapGet("/prod/client/patch/{**rest}", (string rest) =>
                 Results.Redirect($"http://prod-jpcdn-ak.pgr-game.com/prod/client/patch/{rest}", permanent: false));
 

@@ -127,18 +127,46 @@ public static class ActivityScheduleService
     /// the season end. Rounds must change on the weekly reset because that reset clears the per-week Passport task claims and counters
     /// (TaskModule.EnsureMissionResets). The client gates each round by CheckInTimeByTimeId. Empty when the season has no dated start.
     /// </summary>
-    internal static List<(long TimeId, long Start, long End)> PassportRoundWindows(PassportActivityTable season)
+    private static readonly Lazy<Dictionary<long, int>> EntryIndexById = new(() =>
     {
-        List<(long, long, long)> windows = [];
+        IReadOnlyList<ActivityScheduleEntry> all = Entries.Value;
+        Dictionary<long, int> map = new(all.Count);
+        for (int i = 0; i < all.Count; i++)
+            map[all[i].Id] = i;
+        return map;
+    });
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (long Start, long End, (long TimeId, long Start, long End)[] Windows)> PassportRoundWindowsCache = new();
+
+    internal static IReadOnlyList<(long TimeId, long Start, long End)> PassportRoundWindows(PassportActivityTable season)
+    {
         if (season.TimeId is not > 0 || !TryGet(season.TimeId.Value, out ActivityScheduleEntry schedule) || schedule.StartTime <= 0)
-            return windows;
-        long[] rounds = TableReaderV2.Parse<PassportTaskGroupTable>()
-            .Where(group => group.Group == season.WeekTaskGroup && group.Type == 2 && group.TimeId is > 0)
-            .Select(group => (long)group.TimeId!.Value).OrderBy(id => id).ToArray();
+            return Array.Empty<(long, long, long)>();
+        if (TestEntries.Count == 0
+            && PassportRoundWindowsCache.TryGetValue(season.Id, out var cached)
+            && cached.Start == schedule.StartTime && cached.End == schedule.EndTime)
+        {
+            return cached.Windows;
+        }
+        IReadOnlyDictionary<int, IReadOnlyList<PassportTaskGroupTable>> groupsByGroup =
+            TableReaderV2.GetOrBuildLookup<PassportTaskGroupTable, int>("Group", static g => g.Group);
+        if (!groupsByGroup.TryGetValue(season.WeekTaskGroup, out IReadOnlyList<PassportTaskGroupTable>? weekGroups))
+            return Array.Empty<(long, long, long)>();
+        List<long> rounds = new(weekGroups.Count);
+        for (int i = 0; i < weekGroups.Count; i++)
+        {
+            PassportTaskGroupTable group = weekGroups[i];
+            if (group.Type == 2 && group.TimeId is > 0)
+                rounds.Add(group.TimeId.Value);
+        }
+        rounds.Sort();
         long firstReset = schedule.StartTime + Handlers.TaskModule.RemainingSecondsInWeeklyResetPeriod(schedule.StartTime);
-        for (int index = 0; index < rounds.Length; index++)
-            windows.Add((rounds[index], index == 0 ? schedule.StartTime : firstReset + (index - 1) * 604_800L,
-                index == rounds.Length - 1 ? schedule.EndTime : firstReset + index * 604_800L));
+        (long, long, long)[] windows = new (long, long, long)[rounds.Count];
+        for (int index = 0; index < rounds.Count; index++)
+            windows[index] = (rounds[index], index == 0 ? schedule.StartTime : firstReset + (index - 1) * 604_800L,
+                index == rounds.Count - 1 ? schedule.EndTime : firstReset + index * 604_800L);
+        if (TestEntries.Count == 0)
+            PassportRoundWindowsCache[season.Id] = (schedule.StartTime, schedule.EndTime, windows);
         return windows;
     }
 
@@ -260,13 +288,51 @@ public static class ActivityScheduleService
     public static bool IsOpen(long timeId, DateTimeOffset now) =>
         TryGet(timeId, out ActivityScheduleEntry entry) && entry.IsOpen(now);
 
+    public static bool IsOpen(long timeId, long unixTime) =>
+        TryGet(timeId, out ActivityScheduleEntry entry)
+        && (entry.StartTime == 0 || unixTime >= entry.StartTime)
+        && (entry.EndTime == 0 || unixTime < entry.EndTime);
+
     /// <summary>Test-only schedule override consulted before the real entries; tests restore it in finally.</summary>
     internal static IReadOnlyList<ActivityScheduleEntry> TestEntries = [];
 
     public static bool TryGet(long timeId, out ActivityScheduleEntry entry)
     {
-        entry = TestEntries.Concat(Entries.Value).FirstOrDefault(row => row.Id == timeId);
-        return entry.Id != 0;
+        IReadOnlyList<ActivityScheduleEntry> testEntries = TestEntries;
+        if (testEntries.Count > 0)
+        {
+            for (int i = 0; i < testEntries.Count; i++)
+            {
+                if (testEntries[i].Id == timeId)
+                {
+                    entry = testEntries[i];
+                    return entry.Id != 0;
+                }
+            }
+        }
+        Dictionary<long, int> indexMap = EntryIndexById.Value;
+        IReadOnlyList<ActivityScheduleEntry> all = Entries.Value;
+        if (indexMap.TryGetValue(timeId, out int idx))
+        {
+            // Read directly from the backing array so in-place test schedule overrides stay visible.
+            ActivityScheduleEntry current = all[idx];
+            if (current.Id == timeId)
+            {
+                entry = current;
+                return entry.Id != 0;
+            }
+        }
+        // Fallback when a test replaces any existing slot in-place with a previously absent TimeId.
+        for (int i = all.Count - 1; i >= 0; i--)
+        {
+            if (all[i].Id == timeId)
+            {
+                entry = all[i];
+                return entry.Id != 0;
+            }
+        }
+        entry = default;
+        return false;
     }
 
     private static IEnumerable<ActivityScheduleEntry> TheatreDecorationEntries()

@@ -5,6 +5,44 @@ namespace AscNet.SDKServer
     public class SDKServer
     {
         public static readonly Logger log = new(typeof(SDKServer), Logging.LogLevel.DEBUG, Logging.LogLevel.DEBUG);
+        private static volatile WebApplication? runningApp;
+
+        public static void Stop()
+        {
+            WebApplication? app = Interlocked.Exchange(ref runningApp, null);
+            if (app is null)
+                return;
+
+            try
+            {
+                app.StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"SDKServer stop encountered {ex.GetType().Name}");
+            }
+        }
+
+        internal static void ConfigureServices(WebApplicationBuilder builder)
+        {
+            builder.Services.AddResponseCompression(options =>
+            {
+                options.EnableForHttps = true;
+                options.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>();
+                options.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>();
+                options.MimeTypes = Microsoft.AspNetCore.ResponseCompression.ResponseCompressionDefaults.MimeTypes.Concat(
+                    ["text/tab-separated-values", "application/json", "text/html", "text/plain"]);
+            });
+            builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(options =>
+                options.Level = System.IO.Compression.CompressionLevel.Fastest);
+            builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(options =>
+                options.Level = System.IO.Compression.CompressionLevel.Fastest);
+        }
+
+        internal static void ConfigureMiddleware(WebApplication app)
+        {
+            app.UseResponseCompression();
+        }
 
         public static void Main(string[] args)
         {
@@ -13,8 +51,10 @@ namespace AscNet.SDKServer
 
             // Disables default logger
             builder.Logging.ClearProviders();
+            ConfigureServices(builder);
 
             var app = builder.Build();
+            ConfigureMiddleware(app);
 
             foreach (string url in GetUrls(args))
                 if (!app.Urls.Contains(url))
@@ -25,6 +65,8 @@ namespace AscNet.SDKServer
                 app.Urls.Add("http://*:80");
                 app.Urls.Add("https://*:443");
             }
+
+            app.UseMiddleware<RequestLoggingMiddleware>();
 
             IEnumerable<Type> controllers = AppDomain.CurrentDomain.GetAssemblies()
                 .SelectMany(s => s.GetTypes())
@@ -39,9 +81,18 @@ namespace AscNet.SDKServer
 #endif
             }
 
-            app.UseMiddleware<RequestLoggingMiddleware>();
-
-            new Thread(() => app.Run()).Start();
+            runningApp = app;
+            new Thread(() =>
+            {
+                try
+                {
+                    app.Run();
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"SDKServer stopped with error: {ex.GetType().Name}: {ex.Message}");
+                }
+            }).Start();
             log.Info($"{nameof(SDKServer)} started in port {string.Join(", ", app.Urls.Select(x => x.Split(':').Last()))}!");
         }
 

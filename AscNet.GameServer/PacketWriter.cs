@@ -8,6 +8,9 @@ internal sealed class PacketWriter
     // Account for packet, queue entry and optional completion fence even for tiny payloads.
     private const int PacketOverhead = 256;
     private const int QueueBudget = PacketCodec.MaxFrameLength + PacketOverhead;
+    private const int MaxBatchBytes = 256 * 1024;
+    private const int MaxBatchPackets = 128;
+
     private readonly TcpClient client;
     private readonly Action<Exception?> onClosed;
     private readonly bool encrypted;
@@ -19,6 +22,7 @@ internal sealed class PacketWriter
     private Task? worker;
     private int queuedBytes;
     private bool completing;
+    private bool closedDisposed;
 
     internal PacketWriter(TcpClient client, Action<Exception?> onClosed, bool encrypted = true)
     {
@@ -34,17 +38,20 @@ internal sealed class PacketWriter
         {
             if (completing)
             {
+                packet.ReleasePooledContent();
                 written?.TrySetCanceled();
                 return written?.Task;
             }
             worker ??= Task.Run(WriteLoopAsync);
-            if (packet.Content.Length > QueueBudget - queuedBytes - PacketOverhead
+            int contentLen = packet.EffectiveContentLength;
+            if (contentLen > QueueBudget - queuedBytes - PacketOverhead
                 || !outgoing.Writer.TryWrite((packet, written, onWritten)))
             {
+                packet.ReleasePooledContent();
                 written?.TrySetCanceled();
                 Close();
             }
-            else queuedBytes += packet.Content.Length + PacketOverhead;
+            else queuedBytes += contentLen + PacketOverhead;
         }
         return written?.Task;
     }
@@ -55,7 +62,11 @@ internal sealed class PacketWriter
         {
             completing = true;
             outgoing.Writer.TryComplete();
-            if (worker is null) client.Close();
+            if (worker is null)
+            {
+                try { client.Close(); } catch { }
+                DisposeClosedLocked();
+            }
             return worker ?? Task.CompletedTask;
         }
     }
@@ -66,27 +77,58 @@ internal sealed class PacketWriter
         {
             completing = true;
             outgoing.Writer.TryComplete();
-            closed.Cancel();
-            client.Close();
+            if (!closedDisposed)
+            {
+                try { closed.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+            try { client.Close(); } catch { }
+        }
+    }
+
+    private void DisposeClosedLocked()
+    {
+        if (!closedDisposed)
+        {
+            closedDisposed = true;
+            closed.Dispose();
         }
     }
 
     private async Task WriteLoopAsync()
     {
         Exception? failure = null;
-        TaskCompletionSource? current = null;
         CancellationTokenSource writeTimeout = new();
         CancellationTokenRegistration closeReg = closed.Token.Register(static state =>
         {
             try { ((CancellationTokenSource)state!).Cancel(); }
             catch (ObjectDisposedException) { }
         }, writeTimeout);
+        using PacketCodec.ReusableFrameBufferWriter batchWriter = new(16384);
+        List<(Packet Packet, TaskCompletionSource? Written, Action? OnWritten)> batch = new(32);
+
         try
         {
             NetworkStream stream = client.GetStream();
-            await foreach (var entry in outgoing.Reader.ReadAllAsync(closed.Token))
+            ChannelReader<(Packet Packet, TaskCompletionSource? Written, Action? OnWritten)> reader = outgoing.Reader;
+
+            while (await reader.WaitToReadAsync(closed.Token).ConfigureAwait(false))
             {
-                current = entry.Written;
+                batch.Clear();
+                batchWriter.Reset();
+                int batchBytes = 0;
+
+                while (batch.Count < MaxBatchPackets && batchWriter.WrittenCount < MaxBatchBytes && reader.TryRead(out var entry))
+                {
+                    batch.Add(entry);
+                    batchBytes += entry.Packet.EffectiveContentLength + PacketOverhead;
+                    batchWriter.AppendPacket(entry.Packet, encrypted);
+                    entry.Packet.ReleasePooledContent();
+                }
+
+                if (batch.Count == 0)
+                    continue;
+
                 if (!writeTimeout.TryReset())
                 {
                     closed.Token.ThrowIfCancellationRequested();
@@ -99,34 +141,48 @@ internal sealed class PacketWriter
                         catch (ObjectDisposedException) { }
                     }, writeTimeout);
                 }
+
                 writeTimeout.CancelAfter(TimeSpan.FromSeconds(10));
                 try
                 {
-                    using PacketCodec.EncodedFrame frame = PacketCodec.EncodePooled(entry.Packet, encrypted);
-                    await stream.WriteAsync(frame.Memory, writeTimeout.Token);
+                    await stream.WriteAsync(batchWriter.WrittenMemory, writeTimeout.Token).ConfigureAwait(false);
                 }
                 finally
                 {
                     writeTimeout.CancelAfter(Timeout.Infinite);
                 }
-                lock (gate) queuedBytes -= entry.Packet.Content.Length + PacketOverhead;
-                entry.OnWritten?.Invoke();
-                current?.TrySetResult();
-                current = null;
+
+                lock (gate) queuedBytes -= batchBytes;
+                for (int i = 0; i < batch.Count; i++)
+                {
+                    var item = batch[i];
+                    try { item.OnWritten?.Invoke(); } catch { }
+                    item.Written?.TrySetResult();
+                }
+                batch.Clear();
             }
         }
         catch (Exception exception)
         {
             failure = exception;
-            current?.TrySetCanceled();
+            for (int i = 0; i < batch.Count; i++)
+            {
+                batch[i].Packet.ReleasePooledContent();
+                batch[i].Written?.TrySetCanceled();
+            }
         }
         finally
         {
             closeReg.Dispose();
             writeTimeout.Dispose();
-            Close();
-            while (outgoing.Reader.TryRead(out var entry)) entry.Written?.TrySetCanceled();
-            onClosed(failure);
+            try { Close(); } catch { }
+            while (outgoing.Reader.TryRead(out var entry))
+            {
+                entry.Packet.ReleasePooledContent();
+                entry.Written?.TrySetCanceled();
+            }
+            lock (gate) DisposeClosedLocked();
+            try { onClosed(failure); } catch { }
         }
     }
 }

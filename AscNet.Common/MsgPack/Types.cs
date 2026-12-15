@@ -423,6 +423,9 @@ namespace AscNet.Common.MsgPack
         [BsonDictionaryOptions(DictionaryRepresentation.ArrayOfDocuments)]
         public Dictionary<int, long> TeamData { get; set; }
         public string? TeamName { get; set; }
+        public int SelectedGeneralSkill { get; set; }
+        public int EnterCgIndex { get; set; }
+        public int SettleCgIndex { get; set; }
     }
 
     [MessagePackObject(true)]
@@ -3154,6 +3157,9 @@ public sealed class NotifyBfrtProgressInfo
             public Dictionary<int, long> TeamData { get; set; }
             public Int32 FirstFightPos { get; set; }
             public String TeamName { get; set; }
+            public Int32 SelectedGeneralSkill { get; set; }
+            public Int32 EnterCgIndex { get; set; }
+            public Int32 SettleCgIndex { get; set; }
         }
 
         public TeamSetTeamRequestTeamData TeamData { get; set; }
@@ -4155,6 +4161,7 @@ public sealed class StrongholdGroupStageData
 {
     public Int32 Id { get; set; }
     public List<UInt32> StageIds { get; set; } = new();
+    [MongoDB.Bson.Serialization.Attributes.BsonSerializer(typeof(AscNet.Common.Database.LegacyCompatibleIntDictionarySerializer))]
     public Dictionary<Int32, Int32> StageBuffId { get; set; } = new();
     public Int32 SupportId { get; set; }
     public Int32 ExtendBuffId { get; set; }

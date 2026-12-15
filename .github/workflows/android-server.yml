@@ -9,6 +9,7 @@ on:
       - 'AscNet.GameServer/**'
       - 'AscNet.SDKServer/**'
       - 'AscNet.Logging/**'
+      - 'AscNet.Table/**'
       - 'Resources/**'
       - 'Android/relay.py'
       - 'Android/outbound_proxy.py'

@@ -33,11 +33,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nuget/packages
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Packages.props', 'NuGet.Config') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
+      - uses: actions/cache@v4
+        with:
+          path: |
+            AscNet.Table/bin
+            AscNet.Table/obj
+          key: ${{ runner.os }}-${{ runner.arch }}-table-${{ hashFiles('AscNet.Table/**', 'Resources/table/**/*.tsv') }}
       - name: Test Android server packaging
         run: python3 -m unittest discover -s Android/tests -p test_rolling_server.py
       # Error reporting for this repository only. The SDK lives on the sentry-overlay branch, never on this one.
@@ -66,12 +78,16 @@ jobs:
           overwrite: true
           compression-level: 0
           retention-days: 2
-  check-head:
+
+  publish:
     needs: build
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    outputs:
-      current: ${{ steps.head.outputs.current }}
+    permissions:
+      contents: write
+    concurrency:
+      group: android-server-publish
+      cancel-in-progress: false
     steps:
       - name: Check default branch head
         id: head
@@ -81,25 +97,18 @@ jobs:
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
           if [[ $head == "$GITHUB_SHA" ]]; then echo 'current=true' >> "$GITHUB_OUTPUT"; fi
-
-  publish:
-    needs: check-head
-    if: needs.check-head.outputs.current == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: android-server-publish
-      cancel-in-progress: false
-    steps:
       - uses: actions/checkout@v5
+        if: steps.head.outputs.current == 'true'
         with:
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/download-artifact@v4
+        if: steps.head.outputs.current == 'true'
         with:
           name: android-server-${{ github.sha }}
           path: dist
       - name: Publish Android server
+        if: steps.head.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

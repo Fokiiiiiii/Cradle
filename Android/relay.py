@@ -206,6 +206,8 @@ def _apply_jp_preload_config(lines: list[str]) -> tuple[list[str], bool]:
         "DocumentVersion": preload_ver,
         "LeastVersionFile": JP_PRELOAD_TARGET_SVN,
         "IndexSha1": preload_sha,
+        "PrimaryCdns": f"{gate_base()}/prod",
+        "SecondaryCdns": "http://prod-jpcdn-ak.pgr-game.com/prod",
     }
     if preload_size:
         overrides["IndexSize"] = preload_size

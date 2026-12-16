@@ -1,6 +1,7 @@
 # InfiniteLoop
 
-<img width="1500" height="500" alt="image" src="https://github.com/user-attachments/assets/f41daa42-e75a-4fb5-a612-daae67b2cc30" />
+<img width="1500" height="500" alt="image" src="https://github.com/user-attachments/assets/4f627927-7078-49cb-9ce9-67244b87acbf" />
+
 
 
 Play **Punishing: Gray Raven** on your own PC, against a private server that runs on your machine. InfiniteLoop is a branch of [AscNet](https://github.com/rafi1212122/AscNet).
@@ -15,7 +16,7 @@ This is a fan project, not an official service. Everything runs locally: your pr
 - About 72 GB of free space if the launcher downloads the game for you.
 - An internet connection for the first setup and the game download.
 
-Game version **4.9.0** is supported, in these editions: English (Global), 繁體中文 (Taiwan), 한국어 (Korea), 日本語 (Japan) and 简体中文 (China).
+Game version **7.0.0** is supported, in these editions: English (Global), 繁體中文 (Taiwan), 한국어 (Korea), 日本語 (Japan) and 简体中文 (China).
 
 ## Getting started
 

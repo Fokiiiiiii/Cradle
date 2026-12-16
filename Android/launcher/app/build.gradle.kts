@@ -17,11 +17,16 @@ android {
         applicationId = "jp.cradle.link"
         minSdk = 29
         targetSdk = 35
-        versionCode = 52
-        versionName = "1.5.4"
+        versionCode = 53
+        versionName = "1.5.5"
         // GitHub repository whose Releases the launcher updates from. Set in gradle.properties; override with -PupdateRepository=owner/name.
         resValue("string", "update_repository", project.property("updateRepository") as String)
     }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
     buildFeatures {
         resValues = true
     }

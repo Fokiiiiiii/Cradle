@@ -8,11 +8,13 @@ The server runs inside [Termux](https://f-droid.org/packages/com.termux/). Clien
 
 Install `Infinite-Loop.apk` and open it. The big button at the top always shows the one thing to do next:
 
-1. **Install Termux** downloads Termux and opens the Android installer. The first time, Android asks you to allow installs from Infinite Loop. Tap Install and come back.
+1. **Install Termux** downloads Termux and opens the Android installer. The first time, Android asks you to allow installs from Infinite Loop; turn the switch on and come back, and the download continues by itself. Tap Install and come back.
 2. **Allow Termux control** asks for the permission that lets this app run commands in Termux.
 3. **Copy command and open Termux** copies one short line and opens Termux. Wait for the `$` prompt, long-press, Paste, press Enter, and tap Allow if Android asks for storage access. Termux refuses commands from other apps until this is done, and an app cannot do it for you.
 4. **I pasted it — continue** (later **Install server**) downloads the server from this app's release, checks it and installs it. This takes a few minutes.
 5. **PLAY** starts the server and the relay and opens the game. The relay redirects the game's traffic through Android's VPN service, so Android asks you once to allow a VPN connection. Tap it again while it is working to cancel.
+
+When something fails, the message under the button says what happened and, when you can fix it yourself, shows one button that does it (Allow, Open Termux settings, Fix in Termux, Open Shizuku, VPN settings, Free up space, Set up); otherwise it offers Export Logs. Long-press the message to copy its details for a support request. On Android 13 and later the app asks once to show notifications, so a pending install and a running relay stay visible.
 
 The region is chosen from the game build installed on the phone. The list below the big button changes it.
 

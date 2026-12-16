@@ -159,6 +159,8 @@ public final class MainActivity extends Activity {
     private LinearLayout runtimePhases;
     private Screen screen = Screen.MAIN;
     private Screen renderedScreen;
+    /** The back stack depth of the rendered screen, to tell a forward move from a back move. */
+    private int renderedDepth;
 
     private boolean updateChecking;
     private static long lastUpdateCheckAt;
@@ -529,10 +531,18 @@ public final class MainActivity extends Activity {
                 else renderMain();
         }
         if (renderedScreen != screen && UiKit.animationsEnabled(this)) {
+            // Forward slides in from the right, back from the left, anything else only fades: the motion says which way
+            // the user went.
+            int depth = backStack.size();
+            float from = renderedScreen == null || depth == renderedDepth ? 0f : w.dp(depth > renderedDepth ? 28 : -28);
+            content.animate().cancel();
             content.setAlpha(0f);
-            content.animate().alpha(1f).setDuration(120).start();
+            content.setTranslationX(from);
+            content.animate().alpha(1f).translationX(0f).setDuration(200)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
         }
         renderedScreen = screen;
+        renderedDepth = backStack.size();
         scroll.post(() -> { if (!destroyed) scroll.scrollTo(0, offset); });
     }
 

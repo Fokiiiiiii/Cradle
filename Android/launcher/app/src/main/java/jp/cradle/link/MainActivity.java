@@ -1171,7 +1171,7 @@ public final class MainActivity extends Activity {
         officialApkState().edit().remove("staged").apply();
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
         String signer = OfficialApkInstaller.knownSigner(packageName);
@@ -2161,7 +2161,7 @@ public final class MainActivity extends Activity {
             showDialog(getString(R.string.un_files), getString(R.string.un_confirm_files), getString(R.string.un_delete), this::deleteSharedFiles, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_app), getString(R.string.un_app_hint), false, getString(R.string.un_open), true, () ->
-            startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName())))));
+            openSafely(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName())))));
         content.addView(w.divider());
         TextView note = w.paragraph(getString(R.string.un_note), pal.sub);
         note.setPadding(w.dp(20), w.dp(16), w.dp(20), w.dp(24));
@@ -2793,7 +2793,7 @@ public final class MainActivity extends Activity {
                 officialApkState().getInt("session", -1) >= 0) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
         appUpdating = true;
@@ -2883,7 +2883,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
             // Coming back with the switch on carries on by itself (onStart); coming back without it asks nothing again.
             getSharedPreferences("setup", MODE_PRIVATE).edit().putString("installAfterAllow", kind.name()).apply();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
         dependencyBusy = true;
@@ -3159,7 +3159,12 @@ public final class MainActivity extends Activity {
             return false;
         }
         record("Launching game");
-        startActivity(launch);
+        try {
+            startActivity(launch);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            reportError("LAUNCH", ErrorHints.describe(error));
+            return false;
+        }
         return true;
     }
 
@@ -3379,14 +3384,35 @@ public final class MainActivity extends Activity {
 
     private void openAppSettings(String packageName) {
         Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName));
-        startActivity(settings);
+        openSafely(settings);
+    }
+
+    /**
+     * Opens a system or app screen. Some phones (Android Go, work profiles, vendor builds) leave a screen out or block
+     * it: then Android's main Settings opens instead, and failing that the user is told to open it themselves. Never
+     * crashes the launcher.
+     */
+    private boolean openSafely(Intent intent) {
+        try {
+            startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException error) {
+            record("Cannot open " + intent.getAction() + ": " + error.getClass().getSimpleName());
+        }
+        try {
+            if (!Settings.ACTION_SETTINGS.equals(intent.getAction())) startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // Nothing to open: the message below is all that can be done.
+        }
+        Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
+        return false;
     }
 
     private void launchShizuku() {
         Intent launch = getPackageManager().getLaunchIntentForPackage(Dependencies.Kind.SHIZUKU.packageName);
         if (launch == null) return;
         shizukuRecheck = true;
-        startActivity(launch);
+        openSafely(launch);
     }
 
     /**

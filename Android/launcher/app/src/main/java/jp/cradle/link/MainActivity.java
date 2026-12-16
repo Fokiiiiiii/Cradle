@@ -105,6 +105,8 @@ public final class MainActivity extends Activity {
     private static final long SHIZUKU_CHECK_TIMEOUT_MS = 30_000;
     private static final long START_TIMEOUT_MS = 120_000;
     private static final long PROBE_INTERVAL_MS = 2_000;
+    /** Local port checks are cheap, so a start or stop in progress is noticed within half a second. */
+    private static final long ACTIVE_PROBE_INTERVAL_MS = 500;
     private static final long IDLE_PROBE_INTERVAL_MS = 15_000;
     private static final long UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
     private static final long CLIENT_LOG_TIMEOUT_MS = 60_000;
@@ -2324,7 +2326,10 @@ public final class MainActivity extends Activity {
         if (!visible || probing) return;
         long now = SystemClock.elapsedRealtime();
         boolean pending = getSharedPreferences("termux-operations", MODE_PRIVATE).contains(RUNTIME_STATE_ACTION);
-        if (RuntimeState.probeDue(now, runtimeProbeAt, pending, PROBE_INTERVAL_MS)) {
+        // Once every port answers during a start, the runtime state is the last thing to confirm: ask sooner.
+        boolean confirming = startDeadline != 0 && !stopping && onlineServices == SERVICE_PORTS.length
+            && !runtimeState.matches(customServer(), customAddress());
+        if (RuntimeState.probeDue(now, runtimeProbeAt, pending, confirming ? ACTIVE_PROBE_INTERVAL_MS : PROBE_INTERVAL_MS)) {
             runtimeProbeAt = now;
             queryRuntimeState();
         }
@@ -2353,7 +2358,7 @@ public final class MainActivity extends Activity {
         playWaitingForProbe = false;
         if (!visible) return;
         lastServiceCheckAt = SystemClock.elapsedRealtime();
-        ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
+        ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? ACTIVE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
         if (onlineServices != online) record("Services: " + online + "/" + SERVICE_PORTS.length + " online");
         onlineServices = online;
         if (servicesReady()) {
@@ -3771,6 +3776,8 @@ public final class MainActivity extends Activity {
                 if (visible && (previous.mode != runtimeState.mode
                         || !java.util.Objects.equals(previous.address, runtimeState.address))) {
                     refreshServerButton();
+                    // A start or stop waiting on this state finishes now instead of at the next port check.
+                    if (startDeadline != 0) checkServices();
                 }
             }
             if (serviceUp[0] && !accountChanging && (runtimeState.mode == RuntimeState.Mode.RECOVERY

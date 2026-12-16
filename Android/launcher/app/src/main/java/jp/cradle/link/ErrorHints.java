@@ -67,7 +67,8 @@ final class ErrorHints {
     /** An app or dependency download: the exception (class and message) decides what the user can do about it. */
     private static int download(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("no space left") || lower.contains("enospc")) return R.string.err_no_space;
+        if (lower.contains("no space left") || lower.contains("enospc") || lower.contains("free storage is required")) return R.string.err_no_space;
+        if (lower.contains("requires an arm64")) return R.string.err_device_abi;
         if (lower.contains("checksum mismatch") || lower.contains("download is not") || lower.contains("unexpected end")
             || lower.contains("eofexception")) return R.string.err_download_corrupt;
         return R.string.err_download;

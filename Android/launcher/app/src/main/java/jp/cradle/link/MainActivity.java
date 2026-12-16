@@ -819,6 +819,12 @@ public final class MainActivity extends Activity {
             primary.setEnabled(!dependencyBusy);
             body.addView(primary);
             if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
+            else if (errorText != null) {
+                // A failed download or permission step says why right under the button that retries it.
+                TextView error = w.paragraph(errorText, pal.bad);
+                body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+                addErrorFix(body, error);
+            }
             if (wizardBase == SetupFlow.Step.TERMUX_CONFIRM) {
                 body.addView(w.wide(UiKit.OUTLINE, getString(R.string.wiz_recopy), this::copyBootstrap));
             }
@@ -2876,7 +2882,7 @@ public final class MainActivity extends Activity {
         if (dependencyBusy) return;
         String deviceIssue = Dependencies.deviceIssue(android.os.Build.SUPPORTED_ABIS, getCacheDir().getUsableSpace(), kind);
         if (deviceIssue != null) {
-            Toast.makeText(this, deviceIssue, Toast.LENGTH_LONG).show();
+            reportError("DEPENDENCY", deviceIssue);
             return;
         }
         if (!getPackageManager().canRequestPackageInstalls()) {
@@ -2908,7 +2914,10 @@ public final class MainActivity extends Activity {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
                 AppUpdater.install(this, apk, kind.packageName, result);
                 record(kind.title + " handed to the installer");
-                postIfActive(() -> dependencyFailures = 0);
+                postIfActive(() -> {
+                    dependencyFailures = 0;
+                    errorText = null;
+                });
             } catch (Exception exception) {
                 String detail = kind.title + ": " + ErrorHints.describe(exception);
                 postIfActive(() -> {

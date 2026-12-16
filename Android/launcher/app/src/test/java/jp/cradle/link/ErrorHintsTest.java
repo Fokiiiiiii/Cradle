@@ -154,4 +154,14 @@ public class ErrorHintsTest {
         loop.initCause(other);
         assertEquals("RuntimeException: a ← RuntimeException: b", ErrorHints.describe(loop));
     }
+
+    @Test
+    public void aPhoneThatCannotRunTheServerOrIsFullSaysSoBeforeAnyDownload() {
+        String abi = Dependencies.deviceIssue(new String[] {"x86_64"}, 1L << 30, Dependencies.Kind.TERMUX);
+        String full = Dependencies.deviceIssue(new String[] {"arm64-v8a"}, 1L << 20, Dependencies.Kind.TERMUX);
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("DEPENDENCY", abi));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("DEPENDENCY", abi));
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", full));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", full));
+    }
 }

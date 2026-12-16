@@ -70,6 +70,7 @@
     <string name="err_mod_client">此手機上未安裝遊戲用戶端。</string>
     <string name="err_update_failed">伺服器更新失敗。請檢查網路連線後再試一次,或匯出記錄並傳送檔案。</string>
     <string name="err_download">下載失敗。請檢查網路連線後再試一次。</string>
+    <string name="err_device_abi">此手機無法執行伺服器：需要 64 位元 ARM 處理器（arm64-v8a）。請改用其他手機。</string>
     <string name="err_download_corrupt">下載的檔案已損壞。請再次點按按鈕重新下載。</string>
     <string name="err_relay">無法啟動中繼。請停止伺服器後再重新啟動。</string>
     <string name="err_vpn_denied">Android 未允許遊戲連線。請點按「開始遊戲」並選擇「確定」。如果沒有出現對話框，表示其他應用程式的永久連線 VPN 正在阻擋：請點按「VPN 設定」將其關閉。</string>

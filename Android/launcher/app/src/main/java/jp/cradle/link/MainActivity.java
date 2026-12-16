@@ -646,6 +646,9 @@ public final class MainActivity extends Activity {
         Button primary = w.wide(UiKit.PRIMARY, primaryLabel, this::onPrimary);
         primary.setEnabled(primaryEnabled);
         actions.addView(primary);
+        if (runtimeState.canStop(busy || accountDeleting || accountChanging || maintenanceRequested, playStep != 0, onlineServices)) {
+            actions.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), () -> runTermuxStack(true)));
+        }
         content.addView(actions);
 
         String account = null;
@@ -2032,7 +2035,8 @@ public final class MainActivity extends Activity {
             checkServices();
             showDialog(getString(R.string.diagnostics), diagnosticsText(), getString(R.string.ok), null, false);
         }));
-        if (onlineServices > 0 && !remoteStopped() && startDeadline == 0) {
+        if (runtimeState.canStop(startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || accountChanging || maintenanceRequested,
+                playStep != 0, onlineServices)) {
             body.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), () -> runTermuxStack(true)));
         }
         content.addView(body);

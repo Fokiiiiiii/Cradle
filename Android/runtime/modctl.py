@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -151,8 +152,8 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
     )
 
 
-def install_bundle_script(package_name: str, bundle_name: str) -> str:
-    source = f"{BUNDLE_STAGING}/{bundle_name}"
+def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None) -> str:
+    source = source or f"{BUNDLE_STAGING}/{bundle_name}"
     target = bundle_target(package_name, bundle_name)
     temporary = target + ".ascnet-tmp"
     rollback = target + ".ascnet-rollback"
@@ -164,8 +165,11 @@ def install_bundle_script(package_name: str, bundle_name: str) -> str:
         + f"test -f '{source}'; "
         f"test -f '{target}'; "
         f"test -x '{DETECTOR_EXECUTABLE}'; "
+        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{matrix_sha}'; """ if matrix_sha else "")
         + recover_bundle_script(target, root, cache, bundle_name)
         + f"cp -f '{source}' '{temporary}'; "
+        f"chmod o+r '{temporary}'; "
+        f"case \"$(stat -c %a '{temporary}')\" in *[4567]) ;; *) exit 1 ;; esac; "
         f"'{DETECTOR_EXECUTABLE}' --verify '{temporary}'; "
         f"cp -p '{target}' '{rollback_temp}'; "
         f"cmp -s '{target}' '{rollback_temp}'; "
@@ -173,11 +177,104 @@ def install_bundle_script(package_name: str, bundle_name: str) -> str:
         f"trap \"code=\\$?; rm -f '{temporary}'; "
         f"if [ \\$code -ne 0 ] && [ -f '{rollback}' ]; then mv -f '{rollback}' '{target}'; "
         f"else rm -f '{rollback}'; fi; exit \\$code\" EXIT; "
-        f"'{DETECTOR_EXECUTABLE}' --prepare-backup '{root}' '{bundle_name}'; "
-        f"mv -f '{temporary}' '{target}'; "
+        + (f"'{DETECTOR_EXECUTABLE}' --prepare-backup '{root}' '{bundle_name}'; " if matrix_sha is None else "")
+        + f"mv -f '{temporary}' '{target}'; "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"rm -f '{rollback}'; trap - EXIT"
     )
+
+
+def preload_mod_source(partner, package_name: str, bundle_name: str) -> tuple[Path, str] | None:
+    import clientcdn
+
+    index = Path(bundle_target(package_name, bundle_name)).with_name("index")
+    profiles = clientcdn.preload_compatibility_profiles(package_name).values()
+    if not profiles:
+        return None
+    output = partner.run(f"sha1sum {shlex.quote(str(index))}", verify_exit=True).split()
+    if not output or not clientcdn.SHA1.fullmatch(output[0]):
+        raise RuntimeError("Could not identify the installed preload build")
+    matrix_sha = output[0]
+    apk_version = clientcdn.installed_apk_version(partner, package_name)
+    relative = f"matrix/{bundle_name}"
+    matches = []
+    for manifest in profiles:
+        if manifest.stat().st_size > 65536:
+            raise ValueError("Preload compatibility profile is too large")
+        profile = json.loads(manifest.read_text(encoding="utf-8"))
+        if profile.get("matrixIndex") == matrix_sha and profile.get("apkVersionCode") == apk_version and relative in profile.get("files", {}):
+            matches.append(manifest.parent.name)
+    if not matches:
+        return None
+    if len(matches) != 1 or not re.fullmatch(r"[0-9]+", matches[0]):
+        raise ValueError("Ambiguous preload compatibility profile for this MOD")
+    folder, _ = clientcdn.preload_compatibility(partner, package_name, matches[0], matrix_sha, apk_version=apk_version)
+    return folder / relative, matrix_sha
+
+
+def stage_preload_mod_source(partner, package_name: str, source: Path) -> str:
+    partner.run("set -eu; " + stopped_script(package_name), verify_exit=True)
+    target = Path(SOURCE_STAGING) / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as staging:
+        temporary = Path(staging.name)
+    try:
+        shutil.copyfile(source, temporary)
+        temporary.chmod(0o660)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return str(target)
+
+
+def prepare_classic_lobby(partner, package_name: str) -> bool:
+    import clientcdn
+
+    if package_name != "com.herogame.gplay.punishing.grayraven.jp":
+        return False
+    game = f"/sdcard/Android/data/{package_name}/files"
+    matrix = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159"
+    result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
+    if not result or result[0] != matrix:
+        return False
+
+    root = f"{game}/cradle"
+    target = f"{root}/classic-lobby-1824259-isolated"
+    status = partner.run(
+        f"set -eu; test ! -L '{root}'; test ! -L '{target}'; "
+        f"if [ -e '{target}' ]; then cd '{target}'; sha256sum -c SHA256SUMS >/dev/null; printf ready; fi",
+        verify_exit=True,
+    ).strip()
+    if status == "ready":
+        return True
+
+    setup = os.environ.get("CRADLE_CLIENT_SETUP")
+    if not setup:
+        raise RuntimeError("Classic lobby preparation must run through the launcher runtime")
+    clientcdn.SHARE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=clientcdn.SHARE, prefix="classic-lobby-") as temporary:
+        stage = Path(temporary)
+        subprocess.run(["bash", setup, "prepare-jp-classic", str(stage)], check=True)
+        entries = (stage / "bundles.txt").read_text(encoding="ascii").splitlines()
+        if (len(entries) != 59 or len(set(entries)) != 59 or entries[-1] != "825ed38c271a1c9d.uab"
+                or any(not re.fullmatch(r"[0-9a-f]{16}\.uab", name) for name in entries)):
+            raise ValueError("Invalid official classic lobby file list")
+        incoming = f"{root}/.{stage.name}"
+        q = shlex.quote
+        names = entries + ["bundles.txt", "SHA256SUMS"]
+        sources = " ".join(q(str(stage / name)) for name in names)
+        cleanup = "rm -f " + " ".join(q(f"{incoming}/{name}") for name in names)
+        incoming_files = " ".join(q(f"{incoming}/{name}") for name in names)
+        script = (
+            f"set -eu; test ! -L {q(root)}; test ! -e {q(target)}; test ! -L {q(target)}; "
+            f"mkdir -p {q(root)}; mkdir {q(incoming)}; "
+            f"trap {q(cleanup + '; rmdir ' + q(incoming))} EXIT; "
+            f"cp {sources} {q(incoming + '/')}; chmod o+rx {q(root)} {q(incoming)}; "
+            f"chmod o+r {incoming_files}; (cd {q(incoming)} && sha256sum -c SHA256SUMS); "
+            f"test ! -e {q(target)}; mv {q(incoming)} {q(target)}; trap - EXIT"
+        )
+        partner.run(script, verify_exit=True, timeout=120)
+    return True
 
 
 def stage_bundle_script(package_name: str, bundle_name: str) -> str:
@@ -437,6 +534,8 @@ def main() -> int:
     remove = subcommands.add_parser("remove")
     remove.add_argument("--package", required=True)
     remove.add_argument("--bundle")
+    classic = subcommands.add_parser("classic-lobby")
+    classic.add_argument("--package", required=True)
     stage = subcommands.add_parser("stage")
     stage.add_argument("--package", required=True)
     stage.add_argument("--bundle", required=True)
@@ -477,17 +576,43 @@ def main() -> int:
             print(json.dumps({"ok": True, "package": args.package, "stopped": True}))
             return 0
         if args.command == "install":
-            script = install_bundle_script(args.package, args.bundle) if args.bundle else install_script(args.package)
-            connected_client(args.rish, args.verified).run(script, verify_exit=True)
+            partner = connected_client(args.rish, args.verified)
+            if args.bundle:
+                compatible = preload_mod_source(partner, args.package, args.bundle)
+                script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None)
+            else:
+                script = install_script(args.package)
+            partner.run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": True}))
             return 0
         if args.command == "remove":
-            script = remove_bundle_script(args.package, args.bundle) if args.bundle else remove_script(args.package)
-            connected_client(args.rish, args.verified).run(script, verify_exit=True)
+            partner = connected_client(args.rish, args.verified)
+            if args.bundle:
+                compatible = preload_mod_source(partner, args.package, args.bundle)
+                if compatible:
+                    base, matrix = compatible
+                    staged = stage_preload_mod_source(partner, args.package, base)
+                    script = install_bundle_script(args.package, args.bundle, source=staged, matrix_sha=matrix)
+                else:
+                    script = remove_bundle_script(args.package, args.bundle)
+            else:
+                script = remove_script(args.package)
+            partner.run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
             return 0
+        if args.command == "classic-lobby":
+            if not PACKAGE.fullmatch(args.package):
+                raise ValueError("Invalid game package name")
+            partner = connected_client(args.rish, args.verified)
+            print(json.dumps({"ok": True, "available": prepare_classic_lobby(partner, args.package)}))
+            return 0
         if args.command == "stage":
-            connected_client(args.rish, args.verified).run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
+            partner = connected_client(args.rish, args.verified)
+            compatible = preload_mod_source(partner, args.package, args.bundle)
+            if compatible:
+                stage_preload_mod_source(partner, args.package, compatible[0])
+            else:
+                partner.run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":

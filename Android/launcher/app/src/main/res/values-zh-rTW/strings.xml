@@ -316,6 +316,14 @@
     <string name="official_apk_remove">解除安裝並繼續</string>
     <string name="official_apk_install">安裝</string>
     <string name="official_apk_prepare_failed">無法準備官方 APK。請檢查憑證、套件及必要的分割 APK。</string>
+    <string name="official_apk_failed_title">無法安裝遊戲</string>
+    <string name="official_apk_err_signer">這些檔案不是遊戲發行商簽署的，或屬於其他商店版本。請從可信來源重新下載。</string>
+    <string name="official_apk_err_not_apk">該檔案不是 APK。請選擇遊戲的 .apk 檔案，或單一 .xapk 檔案。</string>
+    <string name="official_apk_err_incomplete">缺少部分遊戲檔案。請一次選擇遊戲的全部 .apk 檔案，或單一 .xapk 檔案。</string>
+    <string name="official_apk_err_mixed">這些檔案來自不同的遊戲版本。請只使用同一次下載的檔案。</string>
+    <string name="official_apk_err_package">這些檔案屬於其他遊戲或其他地區。請選擇本應用程式中所選地區的檔案。</string>
+    <string name="official_apk_err_older">這些檔案比已安裝的遊戲舊。請下載最新版本。</string>
+    <string name="official_apk_err_pending">另一個安裝仍在等待。請完成或取消後再試。</string>
     <string name="official_apk_package_changed">已安裝的遊戲發生變更。請重新選擇官方 APK。</string>
     <string name="local_apk_patch">套用本機連線修補</string>
     <string name="local_apk_preparing">正在修補及簽署…</string>

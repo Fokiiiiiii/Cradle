@@ -316,6 +316,14 @@
     <string name="official_apk_remove">Uninstall and continue</string>
     <string name="official_apk_install">Install</string>
     <string name="official_apk_prepare_failed">Could not verify or stage the official APKs. Check the certificate, package and required split files.</string>
+    <string name="official_apk_failed_title">Could not install the game</string>
+    <string name="official_apk_err_signer">These files are not signed by the game\'s publisher, or are for a different store version. Download them again from a trusted source.</string>
+    <string name="official_apk_err_not_apk">That file is not an APK. Select the game\'s .apk files, or its single .xapk file.</string>
+    <string name="official_apk_err_incomplete">Some parts of the game are missing. Select all the game\'s .apk files at once, or its single .xapk file.</string>
+    <string name="official_apk_err_mixed">The files come from different game versions. Use the files from one download only.</string>
+    <string name="official_apk_err_package">These files are for a different game or region. Select the files for the region chosen in this app.</string>
+    <string name="official_apk_err_older">These files are older than the game already installed. Download the latest version.</string>
+    <string name="official_apk_err_pending">Another installation is still waiting. Finish or cancel it, then try again.</string>
     <string name="official_apk_package_changed">The installed game changed. Verify the official APKs again.</string>
     <string name="local_apk_patch">Patch for local play</string>
     <string name="local_apk_preparing">Patching and signing…</string>

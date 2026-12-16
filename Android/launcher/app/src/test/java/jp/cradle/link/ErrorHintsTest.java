@@ -173,4 +173,18 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("MOD_APPLY", "Run install first."));
         assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("UPDATE_FAILED", "Run install first"));
     }
+
+    @Test
+    public void aRefusedGameApkSaysWhichPartOfTheSelectionIsWrong() {
+        assertEquals(R.string.official_apk_err_signer, ErrorHints.officialApk("IOException: APK does not match the official signing certificate"));
+        assertEquals(R.string.official_apk_err_not_apk, ErrorHints.officialApk("IOException: Not an APK or APK bundle ← ZipException: zip END header not found"));
+        assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Incomplete APK set"));
+        assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Include the APK containing the ARM64 game loader"));
+        assertEquals(R.string.official_apk_err_mixed, ErrorHints.officialApk("IOException: APK versions do not match"));
+        assertEquals(R.string.official_apk_err_package, ErrorHints.officialApk("IOException: Package or split mismatch"));
+        assertEquals(R.string.official_apk_err_older, ErrorHints.officialApk("IOException: APK is older than the current installation"));
+        assertEquals(R.string.official_apk_err_pending, ErrorHints.officialApk("IOException: Another installation is pending"));
+        assertEquals(R.string.err_no_space, ErrorHints.officialApk("IOException: write failed: ENOSPC (No space left on device)"));
+        assertEquals(R.string.official_apk_prepare_failed, ErrorHints.officialApk(null));
+    }
 }

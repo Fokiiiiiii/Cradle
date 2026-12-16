@@ -79,6 +79,22 @@ final class ErrorHints {
         return R.string.err_download;
     }
 
+    /** Why staging the game's own APK files failed, in words the user can act on (OfficialApkInstaller's messages). */
+    static int officialApk(String detail) {
+        String text = detail == null ? "" : detail;
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("no space left") || lower.contains("enospc")) return R.string.err_no_space;
+        if (text.contains("official signing certificate") || text.contains("Certificate does not match")) return R.string.official_apk_err_signer;
+        if (text.contains("Not an APK")) return R.string.official_apk_err_not_apk;
+        if (text.contains("Incomplete APK set") || text.contains("split APKs are missing") || text.contains("ARM64 game loader"))
+            return R.string.official_apk_err_incomplete;
+        if (text.contains("versions do not match")) return R.string.official_apk_err_mixed;
+        if (text.contains("Package or split mismatch") || text.contains("Unsupported game package")) return R.string.official_apk_err_package;
+        if (text.contains("older than the current")) return R.string.official_apk_err_older;
+        if (text.contains("installation is pending")) return R.string.official_apk_err_pending;
+        return R.string.official_apk_prepare_failed;
+    }
+
     /** "SocketTimeoutException: timeout ← UnknownHostException: github.com": class and message of an exception and its causes. */
     static String describe(Throwable error) {
         StringBuilder text = new StringBuilder();

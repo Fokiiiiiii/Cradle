@@ -1237,12 +1237,16 @@ public final class MainActivity extends Activity {
             try {
                 plan = OfficialApkInstaller.stage(getApplicationContext(), packageName, files, signer, localPatch);
             } catch (IOException | RuntimeException error) {
+                String detail = ErrorHints.describe(error);
                 postIfActive(() -> {
                     officialApkWorking = false;
                     localApkWorking = false;
-                    record(localPatch ? "Local APK preparation failed" : "Official APK preparation failed");
-                    Toast.makeText(this, localPatch ? R.string.local_apk_prepare_failed :
-                        R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
+                    record((localPatch ? "Local APK preparation failed: " : "Official APK preparation failed: ") + detail);
+                    int reason = ErrorHints.officialApk(detail);
+                    if (reason == R.string.official_apk_prepare_failed && localPatch) reason = R.string.local_apk_prepare_failed;
+                    // A dialog, not a toast: the reason is two sentences and the detail is what support needs.
+                    showDialog(getString(R.string.official_apk_failed_title), getString(reason) + "\n\n" + detail,
+                        getString(R.string.ok), null, false);
                     render();
                 });
                 return;

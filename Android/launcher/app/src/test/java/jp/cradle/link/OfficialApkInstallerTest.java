@@ -57,4 +57,38 @@ public final class OfficialApkInstallerTest {
         assertThrows(IOException.class, () -> OfficialApkInstaller.verifySet(List.of(base, abi, orphan), JP));
         assertThrows(IOException.class, () -> OfficialApkInstaller.verifySet(List.of(base, abi), "other.package"));
     }
+
+    private static File zip(String... names) throws IOException {
+        File file = File.createTempFile("bundle-", ".zip");
+        file.deleteOnExit();
+        try (var out = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(file))) {
+            for (String name : names) {
+                out.putNextEntry(new java.util.zip.ZipEntry(name));
+                out.write(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        return file;
+    }
+
+    @Test
+    public void anXapkBundleYieldsItsTopLevelSplitApksOnly() throws IOException {
+        File bundle = zip(JP + ".apk", "config.arm64_v8a.apk", "AssetPack.apk", "manifest.json", "icon.png",
+            "Android/obb/x/main.obb", "nested/evil.apk", "../escape.apk");
+        assertEquals(List.of(JP + ".apk", "config.arm64_v8a.apk", "AssetPack.apk"), OfficialApkInstaller.bundleEntries(bundle));
+        File part = File.createTempFile("part-", ".apk");
+        part.deleteOnExit();
+        OfficialApkInstaller.extractEntry(bundle, "AssetPack.apk", part);
+        assertEquals("AssetPack.apk", new String(java.nio.file.Files.readAllBytes(part.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void aPlainApkIsNotABundleAndJunkIsRefused() throws IOException {
+        assertEquals(List.of(), OfficialApkInstaller.bundleEntries(zip("AndroidManifest.xml", "classes.dex", "lib.apk")));
+        assertThrows(IOException.class, () -> OfficialApkInstaller.bundleEntries(zip("readme.txt")));
+        File text = File.createTempFile("not-zip-", ".apk");
+        text.deleteOnExit();
+        java.nio.file.Files.writeString(text.toPath(), "hello");
+        assertThrows(IOException.class, () -> OfficialApkInstaller.bundleEntries(text));
+    }
 }

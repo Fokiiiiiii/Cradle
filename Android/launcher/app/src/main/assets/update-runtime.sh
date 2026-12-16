@@ -25,6 +25,14 @@ journal() {
 }
 cleanup() {
     local code=$?
+    # Downloads, checksums and the runtime cache run as background jobs: none may outlive the update or write into the
+    # work folder after it is removed.
+    local running
+    running=$(jobs -pr) || true
+    if [[ -n $running ]]; then
+        kill $running 2>/dev/null || true
+        wait $running 2>/dev/null || true
+    fi
     journal finished "$code" || true
     [[ -z $work ]] || rm -rf -- "$work"
     if (( owns_progress )); then rm -f -- "$progress" 2>/dev/null || true; fi
@@ -109,17 +117,24 @@ fetch() {
         --connect-timeout 15 --speed-limit 1024 --speed-time 45 --max-time 900 \
         --retry 3 --retry-all-errors --retry-max-time 900 -C - -fsSL -o "$2" "$(asset_url "$1")"
 }
+# One attempt, no retries: for a file that may not exist (an older release has no runtime id). fetch is the fallback.
+fetch_once() {
+    timeout -k 5 60 curl --proto '=https' --proto-redir '=https' --max-redirs 5 \
+        --connect-timeout 15 --max-time 60 -fsSL -o "$2" "$(asset_url "$1")"
+}
 listed() { tr -d '\r' < "$work/SHA256SUMS" | awk -v name="$1" '$2 == name && $1 ~ /^[0-9a-fA-F]{64}$/ { print tolower($1); exit }'; }
 size_of() { curl --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 15 --max-time 30 -fsSLI "$(asset_url "$1")" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'; }
 link_or_copy() { cp -al -- "$1" "$2" 2>/dev/null || cp -a -- "$1" "$2"; }
+# The files are hashed on every core (hashlib releases the GIL); the digest itself is the same as hashing them one by one.
 runtime_digest() {
     python3 - "$1" <<'PY'
 import hashlib
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 root = sys.argv[1]
-digest = hashlib.sha256()
+paths = []
 for current, dirs, files in os.walk(root, followlinks=False):
     dirs.sort()
     files.sort()
@@ -130,21 +145,90 @@ for current, dirs, files in os.walk(root, followlinks=False):
         path = os.path.join(current, name)
         if os.path.islink(path) or not os.path.isfile(path):
             raise SystemExit(1)
-        relative = os.path.relpath(path, root).replace(os.sep, "/").encode("utf-8")
-        digest.update(len(relative).to_bytes(8, "big"))
-        digest.update(relative)
-        with open(path, "rb") as source:
-            digest.update(hashlib.file_digest(source, "sha256").digest())
+        paths.append(path)
+
+def file_hash(path):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha256").digest()
+
+with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+    hashes = list(pool.map(file_hash, paths))
+digest = hashlib.sha256()
+for path, file_digest in zip(paths, hashes):
+    relative = os.path.relpath(path, root).replace(os.sep, "/").encode("utf-8")
+    digest.update(len(relative).to_bytes(8, "big"))
+    digest.update(relative)
+    digest.update(file_digest)
 print(digest.hexdigest())
 PY
 }
+# Moves everything in $1 into $2, merging folders both archives have (the server and runtime archives share runtime/).
+merge_into() {
+    local entry name
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [[ -e $entry || -L $entry ]] || continue
+        name=${entry##*/}
+        if [[ -d $entry && ! -L $entry && -d $2/$name && ! -L $2/$name ]]; then
+            merge_into "$entry" "$2/$name"
+        elif [[ -e $2/$name || -L $2/$name ]]; then
+            die 'Release archive is incomplete.'
+        else
+            mv -- "$entry" "$2/"
+        fi
+    done
+}
+
+# Every download runs at the same time as the others, and each file is hashed as soon as it has arrived, while the rest
+# are still coming in. The size request (for the progress) runs beside it and is not waited for.
+declare -A sizes=()
+download_pids=() download_names=()
+start_download() {
+    local name=$1
+    ( fetch "$name" "$work/$name" && sha256 "$work/$name" > "$work/.sum.$name" ) 5>&- 8>&- &
+    download_pids+=("$!")
+    download_names+=("$name")
+    ( size_of "$name" > "$work/.size.$name" ) 5>&- 8>&- 2>/dev/null &
+}
+downloaded_size() {
+    local name total=0 part
+    for name in "${download_names[@]}"; do
+        part=$(stat -c %s "$work/$name" 2>/dev/null) || part=0
+        total=$(( total + part ))
+    done
+    printf '%s' "$total"
+}
+expected_size() {
+    local name total=0 part
+    for name in "${download_names[@]}"; do
+        part=$(cat "$work/.size.$name" 2>/dev/null) || part=
+        [[ $part =~ ^[1-9][0-9]*$ ]] || { printf 0; return; }
+        total=$(( total + part ))
+    done
+    printf '%s' "$total"
+}
+download_note() {
+    local size total
+    size=$(downloaded_size)
+    total=$(expected_size)
+    if (( total > 0 )); then shown="Downloading $(( (size > total ? total : size) * 100 / total ))%"; else shown="Downloading $(( size / 1048576 )) MB"; fi
+    [[ $shown == "${last_note:-}" ]] || { note "$shown"; last_note=$shown; }
+}
 
 note 'Checking release'
+# The runtime id is asked for together with the checksums, because a split release needs it next. On an older release
+# the request simply fails and nothing waits for it.
+( fetch_once "$runtime_id_file" "$work/.early.$runtime_id_file" ) 5>&- 8>&- >/dev/null 2>&1 &
+early_id=$!
 fetch SHA256SUMS "$work/SHA256SUMS"
-files=("$archive") split=0 reuse=0 runtime_id=
+files=("$archive") split=0 reuse=0 runtime_id= runtime_check= base_check=
 if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(listed "$runtime_id_file") ]]; then
     split=1
-    fetch "$runtime_id_file" "$work/$runtime_id_file"
+    if wait "$early_id" && [[ -s $work/.early.$runtime_id_file ]]; then
+        mv -- "$work/.early.$runtime_id_file" "$work/$runtime_id_file"
+    else
+        rm -f -- "$work/.early.$runtime_id_file"
+        fetch "$runtime_id_file" "$work/$runtime_id_file"
+    fi
     [[ $(sha256 "$work/$runtime_id_file") == "$(listed "$runtime_id_file")" ]] || die 'Checksum mismatch; the update was not installed.'
     runtime_id=$(tr -d '\r\n ' < "$work/$runtime_id_file")
     [[ $runtime_id =~ ^[0-9a-f]{64}$ ]] || die 'Release runtime id is invalid.'
@@ -152,59 +236,84 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
     if [[ -n $revision && -n $(listed "$setup_archive") ]]; then files=("$setup_archive"); fi
     if [[ -f $runtime_cache/complete && $(cat "$runtime_cache/id" 2>/dev/null) == "$runtime_id" \
         && -s $runtime_cache/runtime/debs/Packages && -s $runtime_cache/runtime/requirements.lock && -d $runtime_cache/runtime/wheels \
-        && -s $runtime_cache/digest ]] && cached_digest=$(runtime_digest "$runtime_cache/runtime" 2>/dev/null) \
-        && [[ $cached_digest == "$(<"$runtime_cache/digest")" ]]; then
-        reuse=1
-    else
-        files+=("$runtime_archive")
+        && -s $runtime_cache/digest ]]; then
+        # Checked while the server downloads: it only decides whether the runtime archive is needed too.
+        ( runtime_digest "$runtime_cache/runtime" > "$work/.runtime-digest" ) 5>&- 8>&- 2>/dev/null &
+        runtime_check=$!
     fi
+else
+    kill "$early_id" 2>/dev/null || true
+    wait "$early_id" 2>/dev/null || true
+    rm -f -- "$work/.early.$runtime_id_file"
 fi
 archives=("${files[@]}")
-if [[ -n $revision ]]; then files+=("$rolling"); fi
 base_archive=${archives[0]}
 cached_base=$cache/infinite-loop-server-base.zip
 if [[ $base_archive == "$setup_archive" ]]; then cached_base=$cache/infinite-loop-setup-base.zip; fi
-downloads=()
-total=0
 for name in "${files[@]}"; do
-    if [[ $name != "$rolling" ]]; then
-        expected=$(listed "$name")
-        [[ -n $expected ]] || die "Release has no checksum for $name."
-        if [[ -n $revision && $name == "$base_archive" && -f $cached_base && $(sha256 "$cached_base") == "$expected" ]] && ln -- "$cached_base" "$work/$name"; then
-            continue
-        fi
-    fi
-    downloads+=("$name")
-    part=$(size_of "$name") || part=0
-    total=$(( total + part ))
+    [[ -n $(listed "$name") ]] || die "Release has no checksum for $name."
 done
+if [[ -n $revision && -f $cached_base ]]; then
+    ( sha256 "$cached_base" > "$work/.base-sum" ) 5>&- 8>&- 2>/dev/null &
+    base_check=$!
+fi
 note 'Downloading 0%'
-received=0
-for name in "${downloads[@]}"; do
-    fetch "$name" "$work/$name" 5>&- 8>&- &
-    download=$!
-    while kill -0 "$download" 2>/dev/null; do
-        size=$(( received + $(stat -c %s "$work/$name" 2>/dev/null || echo 0) ))
-        if (( total > 0 )); then note "Downloading $(( size * 100 / total ))%"; else note "Downloading $(( size / 1048576 )) MB"; fi
-        sleep 1
+last_note='Downloading 0%'
+if [[ -n $revision ]]; then start_download "$rolling"; fi
+[[ -n $base_check ]] || start_download "$base_archive"
+if (( split )) && [[ -z $runtime_check ]]; then start_download "$runtime_archive"; archives+=("$runtime_archive"); fi
+if [[ -n $base_check ]]; then
+    if wait "$base_check" && [[ $(<"$work/.base-sum") == "$(listed "$base_archive")" ]] && ln -- "$cached_base" "$work/$base_archive"; then
+        cp -- "$work/.base-sum" "$work/.sum.$base_archive"
+    else
+        start_download "$base_archive"
+    fi
+fi
+if [[ -n $runtime_check ]]; then
+    if wait "$runtime_check" && [[ -s $work/.runtime-digest && $(<"$work/.runtime-digest") == "$(<"$runtime_cache/digest")" ]]; then
+        reuse=1
+    else
+        start_download "$runtime_archive"
+        archives+=("$runtime_archive")
+    fi
+fi
+if (( split )) && ! (( reuse )); then files+=("$runtime_archive"); fi
+if [[ -n $revision ]]; then files+=("$rolling"); fi
+for index in "${!download_pids[@]}"; do
+    while kill -0 "${download_pids[$index]}" 2>/dev/null; do
+        download_note
+        sleep .25
     done
-    wait "$download"
-    received=$(( received + $(stat -c %s "$work/$name") ))
+    wait "${download_pids[$index]}" || die "Download failed: ${download_names[$index]}"
 done
+download_note
 note 'Verifying'
 for name in "${files[@]}"; do
     if [[ $name == "$rolling" ]]; then expected=$digest; else expected=$(listed "$name"); fi
-    [[ $(sha256 "$work/$name") == "$expected" ]] || die 'Checksum mismatch; the update was not installed.'
+    [[ -s $work/.sum.$name && $(<"$work/.sum.$name") == "$expected" ]] || die 'Checksum mismatch; the update was not installed.'
 done
 
 note 'Unpacking'
 mkdir "$work/package"
+# Each archive is unpacked into a folder of its own at the same time, then moved into one package.
+unpack_pids=() unpack_dirs=()
 for name in "${archives[@]}"; do
+    unpack_dir=$work/unpack.${#unpack_dirs[@]}
+    mkdir "$unpack_dir"
     if [[ -n $revision && $name != "$runtime_archive" && $name != "$setup_archive" ]]; then
-        unzip -q "$work/$name" -d "$work/package" -x server-arm64.tar.gz
+        unzip -q "$work/$name" -d "$unpack_dir" -x server-arm64.tar.gz 5>&- 8>&- &
     else
-        unzip -q "$work/$name" -d "$work/package"
+        unzip -q "$work/$name" -d "$unpack_dir" 5>&- 8>&- &
     fi
+    unpack_pids+=("$!")
+    unpack_dirs+=("$unpack_dir")
+done
+for index in "${!unpack_pids[@]}"; do
+    wait "${unpack_pids[$index]}" || die 'Release archive is incomplete.'
+done
+for unpack_dir in "${unpack_dirs[@]}"; do
+    merge_into "$unpack_dir" "$work/package"
+    rm -rf -- "$unpack_dir"
 done
 if [[ -n $revision ]]; then
     embedded=$(tar -xzOf "$work/$rolling" ./server-revision 2>/dev/null || tar -xzOf "$work/$rolling" server-revision) || die 'Server revision is missing.'
@@ -214,6 +323,7 @@ if [[ -n $revision ]]; then
         mv -Tf -- "$work/$base_archive" "$cached_base"
     fi
 fi
+keeper=
 if (( split && reuse )); then
     mkdir -p "$work/package/runtime"
     link_or_copy "$runtime_cache/runtime/." "$work/package/runtime/"
@@ -223,19 +333,24 @@ elif (( split )); then
     keep=$(mktemp -d "$cache/infinite-loop-runtime-cache.XXXXXXXX")
     mkdir "$keep/runtime"
     for part in debs wheels requirements.lock; do link_or_copy "$work/package/runtime/$part" "$keep/runtime/"; done
-    if cached_digest=$(runtime_digest "$keep/runtime" 2>/dev/null); then
-        printf '%s\n' "$runtime_id" > "$keep/id"
-        printf '%s\n' "$cached_digest" > "$keep/digest"
-        : > "$keep/complete"
-        rm -rf -- "$runtime_cache"
-        mv -T -- "$keep" "$runtime_cache" || rm -rf -- "$keep"
-    else
-        rm -rf -- "$keep"
-    fi
+    # The kept copy is hashed while the server installs; nothing in the install waits for it.
+    (
+        if cached_digest=$(runtime_digest "$keep/runtime" 2>/dev/null); then
+            printf '%s\n' "$runtime_id" > "$keep/id"
+            printf '%s\n' "$cached_digest" > "$keep/digest"
+            : > "$keep/complete"
+            rm -rf -- "$runtime_cache"
+            mv -T -- "$keep" "$runtime_cache" || rm -rf -- "$keep"
+        else
+            rm -rf -- "$keep"
+        fi
+    ) 5>&- 8>&- &
+    keeper=$!
 fi
 [[ -f $work/package/setup.sh && -f $work/package/server-arm64.tar.gz ]] || die 'Release archive is incomplete.'
 note 'Installing'
 timeout -k 15 1050 bash "$work/package/setup.sh" install "$work/package/server-arm64.tar.gz" "${tag#android-v}" 5>&-
+if [[ -n $keeper ]]; then wait "$keeper" || true; fi
 installed=$(readlink "$current" 2>/dev/null || true)
 if [[ -n $installed ]]; then
     (umask 077; printf '%s %s\n' "$target" "$installed" > "$receipt.tmp" && mv -Tf -- "$receipt.tmp" "$receipt") || true

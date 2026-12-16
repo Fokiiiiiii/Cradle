@@ -44,6 +44,14 @@ if [[ $head == 1 ]]; then
     exit 0
 fi
 printf '%s\\n' "$url" >> "$FAKE_LOG"
+if [[ -n ${FAKE_STARTED:-} ]]; then
+    : > "$FAKE_STARTED/${url##*/}"
+    # Hold every other download until this one has started: only downloads that run side by side get through.
+    if [[ -n ${FAKE_REQUIRE_STARTED:-} && ${url##*/} != "$FAKE_REQUIRE_STARTED" && ${url##*/} == *.@(zip|tar.gz) ]]; then
+        for _ in {1..100}; do [[ -e $FAKE_STARTED/$FAKE_REQUIRE_STARTED ]] && break; sleep .05; done
+        [[ -e $FAKE_STARTED/$FAKE_REQUIRE_STARTED ]] || exit 22
+    fi
+fi
 [[ -f $src ]] || exit 22
 if [[ -n ${FAKE_DOWNLOAD_MARKER:-} && $url == */Infinite-Loop-Android.zip ]]; then
     : > "$FAKE_DOWNLOAD_MARKER"
@@ -116,7 +124,8 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(0, result.returncode, result.stderr)
         base = f"https://github.com/{REPO}/releases/download/{TAG}"
-        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{ARCHIVE}"], self.urls())
+        # The runtime id is asked for beside the checksums; this older release has none, and nothing waits for it.
+        self.assertEqual(sorted([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{ARCHIVE}"]), sorted(self.urls()))
         ran = self.marker.read_text(encoding="utf-8").split()
         self.assertEqual("install", ran[0])
         self.assertTrue(ran[1].endswith("/package/server-arm64.tar.gz"))
@@ -284,12 +293,13 @@ ln -s releases/test "$root/current"
                 self.assertTrue(waiting.exists())
                 self.assertIn("running", journal.read_text(encoding="utf-8"))
                 self.assertIsNone(second.poll())
-                self.assertEqual(2, len(self.urls()))
+                # SHA256SUMS, the (absent) runtime id and the archive: the waiting update downloads nothing.
+                self.assertEqual(3, len(self.urls()))
                 release.touch()
                 for process in (first, second):
                     _, error = process.communicate(timeout=10)
                     self.assertEqual(0, process.returncode, error)
-                self.assertEqual(2, len(self.urls()))
+                self.assertEqual(3, len(self.urls()))
                 self.assertEqual("0", journal.read_text(encoding="utf-8").split()[-1])
             finally:
                 release.touch(exist_ok=True)
@@ -370,7 +380,7 @@ ln -s releases/test "$root/current"
         self.publish_split()
         result = self.run_script()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"], self.urls())
+        self.assertEqual(sorted([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"]), sorted(self.urls()))
         self.assertEqual("lock-1", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
         self.assertTrue((self.home / ".cache/infinite-loop-runtime-cache/complete").exists())
         # Same runtime id: only the server half is downloaded, and setup.sh still finds the runtime next to it.
@@ -379,7 +389,7 @@ ln -s releases/test "$root/current"
         self.marker.unlink()
         result = self.run_script()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}"], self.urls())
+        self.assertEqual(sorted([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}"]), sorted(self.urls()))
         seen = (self.root / "seen-runtime").read_text(encoding="utf-8").split()
         self.assertEqual("lock-1", seen[0])
         self.assertIn("Packages", seen)
@@ -391,9 +401,64 @@ ln -s releases/test "$root/current"
         self.publish_split(runtime_id="b" * 64, lock="lock-2")
         result = self.run_script()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"], self.urls())
+        self.assertEqual(sorted([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"]), sorted(self.urls()))
         self.assertEqual("lock-2", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual("b" * 64, (self.home / ".cache/infinite-loop-runtime-cache/id").read_text(encoding="utf-8").strip())
+
+    def test_server_and_runtime_archives_download_side_by_side(self):
+        self.publish_split()
+        started = self.root / "started"
+        started.mkdir()
+        result = self.run_script(FAKE_STARTED=str(started), FAKE_REQUIRE_STARTED=RUNTIME_ARCHIVE)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertTrue((self.home / ".cache/infinite-loop-runtime-cache/complete").exists())
+
+    def test_rolling_server_downloads_beside_the_base_archive(self):
+        self.publish_split()
+        commit = "f" * 40
+        _, digest = self.publish_rolling(commit)
+        started = self.root / "started"
+        started.mkdir()
+        result = self.run_script(rolling_args=(commit, digest), FAKE_STARTED=str(started), FAKE_REQUIRE_STARTED=f"server-{commit}.tar.gz")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.marker.exists())
+
+    def test_a_failed_download_installs_nothing_and_leaves_no_work(self):
+        self.publish_split()
+        (self.release / RUNTIME_ARCHIVE).unlink()
+        result = self.run_script()
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.home / ".cache/infinite-loop-runtime-cache").exists())
+        self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
+
+    def test_parallel_runtime_digest_matches_the_file_by_file_digest(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        start = script.index("runtime_digest() {")
+        function = script[start:script.index("\n}\n", start) + 3]
+        tree = self.root / "tree"
+        for index in range(40):
+            path = tree / ("debs" if index % 2 else "wheels") / f"part-{index:02d}.bin"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(os.urandom(1024 * (index + 1)))
+        (tree / "requirements.lock").write_text("lock", encoding="utf-8")
+        digest = hashlib.sha256()
+        for current, dirs, files in os.walk(tree):
+            dirs.sort()
+            files.sort()
+            for name in files:
+                path = Path(current) / name
+                relative = path.relative_to(tree).as_posix().encode("utf-8")
+                digest.update(len(relative).to_bytes(8, "big"))
+                digest.update(relative)
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        result = subprocess.run([os.environ.get("BASH_FOR_TESTS", "bash"), "-c", function + '\nruntime_digest "$1"', "digest", tree.as_posix()],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(digest.hexdigest(), result.stdout.strip())
+        (tree / "debs/link").symlink_to(tree / "requirements.lock")
+        self.assertNotEqual(0, subprocess.run([os.environ.get("BASH_FOR_TESTS", "bash"), "-c", function + '\nruntime_digest "$1"', "digest", tree.as_posix()],
+                                              capture_output=True, text=True).returncode)
 
     def test_split_release_with_a_bad_runtime_checksum_installs_nothing_and_keeps_no_runtime(self):
         self.publish_split(runtime_hash="0" * 64)

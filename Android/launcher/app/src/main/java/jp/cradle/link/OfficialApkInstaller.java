@@ -78,6 +78,8 @@ final class OfficialApkInstaller {
         int sessionId = -1;
         try {
             var localKey = localPatch ? LocalSdkApk.key() : null;
+            byte[] router = localPatch ? LocalSdkApk.router(context) : null;
+            boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             PackageInfo current = installed(context, packageName);
             List<Part> parts = new ArrayList<>();
@@ -106,10 +108,13 @@ final class OfficialApkInstaller {
                             writePart(session, part);
                             continue;
                         }
+                        boolean nativeMain = LocalSdkApk.hasNativeMain(source);
+                        if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
+                        nativePatched |= nativeMain;
                         File input = source;
-                        if (part.split().isEmpty()) {
-                            patchedBase = File.createTempFile("local-base-", ".apk", context.getCacheDir());
-                            LocalSdkApk.patchBase(source, patchedBase);
+                        if (part.split().isEmpty() || nativeMain) {
+                            patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
+                            LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(), nativeMain ? router : null);
                             deleteWorkFile(source);
                             input = patchedBase;
                         }
@@ -131,6 +136,7 @@ final class OfficialApkInstaller {
             }
 
             Part base = verifySet(parts, packageName);
+            if (localPatch && !nativePatched) throw new IOException("Include the APK containing the ARM64 game loader");
             if (current != null && base.version() == current.getLongVersionCode() && current.splitNames != null &&
                     !seenSplits.containsAll(java.util.Arrays.asList(current.splitNames))) {
                 throw new IOException("Some installed split APKs are missing");

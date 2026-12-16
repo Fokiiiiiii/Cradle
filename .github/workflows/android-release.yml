@@ -222,6 +222,11 @@ jobs:
           restore-keys: |
             android-release-${{ runner.os }}-
 
+      - name: Set up Android native build tools
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
+
       - name: Run Android Java tests
         shell: pwsh
         run: ./Android/gradle.ps1 @('-p', './Android/launcher', ':app:testDebugUnitTest', '--console=plain', '--no-daemon')

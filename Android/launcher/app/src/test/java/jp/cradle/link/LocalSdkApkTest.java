@@ -56,6 +56,28 @@ public final class LocalSdkApkTest {
         }
     }
 
+    @Test
+    public void replacesArm64LoaderAndKeepsOriginalInNativeSplit() throws Exception {
+        File original = files.newFile("arm64.apk");
+        File result = files.newFile("patched-arm64.apk");
+        byte[] oldLoader = {3, 4, 5};
+        byte[] newLoader = {8, 9};
+        byte[] unity = {2, 14};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, LocalSdkApk.NATIVE_MAIN, oldLoader);
+            entry(zip, "lib/arm64-v8a/libunity.so", unity);
+        }
+        LocalSdkApk.patch(original, result, false, newLoader);
+        try (ZipFile patched = new ZipFile(result)) {
+            assertArrayEquals(oldLoader, read(patched, LocalSdkApk.ORIGINAL_MAIN));
+            assertArrayEquals(newLoader, read(patched, LocalSdkApk.NATIVE_MAIN));
+            assertArrayEquals(unity, read(patched, "lib/arm64-v8a/libunity.so"));
+            assertEquals(ZipEntry.STORED, patched.getEntry(LocalSdkApk.ORIGINAL_MAIN).getMethod());
+            assertEquals(ZipEntry.STORED, patched.getEntry(LocalSdkApk.NATIVE_MAIN).getMethod());
+        }
+        assertThrows(IOException.class, () -> LocalSdkApk.patch(result, original, false, newLoader));
+    }
+
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content);

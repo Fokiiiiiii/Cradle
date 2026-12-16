@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.22)
+project(red_tide LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(ANDROID)
+    add_library(red_tide SHARED
+        src/routing.cpp
+        src/arm64_reloc.cpp
+        src/arm64_hook.cpp
+        src/plt_hook.cpp
+        src/il2cpp_hook.cpp
+        src/entry.cpp
+    )
+    target_compile_options(red_tide PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti)
+    target_link_options(red_tide PRIVATE -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map -Wl,--strip-all)
+    target_link_libraries(red_tide PRIVATE log dl)
+
+else()
+    add_executable(redtide_tests
+        src/routing.cpp
+        src/arm64_reloc.cpp
+        tests/test_routing.cpp
+    )
+    target_include_directories(redtide_tests PRIVATE src)
+endif()

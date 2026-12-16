@@ -1,9 +1,11 @@
 package jp.cradle.link;
 
+import android.content.Context;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import com.android.apksig.ApkSigner;
 import com.android.apksig.apk.ApkFormatException;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,6 +18,7 @@ import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.util.List;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -25,6 +28,9 @@ import org.json.JSONObject;
 
 final class LocalSdkApk {
     static final String SDK_CONFIG = "assets/kr_sdk_config.json";
+    static final String NATIVE_MAIN = "lib/arm64-v8a/libmain.so";
+    static final String ORIGINAL_MAIN = "lib/arm64-v8a/libmain_orig.so";
+    private static final String NATIVE_ASSET = "local-router/arm64-v8a/libred_tide.so";
     private static final String KEY_ALIAS = "cradle-local-game-apk";
     private static final String LOCAL_ORIGIN = "http://127.0.0.1:8080";
 
@@ -49,10 +55,33 @@ final class LocalSdkApk {
         return (KeyStore.PrivateKeyEntry) entry;
     }
 
-    static void patchBase(File source, File target) throws IOException {
+    static byte[] router(Context context) throws IOException {
+        try (InputStream input = context.getAssets().open(NATIVE_ASSET)) {
+            ByteArrayOutputStream content = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int count; (count = input.read(buffer)) != -1; ) {
+                if (content.size() + count > 4 * 1024 * 1024) throw new IOException("Local router is too large");
+                content.write(buffer, 0, count);
+            }
+            byte[] data = content.toByteArray();
+            if (data.length < 64 || data[0] != 0x7f ||
+                    data[1] != 'E' || data[2] != 'L' || data[3] != 'F' || data[4] != 2 ||
+                    data[5] != 1 || (data[18] & 0xff) != 183 || data[19] != 0) {
+                throw new IOException("Local ARM64 router is invalid");
+            }
+            return data;
+        }
+    }
+
+    static boolean hasNativeMain(File source) throws IOException {
         try (ZipFile zip = new ZipFile(source)) {
-            byte[] config = revisedConfig(zip);
-            rewriteBase(zip, target, config);
+            return zip.getEntry(NATIVE_MAIN) != null;
+        }
+    }
+
+    static void patch(File source, File target, boolean base, byte[] router) throws IOException {
+        try (ZipFile zip = new ZipFile(source)) {
+            rewrite(zip, target, base ? revisedConfig(zip) : null, router);
         }
     }
 
@@ -82,19 +111,27 @@ final class LocalSdkApk {
     }
 
     static void rewriteBase(ZipFile source, File target, byte[] config) throws IOException {
-        if (source.getEntry(SDK_CONFIG) == null) throw new IOException("Base APK has no SDK configuration");
+        rewrite(source, target, config, null);
+    }
+
+    static void rewrite(ZipFile source, File target, byte[] config, byte[] router) throws IOException {
+        if (config != null && source.getEntry(SDK_CONFIG) == null) throw new IOException("Base APK has no SDK configuration");
+        if (router != null && (source.getEntry(NATIVE_MAIN) == null || source.getEntry(ORIGINAL_MAIN) != null)) {
+            throw new IOException("Clean ARM64 game loader is required");
+        }
         byte[] buffer = new byte[64 * 1024];
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
             var entries = source.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry original = entries.nextElement();
                 String name = original.getName();
-                ZipEntry entry = new ZipEntry(name);
-                if (SDK_CONFIG.equals(name)) {
+                boolean nativeMain = router != null && NATIVE_MAIN.equals(name);
+                ZipEntry entry = new ZipEntry(nativeMain ? ORIGINAL_MAIN : name);
+                if (config != null && SDK_CONFIG.equals(name)) {
                     output.putNextEntry(entry);
                     output.write(config);
                 } else {
-                    if (original.getMethod() == ZipEntry.STORED || name.startsWith("res/raw/") ||
+                    if (nativeMain || original.getMethod() == ZipEntry.STORED || name.startsWith("res/raw/") ||
                         (name.startsWith("res/raw-") && name.indexOf('/', 8) >= 0)) {
                         entry.setMethod(ZipEntry.STORED);
                         entry.setSize(original.getSize());
@@ -112,6 +149,18 @@ final class LocalSdkApk {
                     }
                 }
                 output.closeEntry();
+                if (nativeMain) {
+                    CRC32 crc = new CRC32();
+                    crc.update(router);
+                    ZipEntry loader = new ZipEntry(NATIVE_MAIN);
+                    loader.setMethod(ZipEntry.STORED);
+                    loader.setSize(router.length);
+                    loader.setCompressedSize(router.length);
+                    loader.setCrc(crc.getValue());
+                    output.putNextEntry(loader);
+                    output.write(router);
+                    output.closeEntry();
+                }
             }
         }
     }

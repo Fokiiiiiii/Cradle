@@ -222,6 +222,11 @@ public final class MainActivity extends Activity {
     private long runningSince;
     private boolean vpnConnected;
     private String errorText;
+    /** The errorText that {@link #errorFix} belongs to; any other errorText (or none) shows no fix button. */
+    private String errorFixText;
+    private ErrorHints.Fix errorFix = ErrorHints.Fix.NONE;
+    /** The errorText whose entrance animation already played, so a re-render does not replay it. */
+    private String errorAnimated;
     private String notice;
     private ModSelection pendingModSelection;
     private boolean modBusy;
@@ -623,6 +628,7 @@ public final class MainActivity extends Activity {
             TextView detailView = w.paragraph(detail, detailColor);
             if (updatePhase == Phase.INSTALLING) runtimeDetail = detailView;
             band.addView(detailView, w.params(Widgets.MATCH, Widgets.WRAP, 16, 0));
+            if (detail == errorText) addErrorFix(band, detailView);
         }
         content.addView(band, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
 
@@ -1943,7 +1949,11 @@ public final class MainActivity extends Activity {
             () -> openFolder("Download/InfiniteLoop/mod-staging")));
         content.addView(w.divider());
         LinearLayout body = padded(18);
-        if (errorText != null) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        if (errorText != null) {
+            TextView error = w.paragraph(errorText, pal.bad);
+            body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+            addErrorFix(body, error);
+        }
 
         String primaryLabel;
         boolean primaryEnabled = updatePhase == Phase.IDLE && !modBusy && !dependencyBusy && !runtimeMetadataChecking;
@@ -3335,6 +3345,68 @@ public final class MainActivity extends Activity {
     }
 
     /**
+     * Adds the one button that fixes the current error, if the user can fix it, under its message. A new error enters
+     * with a short shake and the button rises in; re-renders of the same error stay still.
+     */
+    private void addErrorFix(LinearLayout parent, TextView message) {
+        ErrorHints.Fix fix = errorText != null && errorText == errorFixText ? errorFix : ErrorHints.Fix.NONE;
+        View button = null;
+        if (fix != ErrorHints.Fix.NONE) {
+            int label = fix == ErrorHints.Fix.ALLOW_TERMUX ? R.string.fix_allow
+                : fix == ErrorHints.Fix.TERMUX_SETTINGS ? R.string.fix_termux_settings
+                : fix == ErrorHints.Fix.OPEN_TERMUX ? R.string.fix_open_termux
+                : fix == ErrorHints.Fix.UPGRADE_TERMUX ? R.string.fix_upgrade_termux
+                : fix == ErrorHints.Fix.OPEN_SHIZUKU ? R.string.fix_open_shizuku
+                : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage : R.string.export_logs;
+            button = w.small(getString(label), () -> runFix(fix));
+            LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
+            parent.addView(button, params);
+        }
+        if (errorText == null || errorText.equals(errorAnimated) || !UiKit.animationsEnabled(this)) return;
+        errorAnimated = errorText;
+        float shake = w.dp(6);
+        message.setTranslationX(shake);
+        message.animate().translationX(0f).setDuration(420)
+            .setInterpolator(new android.view.animation.OvershootInterpolator(6f)).start();
+        if (button != null) {
+            button.setAlpha(0f);
+            button.setTranslationY(w.dp(8));
+            button.animate().alpha(1f).translationY(0f).setStartDelay(140).setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        }
+    }
+
+    private void runFix(ErrorHints.Fix fix) {
+        try {
+            switch (fix) {
+                case ALLOW_TERMUX: requestTermuxPermissionWithFallback(); break;
+                case TERMUX_SETTINGS: openAppSettings(TERMUX_PACKAGE); break;
+                case UPGRADE_TERMUX:
+                    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                        .setPrimaryClip(ClipData.newPlainText("Termux command", ErrorHints.TERMUX_UPGRADE_COMMAND));
+                    Toast.makeText(this, R.string.copied_paste, Toast.LENGTH_LONG).show();
+                    // fall through: the copied command is pasted in Termux
+                case OPEN_TERMUX: {
+                    Intent termux = getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
+                    if (termux == null) throw new ActivityNotFoundException(TERMUX_PACKAGE);
+                    startActivity(termux);
+                    break;
+                }
+                case OPEN_SHIZUKU:
+                    if (installed(Dependencies.Kind.SHIZUKU.packageName)) launchShizuku();
+                    else installDependency(Dependencies.Kind.SHIZUKU);
+                    break;
+                case STORAGE: startActivity(new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); break;
+                case EXPORT_LOGS: go(Screen.EXPORT); break;
+                default: break;
+            }
+        } catch (ActivityNotFoundException | SecurityException error) {
+            record("Fix " + fix + " could not open: " + error.getClass().getSimpleName());
+            Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
      * Android 13+ drops the "tap to finish installing" and relay notifications until they are allowed. Ask once, on a
      * fresh start; the answer never blocks anything, and a refusal is not asked again.
      */
@@ -3756,6 +3828,9 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == NOTIFICATION_PERMISSION_REQUEST) return;
         if (requestCode == WIZARD_PERMISSION_REQUEST) {
+            boolean allowed = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+            // The "Allow" fix worked: its error no longer applies.
+            if (allowed && errorFix == ErrorHints.Fix.ALLOW_TERMUX && errorText != null && errorText == errorFixText) errorText = null;
             checkTermuxStatus();
             if (screen == Screen.MOD) checkShizuku();
             refreshWizard();
@@ -3896,6 +3971,8 @@ public final class MainActivity extends Activity {
         record("ERROR " + code + " · " + shown);
         int hint = ErrorHints.messageFor(code, detail);
         errorText = hint == 0 ? message : getString(hint, ErrorHints.phase(detail)) + "\n(" + message + ")";
+        errorFix = ErrorHints.fixFor(code, detail);
+        errorFixText = errorText;
         render();
     }
 

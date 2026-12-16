@@ -92,4 +92,25 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_update_packages, ErrorHints.messageFor("UPDATE_FAILED", "The offline package set is missing from the release."));
         assertEquals(R.string.err_update_packages, ErrorHints.messageFor("UPDATE_FAILED", "Could not install the bundled Python packages."));
     }
+
+    @Test
+    public void eachSelfFixableErrorOffersExactlyTheActionThatFixesIt() {
+        assertEquals(ErrorHints.Fix.ALLOW_TERMUX, ErrorHints.fixFor("TERMUX_PERMISSION", "Permission not granted"));
+        assertEquals(ErrorHints.Fix.TERMUX_SETTINGS, ErrorHints.fixFor("TERMUX_DISABLED", null));
+        assertEquals(ErrorHints.Fix.OPEN_TERMUX, ErrorHints.fixFor("TERMUX_START_BLOCKED", "IllegalStateException"));
+        assertEquals(ErrorHints.Fix.UPGRADE_TERMUX, ErrorHints.fixFor("UPDATE_FAILED", "CANNOT LINK EXECUTABLE \"curl\""));
+        assertEquals(ErrorHints.Fix.OPEN_SHIZUKU, ErrorHints.fixFor("MOD_APPLY", "Termux is not allowed in Shizuku."));
+        assertEquals(ErrorHints.Fix.OPEN_SHIZUKU, ErrorHints.fixFor("MOD_APPLY", "Shizuku is not running."));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("UPDATE_FAILED", "write: No space left on device"));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SERVER_START_TIMEOUT", ""));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("UPDATE_FAILED", "exit 1"));
+    }
+
+    @Test
+    public void errorsTheUserCannotFixThemselvesOfferNoButton() {
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_APPLY", "Close PGR before changing MODs."));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("UPDATE_FAILED", "curl: (6) Could not resolve host"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("SOMETHING_NEW", "x"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor(null, null));
+    }
 }

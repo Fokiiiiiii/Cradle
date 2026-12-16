@@ -28,6 +28,26 @@ final class ErrorHints {
         }
     }
 
+    /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
+    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, EXPORT_LOGS }
+
+    static Fix fixFor(String code, String detail) {
+        if (code == null) return Fix.NONE;
+        int hint = messageFor(code, detail);
+        if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
+        if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
+        if (hint == R.string.err_termux_blocked) return Fix.OPEN_TERMUX;
+        if (hint == R.string.err_termux_packages) return Fix.UPGRADE_TERMUX;
+        if (hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth) return Fix.OPEN_SHIZUKU;
+        if (hint == R.string.err_no_space) return Fix.STORAGE;
+        if (hint == R.string.err_server_timeout || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
+            || hint == R.string.err_update_packages || hint == R.string.err_update_failed) return Fix.EXPORT_LOGS;
+        return Fix.NONE;
+    }
+
+    /** The command that brings Termux's own packages back in step; copied for the user, never typed by them. */
+    static final String TERMUX_UPGRADE_COMMAND = "apt update && apt full-upgrade -y";
+
     private static int updateFailed(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("cannot link executable") || lower.contains("curl does not work")) return R.string.err_termux_packages;

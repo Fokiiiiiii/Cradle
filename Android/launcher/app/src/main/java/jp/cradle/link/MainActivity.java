@@ -3488,8 +3488,14 @@ public final class MainActivity extends Activity {
         }
         if (RUNTIME_STATE_ACTION.equals(intent.getAction())) {
             Bundle result = intent.getBundleExtra("result");
-            if (result != null && result.getInt("exitCode", -1) == 0)
+            RuntimeState previous = runtimeState;
+            if (result != null && result.getInt("exitCode", -1) == 0) {
                 runtimeState = RuntimeState.read(result.getString("stdout", ""));
+                if (visible && (previous.mode != runtimeState.mode
+                        || !java.util.Objects.equals(previous.address, runtimeState.address))) {
+                    refreshServerButton();
+                }
+            }
             if (serviceUp[0] && !accountChanging && (runtimeState.mode == RuntimeState.Mode.RECOVERY
                 || maintenanceRequested && runtimeState.mode == RuntimeState.Mode.MAINTENANCE))
                 runAccountMaintenance();

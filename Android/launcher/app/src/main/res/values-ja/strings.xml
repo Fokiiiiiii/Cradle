@@ -88,6 +88,7 @@
     <string name="err_update_network">更新をダウンロードできませんでした。インターネット接続を確認して、もう一度お試しください。</string>
     <string name="err_no_space">空き容量が足りません。「空き容量を増やす」をタップして不要なものを削除し、もう一度試してください。</string>
     <string name="fix_open_failed">この端末ではその画面を開けませんでした。Androidの設定から開いてください。</string>
+    <string name="termux_permission_settings">「権限」をタップし、「Termux環境でのコマンド実行」を許可してください。</string>
     <string name="fix_storage">空き容量を増やす</string>
     <string name="fix_setup">セットアップ</string>
     <string name="fix_open_shizuku">Shizukuを開く</string>

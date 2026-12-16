@@ -88,6 +88,7 @@
     <string name="err_update_network">無法下載更新。請檢查網路連線後再試一次。</string>
     <string name="err_no_space">儲存空間不足。請點按「釋放空間」，刪除不需要的內容後重試。</string>
     <string name="fix_open_failed">此手機無法開啟該頁面。請從 Android 設定中開啟。</string>
+    <string name="termux_permission_settings">請點按「權限」，然後允許「在 Termux 環境中執行指令」。</string>
     <string name="fix_storage">釋放空間</string>
     <string name="fix_setup">開始安裝</string>
     <string name="fix_open_shizuku">開啟 Shizuku</string>

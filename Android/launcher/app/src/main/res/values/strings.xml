@@ -96,6 +96,7 @@
     <string name="err_update_network">Could not download the update. Check your internet connection and try again.</string>
     <string name="err_no_space">Not enough storage space. Tap Free up space, delete something, then try again.</string>
     <string name="fix_open_failed">That screen could not be opened on this phone. Open it from Android Settings instead.</string>
+    <string name="termux_permission_settings">Tap Permissions, then allow Run commands in Termux environment.</string>
     <string name="fix_storage">Free up space</string>
     <string name="fix_setup">Set up</string>
     <string name="fix_open_shizuku">Open Shizuku</string>

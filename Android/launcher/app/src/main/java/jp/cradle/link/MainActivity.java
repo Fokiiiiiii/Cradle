@@ -246,7 +246,6 @@ public final class MainActivity extends Activity {
     private long shizukuOperationId;
     private boolean shizukuPrompt;
     private boolean shizukuRecheck;
-    private boolean termuxPermissionRequested;
     private boolean modRestoring;
     private int modLabelRes = R.string.apply_mods;
     private boolean collectingClientLog;
@@ -3524,11 +3523,15 @@ public final class MainActivity extends Activity {
     }
 
     private void requestTermuxPermissionWithFallback() {
-        if (termuxPermissionRequested && !shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION)) {
+        // Remembered across restarts: once Android stops showing the dialog ("Don't ask again"), a request would return
+        // at once with nothing on screen, so the tap goes straight to the app's permission settings instead.
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        if (setup.getBoolean("termuxPermissionRequested", false) && !shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION)) {
+            Toast.makeText(this, R.string.termux_permission_settings, Toast.LENGTH_LONG).show();
             openAppSettings(getPackageName());
             return;
         }
-        termuxPermissionRequested = true;
+        setup.edit().putBoolean("termuxPermissionRequested", true).apply();
         requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, WIZARD_PERMISSION_REQUEST);
     }
 

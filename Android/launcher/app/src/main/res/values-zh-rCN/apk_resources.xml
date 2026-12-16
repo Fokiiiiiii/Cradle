@@ -1,0 +1,14 @@
+<resources>
+    <string name="apk_resources_holding">正在移动已有游戏资源…</string>
+    <string name="apk_resources_install_needed">请选择此游戏的 APK 以完成资源恢复。</string>
+    <string name="apk_resources_restoring">正在恢复游戏资源…</string>
+    <string name="apk_resources_held">资源已转移，可以切换 APK。</string>
+    <string name="apk_resources_other">请先完成另一游戏的 APK 切换。</string>
+    <string name="apk_resources_replace_confirm">切换 %1$s 的 APK？已有资源将在设备上移动，并在安装后恢复。游戏设置或登录状态可能会重置。</string>
+    <string name="apk_resources_permission">请启动 Shizuku 并授权启动器。</string>
+    <string name="apk_resources_hold_failed">无法移动全部资源。正在将资源恢复到当前安装。</string>
+    <string name="apk_resources_restore_failed">无法恢复全部资源。点击 APK 切换选项重试。</string>
+    <string name="apk_resources_restored">游戏资源已恢复。</string>
+    <string name="apk_resources_launch_blocked">请完成资源恢复后再启动游戏。</string>
+    <string name="apk_resources_index_mismatch">游戏资源与官方 APK 不一致，已在移动资源前停止切换。</string>
+</resources>

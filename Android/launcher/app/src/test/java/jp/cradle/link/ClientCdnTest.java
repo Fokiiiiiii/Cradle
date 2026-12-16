@@ -34,6 +34,24 @@ public class ClientCdnTest {
         };
     }
 
+    @Test public void apkSwapChecksLiveMatrixInsteadOfPreload() throws Exception {
+        String live = "80503b156e065b7d04baf39f206e62f2900cac23";
+        String preload = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159";
+        String actual = ClientCdn.fetchLiveMatrixHash("JP", "4.9.1.1792678401", (url, limit) -> {
+            if (url.endsWith("/4.9.1/android/config.tab")) throw new IOException("Missing patch route");
+            assertTrue(url.endsWith("/4.9.0/android/config.tab"));
+            return bytes("LeastVersionFile\tstring\t1824259\nIndexSha1\tstring\t" + live + "\n"
+                + "PreloadEnable\tint\t1\nPreloadSha\tstring\t" + preload + "\n");
+        });
+        assertEquals(live, actual);
+    }
+
+    @Test public void apkSwapRejectsAPreloadHashWithoutLiveMetadata() {
+        assertThrows(IOException.class, () -> ClientCdn.fetchLiveMatrixHash("JP", "4.9.1", (url, limit) ->
+            bytes("LeastVersionFile\tstring\t1824259\nPreloadEnable\tint\t1\n"
+                + "PreloadSha\tstring\t7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159\n")));
+    }
+
     @Test public void downloadsEachRegionsVerifiedPreloadAndLaunchIndex() throws Exception {
         Map<String, String> hosts = Map.of("EN", "prod-encdn-ak.pgr-game.com",
             "CN", "prod-zspnsalicdn.kurogame.com", "KR", "prod-krcdn-ak.pgr-game.com",
@@ -68,6 +86,17 @@ public class ClientCdnTest {
                 "{\"A1815\":\"https://play.google.com/store/apps/details?id=com.herogame.gplay.punishing.grayraven.kr\"}", "abc"));
         assertTrue(krStore.androidSource.toString().endsWith("id=com.herogame.gplay.punishing.grayraven.kr"));
 
+    }
+
+    @Test public void nextAppVersionUsesItsOwnConfigurationFamily() throws Exception {
+        ClientCdn.Fetcher fixture = officialFixture("prod-jpcdn-ak.pgr-game.com", "203", "{}", "abc");
+        ClientCdn.Result result = ClientCdn.fetchMetadata("JP", "5.1.2.2012345678", (url, limit) -> {
+            if (url.endsWith("/5.1.2/android/config.tab")) throw new IOException("No maintenance-specific config");
+            if (url.endsWith("/config.tab")) assertTrue(url.endsWith("/5.1.0/android/config.tab"));
+            return fixture.read(url, limit);
+        });
+        assertEquals("5.1.0", result.applicationVersion);
+        assertEquals("203", result.preloadBuild);
     }
 
     @Test public void checkingAvailabilityDoesNotDownloadIndexes() throws Exception {

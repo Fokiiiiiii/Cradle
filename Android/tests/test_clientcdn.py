@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import shlex
 import tempfile
@@ -7,6 +8,24 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from Android.runtime import clientcdn
+
+
+
+class PreloadCompatibilityTests(unittest.TestCase):
+    def test_ready_compatible_files_do_not_stop_the_game(self):
+        profile = (Path("unused"), {"matrix/test.uab": {"originals": ["a" * 40], "patched": "b" * 40}})
+        client = Mock(run=Mock(return_value="b" * 40))
+        self.assertFalse(clientcdn.apply_preload_compatibility(client, "com.kurogame.punishing.grayraven.jp",
+                                                              "c" * 40, profile))
+        self.assertNotIn("force-stop", client.run.call_args.args[0])
+
+    def test_foreign_asset_is_rejected_before_stopping_game(self):
+        profile = (Path("unused"), {"matrix/test.uab": {"originals": ["a" * 40], "patched": "b" * 40}})
+        client = Mock(run=Mock(return_value="d" * 40))
+        with self.assertRaisesRegex(ValueError, "modified by another patch"):
+            clientcdn.apply_preload_compatibility(client, "com.kurogame.punishing.grayraven.jp",
+                                                  "c" * 40, profile)
+        client.run.assert_called_once()
 
 
 class ClientCdnApplyTests(unittest.TestCase):
@@ -71,6 +90,84 @@ class ClientCdnApplyTests(unittest.TestCase):
         self.assertEqual(verify.call_args.args[3], "121")
         self.assertFalse(any("am force-stop" in command or "--index-rows" in command for command in commands))
 
+    def test_official_cache_is_reused_only_after_matching_hashes(self):
+        row = clientcdn.Row("new.uab", hashlib.sha1(b"payload").hexdigest(), 7, "120", 1)
+        run = Mock(side_effect=["new.uab", f"{row.sha}  new.uab"])
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            self.assertEqual({"new.uab": row.sha}, clientcdn.verified_cache(
+                Mock(run=run), stage, "/game/preload/matrix/Cache", [row], replace=False))
+            self.assertIn("sha1sum -- new.uab", (stage / "cache-check.sh").read_text())
+            reference = Mock(run=Mock(side_effect=["new.uab", ("0" * 40) + "  new.uab"]))
+            with self.assertRaisesRegex(ValueError, "conflicting resource"):
+                clientcdn.verified_cache(reference, stage, "/game/preload/matrix/Cache", [row], replace=False)
+
+    def test_prepared_preload_rejects_different_base(self):
+        live, target, other = "a" * 40, "b" * 40, "c" * 40
+        config = (f"PreloadEnable\tint\t1\nPreloadSvnVersion\tstring\t120\n"
+                  f"PreloadSize\tint\t16\nPreloadSha\tstring\t{target}\nIndexSha1\tstring\t{live}\n").encode()
+        run = Mock(side_effect=["", live + " index", target + " end_index", other + " start_index"])
+        with patch.object(clientcdn, "fetch", return_value=config) as fetch:
+            with self.assertRaisesRegex(ValueError, "different installed build"):
+                clientcdn.apply(Mock(run=run), "/detector", "com.herogame.gplay.punishing.grayraven.jp",
+                                "jp", "4.9.0", "120", target)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertFalse(any("am force-stop" in call.args[0] for call in run.call_args_list))
+
+    def test_reuses_https_connection_across_verified_files(self):
+        results = []
+        for body in (b"alpha", b"beta"):
+            response = io.BytesIO(body)
+            response.status = 200
+            results.append(response)
+        connection = Mock(getresponse=Mock(side_effect=results))
+        with (tempfile.TemporaryDirectory() as temporary,
+              patch.object(clientcdn, "getproxies", return_value={}),
+              patch.object(clientcdn, "HTTPSConnection", return_value=connection) as opened,
+              clientcdn.DownloadConnections() as downloads):
+            for name, body in (("one", b"alpha"), ("two", b"beta")):
+                target = Path(temporary) / name
+                clientcdn.fetch(("cdn.example",), name, len(body), destination=target,
+                                sha=hashlib.sha1(body).hexdigest(), connections=downloads)
+                self.assertEqual(target.read_bytes(), body)
+        opened.assert_called_once_with("cdn.example", timeout=18)
+        self.assertEqual([call.args for call in connection.request.call_args_list],
+                         [("GET", "/prod/one"), ("GET", "/prod/two")])
+        connection.close.assert_called_once()
+
+    def test_pooled_requests_do_not_follow_unapproved_or_plain_http_redirect(self):
+        for target in ("https://different.example/file", "http://cdn.example/file"):
+            redirect = io.BytesIO()
+            redirect.status = 302
+            redirect.getheader = Mock(return_value=target)
+            connection = Mock(getresponse=Mock(return_value=redirect))
+            with (patch.object(clientcdn, "getproxies", return_value={}),
+                  patch.object(clientcdn, "HTTPSConnection", return_value=connection) as opened,
+                  clientcdn.DownloadConnections() as downloads):
+                with self.assertRaisesRegex(ValueError, "official HTTPS hosts"):
+                    with downloads.open("https://cdn.example/file", ("cdn.example",)):
+                        self.fail("Redirect was accepted")
+            opened.assert_called_once()
+
+    def test_download_progress_uses_bytes_and_rolls_back_a_failed_source(self):
+        with (patch.object(clientcdn.time, "monotonic", side_effect=[0, 1, 3, 6, 6.1]),
+              patch.object(clientcdn, "report_progress") as report):
+            progress = clientcdn.DownloadProgress(1, 1000)
+            progress.update(200)
+            progress.update(400)
+            self.assertEqual(report.call_args.args, ("download", 0, 1, (600, 1000, 200, 2)))
+            progress.update(-100)
+            self.assertEqual(report.call_args.args[3][:2], (500, 1000))
+            progress.complete()
+            self.assertEqual(report.call_args.args[1], 1)
+
+    def test_prerelease_batches_limit_temporary_bytes_without_dropping_large_assets(self):
+        rows = [clientcdn.Row(str(index), "a" * 40, size, "120", 1)
+                for index, size in enumerate((7, 4, 20, 5, 5))]
+        batches = list(clientcdn.download_batches(rows, 10))
+        self.assertEqual([["0"], ["1"], ["2"], ["3", "4"]],
+                         [[row.name for row in batch] for batch in batches])
+
     def test_game_indexes_are_written_after_resources_and_never_to_live_document(self):
         original = b"start"
         target = b"target"
@@ -90,7 +187,7 @@ class ClientCdnApplyTests(unittest.TestCase):
                 install_scripts.append(Path(parts[1]).read_text(encoding="utf-8"))
             return ""
 
-        def fetch(hosts, path, bound, *, destination=None, sha=None):
+        def fetch(hosts, path, bound, *, destination=None, sha=None, progress=None, connections=None):
             if destination:
                 destination.write_bytes(b"payload")
                 return b""
@@ -118,7 +215,7 @@ class ClientCdnApplyTests(unittest.TestCase):
         self.assertNotIn("/document/matrix/index.cradle-new", script)
         self.assertIn("/download/launch/index_120", script)
         self.assertLess(script.index("/Cache/new.uab"), script.index("/preload/matrix/end_index"))
-        self.assertIn(resource.sha, script)
+        self.assertIn("/.cradle-preload/", script)
 
 
 class ClientCdnAuditTests(unittest.TestCase):
@@ -134,7 +231,7 @@ class ClientCdnAuditTests(unittest.TestCase):
         scripts = []
         events = []
 
-        def fetch(hosts, path, bound, *, destination=None, sha=None):
+        def fetch(hosts, path, bound, *, destination=None, sha=None, progress=None, connections=None):
             if destination:
                 retrieved.append(destination.name)
                 events.append("download")

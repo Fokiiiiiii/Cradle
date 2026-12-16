@@ -83,8 +83,11 @@ public final class MainActivity extends Activity {
     private static final int TERMUX_UPDATE_PERMISSION_REQUEST = 16;
     private static final int WIZARD_PERMISSION_REQUEST = 17;
     private static final int CLIENT_CDN_PERMISSION_REQUEST = 18;
+    private static final int OFFICIAL_APK_REQUEST = 19;
+    private static final int OFFICIAL_UNINSTALL_REQUEST = 20;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
+    private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
     private static final String TERMUX_PACKAGE = TermuxCommands.PACKAGE;
     private static final String TERMUX_RUN_PERMISSION = TermuxCommands.PERMISSION;
     private static final String SETUP_PATH = "/data/data/com.termux/files/home/.local/share/infinite-loop/setup.sh";
@@ -120,6 +123,16 @@ public final class MainActivity extends Activity {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private boolean officialApkWorking;
+    private boolean localApkWorking;
+    private final Runnable apkResourcePoll = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !visible) return;
+            resumeApkResources();
+            if (ApkResourceSwap.get(MainActivity.this) != null) ui.postDelayed(this, 1500);
+        }
+    };
+    private int officialPreparedSession = -1;
     private final ExecutorService accountExecutor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean destroyed;
@@ -129,6 +142,7 @@ public final class MainActivity extends Activity {
     private final ArrayDeque<Screen> backStack = new ArrayDeque<>();
     private final List<String> playerNames = new ArrayList<>();
     private final List<String> playerLabels = new ArrayList<>();
+    private final List<Long> playerUids = new ArrayList<>();
 
     private Palette pal;
     private Widgets w;
@@ -162,6 +176,8 @@ public final class MainActivity extends Activity {
     private boolean setupFinished;
     private boolean noClientDismissed;
     private int playStep;
+    private record PreloadCompatibility(String region, String version, String build, String matrixHash) { }
+    private PreloadCompatibility preloadCompatibility;
     private String preloadPlayRegion;
     private boolean preloadWaitingForProbe;
     private long vpnStartDeadline;
@@ -430,6 +446,17 @@ public final class MainActivity extends Activity {
         });
         setContentView(host);
         host.requestApplyInsets();
+        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
+        if (swap != null && screen == Screen.MAIN) {
+            String region = ClientPackages.region(swap.packageName());
+            for (int index = 0; index < REGIONS.length; index++) {
+                if (REGIONS[index].name.equals(region)) {
+                    selectedRegionIndex = index;
+                    break;
+                }
+            }
+            screen = Screen.CLIENT_CHECK;
+        }
         showAvailableUpdate();
         refreshWizard();
     }
@@ -955,10 +982,12 @@ public final class MainActivity extends Activity {
         return getString(R.string.theme_system);
     }
 
-    private record ClientProgress(int label, int done, int total) { }
+    private record ClientProgress(int label, int done, int total, long received, long bytes, long rate, long eta) { }
 
     private String clientCdnJob;
     private ClientProgress clientCdnProgress;
+    private long clientCdnProgressUpdated;
+    private boolean clientCdnRateStale;
     private long clientCdnProgressRequested;
     private final Runnable clientCdnProgressPoll = this::pollClientCdnProgress;
     private String clientCdnWorking;
@@ -1023,6 +1052,30 @@ public final class MainActivity extends Activity {
                 () -> openClientDistribution(auditRegion, ClientCdn.downloadPage(auditRegion.name))));
         }
         content.addView(files);
+        content.addView(w.divider());
+        Button local = w.wide(UiKit.LINK, getString(localApkWorking
+            ? R.string.local_apk_preparing : R.string.local_apk_patch),
+            () -> chooseGameApks(clientPackage(updateRegion), true));
+        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
+        boolean swapBusy = swap != null && !ApkResourceSwap.AWAIT_APK.equals(swap.phase())
+            && !ApkResourceSwap.RESTORE_FAILED.equals(swap.phase());
+        if (swap != null) {
+            int hint = switch (swap.phase()) {
+                case ApkResourceSwap.HOLD -> R.string.apk_resources_holding;
+                case ApkResourceSwap.AWAIT_APK -> R.string.apk_resources_install_needed;
+                case ApkResourceSwap.RESTORE -> R.string.apk_resources_restoring;
+                case ApkResourceSwap.RESTORE_FAILED -> R.string.apk_resources_restore_failed;
+                default -> R.string.apk_resources_held;
+            };
+            content.addView(w.paragraph(getString(hint), pal.sub),
+                w.params(Widgets.MATCH, Widgets.WRAP, 0, 8));
+        }
+        local.setEnabled(!busy && !swapBusy && !officialApkWorking && !appUpdating);
+        content.addView(local);
+        Button official = w.wide(UiKit.LINK, getString(R.string.official_apk_restore),
+            () -> chooseGameApks(clientPackage(updateRegion), false));
+        official.setEnabled(!busy && !swapBusy && !officialApkWorking && !appUpdating);
+        content.addView(official);
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.client_manage_updates, updateRegion.name)));
@@ -1047,16 +1100,351 @@ public final class MainActivity extends Activity {
                 pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
         }
         int style = installedGame ? UiKit.TONAL : UiKit.PRIMARY;
-        Button update;
-        if (fresh && prefs.contains(prefix + "preload")) {
-            update = w.wide(style, getString(R.string.client_manage_preload_start), () -> confirmClientCdnApply(updateRegion));
-        } else {
-            update = w.wide(style, getString(R.string.client_manage_preload_check), () -> fetchClientCdn(updateRegion));
-        }
-        update.setEnabled(!busy);
+        int label = updateRegion.name.equals(clientCdnWorking)
+            ? R.string.client_manage_preload_check : R.string.client_manage_preload_start;
+        Button update = w.wide(style, getString(label), () -> fetchClientCdn(updateRegion));
+        update.setEnabled(!busy && swap == null && !officialApkWorking && !modBusy);
         updates.addView(update);
         content.addView(updates);
         scheduleClientCdnProgress();
+    }
+
+    private SharedPreferences officialApkState() {
+        return getSharedPreferences("official-apk", MODE_PRIVATE);
+    }
+
+    private void chooseGameApks(String requestedPackage, boolean localPatch) {
+        if (officialApkWorking || modBusy || clientCdnApplying != null) return;
+        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
+        String packageName = swap == null ? requestedPackage : swap.packageName();
+        if (swap != null) {
+            if (!ClientPackages.region(packageName).equals(ClientPackages.region(requestedPackage))) {
+                Toast.makeText(this, R.string.apk_resources_other, Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (ApkResourceSwap.RESTORE_FAILED.equals(swap.phase())) {
+                startResourceRestore(swap);
+                return;
+            }
+            if (!ApkResourceSwap.AWAIT_APK.equals(swap.phase())) return;
+        }
+        int waiting = officialApkState().getInt("session", -1);
+        if (waiting >= 0) {
+            String waitingPackage = officialApkState().getString("package", "");
+            if (!waitingPackage.isEmpty() && OfficialApkInstaller.installed(this, waitingPackage) == null &&
+                    getPackageManager().getPackageInstaller().getSessionInfo(waiting) != null) {
+                try {
+                    OfficialApkInstaller.commit(this, waiting, waitingPackage);
+                    return;
+                } catch (IOException | RuntimeException error) {
+                    android.util.Log.w("CradleApkSwap", "Cannot resume prepared APK", error);
+                }
+            }
+            OfficialApkInstaller.abandon(this, waiting);
+            officialApkState().edit().clear().apply();
+        }
+        OfficialApkInstaller.abandon(this, officialApkState().getInt("staged", -1));
+        officialApkState().edit().remove("staged").apply();
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        String signer = OfficialApkInstaller.knownSigner(packageName);
+        if (!signer.isEmpty()) {
+            openOfficialApkPicker(packageName, signer, localPatch);
+            return;
+        }
+        EditText fingerprint = accountField(getString(R.string.official_apk_fingerprint));
+        showDialog(getString(R.string.official_apk_verify_title), fingerprint, getString(R.string.official_apk_select), () -> {
+            String value = fingerprint.getText().toString().trim().replace(":", "");
+            if (!value.matches("[a-fA-F0-9]{64}")) {
+                fingerprint.setError(getString(R.string.official_apk_fingerprint_invalid));
+                return false;
+            }
+            openOfficialApkPicker(packageName, value, localPatch);
+            return true;
+        }, true, pal.ink);
+    }
+
+    private void openOfficialApkPicker(String packageName, String signer, boolean localPatch) {
+        officialApkState().edit().putString("package", packageName).putString("signer", signer)
+            .putBoolean("localPatch", localPatch).commit();
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(picker, OFFICIAL_APK_REQUEST);
+        } catch (android.content.ActivityNotFoundException error) {
+            officialApkState().edit().clear().apply();
+            Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void prepareOfficialApks(Intent result) {
+        SharedPreferences preferences = officialApkState();
+        String packageName = preferences.getString("package", "");
+        String signer = preferences.getString("signer", "");
+        boolean localPatch = preferences.getBoolean("localPatch", false);
+        preferences.edit().clear().apply();
+        if (result == null || packageName.isEmpty() || signer.isEmpty()) return;
+        List<Uri> files = new ArrayList<>();
+        android.content.ClipData clip = result.getClipData();
+        if (clip != null && clip.getItemCount() <= 64) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null && !files.contains(uri)) files.add(uri);
+            }
+        } else if (clip == null && result.getData() != null) {
+            files.add(result.getData());
+        }
+        if (files.isEmpty()) return;
+        officialApkWorking = true;
+        localApkWorking = localPatch;
+        render();
+        executeIfActive(updateExecutor, () -> {
+            OfficialApkInstaller.Plan plan;
+            try {
+                plan = OfficialApkInstaller.stage(getApplicationContext(), packageName, files, signer, localPatch);
+            } catch (IOException | RuntimeException error) {
+                postIfActive(() -> {
+                    officialApkWorking = false;
+                    localApkWorking = false;
+                    record(localPatch ? "Local APK preparation failed" : "Official APK preparation failed");
+                    Toast.makeText(this, localPatch ? R.string.local_apk_prepare_failed :
+                        R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
+                    render();
+                });
+                return;
+            }
+            offerOfficialInstall(plan);
+        });
+    }
+
+    private synchronized void offerOfficialInstall(OfficialApkInstaller.Plan plan) {
+        if (destroyed) {
+            OfficialApkInstaller.abandon(getApplicationContext(), plan.sessionId());
+            return;
+        }
+        officialPreparedSession = plan.sessionId();
+        officialApkState().edit().putInt("staged", plan.sessionId()).apply();
+        ui.post(() -> {
+            if (!destroyed) confirmOfficialInstall(plan);
+        });
+    }
+
+    private void confirmOfficialInstall(OfficialApkInstaller.Plan plan) {
+        boolean[] accepted = {false};
+        localApkWorking = false;
+        int body = plan.localPatch()
+            ? (plan.needsUninstall() ? R.string.local_apk_remove_warning : R.string.local_apk_install_confirmation)
+            : (plan.needsUninstall() ? R.string.official_apk_remove_warning : R.string.official_apk_install_confirmation);
+        TextView message = w.paragraph(getString(body, plan.packageName()), pal.sub);
+        message.setPadding(0, w.dp(12), 0, w.dp(8));
+        if (plan.needsUninstall()) {
+            message.setText(getString(R.string.apk_resources_replace_confirm, plan.packageName()));
+        }
+        Dialog dialog = showDialog(getString(plan.localPatch() ? R.string.local_apk_patch : R.string.official_apk_restore), message,
+            getString(plan.needsUninstall() ? R.string.official_apk_remove : R.string.official_apk_install), () -> {
+                accepted[0] = startOfficialInstall(plan);
+                return true;
+            }, true, plan.needsUninstall() ? pal.bad : pal.ink, false);
+        dialog.setOnDismissListener(ignored -> {
+            if (!accepted[0]) {
+                OfficialApkInstaller.abandon(this, plan.sessionId());
+                officialPreparedSession = -1;
+                officialApkState().edit().remove("staged").apply();
+                officialApkWorking = false;
+                if (!destroyed) render();
+            }
+        });
+    }
+
+    private boolean startOfficialInstall(OfficialApkInstaller.Plan plan) {
+        if (modBusy || clientCdnApplying != null) return false;
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if (!plan.matches(OfficialApkInstaller.installed(this, plan.packageName()))) {
+            Toast.makeText(this, R.string.official_apk_package_changed, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        ApkResourceSwap.Job existing = ApkResourceSwap.get(this);
+        if (existing != null && (!existing.packageName().equals(plan.packageName()) ||
+                !ApkResourceSwap.AWAIT_APK.equals(existing.phase()) || plan.needsUninstall())) {
+            Toast.makeText(this, R.string.apk_resources_other, Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if (plan.needsUninstall() && checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, R.string.apk_resources_permission, Toast.LENGTH_LONG).show();
+            requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_MOD_PERMISSION_REQUEST);
+            return false;
+        }
+        try {
+            if (plan.needsUninstall()) {
+                if (!ApkResourceSwap.start(this, plan, ApkResourceSwap.HOLD) ||
+                        !ApkResourceSwap.run(this, ApkResourceSwap.get(this), ApkResourceSwap.HOLD)) {
+                    ApkResourceSwap.clear(this);
+                    Toast.makeText(this, R.string.apk_resources_hold_failed, Toast.LENGTH_LONG).show();
+                    return false;
+                }
+            } else {
+                if (existing != null && !ApkResourceSwap.start(this, plan, ApkResourceSwap.INSTALL)) {
+                    throw new IOException("Cannot save resource restore state");
+                }
+                OfficialApkInstaller.commit(this, plan.sessionId(), plan.packageName());
+            }
+            officialPreparedSession = -1;
+            officialApkState().edit().remove("staged").apply();
+            officialApkWorking = false;
+            ui.removeCallbacks(apkResourcePoll);
+            ui.post(apkResourcePoll);
+            render();
+            return true;
+        } catch (IOException | RuntimeException error) {
+            if (existing != null) ApkResourceSwap.set(this, existing, ApkResourceSwap.AWAIT_APK, 0);
+            Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    private void beginUninstallAfterHold(ApkResourceSwap.Job job) {
+        if (!job.original(OfficialApkInstaller.installed(this, job.packageName())) ||
+                !getPackageManager().canRequestPackageInstalls()) {
+            OfficialApkInstaller.abandon(this, job.sessionId());
+            ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
+            return;
+        }
+        try {
+            if (!ApkResourceSwap.set(this, job, ApkResourceSwap.UNINSTALL, 0)) {
+                throw new IOException("Cannot save uninstall state");
+            }
+            Intent uninstall = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + job.packageName()));
+            uninstall.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            startActivityForResult(uninstall, OFFICIAL_UNINSTALL_REQUEST);
+        } catch (IOException | RuntimeException error) {
+            OfficialApkInstaller.abandon(this, job.sessionId());
+            ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
+        }
+    }
+
+    private void completeOfficialUninstall(int resultCode) {
+        ApkResourceSwap.Job job = ApkResourceSwap.get(this);
+        if (job == null || !ApkResourceSwap.UNINSTALL.equals(job.phase())) return;
+        try {
+            if (resultCode != RESULT_OK || OfficialApkInstaller.installed(this, job.packageName()) != null) {
+                OfficialApkInstaller.abandon(this, job.sessionId());
+                ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
+            } else {
+                if (!ApkResourceSwap.set(this, job, ApkResourceSwap.INSTALL, 0)) {
+                    throw new IOException("Cannot save install state");
+                }
+                OfficialApkInstaller.commit(this, job.sessionId(), job.packageName());
+            }
+        } catch (IOException | RuntimeException error) {
+            OfficialApkInstaller.abandon(this, job.sessionId());
+            ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
+            Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
+        }
+        ui.removeCallbacks(apkResourcePoll);
+        ui.post(apkResourcePoll);
+        render();
+    }
+
+    private void resumeApkResources() {
+        ApkResourceSwap.Job job = ApkResourceSwap.get(this);
+        if (!visible || job == null || ApkResourceSwap.running(this, job)) return;
+        if (ApkResourceSwap.HELD.equals(job.phase())) {
+            beginUninstallAfterHold(job);
+        } else if (ApkResourceSwap.UNINSTALL.equals(job.phase()) &&
+                OfficialApkInstaller.installed(this, job.packageName()) == null) {
+            completeOfficialUninstall(RESULT_OK);
+        } else if (ApkResourceSwap.RESTORE.equals(job.phase())) {
+            startResourceRestore(job);
+        } else if (ApkResourceSwap.HOLD.equals(job.phase())) {
+            OfficialApkInstaller.abandon(this, job.sessionId());
+            startResourceRestore(job);
+        } else if (ApkResourceSwap.INSTALL.equals(job.phase())) {
+            try {
+                if (job.canRestore(OfficialApkInstaller.installed(this, job.packageName()))) {
+                    startResourceRestore(job);
+                } else if (getPackageManager().getPackageInstaller().getSessionInfo(job.sessionId()) == null) {
+                    ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
+                    render();
+                }
+            } catch (IOException error) {
+                ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
+                render();
+            }
+        }
+    }
+
+    private void startResourceRestore(ApkResourceSwap.Job job) {
+        try {
+            if (!job.canRestore(OfficialApkInstaller.installed(this, job.packageName()))) {
+                ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
+                render();
+                return;
+            }
+            if (ApkResourceSwap.run(this, job, ApkResourceSwap.RESTORE)) {
+                ui.removeCallbacks(apkResourcePoll);
+                ui.postDelayed(apkResourcePoll, 1500);
+                render();
+                return;
+            }
+        } catch (IOException | RuntimeException ignored) { }
+        ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE_FAILED, 0);
+        Toast.makeText(this, R.string.apk_resources_restore_failed, Toast.LENGTH_LONG).show();
+        render();
+    }
+
+    private void handleApkResourceResult(Intent intent) {
+        ApkResourceSwap.Job job = ApkResourceSwap.get(this);
+        String operation = intent.getStringExtra("operation");
+        if (job == null || !job.phase().equals(operation) || !job.packageName().equals(intent.getStringExtra("package"))
+                || job.sessionId() != intent.getIntExtra("session", -2)) return;
+        Bundle result = intent.getBundleExtra("result");
+        String marker = ApkResourceSwap.HOLD.equals(operation) ? "CRADLE_APK_RESOURCES_HELD" : "CRADLE_APK_RESOURCES_RESTORED";
+        java.util.List<String> output = result == null ? java.util.List.of() :
+            java.util.Arrays.asList(result.getString("stdout", "").split("\\r?\\n"));
+        boolean ready = result != null && result.getInt("exitCode", -1) == 0 && output.contains(marker);
+        if (!ready) {
+            android.util.Log.w("CradleApkSwap", operation + " failed " + (result == null ? "without result" :
+                result.getInt("exitCode", -1) + " " + result.getString("stdout", "") + " " +
+                result.getString("stderr", "") + " " + result.getString("errmsg", "")));
+        }
+        if (ApkResourceSwap.HOLD.equals(operation)) {
+            if (ready) {
+                ApkResourceSwap.set(this, job, ApkResourceSwap.HELD, 0);
+            } else if (output.contains("CRADLE_APK_RESOURCES_INDEX_MISMATCH")) {
+                OfficialApkInstaller.abandon(this, job.sessionId());
+                ApkResourceSwap.clear(this);
+                Toast.makeText(this, R.string.apk_resources_index_mismatch, Toast.LENGTH_LONG).show();
+                record(getString(R.string.apk_resources_index_mismatch));
+            } else if (output.contains("CRADLE_APK_RESOURCES_UNSTARTED")) {
+                OfficialApkInstaller.abandon(this, job.sessionId());
+                ApkResourceSwap.clear(this);
+                Toast.makeText(this, R.string.apk_resources_permission, Toast.LENGTH_LONG).show();
+            } else {
+                OfficialApkInstaller.abandon(this, job.sessionId());
+                ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
+                Toast.makeText(this, R.string.apk_resources_hold_failed, Toast.LENGTH_LONG).show();
+            }
+        } else if (ready) {
+            ApkResourceSwap.clear(this);
+            record(getString(R.string.apk_resources_restored));
+            Toast.makeText(this, R.string.apk_resources_restored, Toast.LENGTH_LONG).show();
+
+        } else {
+            ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE_FAILED, 0);
+            Toast.makeText(this, R.string.apk_resources_restore_failed, Toast.LENGTH_LONG).show();
+        }
+        officialApkWorking = false;
+        ui.removeCallbacks(apkResourcePoll);
+        ui.post(apkResourcePoll);
+        render();
     }
 
     private void openClientDistribution(RegionProfile region, java.net.URI source) {
@@ -1084,6 +1472,17 @@ public final class MainActivity extends Activity {
             status = latest.total() > 0
                 ? getString(R.string.client_manage_progress_count, phase, latest.done(), latest.total())
                 : phase;
+            if (latest.bytes() > 0 && latest.label() == R.string.client_manage_progress_download) {
+                String transfer = getString(R.string.client_cdn_transfer_measuring);
+                if (latest.rate() > 0 && !clientCdnRateStale) {
+                    long remaining = latest.bytes() - latest.received();
+                    long seconds = latest.eta() > 0 ? latest.eta() : (remaining + latest.rate() - 1) / latest.rate();
+                    transfer = getString(R.string.client_cdn_transfer_rate,
+                        android.text.format.Formatter.formatShortFileSize(this, latest.rate()),
+                        android.text.format.DateUtils.formatElapsedTime(seconds));
+                }
+                status += "\n" + transfer;
+            }
         }
         TextView message = w.text(status, 16, !running && !fetching && notice.error() ? pal.bad : pal.ink);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1097,8 +1496,13 @@ public final class MainActivity extends Activity {
             progress.setIndeterminateTintList(color);
             progress.setProgressTintList(color);
             if (measured) {
-                progress.setMax(latest.total());
-                progress.setProgress(latest.done());
+                if (latest.bytes() > 0) {
+                    progress.setMax(1000);
+                    progress.setProgress((int) (1000L * latest.received() / latest.bytes()));
+                } else {
+                    progress.setMax(latest.total());
+                    progress.setProgress(latest.done());
+                }
             }
             progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             panel.addView(progress, w.params(Widgets.MATCH, w.dp(4), 0, 12));
@@ -1119,18 +1523,9 @@ public final class MainActivity extends Activity {
             scheduleClientCdnProgress();
             return;
         }
-        Intent command = new Intent("com.termux.RUN_COMMAND");
-        command.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService");
-        command.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
-        command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[] {SETUP_PATH, "cdn-progress", clientCdnJob});
-        command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
         Intent callback = new Intent(CLIENT_CDN_PROGRESS_RESULT).putExtra("cdnJob", clientCdnJob);
-        command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, callback));
-        try {
-            if (startForegroundService(command) != null) clientCdnProgressRequested = now;
-        } catch (IllegalStateException | SecurityException error) {
-            TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
-        }
+        if (ClientCdnCommand.progress(this, clientCdnJob, callback)) clientCdnProgressRequested = now;
+        else TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
         scheduleClientCdnProgress();
     }
 
@@ -1140,7 +1535,8 @@ public final class MainActivity extends Activity {
         Bundle result = intent.getBundleExtra("result");
         if (result == null || result.getInt("exitCode", -1) != 0) return;
         java.util.regex.Matcher report = java.util.regex.Pattern.compile(
-            "(?m)^CRADLE_PROGRESS (connect|scan|download|write) ([0-9]{1,9}) ([0-9]{1,9})$"
+            "(?m)^CRADLE_PROGRESS (connect|scan|download|write) ([0-9]{1,9}) ([0-9]{1,9})"
+            + "(?: ([0-9]{1,15}) ([0-9]{1,15}) ([0-9]{1,15})(?: ([0-9]{1,10}))?)?$"
         ).matcher(termuxOutput(result));
         if (!report.find()) return;
         int label = switch (report.group(1)) {
@@ -1150,9 +1546,21 @@ public final class MainActivity extends Activity {
             default -> R.string.client_manage_progress_connect;
         };
         int total = Integer.parseInt(report.group(3));
-        ClientProgress progress = new ClientProgress(label, Math.min(Integer.parseInt(report.group(2)), total), total);
-        if (progress.equals(clientCdnProgress)) return;
-        clientCdnProgress = progress;
+        long bytes = report.group(5) == null ? 0 : Long.parseLong(report.group(5));
+        long received = bytes == 0 ? 0 : Math.min(bytes, Long.parseLong(report.group(4)));
+        long rate = report.group(6) == null ? 0 : Long.parseLong(report.group(6));
+        long eta = report.group(7) == null ? 0 : Long.parseLong(report.group(7));
+        ClientProgress progress = new ClientProgress(label, Math.min(Integer.parseInt(report.group(2)), total),
+            total, received, bytes, rate, eta);
+        long now = SystemClock.elapsedRealtime();
+        if (progress.equals(clientCdnProgress)) {
+            if (rate == 0 || clientCdnRateStale || now - clientCdnProgressUpdated < 12000) return;
+            clientCdnRateStale = true;
+        } else {
+            clientCdnProgress = progress;
+            clientCdnProgressUpdated = now;
+            clientCdnRateStale = false;
+        }
         if (screen == Screen.CLIENT_CHECK || screen == Screen.CLIENT_CDN) render();
     }
 
@@ -1172,18 +1580,23 @@ public final class MainActivity extends Activity {
     }
 
     private void fetchClientCdn(RegionProfile region) {
-        if (clientCdnWorking != null) return;
-        String version = null;
+        if (clientCdnWorking != null || clientCdnApplying != null || officialApkWorking ||
+                modBusy || updatePhase != Phase.IDLE || startDeadline != 0) return;
+        String gamePackage = clientPackage(region);
+        if (resourcesUnavailable(gamePackage)) return;
+        android.content.pm.PackageInfo installed;
         try {
-            version = getPackageManager().getPackageInfo(clientPackage(region), 0).versionName;
-        } catch (PackageManager.NameNotFoundException ignored) {
+            installed = getPackageManager().getPackageInfo(gamePackage, 0);
+        } catch (PackageManager.NameNotFoundException missing) {
+            setClientCdnNotice(region.name, getString(R.string.client_cdn_install_first), true);
+            return;
         }
-        String installedVersion = version;
         clientCdnWorking = region.name;
+        clientCdnFreshRegion = null;
         setClientCdnNotice(region.name, null, false);
         executeIfActive(updateExecutor, () -> {
             try {
-                ClientCdn.Result result = ClientCdn.fetchMetadata(region.name, installedVersion);
+                ClientCdn.Result result = ClientCdn.fetchMetadata(region.name, installed.versionName);
                 String prefix = region.name + ".";
                 clientCdnPrefs().edit()
                     .putString(prefix + "live", result.liveBuild)
@@ -1196,7 +1609,17 @@ public final class MainActivity extends Activity {
                 postIfActive(() -> {
                     clientCdnWorking = null;
                     clientCdnFreshRegion = region.name;
-                    if (screen == Screen.CLIENT_CDN || screen == Screen.CLIENT_CHECK) render();
+                    android.content.pm.PackageInfo current = OfficialApkInstaller.installed(this, gamePackage);
+                    if (current == null || current.lastUpdateTime != installed.lastUpdateTime ||
+                            !gamePackage.equals(clientPackage(region)) || !region.name.equals(selectedRegion().name)) {
+                        setClientCdnNotice(region.name, getString(R.string.official_apk_package_changed), true);
+                        return;
+                    }
+                    if (result.preloadBuild == null) {
+                        setClientCdnNotice(region.name, getString(R.string.client_cdn_unavailable), true);
+                        return;
+                    }
+                    runClientCdn(region, null);
                 });
             } catch (java.io.IOException error) {
                 postIfActive(() -> {
@@ -1207,19 +1630,11 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void confirmClientCdnApply(RegionProfile region) {
-        showDialog(getString(R.string.client_manage_preload_start), getString(R.string.client_manage_preload_confirm),
-            getString(R.string.client_manage_preload_start), () -> applyClientCdn(region), true);
-    }
-
-    private void applyClientCdn(RegionProfile region) {
-        runClientCdn(region, null);
-    }
-
     private void runClientCdn(RegionProfile region, String operation) {
         if ("repair".equals(operation) && (!region.name.equals(clientAuditRegion) || clientAuditPlan == null)) return;
-        if (clientCdnApplying != null || modBusy || updatePhase != Phase.IDLE || !termuxReadyForCommand()) return;
+        if (clientCdnApplying != null || officialApkWorking || modBusy || updatePhase != Phase.IDLE || !termuxReadyForCommand()) return;
         String gamePackage = clientPackage(region);
+        if (resourcesUnavailable(gamePackage)) return;
         if (!installed(gamePackage)) {
             setClientNotice(region.name, getString(R.string.client_cdn_install_first), true, operation != null);
             return;
@@ -1249,37 +1664,22 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        Intent command = new Intent("com.termux.RUN_COMMAND");
-        command.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService");
-        command.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
         String regionKey = region.name.toLowerCase(java.util.Locale.ROOT);
         String[] args;
         if (operation == null) {
-            args = new String[] {SETUP_PATH, "cdn-apply", gamePackage, regionKey, version, build, sha};
+            args = new String[] {"apply", gamePackage, regionKey, version, build, sha};
         } else if ("repair".equals(operation)) {
-            args = new String[] {SETUP_PATH, "cdn-audit", gamePackage, regionKey, version, clientAuditPlan, "--close-game"};
+            args = new String[] {"repair", gamePackage, regionKey, version, clientAuditPlan};
         } else {
             clientAuditPlan = null;
             clientAuditRegion = null;
-            args = "quick".equals(operation)
-                ? new String[] {SETUP_PATH, "cdn-audit", gamePackage, regionKey, version, "--missing-only"}
-                : new String[] {SETUP_PATH, "cdn-audit", gamePackage, regionKey, version};
+            args = new String[] {"quick".equals(operation) ? "quick" : "audit", gamePackage, regionKey, version};
         }
         String job = java.util.UUID.randomUUID().toString().replace("-", "");
-        String[] jobArgs = new String[args.length + 2];
-        jobArgs[0] = args[0];
-        jobArgs[1] = "cdn-run";
-        jobArgs[2] = job;
-        System.arraycopy(args, 1, jobArgs, 3, args.length - 1);
-        command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", jobArgs);
-        command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
-        command.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", getString(operation == null
-            ? R.string.client_cdn_apply : "repair".equals(operation) ? R.string.client_audit_repair : R.string.client_audit_check));
         Intent result = new Intent(CLIENT_CDN_APPLY_RESULT).putExtra("cdnRegion", region.name)
-            .putExtra("cdnOperation", operation);
-        command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
+            .putExtra("cdnOperation", operation).putExtra("cdnBuild", build).putExtra("cdnPackage", gamePackage);
         try {
-            if (startForegroundService(command) == null) throw new IllegalStateException();
+            if (!ClientCdnCommand.run(this, job, args, result)) throw new IllegalStateException();
             clientCdnApplying = region.name;
             clientCdnOperation = operation;
             clientCdnJob = job;
@@ -1287,7 +1687,7 @@ public final class MainActivity extends Activity {
             clientCdnProgress = null;
             setClientNotice(region.name, null, false, operation != null);
             scheduleClientCdnProgress();
-        } catch (IllegalStateException | SecurityException error) {
+        } catch (IOException | IllegalStateException | SecurityException error) {
             TermuxResultReceiver.clear(this, CLIENT_CDN_APPLY_RESULT);
             setClientNotice(region.name, getString(operation == null ? R.string.client_cdn_apply_failed : R.string.client_audit_failed), true, operation != null);
         }
@@ -1417,6 +1817,15 @@ public final class MainActivity extends Activity {
             // The account in use cannot be deleted, so its row neither slides nor reacts to a long press.
             content.addView(current || !canDelete ? row
                 : new SwipeRow(this, pal, w, row, getString(R.string.un_delete), group, () -> confirmDeleteAccount(name, label)));
+            content.addView(w.divider());
+        }
+        int selected = playerNames.indexOf(playerCurrent);
+        if (databaseUp && selected >= 0) {
+            content.addView(w.row(getString(R.string.account_edit), playerCurrent, pal.sub, w.chevronBox(), () -> {
+                if (!accountChanging && !playerSyncing && !maintenanceRequested) {
+                    showEditAccountDialog(playerUids.get(selected), playerNames.get(selected));
+                }
+            }));
             content.addView(w.divider());
         }
         content.addView(w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null, () -> {
@@ -1755,8 +2164,13 @@ public final class MainActivity extends Activity {
     }
 
     /** The app's dialog frame around {@code body}. {@code yes} returns false to keep the dialog open. */
-    private void showDialog(CharSequence title, View body, CharSequence positive, java.util.function.BooleanSupplier yes,
-                            boolean cancellable, int positiveColor) {
+    private Dialog showDialog(CharSequence title, View body, CharSequence positive, java.util.function.BooleanSupplier yes,
+                              boolean cancellable, int positiveColor) {
+        return showDialog(title, body, positive, yes, cancellable, positiveColor, true);
+    }
+
+    private Dialog showDialog(CharSequence title, View body, CharSequence positive, java.util.function.BooleanSupplier yes,
+                              boolean cancellable, int positiveColor, boolean showKeyboard) {
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = w.column();
@@ -1783,10 +2197,13 @@ public final class MainActivity extends Activity {
         box.addView(buttons);
         dialog.setContentView(box);
         dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialog.getWindow().setSoftInputMode(showKeyboard
+            ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.show();
         int width = Math.min(getResources().getDisplayMetrics().widthPixels - w.dp(40), w.dp(360));
         dialog.getWindow().setLayout(width, Widgets.WRAP);
+        return dialog;
     }
 
     private void onPrimary() {
@@ -1938,6 +2355,8 @@ public final class MainActivity extends Activity {
         playerNames.clear();
         playerLabels.clear();
         playerNames.addAll(accounts.users);
+        playerUids.clear();
+        playerUids.addAll(accounts.uids);
         for (int position = 0; position < accounts.users.size(); position++) {
             playerLabels.add(PlayerAccounts.label(accounts, position,
                 getString(R.string.account_label), getString(R.string.account_label_last)));
@@ -1974,6 +2393,65 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void showEditAccountDialog(long uid, String oldLoginId) {
+        LinearLayout fields = w.column();
+        EditText loginId = accountField(getString(R.string.account_login_id));
+        loginId.setText(oldLoginId);
+        fields.addView(loginId);
+        EditText password = accountField(getString(R.string.account_new_password));
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSaveEnabled(false);
+        fields.addView(password);
+        showDialog(getString(R.string.account_edit), fields, getString(R.string.account_save), () -> {
+            String name = loginId.getText().toString().trim();
+            if (!PlayerAccounts.validLoginId(name)) {
+                loginId.setError(getString(R.string.account_invalid_name));
+                return false;
+            }
+            char[] secret = new char[password.length()];
+            password.getText().getChars(0, password.length(), secret, 0);
+            if (!PlayerAccounts.validLoginPassword(secret)) {
+                java.util.Arrays.fill(secret, '\0');
+                password.setError(getString(R.string.account_password_invalid));
+                return false;
+            }
+            if (!editAccountCredentials(uid, oldLoginId, name, secret)) {
+                java.util.Arrays.fill(secret, '\0');
+                return false;
+            }
+            password.getText().clear();
+            return true;
+        }, true, pal.ink);
+    }
+
+    private boolean editAccountCredentials(long uid, String oldLoginId, String loginId, char[] secret) {
+        String databasePassword = runtimeState.databasePassword;
+        if (accountChanging || playerSyncing || maintenanceRequested ||
+                runtimeState.mode != RuntimeState.Mode.LOCAL || databasePassword == null) return false;
+        accountChanging = true;
+        render();
+        executeIfActive(ACCOUNT_EXECUTOR, () -> {
+            int message = R.string.account_edit_saved;
+            try {
+                PlayerAccounts.editCredentials(databasePassword, uid, oldLoginId, loginId, secret);
+            } catch (PlayerAccounts.Refused error) {
+                message = error.reason == PlayerAccounts.Refused.NAME_IN_USE
+                    ? R.string.account_name_taken : R.string.account_edit_failed;
+            } catch (IOException error) {
+                message = R.string.account_edit_failed;
+            } finally {
+                java.util.Arrays.fill(secret, '\0');
+            }
+            int result = message;
+            postIfActive(() -> {
+                accountChanging = false;
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+                syncPlayers();
+            });
+        });
+        return true;
     }
 
     private void showAddAccountDialog() {
@@ -2280,7 +2758,8 @@ public final class MainActivity extends Activity {
 
     private void installAppUpdate() {
         String tag = availableTag;
-        if (tag == null || appUpdating) return;
+        if (tag == null || appUpdating || officialApkWorking || ApkResourceSwap.get(this) != null ||
+                officialApkState().getInt("session", -1) >= 0) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
@@ -2338,7 +2817,7 @@ public final class MainActivity extends Activity {
         wizardStep = SetupFlow.next(current);
         boolean pending = SetupFlow.setupPending(current) && !setup.getBoolean("setupSkipped", false);
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
-        fullScreenWizard = pending || noClient || setupFinished;
+        fullScreenWizard = ApkResourceSwap.get(this) == null && (pending || noClient || setupFinished);
         if (dependencyBusy) wizardStep = SetupFlow.Step.BUSY;
         render();
     }
@@ -2555,7 +3034,10 @@ public final class MainActivity extends Activity {
             preloadPlayRegion = null;
             if (preloadRegion == null) {
                 launchGame();
-            } else if (selectedRegion().name.equals(preloadRegion) && launchGame(selectedRegion())) {
+            } else if (selectedRegion().name.equals(preloadRegion)
+                    && !resourcesUnavailable(clientPackage(selectedRegion()))
+                    && watchPreloadCompatibility(preloadRegion, clientPackage(selectedRegion()))
+                    && openInstalledGame(clientPackage(selectedRegion()))) {
                 setClientCdnNotice(preloadRegion, getString(R.string.client_manage_preload_launched), false);
             } else {
                 setClientCdnNotice(preloadRegion, getString(R.string.client_manage_preload_relay_pending), true);
@@ -2564,22 +3046,56 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean watchPreloadCompatibility(String region, String gamePackage) {
+        PreloadCompatibility plan = preloadCompatibility;
+        preloadCompatibility = null;
+        if (plan == null) return true;
+        if (!region.equals(plan.region())) return false;
+        Intent callback = new Intent(PRELOAD_COMPAT_RESULT).putExtra("region", region);
+        try {
+            if (ClientCdnCommand.run(this, java.util.UUID.randomUUID().toString().replace("-", ""),
+                    new String[] {"compat", gamePackage, region.toLowerCase(java.util.Locale.ROOT), plan.version(),
+                        plan.build(), plan.matrixHash()}, callback)) return true;
+        } catch (IOException error) {
+            android.util.Log.w("CradleApkSwap", "Could not start preload compatibility", error);
+        }
+        TermuxResultReceiver.clear(this, PRELOAD_COMPAT_RESULT);
+        return false;
+    }
+
     private void launchGame() {
         launchGame(selectedRegion());
     }
 
+    private boolean resourcesUnavailable(String gamePackage) {
+        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
+        if (swap == null || !swap.packageName().equals(gamePackage)) return false;
+        Toast.makeText(this, R.string.apk_resources_launch_blocked, Toast.LENGTH_LONG).show();
+        return true;
+    }
+
     private boolean launchGame(RegionProfile region) {
         String gamePackage = clientPackage(region);
-        boolean enabled = getSharedPreferences("client-mods", MODE_PRIVATE).getBoolean("gate", false);
-        SharedPreferences gateState = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
-        String applied = gateState.getString(gamePackage, "off|");
+        if (resourcesUnavailable(gamePackage)) return false;
         android.content.pm.PackageInfo info;
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
         catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", getString(R.string.gate_mod_reapply)); return false; }
-        if (!ModSelection.gateMatches(applied, enabled, customServer(), customAddress(), gateState.getLong(gamePackage + ".version", -1), info.getLongVersionCode(), gateState.getLong(gamePackage + ".installed", -1), info.firstInstallTime)) {
+        if (!gateReady(gamePackage, info)) {
             reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
             return false;
         }
+        return openInstalledGame(gamePackage);
+    }
+
+    private boolean gateReady(String gamePackage, android.content.pm.PackageInfo info) {
+        boolean enabled = getSharedPreferences("client-mods", MODE_PRIVATE).getBoolean("gate", false);
+        SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
+        return ModSelection.gateMatches(state.getString(gamePackage, "off|"), enabled, customServer(), customAddress(),
+            state.getLong(gamePackage + ".version", -1), info.getLongVersionCode(),
+            state.getLong(gamePackage + ".installed", -1), info.firstInstallTime);
+    }
+
+    private boolean openInstalledGame(String gamePackage) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(gamePackage);
         if (launch == null) {
             reportError("LAUNCH", "Game cannot be opened");
@@ -2757,6 +3273,7 @@ public final class MainActivity extends Activity {
         boolean restoring = selection.restoring();
         RegionProfile region = selectedRegion();
         String gamePackage = clientPackage(region);
+        if (resourcesUnavailable(gamePackage)) return;
         if (!installed(gamePackage)) {
             reportError("MOD_CLIENT", region.name + " client not installed");
             return;
@@ -2950,6 +3467,10 @@ public final class MainActivity extends Activity {
 
     void handleTermuxResult(Intent intent) {
         if (intent == null) return;
+        if (ApkResourceSwap.RESULT.equals(intent.getAction())) {
+            handleApkResourceResult(intent);
+            return;
+        }
         if (STACK_START_ACTION.equals(intent.getAction())) {
             if (RuntimeState.startEndedDuringStartup(startDeadline != 0, stopping)) {
                 startDeadline = 0;
@@ -3105,6 +3626,18 @@ public final class MainActivity extends Activity {
             handleClientCdnProgress(intent);
             return;
         }
+        if (PRELOAD_COMPAT_RESULT.equals(intent.getAction())) {
+            Bundle result = intent.getBundleExtra("result");
+            String region = intent.getStringExtra("region");
+            if (result != null && result.getInt("exitCode", -1) == 0
+                    && termuxOutput(result).contains("Verified preload compatibility ")) {
+                record(termuxOutput(result));
+            } else if (region != null) {
+                if (result != null) record(lastLines(termuxOutput(result), 3));
+                setClientCdnNotice(region, getString(R.string.client_cdn_apply_failed), true);
+            }
+            return;
+        }
         if (CLIENT_CDN_APPLY_RESULT.equals(intent.getAction())) {
             intent.setAction(null);
             clientCdnJob = null;
@@ -3120,13 +3653,33 @@ public final class MainActivity extends Activity {
                 handleClientAuditResult(region, result);
                 return;
             }
+            String build = intent.getStringExtra("cdnBuild");
+            String preparedPackage = intent.getStringExtra("cdnPackage");
             boolean success = result != null && result.getInt("exitCode", -1) == 0
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK
-                && termuxOutput(result).contains("Verified official preload ");
+                && build != null && build.matches("[0-9]{1,10}")
+                && clientPackage(selectedRegion()).equals(preparedPackage)
+                && java.util.regex.Pattern.compile("(?m)^Verified official preload " + build
+                    + "; game content (?:already applied|staged for its updater)\\.\\s*$")
+                    .matcher(result.getString("stdout", "")).find();
             clientCdnFreshRegion = null;
             if (region != null) {
-                if (success) requestPreparedPreloadLaunch(region);
-                else setClientCdnNotice(region, getString(R.string.client_cdn_apply_failed), true);
+                if (success) {
+                    String prefix = region + ".";
+                    String matrixHash = clientCdnPrefs().getString(prefix + "matrixHash", "");
+                    String version = clientCdnPrefs().getString(prefix + "applicationVersion", "");
+                    preloadCompatibility = matrixHash.matches("[a-f0-9]{40}")
+                        && result.getString("stdout", "").contains("CRADLE_COMPAT_PENDING " + matrixHash)
+                        ? new PreloadCompatibility(region, version, build, matrixHash) : null;
+                    record(getString(R.string.client_manage_preload_start) + " " + build);
+                    requestPreparedPreloadLaunch(region);
+                } else {
+                    String detail = result == null ? "" : lastLines(termuxOutput(result), 3);
+                    if (result != null) record("Client preload result " + result.getInt("exitCode", -1)
+                        + "/" + result.getInt("err", Activity.RESULT_OK));
+                    if (!detail.isEmpty()) record("Client preload: " + detail);
+                    setClientCdnNotice(region, getString(R.string.client_cdn_apply_failed), true);
+                }
             }
             return;
         }
@@ -3238,7 +3791,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == VPN_REQUEST && resultCode == RESULT_OK) {
+        if (requestCode == OFFICIAL_APK_REQUEST) {
+            prepareOfficialApks(resultCode == RESULT_OK ? data : null);
+        } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
+            completeOfficialUninstall(resultCode);
+        } else if (requestCode == VPN_REQUEST && resultCode == RESULT_OK) {
             if (playStep == 2) startRelayVpn();
         } else if (requestCode == VPN_REQUEST) {
             record("Relay permission not granted");
@@ -3557,6 +4114,8 @@ public final class MainActivity extends Activity {
         restoreAccountCreation();
         checkTermuxStatus();
         InstallResultReceiver.resumePending(this);
+        ui.removeCallbacks(apkResourcePoll);
+        ui.post(apkResourcePoll);
         refreshVpnButton();
         refreshWizard();
         checkServices();
@@ -3574,6 +4133,7 @@ public final class MainActivity extends Activity {
         lastServiceCheckAt = 0;
         foreground = false;
         TermuxResultReceiver.detach(this);
+        ui.removeCallbacks(apkResourcePoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);
         super.onStop();
@@ -3644,6 +4204,11 @@ public final class MainActivity extends Activity {
     @Override
     protected synchronized void onDestroy() {
         destroyed = true;
+        if (officialPreparedSession >= 0) {
+            OfficialApkInstaller.abandon(this, officialPreparedSession);
+            officialApkState().edit().remove("staged").apply();
+            officialPreparedSession = -1;
+        }
         ui.removeCallbacks(updateProgressPoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);

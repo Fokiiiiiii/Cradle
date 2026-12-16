@@ -97,6 +97,32 @@ final class ClientCdn {
         return fetchMetadata(region, installedVersion, ClientCdn::readWithMirror);
     }
 
+    static String fetchLiveMatrixHash(String code, String installedVersion) throws IOException {
+        return fetchLiveMatrixHash(code, installedVersion, ClientCdn::readWithMirror);
+    }
+
+    static String fetchLiveMatrixHash(String code, String installedVersion, Fetcher fetcher) throws IOException {
+        Region region = REGIONS.get(code);
+        if (region == null || installedVersion == null) throw new IOException("Unknown Android client");
+        Matcher version = APP_VERSION.matcher(installedVersion);
+        if (!version.matches()) throw new IOException("Unknown Android client version");
+        return fetchLiveMatrixHash(region, version.group(1), fetcher);
+    }
+
+    private static String fetchLiveMatrixHash(Region region, String version, Fetcher fetcher) throws IOException {
+        for (String candidate : configVersions(version)) {
+            String route = region.key + "/" + region.identifier + "/" + candidate + "/android/config.tab";
+            byte[] data = optional(fetcher, region.origin() + "client/config/" + route, TEXT_LIMIT);
+            if (data == null) continue;
+            Map<String, String> config = rows(data);
+            String sha = config.get("IndexSha1");
+            if (build(config.get("LeastVersionFile")) != null && sha != null && sha.matches("(?i)[a-f0-9]{40}")) {
+                return sha.toLowerCase(Locale.ROOT);
+            }
+        }
+        throw new IOException("Official live matrix checksum missing");
+    }
+
     static Result fetchMetadata(String code, String installedVersion, Fetcher fetcher) throws IOException {
         return fetch(code, installedVersion, fetcher, false);
     }
@@ -111,14 +137,7 @@ final class ClientCdn {
         byte[] config = null;
         String route = null;
         String appVersion = null;
-        Set<String> versions = new LinkedHashSet<>();
-        if (installedVersion != null) {
-            Matcher version = APP_VERSION.matcher(installedVersion);
-            if (version.matches()) versions.add(version.group(1));
-        }
-        versions.add("4.9.0");
-
-        for (String version : versions) {
+        for (String version : configVersions(installedVersion)) {
             String candidate = region.key + "/" + region.identifier + "/" + version + "/android/";
             try {
                 byte[] body = fetcher.read(region.origin() + "client/config/" + candidate + "config.tab", TEXT_LIMIT);
@@ -174,6 +193,17 @@ final class ClientCdn {
         }
 
         return new Result(appVersion, live, preloading ? target : null, sha, launchBuild, androidSource(region, store));
+    }
+
+    private static Set<String> configVersions(String installedVersion) {
+        if (installedVersion == null) return Set.of("4.9.0");
+        Matcher match = APP_VERSION.matcher(installedVersion);
+        if (!match.matches()) return Set.of();
+        String version = match.group(1);
+        Set<String> candidates = new LinkedHashSet<>();
+        candidates.add(version);
+        candidates.add(version.substring(0, version.lastIndexOf('.') + 1) + "0");
+        return candidates;
     }
 
     private static Map<String, String> rows(byte[] body) {

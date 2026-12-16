@@ -1,0 +1,70 @@
+package jp.cradle.link;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public final class LocalSdkApkTest {
+    @Rule public final TemporaryFolder files = new TemporaryFolder();
+
+    @Test
+    public void replacesOnlySdkConfigAndKeepsRawMediaUncompressed() throws Exception {
+        File original = files.newFile("original.apk");
+        File result = files.newFile("local.apk");
+        byte[] media = {1, 8, 3, 2};
+        byte[] nativeCode = {4, 2, 7};
+        byte[] manifest = {5, 6};
+        byte[] changed = {9, 10, 29};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, LocalSdkApk.SDK_CONFIG, new byte[]{1});
+            entry(zip, "AndroidManifest.xml", manifest);
+            entry(zip, "lib/arm64-v8a/libmain.so", nativeCode);
+            entry(zip, "res/raw/video_g.wav", media);
+        }
+        try (ZipFile source = new ZipFile(original)) {
+            LocalSdkApk.rewriteBase(source, result, changed);
+        }
+        try (ZipFile patched = new ZipFile(result)) {
+            assertArrayEquals(changed, read(patched, LocalSdkApk.SDK_CONFIG));
+            assertArrayEquals(manifest, read(patched, "AndroidManifest.xml"));
+            assertArrayEquals(nativeCode, read(patched, "lib/arm64-v8a/libmain.so"));
+            assertArrayEquals(media, read(patched, "res/raw/video_g.wav"));
+            assertEquals(ZipEntry.STORED, patched.getEntry("res/raw/video_g.wav").getMethod());
+        }
+    }
+
+    @Test
+    public void rejectsBaseWithoutSdkConfig() throws Exception {
+        File original = files.newFile("missing.apk");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, "AndroidManifest.xml", new byte[]{1, 2, 3});
+        }
+        try (ZipFile source = new ZipFile(original)) {
+            assertThrows(IOException.class,
+                () -> LocalSdkApk.rewriteBase(source, files.newFile("out.apk"), new byte[]{9}));
+        }
+    }
+
+    private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(content);
+        zip.closeEntry();
+    }
+
+    private static byte[] read(ZipFile zip, String name) throws IOException {
+        try (var input = zip.getInputStream(zip.getEntry(name))) {
+            return input.readAllBytes();
+        }
+    }
+}

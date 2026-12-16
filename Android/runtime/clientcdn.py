@@ -7,11 +7,16 @@ import re
 import shlex
 import shutil
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+import time
+from collections.abc import Callable
+from contextlib import contextmanager
+from http.client import HTTPException, HTTPSConnection, RemoteDisconnected
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Lock, local
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.parse import urljoin, urlsplit
+from urllib.request import getproxies, urlopen
 
 REGIONS = {
     "en": ("com.kurogame.punishing.grayraven.en", "clEoudH0zUSDQsQa",
@@ -33,8 +38,11 @@ FILE = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 SHA1 = re.compile(r"[a-fA-F0-9]{40}")
 
 
-def report_progress(phase: str, done: int = 0, total: int = 0) -> None:
+def report_progress(phase: str, done: int = 0, total: int = 0,
+                    transfer: tuple[int, int, int, int] | None = None) -> None:
     line = f"CRADLE_PROGRESS {phase} {done} {total}"
+    if transfer is not None:
+        line += " " + " ".join(str(value) for value in transfer)
     print(line, flush=True)
     job = os.environ.get("CRADLE_CDN_JOB", "")
     if not re.fullmatch(r"[0-9a-f]{32}", job):
@@ -46,9 +54,45 @@ def report_progress(phase: str, done: int = 0, total: int = 0) -> None:
     os.replace(pending, path)
 
 
-def report_count(phase: str, done: int, total: int) -> None:
-    if done == total or done % max(1, total // 20) == 0:
-        report_progress(phase, done, total)
+class DownloadProgress:
+    def __init__(self, files: int, total_bytes: int, staged_files: int = 0, staged_bytes: int = 0):
+        self.files = files
+        self.total_bytes = total_bytes
+        self.finished = staged_files
+        self.received = staged_bytes
+        self.rate = 0
+        self.sample_bytes = staged_bytes
+        self.sample_time = time.monotonic()
+        self.started = self.sample_time
+        self.staged_bytes = staged_bytes
+        self.lock = Lock()
+        report_progress("download", staged_files, files, (staged_bytes, total_bytes, 0, 0))
+
+    def update(self, delta: int):
+        with self.lock:
+            self.received += delta
+            self.report()
+
+    def complete(self):
+        with self.lock:
+            self.finished += 1
+            self.report(force=self.finished == self.files)
+
+    def report(self, *, force: bool = False):
+        now = time.monotonic()
+        elapsed = now - self.sample_time
+        if elapsed < 2 and not force:
+            return
+        if elapsed >= 2:
+            sample = max(0, int((self.received - self.sample_bytes) / elapsed))
+            self.rate = sample if not self.rate else (self.rate + sample) // 2
+            self.sample_time = now
+            self.sample_bytes = self.received
+        elapsed_total = now - self.started
+        transferred = self.received - self.staged_bytes
+        eta = int((self.total_bytes - self.received) * elapsed_total / transferred) if transferred > 0 else 0
+        report_progress("download", self.finished, self.files,
+                        (self.received, self.total_bytes, self.rate, eta))
 
 
 @dataclass(frozen=True)
@@ -97,16 +141,99 @@ def sha_matches(path: Path, size: int, expected: str) -> bool:
         return hashlib.file_digest(stream, "sha1").hexdigest() == expected
 
 
+class DownloadConnections:
+    def __init__(self):
+        proxies = getproxies()
+        self.use_pool = not (proxies.get("https") or proxies.get("all"))
+        self.local = local()
+        self.all_connections = []
+        self.lock = Lock()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        for connection in self.all_connections:
+            connection.close()
+
+    def connection(self, host: str):
+        if not hasattr(self.local, "connections"):
+            self.local.connections = {}
+        connection = self.local.connections.get(host)
+        if connection is None:
+            connection = HTTPSConnection(host, timeout=18)
+            self.local.connections[host] = connection
+            with self.lock:
+                self.all_connections.append(connection)
+        return connection
+
+    @contextmanager
+    def open(self, url: str, hosts: tuple[str, ...]):
+        if not self.use_pool:
+            with urlopen(url, timeout=18) as response:
+                yield response, response.geturl()
+            return
+        for _ in range(6):
+            parsed = urlsplit(url)
+            if (parsed.scheme != "https" or parsed.hostname not in hosts or parsed.port not in (None, 443)
+                    or parsed.username is not None or parsed.password is not None):
+                raise ValueError("CDN redirect is outside the official HTTPS hosts")
+            path = parsed.path or "/"
+            if parsed.query:
+                path += "?" + parsed.query
+            connection = self.connection(parsed.hostname)
+            try:
+                try:
+                    connection.request("GET", path)
+                    response = connection.getresponse()
+                except (RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+                    connection.close()
+                    connection.request("GET", path)
+                    response = connection.getresponse()
+
+                with response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.getheader("Location")
+                        if not location:
+                            raise OSError("CDN redirect has no location")
+                        url = urljoin(url, location)
+                        connection.close()
+                        continue
+                    if response.status != 200:
+                        raise OSError(f"HTTP {response.status} {response.reason}")
+                    yield response, url
+                    return
+            except BaseException:
+                connection.close()
+                raise
+        raise OSError("Too many official CDN redirects")
+
+
+@contextmanager
+def open_download(url: str, hosts: tuple[str, ...], connections: DownloadConnections | None):
+    if connections is None:
+        with urlopen(url, timeout=18) as response:
+            yield response, response.geturl()
+    else:
+        with connections.open(url, hosts) as result:
+            yield result
+
+
 def fetch(hosts: tuple[str, ...], path: str, bound: int, *,
-          destination: Path | None = None, sha: str | None = None) -> bytes:
+          destination: Path | None = None, sha: str | None = None,
+          progress: Callable[[int], None] | None = None,
+          connections: DownloadConnections | None = None) -> bytes:
     failures = []
     if destination and sha and sha_matches(destination, bound, sha):
+        if progress:
+            progress(bound)
         return b""
     part = destination.with_suffix(destination.suffix + ".part") if destination else None
     for host in hosts:
+        reported = 0
         try:
-            with urlopen(f"https://{host}/prod/{path}", timeout=18) as reply:
-                if urlsplit(reply.geturl()).hostname not in hosts:
+            with open_download(f"https://{host}/prod/{path}", hosts, connections) as (reply, final_url):
+                if urlsplit(final_url).hostname not in hosts:
                     raise ValueError("CDN redirect is outside the official hosts")
                 if part is None:
                     body = reply.read(bound + 1)
@@ -124,11 +251,16 @@ def fetch(hosts: tuple[str, ...], path: str, bound: int, *,
                             raise ValueError("CDN file exceeds the indexed size")
                         digest.update(chunk)
                         stream.write(chunk)
+                        if progress:
+                            progress(len(chunk))
+                            reported += len(chunk)
                 if written != bound or digest.hexdigest() != sha:
                     raise ValueError("CDN resource SHA-1 or size mismatch")
                 os.replace(part, destination)
                 return b""
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, HTTPException) as error:
+            if progress and reported:
+                progress(-reported)
             failures.append(f"{host}: {error}")
         finally:
             if part is not None:
@@ -154,6 +286,167 @@ def build_path(release: str, versions: dict, row: Row, tree: str) -> str:
 
 
 
+def verified_cache(partner, stage: Path, directory: str, rows: list[Row], *, replace: bool) -> dict[str, str]:
+    if not rows:
+        return {}
+    q = shlex.quote
+    existing = set(partner.run(
+        f"if [ -d {q(directory)} ]; then ls -1 {q(directory)}; fi", verify_exit=True).splitlines())
+    expected = {row.name: row.sha for row in rows if row.name in existing}
+    if not expected:
+        return {}
+
+    script = stage / "cache-check.sh"
+    checks = [f"set -eu; cd {q(directory)}"]
+    names = list(expected)
+    for first in range(0, len(names), 128):
+        batch = names[first:first + 128]
+        for name in batch:
+            checks.append(f"test -f {q(name)} && test ! -L {q(name)}")
+        checks.append("sha1sum -- " + " ".join(q(name) for name in batch))
+    script.write_text("\n".join(checks) + "\n", encoding="utf-8")
+    audited = partner.run(f"sh {q(str(script))}", verify_exit=True, timeout=1800)
+    verified = {}
+    for line in audited.splitlines():
+        fields = line.split(None, 1)
+        if len(fields) == 2 and expected.get(fields[1]) == fields[0]:
+            verified[fields[1]] = fields[0]
+    if not replace and verified.keys() != expected.keys():
+        raise ValueError("The existing download cache contains a conflicting resource")
+    return verified
+
+
+def download_batches(rows: list[Row], budget: int):
+    batch = []
+    size = 0
+    for row in rows:
+        if batch and size + row.size > budget:
+            yield batch
+            batch, size = [], 0
+        batch.append(row)
+        size += row.size
+    if batch:
+        yield batch
+
+
+
+def preload_compatibility(partner, package: str, target: str, matrix_sha: str):
+    runtime = Path(os.environ.get("CRADLE_CLIENT_RUNTIME", Path(__file__).parent))
+    folder = runtime / "preload-compatibility" / package / target
+    manifest = folder / "profile.json"
+    if not manifest.is_file():
+        return None
+    if manifest.stat().st_size > 65536:
+        raise ValueError("Too many preload compatibility entries")
+    profile = json.loads(manifest.read_text(encoding="utf-8"))
+    if profile["matrixIndex"] != matrix_sha or not re.fullmatch(r"[0-9]{1,19}", profile["apkVersionCode"]):
+        raise ValueError("Preload compatibility profile does not match the selected build")
+    q = shlex.quote
+    version = partner.run(
+        f"dumpsys package {q(package)} | sed -n 's/.*versionCode=\\([0-9]*\\).*/\\1/p' | head -1",
+        verify_exit=True,
+    ).strip()
+    if version != profile["apkVersionCode"]:
+        raise ValueError("Preload compatibility profile does not match the installed APK")
+    files = profile["files"]
+    if not isinstance(files, dict) or not files or len(files) > 50:
+        raise ValueError("Invalid preload compatibility file list")
+    total = 0
+    for rel, entry in files.items():
+        parts = rel.split("/")
+        if (len(parts) != 2 or parts[0] not in ("launch", "matrix") or not FILE.fullmatch(parts[1])
+                or rel == "matrix/index" or not SHA1.fullmatch(entry["patched"])
+                or not isinstance(entry["originals"], list) or not entry["originals"]
+                or any(value != "" and not SHA1.fullmatch(value) for value in entry["originals"])):
+            raise ValueError("Invalid preload compatibility entry")
+        source = folder / rel
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("Preload compatibility payload is missing")
+        size = source.stat().st_size
+        total += size
+        if total > 64 * 1024 * 1024 or not sha_matches(source, size, entry["patched"]):
+            raise ValueError("Preload compatibility payload failed verification")
+    return folder, files
+
+
+def apply_preload_compatibility(partner, package: str, matrix_sha: str, profile) -> bool:
+    folder, files = profile
+    q = shlex.quote
+    document = f"/sdcard/Android/data/{package}/files/document"
+    index = q(document + "/matrix/index")
+    verify_index = f'test "$(sha1sum {index} | cut -d " " -f1)" = {q(matrix_sha)}'
+    locations = " ".join(q(document + "/" + rel) for rel in files)
+    checks = (
+        f"set -eu; {verify_index}; for f in {locations}; do "
+        'test ! -L "$f"; if [ -f "$f" ]; then sha1sum "$f" | cut -d " " -f1; '
+        'elif [ ! -e "$f" ]; then printf "%s\\n" missing; else exit 1; fi; done'
+    )
+    installed = partner.run(checks, verify_exit=True).splitlines()
+    if len(installed) != len(files):
+        raise ValueError("Could not verify installed preload compatibility files")
+    pending = []
+    for (rel, entry), digest in zip(files.items(), installed, strict=True):
+        if digest == entry["patched"]:
+            continue
+        digest = "" if digest == "missing" else digest
+        if digest not in entry["originals"]:
+            raise ValueError("A preload compatibility target was modified by another patch")
+        pending.append((rel, entry["patched"], digest))
+    if not pending:
+        return False
+
+    SHARE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=SHARE, prefix="preload-compat-") as directory:
+        stage = Path(directory)
+        operations = ["set -eu", verify_index]
+        moves = []
+        for i, (rel, digest, original) in enumerate(pending):
+            source = stage / str(i)
+            shutil.copyfile(folder / rel, source)
+            destination = q(document + "/" + rel)
+            incoming = q(document + "/" + rel + ".cradle-compat-next")
+            backup = q(document + "/" + rel + ".ascnet-backup")
+            operations.append(f"test ! -L {destination}; test ! -L {incoming}; test ! -L {backup}")
+            if original:
+                operations.append(f'test "$(sha1sum {destination} | cut -d " " -f1)" = {q(original)}')
+                operations.append(f'if [ -e {backup} ]; then test "$(sha1sum {backup} | cut -d " " -f1)" = {q(original)}; '
+                                  f"else cp {destination} {backup}; chmod o+r {backup}; fi")
+            else:
+                operations.append(f"test ! -e {destination}")
+            operations.append(f"cp {q(str(source))} {incoming}; chmod o+r {incoming}")
+            operations.append(f'test "$(sha1sum {incoming} | cut -d " " -f1)" = {q(digest)}')
+            moves.append(f"mv -f {incoming} {destination}")
+        script = stage / "apply.sh"
+        script.write_text("\n".join(operations + [
+            f"if pidof {q(package)} >/dev/null; then am force-stop {q(package)}; fi",
+            f"! pidof {q(package)} >/dev/null", verify_index, *moves, "",
+        ]), encoding="utf-8")
+        partner.run(f"sh {q(str(script))}", verify_exit=True)
+    return True
+
+
+def finish_preload_compatibility(partner, package: str, target: str, matrix_sha: str) -> None:
+    profile = preload_compatibility(partner, package, target, matrix_sha)
+    if profile is None:
+        raise ValueError("Preload compatibility payload was not installed")
+    q = shlex.quote
+    index = q(f"/sdcard/Android/data/{package}/files/document/matrix/index")
+    partner.run(
+        f'i=0; while [ "$i" -lt 240 ]; do '
+        f'if [ "$(sha1sum {index} 2>/dev/null | cut -d " " -f1)" = {q(matrix_sha)} ]; then exit 0; fi; '
+        'i=$((i+1)); sleep 3; done; exit 1',
+        verify_exit=True, timeout=840,
+    )
+    if apply_preload_compatibility(partner, package, matrix_sha, profile):
+        component = partner.run(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
+                                f"-c android.intent.category.LAUNCHER {q(package)}",
+                                verify_exit=True).strip().splitlines()[-1]
+        if not re.fullmatch(re.escape(package) + r"/[A-Za-z0-9_.$]+", component):
+            raise ValueError("The compatible game launch activity was not found")
+        partner.run(f"am start -n {q(component)}", verify_exit=True)
+    print(f"Verified preload compatibility {target}", flush=True)
+
+
 def verify_ready_launch(partner, detector: str, package: str, launch_build: str,
                         game: str, official: Path, installed: Path) -> None:
     official_hash = hashlib.sha1(official.read_bytes()).hexdigest()
@@ -162,7 +455,8 @@ def verify_ready_launch(partner, detector: str, package: str, launch_build: str,
     if installed_hash == official_hash:
         profile_name = "official"
     else:
-        profile_path = Path(__file__).with_name("launch-compatibility") / f"{package}.json"
+        runtime = Path(os.environ.get("CRADLE_CLIENT_RUNTIME", Path(__file__).parent))
+        profile_path = runtime / "launch-compatibility" / f"{package}.json"
         try:
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -218,6 +512,10 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
         verify_exit=True).split()
     if ready and ready[0].lower() != matrix_sha:
         raise ValueError("The game already has another preload. Finish that update first.")
+    if ready and old_digest != matrix_sha:
+        start = partner.run(f"sha1sum {q(pre + '/start_index')}", verify_exit=True).split()
+        if not start or start[0].lower() != old_digest:
+            raise ValueError("The prepared preload belongs to a different installed build")
     metadata = json.loads(fetch(hosts, f"{release}/{target}/LastBuildVersion.json", 256 * 1024))
     launch_build = str(metadata["LeastLaunchVersion"])
     if not re.fullmatch(r"[0-9]{1,10}", launch_build):
@@ -231,16 +529,22 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
         stage = Path(temporary)
         launch_index = stage / "launch-index"
         launch_index.write_bytes(fetch(hosts, f"{release}/{launch_build}/launch/index", 1024 * 1024))
+        compatibility = preload_compatibility(partner, package, target, matrix_sha)
+        if compatibility is not None and old_digest == matrix_sha:
+            apply_preload_compatibility(partner, package, matrix_sha, compatibility)
         launch_current = stage / "launch-current-index"
         partner.run(f"if [ -f {q(game + '/document/launch/index')} ]; then "
                     f"cp {q(game + '/document/launch/index')} {q(str(launch_current))}; fi", verify_exit=True)
         if old_digest == matrix_sha and launch_current.is_file():
             report_progress("scan")
-            verify_ready_launch(partner, detector, package, launch_build, game, launch_index, launch_current)
-            if partner.run(f"if pidof {q(package)} >/dev/null; then printf running; fi", verify_exit=True).strip() == "running":
-                partner.run(f"set -eu; am force-stop {q(package)}; ! pidof {q(package)} >/dev/null", verify_exit=True)
-            print(f"Verified official preload {target}; game content already applied.", flush=True)
-            return
+            try:
+                verify_ready_launch(partner, detector, package, launch_build, game, launch_index, launch_current)
+            except ValueError:
+                if launch_current.read_bytes() == launch_index.read_bytes():
+                    raise
+            else:
+                print(f"Verified official preload {target}; game content already applied.", flush=True)
+                return
 
         matrix_pending = not ready and old_digest != matrix_sha
         target_index = stage / "end_index"
@@ -255,16 +559,14 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
                 raise ValueError("The installed client changed during preparation")
             matrix = select_files(index_rows(partner, detector, start_index),
                                   index_rows(partner, detector, target_index), set())
-        existing = set()
-        if not ready:
-            existing = set(partner.run(
-                f"if [ -d {q(pre + '/Cache')} ]; then ls -1 {q(pre + '/Cache')}; fi",
-                verify_exit=True).splitlines())
         marker = f"{old_sha}:{matrix_sha}"
         owned = partner.run(f"if [ -f {q(pre + '/.cradle-target')} ]; then cat {q(pre + '/.cradle-target')}; fi",
                             verify_exit=True).strip()
-        if existing and owned != marker:
-            raise ValueError("The game is already downloading a preload. Resume it in the game first.")
+        if matrix_pending and owned and owned != marker:
+            raise ValueError("The existing preload belongs to a different release")
+        if matrix_pending and not owned:
+            patch_dir = q(pre + "/Patch")
+            partner.run(f'test ! -d {patch_dir} || test -z "$(ls -A {patch_dir})"', verify_exit=True)
         if matrix:
             packaged = stage / "apk-matrix-index"
             extract = (
@@ -275,16 +577,10 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
             partner.run(extract, verify_exit=True)
             if packaged.exists() and packaged.stat().st_size:
                 package_rows = index_rows(partner, detector, packaged)
-                matrix = [row for row in matrix if row.flag != 0 or row.name not in package_rows
-                          or package_rows[row.name].sha != row.sha]
-        reused = {}
-        if matrix and existing and owned == marker:
-            expected = {row.name: row.sha for row in matrix if row.name in existing}
-            for name, digest in expected.items():
-                actual = partner.run(f"sha1sum {q(pre + '/Cache/' + name)}", verify_exit=True).split()[0].lower()
-                if actual == digest:
-                    reused[name] = digest
-            matrix = [row for row in matrix if row.name not in reused]
+                matrix = [row for row in matrix if row.name not in package_rows
+                          or package_rows[row.name].flag == 1 or package_rows[row.name].sha != row.sha]
+        reused = verified_cache(partner, stage, pre + "/Cache", matrix, replace=owned == marker)
+        matrix = [row for row in matrix if row.name not in reused]
 
         launch_rows = list(index_rows(partner, detector, launch_index).values())
         launch_pending = not launch_current.is_file() or launch_current.read_bytes() != launch_index.read_bytes()
@@ -294,24 +590,88 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
             launch_rows = select_files(index_rows(partner, detector, launch_current),
                                       {row.name: row for row in launch_rows}, set())
 
-        required = sum(r.size for r in matrix + launch_rows)
+        launch_pending_index = launch + f"/index_{launch_build}"
+        launch_sha = hashlib.sha1(launch_index.read_bytes()).hexdigest()
+        pending_launch_check = (
+            f"set -- {q(launch)}/index_*; "
+            f"if [ -e \"$1\" ]; then test \"$#\" = 1 && test \"$1\" = {q(launch_pending_index)} "
+            f"&& test ! -L \"$1\" && test \"$(sha1sum \"$1\" | cut -d ' ' -f1)\" = {q(launch_sha)} "
+            "&& printf ready; fi"
+        )
+        if launch_pending:
+            partner.run(pending_launch_check, verify_exit=True)
+        reused_launch = verified_cache(partner, stage, launch + "/Cache", launch_rows, replace=False)
+        launch_rows = [row for row in launch_rows if row.name not in reused_launch]
+        staged_root = f"{game}/.cradle-preload"
+        vault = f"{staged_root}/{matrix_sha}-{launch_sha}"
+        work_trees = (("matrix", matrix), ("launch", launch_rows))
+        outstanding = []
         reserve = 64 * 1024 * 1024
-        if required * 2 + reserve > min(WORK_LIMIT, shutil.disk_usage(stage).free):
+        batch_target = 256 * 1024 * 1024
+        inspected = partner.run(
+            f"set -eu; test ! -L {q(staged_root)}; test ! -L {q(vault)}; "
+            f"if [ -d {q(staged_root)} ]; then du -sk {q(staged_root)}; fi",
+            verify_exit=True).split()
+        occupied = int(inspected[0]) * 1024 if inspected else 0
+        for tree, rows in work_trees:
+            destination = vault + "/" + tree
+            partner.run(f"test ! -L {q(destination)}", verify_exit=True)
+            saved = verified_cache(partner, stage, destination, rows, replace=True)
+            outstanding.append((tree, list(download_batches([row for row in rows if row.name not in saved], batch_target))))
+        required = sum(row.size for _, batches in outstanding for batch in batches for row in batch)
+        peak = max((sum(row.size for row in batch) for _, batches in outstanding for batch in batches), default=0)
+        if (occupied + required + peak + reserve > WORK_LIMIT
+                or required + peak + reserve > shutil.disk_usage(stage).free):
             raise ValueError("Not enough storage to stage and verify the client update")
-        print(f"Official client preload: {len(matrix)} matrix files, {len(launch_rows)} launch files", flush=True)
-        total = len(matrix) + len(launch_rows)
-        downloaded = 0
-        report_progress("download", 0, total)
-        for tree, rows in (("matrix", matrix), ("launch", launch_rows)):
-            work = stage / tree
-            work.mkdir()
-            def retrieve(row: Row) -> None:
-                fetch(hosts, build_path(release, versions, row, tree), row.size,
-                      destination=work / row.name, sha=row.sha)
-            with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
-                for _ in pool.map(retrieve, rows):
-                    downloaded += 1
-                    report_count("download", downloaded, total)
+        total = sum(len(batch) for _, batches in outstanding for batch in batches)
+        print(f"Official client preload: {total} files to download ({required} bytes)", flush=True)
+        all_files = sum(len(rows) for _, rows in work_trees)
+        all_bytes = sum(row.size for _, rows in work_trees for row in rows)
+        transfer = DownloadProgress(all_files, all_bytes, all_files - total, all_bytes - required)
+        work = stage / "batch"
+        work.mkdir()
+        with DownloadConnections() as connections, ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
+            for tree, batches in outstanding:
+                destination = vault + "/" + tree
+                for batch in batches:
+                    def retrieve(row: Row) -> None:
+                        fetch(hosts, build_path(release, versions, row, tree), row.size,
+                              destination=work / row.name, sha=row.sha, progress=transfer.update,
+                              connections=connections)
+                    for result in as_completed(pool.submit(retrieve, row) for row in batch):
+                        result.result()
+                        transfer.complete()
+
+                    script = stage / "stage-batch.sh"
+                    incoming = destination + "/.incoming"
+                    operations = ["set -eu", f"test ! -L {q(destination)}; test ! -L {q(incoming)}",
+                                  f"mkdir -p {q(incoming)}"]
+                    checks = []
+                    for first in range(0, len(batch), 128):
+                        group = batch[first:first + 128]
+                        for row in group:
+                            path = f"{destination}/{row.name}"
+                            pending = f"{incoming}/{row.name}"
+                            operations.append(f"test ! -L {q(path)}; test ! -L {q(pending)}")
+                            checks.append(f"{row.sha}  {pending}")
+                        inputs = " ".join(q(str(work / row.name)) for row in group)
+                        operations.append(f"cp -f -t {q(incoming)} -- {inputs}")
+                    operations.append(f"printf '%s\\n' {q(chr(10).join(checks))} | sha1sum -c >/dev/null")
+                    for first in range(0, len(batch), 128):
+                        pending = " ".join(q(f"{incoming}/{row.name}") for row in batch[first:first + 128])
+                        operations.append(f"mv -f -t {q(destination)} -- {pending}")
+                    operations.append(f"rmdir {q(incoming)} 2>/dev/null || :")
+                    script.write_text("\n".join(operations) + "\n", encoding="utf-8")
+                    partner.run(f"sh {q(str(script))}", verify_exit=True, timeout=1800)
+                    for row in batch:
+                        (work / row.name).unlink()
+
+        staged_checks = stage / "staged.sha1"
+        if matrix or launch_rows:
+            staged_checks.write_text("".join(
+                f"{row.sha}  {vault}/{tree}/{row.name}\n" for tree, rows in work_trees for row in rows
+            ), encoding="utf-8")
+            partner.run(f"sha1sum -c {q(str(staged_checks))} >/dev/null", verify_exit=True, timeout=1800)
 
         launch_document = game + "/document/launch/index"
         launch_check = (
@@ -319,41 +679,55 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
             f"{q(hashlib.sha1(launch_current.read_bytes()).hexdigest())}"
             if launch_current.is_file() else f"test ! -e {q(launch_document)}"
         )
-        partner.run(f"set -eu; am force-stop {q(package)}; ! pidof {q(package)} >/dev/null;"
+        partner.run(f"set -eu; if pidof {q(package)} >/dev/null; then am force-stop {q(package)}; fi; "
+                    f"! pidof {q(package)} >/dev/null;"
                     f" test \"$(sha1sum {q(installed)} | cut -d ' ' -f1)\" = {q(old_digest)};"
                     f" {launch_check}", verify_exit=True)
-        if launch_pending:
-            partner.run(f"set -- {q(launch)}/index_*; test ! -e \"$1\"", verify_exit=True)
+        launch_sealed = launch_pending and partner.run(pending_launch_check, verify_exit=True).strip() == "ready"
         if matrix_pending:
             partner.run(f"test ! -e {q(pre + '/end_index')}", verify_exit=True)
         operations = []
         if matrix_pending:
             operations.extend((f"mkdir -p {q(pre)}", f"printf %s {q(marker)} > {q(pre + '/.cradle-target')}"))
-        for tree, rows, destination in (("matrix", matrix, pre + "/Cache"),
-                                        ("launch", launch_rows, launch + "/Cache")):
+        for (tree, rows), destination in zip(work_trees, (pre + "/Cache", launch + "/Cache")):
             if not rows:
                 continue
-            operations.append(f"mkdir -p {q(destination)}")
-            for row in rows:
-                dest = f"{destination}/{row.name}"
-                temporary_name = dest + ".cradle-new"
-                operations.extend((
-                    f"cp {q(str(stage / tree / row.name))} {q(temporary_name)}",
-                    f"test \"$(sha1sum {q(temporary_name)} | cut -d ' ' -f1)\" = {q(row.sha)}",
-                    f"mv -f {q(temporary_name)} {q(dest)}",
-                ))
+            path = q(destination)
+            operations.append(f"mkdir -p {path}; if [ \"$(stat -c %u {path})\" = 2000 ]; then chmod o+rwx {path}; fi")
+            for first in range(0, len(rows), 128):
+                group = rows[first:first + 128]
+                for row in group:
+                    dest = q(f"{destination}/{row.name}")
+                    staged = q(f"{vault}/{tree}/{row.name}")
+                    operations.append(f"test -f {staged}; test ! -L {staged}; test ! -L {dest}")
+                files = " ".join(q(f"{vault}/{tree}/{row.name}") for row in group)
+                operations.extend((f"chmod o+rw -- {files}", f"mv -f -t {path} -- {files}"))
         def publish(source: Path, destination: str) -> None:
             operations.extend((f"cp {q(str(source))} {q(destination + '.cradle-new')}",
+                               f"chmod o+rw {q(destination + '.cradle-new')}",
                                f"mv -f {q(destination + '.cradle-new')} {q(destination)}"))
+        for directory, files in ((launch + "/Cache", reused_launch), (pre + "/Cache", reused)):
+            if files:
+                path = q(directory)
+                operations.append(f"if [ \"$(stat -c %u {path})\" = 2000 ]; then chmod o+rwx {path}; fi")
+            for name, digest in files.items():
+                cached = q(directory + "/" + name)
+                operations.extend((f"test ! -L {cached}",
+                                   f"test \"$(sha1sum {cached} | cut -d ' ' -f1)\" = {q(digest)}",
+                                   f"if [ \"$(stat -c %u {cached})\" = 2000 ]; then chmod o+rw {cached}; fi"))
         if launch_pending:
-            operations.append(f"mkdir -p {q(launch)}")
-            publish(launch_index, f"{launch}/index_{launch_build}")
+            for directory in (game + "/download", launch):
+                path = q(directory)
+                operations.append(f"mkdir -p {path}; if [ \"$(stat -c %u {path})\" = 2000 ]; then chmod o+rwx {path}; fi")
+            if launch_sealed:
+                path = q(launch_pending_index)
+                operations.append(f"if [ \"$(stat -c %u {path})\" = 2000 ]; then chmod o+rw {path}; fi")
+            else:
+                publish(launch_index, launch_pending_index)
         if matrix_pending:
-            operations.append(f"mkdir -p {q(pre + '/Patch')} {q(pre + '/Cache')}")
-            for name, digest in reused.items():
-                operations.append(
-                    f"test \"$(sha1sum {q(pre + '/Cache/' + name)} | cut -d ' ' -f1)\" = {q(digest)}"
-                )
+            for directory in (game + "/preload", pre, pre + "/Patch", pre + "/Cache"):
+                path = q(directory)
+                operations.append(f"mkdir -p {path}; if [ \"$(stat -c %u {path})\" = 2000 ]; then chmod o+rwx {path}; fi")
             publish(start_index, pre + "/start_index")
             publish(target_index, pre + "/end_index")
         if operations:
@@ -361,7 +735,12 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
             script = stage / "install.sh"
             script.write_text(f"set -eu\n! pidof {q(package)} >/dev/null || exit 20\n" + "\n".join(operations) + "\n",
                               encoding="utf-8")
-            partner.run(f"sh {q(str(script))}", verify_exit=True)
+            partner.run(f"sh {q(str(script))}", verify_exit=True, timeout=1800)
+        if matrix or launch_rows:
+            partner.run(f"rmdir {q(vault + '/matrix')} {q(vault + '/launch')} {q(vault)} {q(staged_root)} 2>/dev/null || :",
+                        verify_exit=True)
+        if compatibility is not None and old_digest != matrix_sha:
+            print(f"CRADLE_COMPAT_PENDING {matrix_sha}", flush=True)
         print(f"Verified official preload {target}; game content staged for its updater.", flush=True)
 
 
@@ -382,12 +761,13 @@ def audit(partner, detector: str, package: str, region: str, version: str, plan:
     if not SHA1.fullmatch(digest):
         raise ValueError("Invalid installed matrix SHA-1")
     found_config = False
-    for candidate in dict.fromkeys((version, "4.9.0")):
+    family = version.rsplit(".", 1)[0] + ".0"
+    for candidate in dict.fromkeys((version, family)):
         config_path = f"client/config/{key}/{config_package}/{candidate}/android/config.tab"
         try:
             raw = fetch(hosts, config_path, 256 * 1024).decode("utf-8")
         except OSError:
-            if candidate == "4.9.0" and not found_config:
+            if candidate == family and not found_config:
                 raise
             continue
         config = {row[0]: row[2].strip() for line in raw.splitlines() if len(row := line.split("\t", 3)) >= 3}
@@ -479,14 +859,17 @@ def audit(partner, detector: str, package: str, region: str, version: str, plan:
             if str(metadata["LeastVersionFile"]) != revision or revision not in metadata["VersionOrder"]:
                 raise ValueError("Repair metadata does not match the applied build")
             versions = metadata["VersionPath"]
+            transfer = DownloadProgress(len(missing), size)
+
             def retrieve(row: Row) -> None:
                 fetch(hosts, build_path(release, versions, row, "matrix"), row.size,
-                      destination=stage / row.name, sha=row.sha)
+                      destination=stage / row.name, sha=row.sha, progress=transfer.update,
+                      connections=connections)
 
-            report_progress("download", 0, len(missing))
-            with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
-                for done, _ in enumerate(pool.map(retrieve, missing.values()), 1):
-                    report_count("download", done, len(missing))
+            with DownloadConnections() as connections, ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
+                for result in as_completed(pool.submit(retrieve, row) for row in missing.values()):
+                    result.result()
+                    transfer.complete()
             if close_game:
                 partner.run(f"set -eu; {check_index}; if pidof {q(package)} >/dev/null; then "
                             f"am force-stop {q(package)}; fi; {stopped}", verify_exit=True)
@@ -510,3 +893,70 @@ def audit(partner, detector: str, package: str, region: str, version: str, plan:
             restored += report.read_text(encoding="utf-8").splitlines().count("restored")
             report_progress("write", min(start + 24, len(rows)), len(rows))
         print(f"CRADLE_REPAIRED {restored}", flush=True)
+
+def main() -> None:
+    import argparse
+    import shutil
+    from uuid import uuid4
+
+    from modctl import PACKAGE, connected_client
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("active", type=Path)
+    parser.add_argument("operation", choices=("apply", "compat", "quick", "audit", "repair"))
+    parser.add_argument("package")
+    parser.add_argument("region", choices=REGIONS)
+    parser.add_argument("version")
+    parser.add_argument("parameters", nargs="*")
+    args = parser.parse_args()
+    if (not PACKAGE.fullmatch(args.package)
+            or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){2}", args.version)):
+        parser.error("Invalid Android client or application version")
+    canonical = REGIONS[args.region][0]
+    if args.region == "cn":
+        compatible = args.package in ("com.kurogame.haru.hero", "com.kurogame.haru.kuro")
+    else:
+        compatible = canonical.rsplit(".", 1)[1] == args.package.rsplit(".", 1)[1]
+    if not compatible:
+        parser.error("Client and CDN regions differ")
+    if args.operation in ("apply", "compat"):
+        if (len(args.parameters) != 2 or not re.fullmatch(r"[0-9]{1,10}", args.parameters[0])
+                or not SHA1.fullmatch(args.parameters[1])):
+            parser.error("Invalid prerelease build or checksum")
+    elif args.operation == "repair":
+        if len(args.parameters) != 1 or not re.fullmatch(r"[0-9a-f]{64}", args.parameters[0]):
+            parser.error("Invalid resource repair plan")
+    elif args.parameters:
+        parser.error("Unexpected resource arguments")
+
+    partner = connected_client(str(args.active / "rish" / "rish"))
+    if args.operation == "compat":
+        finish_preload_compatibility(partner, args.package, args.parameters[0], args.parameters[1].lower())
+        return
+    detector = args.active / "runtime" / "moddetect-aarch64"
+    with detector.open("rb") as source:
+        expected = hashlib.file_digest(source, "sha256").hexdigest()
+    SHARE.mkdir(parents=True, exist_ok=True)
+    q = shlex.quote
+    with tempfile.TemporaryDirectory(dir=SHARE, prefix="cdn-tool-") as work:
+        shared = Path(work) / "moddetect"
+        shutil.copyfile(detector, shared)
+        remote = "/data/local/tmp/cradle-cdn-" + uuid4().hex
+        try:
+            partner.run(
+                f"set -eu; cp {q(str(shared))} {q(remote)}; "
+                f'test "$(sha256sum {q(remote)} | cut -d " " -f1)" = {expected}; chmod 700 {q(remote)}',
+                verify_exit=True)
+            common = (partner, remote, args.package, args.region, args.version)
+            if args.operation == "apply":
+                target, sha = args.parameters
+                apply(*common, target, sha.lower())
+            else:
+                plan = args.parameters[0] if args.operation == "repair" else None
+                audit(*common, plan, missing_only=args.operation == "quick", close_game=plan is not None)
+        finally:
+            partner.run(f"rm -f {q(remote)}", verify_exit=True)
+
+
+if __name__ == "__main__":
+    main()

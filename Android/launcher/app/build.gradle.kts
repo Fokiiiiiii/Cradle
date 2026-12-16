@@ -9,6 +9,27 @@ if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = tr
     if (!file(System.getenv("ASCNET_KEYSTORE")).isFile) throw GradleException("Release signing configuration: keystore file not found.")
 }
 
+abstract class BundleClientCdn : DefaultTask() {
+    @get:InputFile abstract val source: RegularFileProperty
+    @get:InputFile abstract val transport: RegularFileProperty
+    @get:OutputDirectory abstract val destination: DirectoryProperty
+
+    @TaskAction fun bundle() {
+        val output = destination.file("clientcdn.py").get().asFile
+        output.parentFile.mkdirs()
+        source.get().asFile.copyTo(output, overwrite = true)
+        transport.get().asFile.copyTo(destination.file("modctl.py").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val bundle = tasks.register<BundleClientCdn>("bundle${variant.name.replaceFirstChar { it.uppercase() }}ClientCdn") {
+        source.set(rootProject.layout.projectDirectory.file("../runtime/clientcdn.py"))
+        transport.set(rootProject.layout.projectDirectory.file("../runtime/modctl.py"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(bundle, BundleClientCdn::destination)
+}
+
 android {
     namespace = "jp.cradle.link"
     compileSdk = 35
@@ -48,5 +69,6 @@ android {
 }
 
 dependencies {
+    implementation("com.android.tools.build:apksig:8.8.2")
     testImplementation("junit:junit:4.13.2")
 }

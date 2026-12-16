@@ -6,6 +6,9 @@ import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +17,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 /**
  * The accounts in the game server's database, read and written directly: which one the game signs in as, adding one,
@@ -72,6 +77,7 @@ final class PlayerAccounts {
         static final int CURRENT = 3;
         static final int PENDING = 4;
         static final int SERVER_RUNNING = 5;
+        static final int NAME_IN_USE = 6;
         final int reason;
 
         Refused(int reason) {
@@ -105,6 +111,68 @@ final class PlayerAccounts {
     static void select(String username, String password) throws IOException {
         try (MongoClient client = open(password, TIMEOUT_MS)) {
             select(client, username);
+        }
+    }
+
+    static boolean validLoginId(String username) {
+        return username.length() <= 128 && validName(username);
+    }
+
+    static boolean validLoginPassword(char[] password) {
+        if (password.length == 0) return true;
+        if (password.length > 30) return false;
+        for (char c : password) {
+            if (Character.isISOControl(c)) return false;
+        }
+        return true;
+    }
+
+    static void editCredentials(String databasePassword, long uid, String oldLoginId,
+                                String loginId, char[] password) throws IOException {
+        try (MongoClient client = open(databasePassword, TIMEOUT_MS)) {
+            editCredentials(client, uid, oldLoginId, loginId, password);
+        }
+    }
+
+    static void editCredentials(Db db, long uid, String oldLoginId, String loginId, char[] password) throws IOException {
+        String name = loginId.trim();
+        if (!validLoginId(name) || !validLoginPassword(password)) throw new IllegalArgumentException("Invalid credentials");
+        Map<String, Object> identity = Bson.doc("uid", uid, "username", oldLoginId);
+        var accounts = db.find("accounts", identity, null, Bson.doc("deletion_pending", 1, "password", 1));
+        if (accounts.size() != 1) throw new Refused(Refused.MISSING);
+        var account = accounts.get(0);
+        if (Boolean.TRUE.equals(account.get("deletion_pending"))) throw new Refused(Refused.PENDING);
+        var changes = Bson.doc();
+        if (!oldLoginId.equals(name)) {
+            if (!db.find("accounts", Bson.doc("username", name), null, Bson.doc("_id", 1)).isEmpty()) {
+                throw new Refused(Refused.NAME_IN_USE);
+            }
+            changes.put("username", name);
+        }
+        if (password.length != 0) {
+            changes.put("password", passwordHash(password));
+            identity.put("password", account.containsKey("password") ? account.get("password") : Bson.doc("$exists", false));
+        }
+        if (changes.isEmpty()) return;
+        identity.put("deletion_pending", account.containsKey("deletion_pending") ? account.get("deletion_pending") : Bson.doc("$exists", false));
+        if (db.update("accounts", identity, Bson.doc("$set", changes), false) != 1) {
+            throw new Refused(Refused.MISSING);
+        }
+    }
+
+    private static String passwordHash(char[] password) throws IOException {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        int iterations = 100_000;
+        PBEKeySpec key = new PBEKeySpec(password, salt, iterations, 256);
+        try {
+            byte[] hash = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(key).getEncoded();
+            var encoder = Base64.getEncoder();
+            return "pbkdf2-sha256$" + iterations + "$" + encoder.encodeToString(salt) + "$" + encoder.encodeToString(hash);
+        } catch (GeneralSecurityException error) {
+            throw new IOException("Password hash unavailable", error);
+        } finally {
+            key.clearPassword();
         }
     }
 

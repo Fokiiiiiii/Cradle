@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -8,7 +9,7 @@ import tempfile
 import unittest
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "runtime"))
 
@@ -649,6 +650,29 @@ class ModControlTests(unittest.TestCase):
             rish.chmod(0o755)
             self.assertEqual("log\ufffdline", RishClient(str(rish)).run("ignored", redact=True))
 
+    def test_mod_source_uses_only_the_compatibility_profile_for_the_installed_build(self):
+        package = "com.herogame.gplay.punishing.grayraven.jp"
+        bundle = "e6b53fac297abd1a.uab"
+        matrix = "a" * 40
+        content = b"compatible bundle"
+        digest = hashlib.sha1(content).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            entry = Path(directory) / "preload-compatibility" / package / "55"
+            payload = entry / "matrix" / bundle
+            payload.parent.mkdir(parents=True)
+            payload.write_bytes(content)
+            (entry / "profile.json").write_text(json.dumps({
+                "apkVersionCode": "101",
+                "matrixIndex": matrix,
+                "files": {f"matrix/{bundle}": {"patched": digest, "originals": ["b" * 40]}},
+            }), encoding="utf-8")
+            partner = Mock()
+            with patch.dict(os.environ, {"CRADLE_CLIENT_RUNTIME": directory}):
+                partner.run.side_effect = [f"{matrix}  index\n102\n"]
+                self.assertIsNone(modctl.preload_mod_source(partner, package, bundle))
+                partner.run.side_effect = [f"{matrix}  index\n101\n", "101\n"]
+                self.assertEqual((payload, matrix), modctl.preload_mod_source(partner, package, bundle))
+
     def test_install_validates_temporary_bundle_before_rename(self):
         script = install_bundle_script("com.herogame.gplay.punishing.grayraven.jp", "e6b53fac297abd1a.uab")
         self.assertIn("--verify", script)
@@ -656,6 +680,8 @@ class ModControlTests(unittest.TestCase):
         self.assertIn(".ascnet-rollback", script)
         self.assertIn("code=\\$?", script)
         self.assertIn("mv -f", script)
+        self.assertLess(script.index("chmod o+r"), script.index("--verify"))
+        self.assertLess(script.index("stat -c %a"), script.index("--verify"))
         self.assertLess(script.index("--verify"), script.rindex("mv "))
 
     def test_remove_restores_backup_with_one_atomic_rename(self):

@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -151,8 +152,8 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
     )
 
 
-def install_bundle_script(package_name: str, bundle_name: str) -> str:
-    source = f"{BUNDLE_STAGING}/{bundle_name}"
+def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None) -> str:
+    source = source or f"{BUNDLE_STAGING}/{bundle_name}"
     target = bundle_target(package_name, bundle_name)
     temporary = target + ".ascnet-tmp"
     rollback = target + ".ascnet-rollback"
@@ -164,8 +165,11 @@ def install_bundle_script(package_name: str, bundle_name: str) -> str:
         + f"test -f '{source}'; "
         f"test -f '{target}'; "
         f"test -x '{DETECTOR_EXECUTABLE}'; "
+        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{matrix_sha}'; """ if matrix_sha else "")
         + recover_bundle_script(target, root, cache, bundle_name)
         + f"cp -f '{source}' '{temporary}'; "
+        f"chmod o+r '{temporary}'; "
+        f"case \"$(stat -c %a '{temporary}')\" in *[4567]) ;; *) exit 1 ;; esac; "
         f"'{DETECTOR_EXECUTABLE}' --verify '{temporary}'; "
         f"cp -p '{target}' '{rollback_temp}'; "
         f"cmp -s '{target}' '{rollback_temp}'; "
@@ -173,11 +177,57 @@ def install_bundle_script(package_name: str, bundle_name: str) -> str:
         f"trap \"code=\\$?; rm -f '{temporary}'; "
         f"if [ \\$code -ne 0 ] && [ -f '{rollback}' ]; then mv -f '{rollback}' '{target}'; "
         f"else rm -f '{rollback}'; fi; exit \\$code\" EXIT; "
-        f"'{DETECTOR_EXECUTABLE}' --prepare-backup '{root}' '{bundle_name}'; "
-        f"mv -f '{temporary}' '{target}'; "
+        + (f"'{DETECTOR_EXECUTABLE}' --prepare-backup '{root}' '{bundle_name}'; " if matrix_sha is None else "")
+        + f"mv -f '{temporary}' '{target}'; "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"rm -f '{rollback}'; trap - EXIT"
     )
+
+
+def preload_mod_source(partner, package_name: str, bundle_name: str) -> tuple[Path, str] | None:
+    import clientcdn
+
+    index = Path(bundle_target(package_name, bundle_name)).with_name("index")
+    profiles = clientcdn.preload_compatibility_profiles(package_name).values()
+    if not profiles:
+        return None
+    output = partner.run(
+        f"set -eu; sha1sum {shlex.quote(str(index))}; "
+        f"dumpsys package {shlex.quote(package_name)} | sed -n 's/.*versionCode=\\([0-9]*\\).*/\\1/p' | head -1",
+        verify_exit=True,
+    ).split()
+    if len(output) < 3 or not clientcdn.SHA1.fullmatch(output[0]) or not output[-1].isdigit():
+        raise RuntimeError("Could not identify the installed preload build")
+    matrix_sha, apk_version = output[0], output[-1]
+    relative = f"matrix/{bundle_name}"
+    matches = []
+    for manifest in profiles:
+        if manifest.stat().st_size > 65536:
+            raise ValueError("Preload compatibility profile is too large")
+        profile = json.loads(manifest.read_text(encoding="utf-8"))
+        if profile.get("matrixIndex") == matrix_sha and profile.get("apkVersionCode") == apk_version and relative in profile.get("files", {}):
+            matches.append(manifest.parent.name)
+    if not matches:
+        return None
+    if len(matches) != 1 or not re.fullmatch(r"[0-9]+", matches[0]):
+        raise ValueError("Ambiguous preload compatibility profile for this MOD")
+    folder, _ = clientcdn.preload_compatibility(partner, package_name, matches[0], matrix_sha)
+    return folder / relative, matrix_sha
+
+
+def stage_preload_mod_source(partner, package_name: str, source: Path) -> str:
+    partner.run("set -eu; " + stopped_script(package_name), verify_exit=True)
+    target = Path(SOURCE_STAGING) / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as staging:
+        temporary = Path(staging.name)
+    try:
+        shutil.copyfile(source, temporary)
+        temporary.chmod(0o660)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return str(target)
 
 
 def stage_bundle_script(package_name: str, bundle_name: str) -> str:
@@ -477,17 +527,37 @@ def main() -> int:
             print(json.dumps({"ok": True, "package": args.package, "stopped": True}))
             return 0
         if args.command == "install":
-            script = install_bundle_script(args.package, args.bundle) if args.bundle else install_script(args.package)
-            connected_client(args.rish, args.verified).run(script, verify_exit=True)
+            partner = connected_client(args.rish, args.verified)
+            if args.bundle:
+                compatible = preload_mod_source(partner, args.package, args.bundle)
+                script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None)
+            else:
+                script = install_script(args.package)
+            partner.run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": True}))
             return 0
         if args.command == "remove":
-            script = remove_bundle_script(args.package, args.bundle) if args.bundle else remove_script(args.package)
-            connected_client(args.rish, args.verified).run(script, verify_exit=True)
+            partner = connected_client(args.rish, args.verified)
+            if args.bundle:
+                compatible = preload_mod_source(partner, args.package, args.bundle)
+                if compatible:
+                    base, matrix = compatible
+                    staged = stage_preload_mod_source(partner, args.package, base)
+                    script = install_bundle_script(args.package, args.bundle, source=staged, matrix_sha=matrix)
+                else:
+                    script = remove_bundle_script(args.package, args.bundle)
+            else:
+                script = remove_script(args.package)
+            partner.run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
             return 0
         if args.command == "stage":
-            connected_client(args.rish, args.verified).run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
+            partner = connected_client(args.rish, args.verified)
+            compatible = preload_mod_source(partner, args.package, args.bundle)
+            if compatible:
+                stage_preload_mod_source(partner, args.package, compatible[0])
+            else:
+                partner.run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":

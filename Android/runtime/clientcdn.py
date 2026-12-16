@@ -330,12 +330,24 @@ def download_batches(rows: list[Row], budget: int):
 
 
 
+def preload_compatibility_profiles(package: str) -> dict[str, Path]:
+    runtime = os.environ.get("CRADLE_CLIENT_RUNTIME")
+    roots = [Path(runtime) if runtime else Path(__file__).parent]
+    if not runtime:
+        roots.append(Path.home() / ".local/share/infinite-loop")
+    return {
+        manifest.parent.name: manifest
+        for root in roots
+        for manifest in (root / "preload-compatibility" / package).glob("*/profile.json")
+        if manifest.is_file()
+    }
+
+
 def preload_compatibility(partner, package: str, target: str, matrix_sha: str):
-    runtime = Path(os.environ.get("CRADLE_CLIENT_RUNTIME", Path(__file__).parent))
-    folder = runtime / "preload-compatibility" / package / target
-    manifest = folder / "profile.json"
-    if not manifest.is_file():
+    manifest = preload_compatibility_profiles(package).get(target)
+    if manifest is None:
         return None
+    folder = manifest.parent
     if manifest.stat().st_size > 65536:
         raise ValueError("Too many preload compatibility entries")
     profile = json.loads(manifest.read_text(encoding="utf-8"))

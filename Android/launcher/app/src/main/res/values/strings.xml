@@ -85,7 +85,7 @@
     <string name="err_vpn_revoked">Another VPN app took over the connection. Turn that VPN off in VPN settings, then tap Play.</string>
     <string name="fix_vpn_settings">VPN settings</string>
     <string name="err_account">Could not switch the account. Make sure the database is running.</string>
-    <string name="err_launch">The game could not be opened.</string>
+    <string name="err_launch">The game could not be opened. Open it once from the home screen, come back, then tap PLAY again.</string>
     <string name="err_mod_shizuku">Shizuku is not running. Tap Open Shizuku, start it, then apply MODs again.</string>
     <string name="err_mod_shizuku_auth">Termux is not allowed in Shizuku. Tap Open Shizuku, allow Termux, then apply MODs again.</string>
     <string name="err_termux_disabled">Termux is turned off. Tap Open Termux settings, then tap Enable.</string>

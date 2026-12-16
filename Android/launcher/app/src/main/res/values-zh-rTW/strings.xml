@@ -77,7 +77,7 @@
     <string name="err_vpn_revoked">另一個 VPN 應用程式接管了連線。請在「VPN 設定」中關閉該 VPN，然後點按「開始遊戲」。</string>
     <string name="fix_vpn_settings">VPN 設定</string>
     <string name="err_account">無法切換帳號。請確認資料庫正在執行。</string>
-    <string name="err_launch">無法開啟遊戲。</string>
+    <string name="err_launch">無法開啟遊戲。請先從主畫面開啟一次遊戲，返回後再點按「開始遊戲」。</string>
     <string name="err_mod_shizuku">Shizuku 未執行。請點按「開啟 Shizuku」並啟動它，然後重新套用 MOD。</string>
     <string name="err_mod_shizuku_auth">Shizuku 中未授權 Termux。請點按「開啟 Shizuku」並授權 Termux，然後重新套用 MOD。</string>
     <string name="err_termux_disabled">Termux 已停用。請點按「開啟 Termux 設定」，再點按「啟用」。</string>

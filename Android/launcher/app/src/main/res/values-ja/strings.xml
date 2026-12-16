@@ -77,7 +77,7 @@
     <string name="err_vpn_revoked">別のVPNアプリが接続を奪いました。「VPN設定」でそのVPNをオフにしてから「プレイ」をタップしてください。</string>
     <string name="fix_vpn_settings">VPN設定</string>
     <string name="err_account">アカウントを切り替えられませんでした。データベースが起動しているか確認してください。</string>
-    <string name="err_launch">ゲームを開けませんでした。</string>
+    <string name="err_launch">ゲームを開けませんでした。ホーム画面から一度ゲームを開いてから戻り、もう一度「プレイ」をタップしてください。</string>
     <string name="err_mod_shizuku">Shizukuが動いていません。「Shizukuを開く」をタップして開始し、もう一度MODを適用してください。</string>
     <string name="err_mod_shizuku_auth">ShizukuでTermuxが許可されていません。「Shizukuを開く」をタップしてTermuxを許可し、もう一度MODを適用してください。</string>
     <string name="err_termux_disabled">Termuxが無効になっています。「Termuxの設定を開く」をタップし、「有効にする」をタップしてください。</string>

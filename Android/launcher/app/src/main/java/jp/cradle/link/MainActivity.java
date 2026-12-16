@@ -222,6 +222,8 @@ public final class MainActivity extends Activity {
     private long runningSince;
     private boolean vpnConnected;
     private String errorText;
+    /** Downloads of Termux or Shizuku that failed in a row; the second one also opens the release page. */
+    private int dependencyFailures;
     /** The errorText that {@link #errorFix} belongs to; any other errorText (or none) shows no fix button. */
     private String errorFixText;
     private ErrorHints.Fix errorFix = ErrorHints.Fix.NONE;
@@ -2800,7 +2802,7 @@ public final class MainActivity extends Activity {
                 AppUpdater.install(this, apk, result);
                 record("Update " + tag + " handed to the installer");
             } catch (Exception exception) {
-                postIfActive(() -> reportError("APP_UPDATE", exception.getClass().getSimpleName() + ": " + exception.getMessage()));
+                postIfActive(() -> reportError("APP_UPDATE", ErrorHints.describe(exception)));
             }
             postIfActive(() -> {
                 appUpdating = false;
@@ -2864,6 +2866,8 @@ public final class MainActivity extends Activity {
         }
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
+            // Coming back with the switch on carries on by itself (onStart); coming back without it asks nothing again.
+            getSharedPreferences("setup", MODE_PRIVATE).edit().putString("installAfterAllow", kind.name()).apply();
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
@@ -2889,11 +2893,21 @@ public final class MainActivity extends Activity {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
                 AppUpdater.install(this, apk, kind.packageName, result);
                 record(kind.title + " handed to the installer");
+                postIfActive(() -> dependencyFailures = 0);
             } catch (Exception exception) {
+                String detail = kind.title + ": " + ErrorHints.describe(exception);
                 postIfActive(() -> {
-                    reportError("DEPENDENCY", kind.title + ": " + exception.getClass().getSimpleName());
-                    Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
+                    reportError("DEPENDENCY", detail);
+                    // The first failure is retried with the same button. Only a repeat (and not a full phone) opens the
+                    // release page as the manual way out.
+                    if (++dependencyFailures >= 2 && ErrorHints.messageFor("DEPENDENCY", detail) != R.string.err_no_space) {
+                        Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
+                        } catch (ActivityNotFoundException ignored) {
+                            // No browser: the error above still says what to do.
+                        }
+                    }
                 });
             }
             postIfActive(() -> {
@@ -2901,6 +2915,18 @@ public final class MainActivity extends Activity {
                 refreshWizard();
             });
         });
+    }
+
+    /** Back from "Install unknown apps": carry on with the download the user asked for, once, if the switch is now on. */
+    private void resumeInstallAfterAllow() {
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        String pending = setup.getString("installAfterAllow", null);
+        if (pending == null) return;
+        setup.edit().remove("installAfterAllow").apply();
+        if (!getPackageManager().canRequestPackageInstalls()) return;
+        for (Dependencies.Kind kind : Dependencies.Kind.values()) {
+            if (kind.name().equals(pending) && !installed(kind.packageName)) installDependency(kind);
+        }
     }
 
     private void copyBootstrap() {
@@ -3326,9 +3352,9 @@ public final class MainActivity extends Activity {
             record("Client MOD command requested");
             render();
         } catch (SecurityException exception) {
-            reportError("TERMUX_PERMISSION", exception.getClass().getSimpleName());
+            reportError("TERMUX_PERMISSION", ErrorHints.describe(exception));
         } catch (IllegalStateException exception) {
-            reportError("TERMUX_START_BLOCKED", exception.getClass().getSimpleName());
+            reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
         } catch (PackageManager.NameNotFoundException exception) {
             reportError("MOD_CLIENT", exception.getClass().getSimpleName());
         }
@@ -3513,7 +3539,7 @@ public final class MainActivity extends Activity {
             }
             return true;
         } catch (SecurityException | IllegalStateException exception) {
-            reportError("TERMUX_START_BLOCKED", exception.getClass().getSimpleName());
+            reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
             return false;
         }
     }
@@ -4198,7 +4224,7 @@ public final class MainActivity extends Activity {
             record("Relay start requested");
         } catch (RuntimeException exception) {
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
-            reportError("RELAY_DISPATCH", exception.getClass().getSimpleName());
+            reportError("RELAY_DISPATCH", ErrorHints.describe(exception));
             refreshWizard();
         }
     }
@@ -4218,6 +4244,7 @@ public final class MainActivity extends Activity {
             modLabelRes = R.string.apply_mods;
         }
         restoreAccountCreation();
+        resumeInstallAfterAllow();
         checkTermuxStatus();
         InstallResultReceiver.resumePending(this);
         ui.removeCallbacks(apkResourcePoll);

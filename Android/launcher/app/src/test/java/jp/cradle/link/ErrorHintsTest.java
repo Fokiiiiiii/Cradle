@@ -133,4 +133,25 @@ public class ErrorHintsTest {
         assertEquals(false, report.contains("hunter2"));
         assertEquals("Infinite Loop 1.5.6 · Android API 34\nVPN_DENIED", ErrorHints.report("VPN_DENIED", null, "1.5.6", 34));
     }
+
+    @Test
+    public void aFailedDownloadSaysWhetherTheNetworkTheFileOrTheStorageFailed() {
+        assertEquals(R.string.err_download, ErrorHints.messageFor("DEPENDENCY", "Termux: UnknownHostException: github.com"));
+        assertEquals(R.string.err_download_corrupt, ErrorHints.messageFor("DEPENDENCY", "Termux: IOException: Checksum mismatch"));
+        assertEquals(R.string.err_download_corrupt, ErrorHints.messageFor("APP_UPDATE", "EOFException"));
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", "Shizuku: IOException: write failed: ENOSPC (No space left on device)"));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", "IOException: No space left on device"));
+    }
+
+    @Test
+    public void anExceptionIsDescribedWithItsCausesOnceAndRedacted() {
+        java.io.IOException wrapped = new java.io.IOException(new java.net.UnknownHostException("github.com"));
+        assertEquals("IOException ← UnknownHostException: github.com", ErrorHints.describe(wrapped));
+        assertEquals("IOException: Checksum mismatch", ErrorHints.describe(new java.io.IOException("Checksum mismatch")));
+        assertEquals(false, ErrorHints.describe(new java.io.IOException("https://user:pass@example.com/x")).contains("pass@"));
+        RuntimeException loop = new RuntimeException("a");
+        RuntimeException other = new RuntimeException("b", loop);
+        loop.initCause(other);
+        assertEquals("RuntimeException: a ← RuntimeException: b", ErrorHints.describe(loop));
+    }
 }

@@ -16,7 +16,7 @@ final class ErrorHints {
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
             case "UPDATE_FAILED": return updateFailed(text);
-            case "APP_UPDATE": case "DEPENDENCY": return R.string.err_download;
+            case "APP_UPDATE": case "DEPENDENCY": return download(text);
             case "RELAY": case "RELAY_DISPATCH": return text.contains("RELAY_REVOKED") ? R.string.err_vpn_revoked : R.string.err_relay;
             case "VPN_DENIED": return R.string.err_vpn_denied;
             case "ACCOUNT_SELECT": return R.string.err_account;
@@ -63,6 +63,29 @@ final class ErrorHints {
 
     /** The command that brings Termux's own packages back in step; copied for the user, never typed by them. */
     static final String TERMUX_UPGRADE_COMMAND = "apt update && apt full-upgrade -y";
+
+    /** An app or dependency download: the exception (class and message) decides what the user can do about it. */
+    private static int download(String detail) {
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("no space left") || lower.contains("enospc")) return R.string.err_no_space;
+        if (lower.contains("checksum mismatch") || lower.contains("download is not") || lower.contains("unexpected end")
+            || lower.contains("eofexception")) return R.string.err_download_corrupt;
+        return R.string.err_download;
+    }
+
+    /** "SocketTimeoutException: timeout ← UnknownHostException: github.com": class and message of an exception and its causes. */
+    static String describe(Throwable error) {
+        StringBuilder text = new StringBuilder();
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Throwable current = error; current != null && seen.add(current) && seen.size() <= 4; current = current.getCause()) {
+            if (text.length() > 0) text.append(" ← ");
+            text.append(current.getClass().getSimpleName());
+            String message = current.getMessage();
+            if (message != null && !message.isEmpty() && (current.getCause() == null || !message.equals(current.getCause().toString())))
+                text.append(": ").append(message);
+        }
+        return LogRedaction.text(text.toString());
+    }
 
     private static int updateFailed(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);

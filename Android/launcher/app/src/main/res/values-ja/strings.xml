@@ -70,6 +70,7 @@
     <string name="err_mod_client">この端末にゲームのクライアントがインストールされていません。</string>
     <string name="err_update_failed">サーバーの更新に失敗しました。通信状況を確認してもう一度お試しいただくか、ログを書き出してファイルを送ってください。</string>
     <string name="err_download">ダウンロードに失敗しました。通信状況を確認してもう一度お試しください。</string>
+    <string name="err_download_corrupt">ダウンロードしたファイルが壊れていました。もう一度ボタンをタップして再ダウンロードしてください。</string>
     <string name="err_relay">リレーを起動できませんでした。サーバーを停止してから起動し直してください。</string>
     <string name="err_vpn_denied">Androidがゲーム接続を許可しませんでした。「プレイ」をタップして「OK」を選んでください。ダイアログが出ない場合は他アプリの常時接続VPNが妨げています。「VPN設定」をタップしてオフにしてください。</string>
     <string name="err_vpn_revoked">別のVPNアプリが接続を奪いました。「VPN設定」でそのVPNをオフにしてから「プレイ」をタップしてください。</string>

@@ -78,6 +78,7 @@
     <string name="err_mod_client">The game client is not installed on this phone.</string>
     <string name="err_update_failed">The server update failed. Check your connection, then try again, or tap Export Logs and send the file.</string>
     <string name="err_download">Download failed. Check your connection and try again.</string>
+    <string name="err_download_corrupt">The download was damaged. Tap the button again to download it again.</string>
     <string name="err_relay">The relay could not be started. Stop and start the server, then try again.</string>
     <string name="err_vpn_denied">Android did not allow the game connection. Tap Play and choose OK. If no dialog appears, another app\'s always-on VPN is blocking it: tap VPN settings and turn it off.</string>
     <string name="err_vpn_revoked">Another VPN app took over the connection. Turn that VPN off in VPN settings, then tap Play.</string>

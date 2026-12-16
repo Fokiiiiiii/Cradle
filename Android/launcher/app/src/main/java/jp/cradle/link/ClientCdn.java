@@ -89,8 +89,14 @@ final class ClientCdn {
 
     private ClientCdn() {}
 
-    static URI downloadPage(String code) {
-        return androidSource(REGIONS.get(code), null);
+    static URI fetchDownloadPage(String code, String cached) {
+        return fetchDownloadPage(code, cached, ClientCdn::readWithMirror);
+    }
+
+    static URI fetchDownloadPage(String code, String cached, Fetcher fetcher) {
+        Region region = REGIONS.get(code);
+        byte[] catalog = optional(fetcher, region.origin() + "client/patch/config.js", TEXT_LIMIT);
+        return catalog == null ? validatedDownload(region, cached) : androidSource(region, catalog);
     }
 
     static Result fetchMetadata(String region, String installedVersion) throws IOException {
@@ -233,18 +239,25 @@ final class ClientCdn {
             String text = new String(catalog, StandardCharsets.UTF_8);
             Matcher entry = Pattern.compile("\"A?" + region.channel + "\"\\s*:\\s*\"(https?://[^\"\\s]+)\"").matcher(text);
             if (entry.find()) {
-                try {
-                    URI offered = URI.create(entry.group(1).replaceFirst("^http:", "https:"));
-                    if (offered.getUserInfo() == null && offered.getPort() == -1) {
-                        if (!region.apkHost.isEmpty() && region.apkHost.equals(offered.getHost())
-                                && offered.getPath().toLowerCase(Locale.ROOT).endsWith(".apk")) return offered;
-                        if ("play.google.com".equals(offered.getHost())
-                                && "/store/apps/details".equals(offered.getPath())
-                                && offered.getRawQuery() != null
-                                && Set.of(offered.getRawQuery().split("&")).contains("id=" + region.playPackage)) return offered;
-                    }
-                } catch (IllegalArgumentException ignored) {
+                return validatedDownload(region, entry.group(1));
+            }
+        }
+        return validatedDownload(region, null);
+    }
+
+    private static URI validatedDownload(Region region, String offeredUrl) {
+        if (offeredUrl != null) {
+            try {
+                URI offered = URI.create(offeredUrl.replaceFirst("^http:", "https:"));
+                if ("https".equals(offered.getScheme()) && offered.getUserInfo() == null && offered.getPort() == -1) {
+                    if (!region.apkHost.isEmpty() && region.apkHost.equals(offered.getHost())
+                            && offered.getPath().toLowerCase(Locale.ROOT).endsWith(".apk")) return offered;
+                    if ("play.google.com".equals(offered.getHost())
+                            && "/store/apps/details".equals(offered.getPath())
+                            && offered.getRawQuery() != null
+                            && Set.of(offered.getRawQuery().split("&")).contains("id=" + region.playPackage)) return offered;
                 }
+            } catch (IllegalArgumentException ignored) {
             }
         }
         if (region.playPackage.isEmpty()) return URI.create("https://pns.kurogame.com/");

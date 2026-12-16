@@ -140,7 +140,7 @@ class ReleasePackagingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(os.path.realpath(temporary))
             package = root / 'package'
-            files = {'setup.sh': b'setup', 'server-arm64.tar.gz': b'server', 'runtime/modctl.py': b'modctl',
+            files = {'setup.sh': b'setup', 'server-arm64.tar.gz': b'server', 'runtime/modctl.py': b'modctl', 'runtime/outbound_proxy.py': b'proxy',
                      'runtime/debs/Packages': b'packages', 'runtime/debs/a.deb': b'deb',
                      'runtime/wheels/one.whl': b'wheel', 'runtime/requirements.lock': b'lock', 'SHA256SUMS': b'sums'}
             for name, body in files.items():
@@ -175,9 +175,12 @@ class ReleasePackagingTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with zipfile.ZipFile(root / 'first' / 'Infinite-Loop-Server.zip') as archive:
                 server = set(archive.namelist())
+            with zipfile.ZipFile(root / 'first' / 'Infinite-Loop-Setup.zip') as archive:
+                setup = set(archive.namelist())
             with zipfile.ZipFile(root / 'first' / 'Infinite-Loop-Runtime.zip') as archive:
                 runtime = set(archive.namelist())
-            self.assertEqual({'setup.sh', 'server-arm64.tar.gz', 'runtime/modctl.py'}, server)
+            self.assertEqual({'setup.sh', 'server-arm64.tar.gz', 'runtime/modctl.py', 'runtime/outbound_proxy.py'}, server)
+            self.assertEqual({'setup.sh', 'runtime/modctl.py', 'runtime/outbound_proxy.py'}, setup)
             self.assertEqual({'runtime/debs/Packages', 'runtime/debs/a.deb', 'runtime/wheels/one.whl', 'runtime/requirements.lock'}, runtime)
             identifier = (root / 'first' / 'Infinite-Loop-Runtime.id').read_text(encoding='utf-8')
             self.assertRegex(identifier, r'^[0-9a-f]{64}\n$')

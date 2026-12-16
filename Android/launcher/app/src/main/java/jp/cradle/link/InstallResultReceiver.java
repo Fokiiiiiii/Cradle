@@ -13,6 +13,12 @@ import android.widget.Toast;
 
 public final class InstallResultReceiver extends BroadcastReceiver {
     private static final String CHANNEL = "install";
+    private static final int NOTIFICATION_ID = 2;
+
+    private static void clearNotification(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(NOTIFICATION_ID);
+    }
 
     private static SharedPreferences state(Context context) {
         return context.getSharedPreferences("install-session", Context.MODE_PRIVATE);
@@ -25,8 +31,16 @@ public final class InstallResultReceiver extends BroadcastReceiver {
     static synchronized boolean clearSession(Context context, int id) {
         SharedPreferences preferences = state(context);
         if (preferences.getInt("id", -1) != id) return false;
-        preferences.edit().clear().apply();
+        preferences.edit().remove("id").remove("waiting").remove("confirmation").apply();
+        clearNotification(context);
         return true;
+    }
+
+    static synchronized boolean pending(Context context) {
+        int id = state(context).getInt("id", -1);
+        if (id < 0) return false;
+        PackageInstaller.SessionInfo session = context.getPackageManager().getPackageInstaller().getSessionInfo(id);
+        return session != null && session.isSealed();
     }
 
     private static synchronized boolean recordConfirmation(Context context, int id, Intent confirmation) {
@@ -50,7 +64,10 @@ public final class InstallResultReceiver extends BroadcastReceiver {
         try {
             Intent confirmation = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME);
             PendingIntent pending = PendingIntent.getActivity(context, id, confirmation, PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-            if (pending != null) pending.send();
+            if (pending != null) {
+                pending.send();
+                clearNotification(context);
+            }
         } catch (java.net.URISyntaxException | PendingIntent.CanceledException ignored) {
         }
     }
@@ -89,7 +106,7 @@ public final class InstallResultReceiver extends BroadcastReceiver {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_installs), NotificationManager.IMPORTANCE_DEFAULT));
-        manager.notify(2, new Notification.Builder(context, CHANNEL)
+        manager.notify(NOTIFICATION_ID, new Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Infinite Loop")
             .setContentText(context.getString(R.string.notify_install_confirm))

@@ -52,12 +52,14 @@ function New-SplitArchives([string] $Package, [string] $Directory) {
     $idBytes = [Text.UTF8Encoding]::new($false).GetBytes((($idLines -join "`n") + "`n"))
     $id = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($idBytes)) -replace '-', '').ToLowerInvariant()
     $server = Join-Path $Directory 'Infinite-Loop-Server.zip'
+    $setup = Join-Path $Directory 'Infinite-Loop-Setup.zip'
     $runtime = Join-Path $Directory 'Infinite-Loop-Runtime.zip'
     $idFile = Join-Path $Directory 'Infinite-Loop-Runtime.id'
     New-ZipFromFiles $server @($serverEntries | Sort-Object { $_.Name } -CaseSensitive)
+    New-ZipFromFiles $setup @($serverEntries | Where-Object { $_.Name -ne 'server-arm64.tar.gz' } | Sort-Object { $_.Name } -CaseSensitive)
     New-ZipFromFiles $runtime @($runtimeEntries | Sort-Object { $_.Name } -CaseSensitive)
     [IO.File]::WriteAllText($idFile, $id + "`n", [Text.UTF8Encoding]::new($false))
-    [pscustomobject]@{ Server = $server; Runtime = $runtime; IdFile = $idFile; Id = $id }
+    [pscustomobject]@{ Server = $server; Setup = $setup; Runtime = $runtime; IdFile = $idFile; Id = $id }
 }
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -102,6 +104,7 @@ Copy-Runtime (Join-Path $PSScriptRoot 'runtime') (Join-Path $package 'runtime')
 # These three are not in the repository. The Android release workflow builds the first two on an ARM64 runner and puts them
 # in Android/runtime before this script runs; the third comes from the pinned Shizuku release, checked by hash.
 $packageRuntime = Join-Path $package 'runtime'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'outbound_proxy.py') -Destination $packageRuntime
 $detector = Join-Path $packageRuntime 'moddetect-aarch64'
 $wheel = Join-Path $packageRuntime 'wheels/unitypy-1.25.2-cp312-cp312-linux_aarch64.whl'
 foreach ($built in $detector, $wheel) {
@@ -133,7 +136,6 @@ Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_prerelease.py') -Destinatio
 $packageMods = Join-Path $package 'Mods'
 [void][IO.Directory]::CreateDirectory($packageMods)
 Get-ChildItem -LiteralPath (Join-Path $root 'Mods') -Force |
-    Where-Object { $_.Name -ne 'classic-lobby' } |
     Copy-Item -Destination $packageMods -Recurse
 
 function Write-Manifest([string] $Directory, [string] $Path, [string[]] $Extra = @()) {
@@ -152,17 +154,18 @@ Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip
 
 $split = New-SplitArchives $package $stage
 $serverZip = $split.Server
+$setupZip = $split.Setup
 $runtimeZip = $split.Runtime
 $runtimeIdFile = $split.IdFile
 
 foreach ($item in Get-ChildItem -LiteralPath $package) {
     if (Test-Path -LiteralPath (Join-Path $out $item.Name)) { throw "Output already exists: $($item.Name)" }
 }
-foreach ($name in 'Infinite-Loop-Android.zip', 'Infinite-Loop-Server.zip', 'Infinite-Loop-Runtime.zip', 'Infinite-Loop-Runtime.id') {
+foreach ($name in 'Infinite-Loop-Android.zip', 'Infinite-Loop-Server.zip', 'Infinite-Loop-Setup.zip', 'Infinite-Loop-Runtime.zip', 'Infinite-Loop-Runtime.id') {
     if (Test-Path -LiteralPath (Join-Path $out $name)) { throw "Output already exists: $name" }
 }
 Copy-Item -Path (Join-Path $package '*') -Destination $out -Recurse
-Copy-Item -LiteralPath $zip, $serverZip, $runtimeZip, $runtimeIdFile -Destination $out
+Copy-Item -LiteralPath $zip, $serverZip, $setupZip, $runtimeZip, $runtimeIdFile -Destination $out
 Write-Manifest $out (Join-Path $out 'SHA256SUMS')
 Write-Output "Release package: $(Join-Path $out 'Infinite-Loop-Android.zip')"
 } finally {

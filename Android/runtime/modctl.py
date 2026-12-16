@@ -23,6 +23,8 @@ PACKAGE = re.compile(
 )
 STAGING = "/sdcard/Download/InfiniteLoop/mod-staging/Lua/Matrix"
 BUNDLE_STAGING = "/sdcard/Download/InfiniteLoop/mod-staging/bundles"
+CLASSIC_PACKAGE = "com.herogame.gplay.punishing.grayraven.jp"
+CLASSIC_MATRIX = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159"
 SOURCE_STAGING = "/sdcard/Download/InfiniteLoop/mod-staging/source"
 DETECTOR_SHARED = "/sdcard/Download/InfiniteLoop/moddetect-aarch64"
 DETECTOR_EXECUTABLE = "/data/local/tmp/infinite-loop-moddetect"
@@ -152,7 +154,7 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
     )
 
 
-def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None) -> str:
+def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None, classic_verified: bool = False) -> str:
     source = source or f"{BUNDLE_STAGING}/{bundle_name}"
     target = bundle_target(package_name, bundle_name)
     temporary = target + ".ascnet-tmp"
@@ -165,7 +167,7 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
         + f"test -f '{source}'; "
         f"test -f '{target}'; "
         f"test -x '{DETECTOR_EXECUTABLE}'; "
-        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{matrix_sha}'; """ if matrix_sha else "")
+        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX if classic_verified else matrix_sha}'; """ if matrix_sha or classic_verified else "")
         + recover_bundle_script(target, root, cache, bundle_name)
         + f"cp -f '{source}' '{temporary}'; "
         f"chmod o+r '{temporary}'; "
@@ -178,6 +180,7 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
         f"if [ \\$code -ne 0 ] && [ -f '{rollback}' ]; then mv -f '{rollback}' '{target}'; "
         f"else rm -f '{rollback}'; fi; exit \\$code\" EXIT; "
         + (f"'{DETECTOR_EXECUTABLE}' --prepare-backup '{root}' '{bundle_name}'; " if matrix_sha is None else "")
+        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX}'; """ if classic_verified else "")
         + f"mv -f '{temporary}' '{target}'; "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"rm -f '{rollback}'; trap - EXIT"
@@ -230,10 +233,10 @@ def stage_preload_mod_source(partner, package_name: str, source: Path) -> str:
 def prepare_classic_lobby(partner, package_name: str) -> bool:
     import clientcdn
 
-    if package_name != "com.herogame.gplay.punishing.grayraven.jp":
+    if package_name != CLASSIC_PACKAGE:
         return False
     game = f"/sdcard/Android/data/{package_name}/files"
-    matrix = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159"
+    matrix = CLASSIC_MATRIX
     result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
     if not result or result[0] != matrix:
         return False
@@ -246,7 +249,8 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
         verify_exit=True,
     ).strip()
     if status == "ready":
-        return True
+        result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
+        return bool(result and result[0] == matrix)
 
     setup = os.environ.get("CRADLE_CLIENT_SETUP")
     if not setup:
@@ -254,7 +258,7 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
     clientcdn.SHARE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=clientcdn.SHARE, prefix="classic-lobby-") as temporary:
         stage = Path(temporary)
-        subprocess.run(["bash", setup, "prepare-jp-classic", str(stage)], check=True)
+        subprocess.run(["bash", setup, "prepare-jp-classic", str(stage)], check=True, stdout=sys.stderr)
         entries = (stage / "bundles.txt").read_text(encoding="ascii").splitlines()
         if (len(entries) != 59 or len(set(entries)) != 59 or entries[-1] != "825ed38c271a1c9d.uab"
                 or any(not re.fullmatch(r"[0-9a-f]{16}\.uab", name) for name in entries)):
@@ -274,7 +278,8 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
             f"test ! -e {q(target)}; mv {q(incoming)} {q(target)}; trap - EXIT"
         )
         partner.run(script, verify_exit=True, timeout=120)
-    return True
+    result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
+    return bool(result and result[0] == matrix)
 
 
 def stage_bundle_script(package_name: str, bundle_name: str) -> str:
@@ -531,6 +536,7 @@ def main() -> int:
     install = subcommands.add_parser("install")
     install.add_argument("--package", required=True)
     install.add_argument("--bundle")
+    install.add_argument("--classic-verified", action="store_true")
     remove = subcommands.add_parser("remove")
     remove.add_argument("--package", required=True)
     remove.add_argument("--bundle")
@@ -576,10 +582,12 @@ def main() -> int:
             print(json.dumps({"ok": True, "package": args.package, "stopped": True}))
             return 0
         if args.command == "install":
+            if args.classic_verified and (args.package != CLASSIC_PACKAGE or not args.bundle):
+                raise ValueError("Invalid classic lobby target")
             partner = connected_client(args.rish, args.verified)
             if args.bundle:
                 compatible = preload_mod_source(partner, args.package, args.bundle)
-                script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None)
+                script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None, classic_verified=args.classic_verified)
             else:
                 script = install_script(args.package)
             partner.run(script, verify_exit=True)

@@ -250,7 +250,7 @@
     <string name="outbound_direct">직접 연결</string>
     <string name="outbound_proxy_note">비워 두면 직접 연결합니다. 변경 사항은 서버를 다시 시작한 후 적용됩니다. 인증은 지원하지 않습니다.</string>
     <string name="outbound_proxy_hint">http://호스트:포트 또는 socks5://호스트:포트</string>
-    <string name="outbound_proxy_invalid">인증 정보 없이 호스트와 포트가 포함된 HTTP 또는 SOCKS5 URL을 입력하세요. 로컬 릴레이 포트 18084와 18085는 사용할 수 없습니다.</string>
+    <string name="outbound_proxy_invalid">인증 정보 없이 호스트와 포트가 포함된 HTTP 또는 SOCKS5 URL을 입력하세요. 로컬 포트 18084, 18085, 18087은 사용할 수 없습니다.</string>
     <string name="outbound_save">저장</string>
     <string name="client_cdn_loading">%1$s 공식 CDN 데이터를 가져오는 중…</string>
     <string name="client_cdn_summary">현재 빌드 %1$s\n사전 다운로드 빌드 %2$s\n시작 빌드 %3$s</string>

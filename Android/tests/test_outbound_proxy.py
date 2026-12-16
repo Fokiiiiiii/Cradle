@@ -80,7 +80,7 @@ def exchange(port, data):
 
 class OutboundProxyTests(unittest.TestCase):
     def test_proxy_url_validation(self):
-        for invalid in ('http://a', 'http://u:p@a:8080', 'socks5://a:1/path', 'http://localhost:18084', 'https://a:80'):
+        for invalid in ('http://a', 'http://u:p@a:8080', 'socks5://a:1/path', 'http://localhost:18084', 'socks5://[::1]:18087', 'http://127.0.0.1:18085', 'https://a:80'):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 proxy.parse_proxy(invalid)
         self.assertEqual(('socks5', '::1', 1080), proxy.parse_proxy('socks5://[::1]:1080'))

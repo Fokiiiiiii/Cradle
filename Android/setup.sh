@@ -408,20 +408,23 @@ MONGO_BOOTSTRAP
 # The relay does not need MongoDB, so guest_start spawns it first and only waits for it after the database and the account
 # check, instead of starting it afterwards. Ports are polled every 0.2 s: a service that is up is noticed at once.
 relay_spawn() {
-    local mode=regular
+    local mode=regular helper
     if [[ -n ${outbound_proxy:-} ]]; then
-        [[ -f $app/outbound_proxy.py ]] || die 'Update the server before enabling the outbound proxy.'
-        listening 18085 && die 'Port 18085 is already in use.'
-        "$app/.venv/bin/python" "$app/outbound_proxy.py" "$outbound_proxy" 3>&- 8>&- 9>&- > "$logs/outbound-proxy.log" 2>&1 &
+        helper=${app%/*}/runtime/outbound_proxy.py
+        [[ -f $helper ]] || helper=$app/outbound_proxy.py
+        [[ -f $helper ]] || die 'Update the server before enabling the outbound proxy.'
+        outbound_port=18087
+        listening "$outbound_port" && die "Port $outbound_port is already in use."
+        "$app/.venv/bin/python" "$helper" "$outbound_proxy" "$outbound_port" 3>&- 8>&- 9>&- > "$logs/outbound-proxy.log" 2>&1 &
         outbound_pid=$!
         for _ in {1..100}; do
-            if listening 18085; then break; fi
+            if listening "$outbound_port"; then break; fi
             process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
             sleep 0.2
         done
-        listening 18085 || die 'Outbound proxy did not start.'
+        listening "$outbound_port" || die 'Outbound proxy did not start.'
         process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-        mode=upstream:http://127.0.0.1:18085
+        mode="upstream:http://127.0.0.1:$outbound_port"
     fi
     CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode "$mode" --listen-host 127.0.0.1 --listen-port 18084         --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
     relay_pid=$!
@@ -529,7 +532,7 @@ guest_start() {
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            (( tick % 20 )) || listening 18085 || die 'Outbound proxy stopped listening.'
+            (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
         fi
         (( tick % 20 )) || listening 2335 || die 'AscNet port 2335 stopped listening.'
         tick=$((tick + 1))
@@ -571,7 +574,7 @@ URL_CHECK
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            (( tick % 20 )) || listening 18085 || die 'Outbound proxy stopped listening.'
+            (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
         fi
         tick=$((tick + 1))
         sleep .5
@@ -801,6 +804,13 @@ GATE_URL_CHECK
         return
     fi
     phase 'Staging original Lua bundle' running
+    local classic=0 classic_result
+    if [[ $lua == 1 && $package == com.herogame.gplay.punishing.grayraven.jp ]]; then
+        if classic_result=$(CRADLE_CLIENT_SETUP="$active/setup.sh" python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
+            classic-lobby --package "$package") && python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("available") is True else 1)' <<< "$classic_result"; then
+            classic=1
+        fi
+    fi
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle"
     phase 'Building selected MODs' running
@@ -817,20 +827,23 @@ GATE_URL_CHECK
         --bind "$active/builder:/mnt/mod-builder" \
         --bind "$termux_dir/Mods:/mnt/mods" "${managed[@]}" \
         --bind "/sdcard/Download/InfiniteLoop/mod-staging:/mnt/mod-staging" \
-        -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_BUNDLE="$bundle" ASCNET_GATE_REGION="$gate_region" ASCNET_GATE_MODE="$gate_mode" ASCNET_GATE_ORIGIN="$gate_origin" /bin/bash -lc '
+        -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_BUNDLE="$bundle" ASCNET_GATE_REGION="$gate_region" ASCNET_GATE_MODE="$gate_mode" ASCNET_GATE_ORIGIN="$gate_origin" ASCNET_CLASSIC="$classic" /bin/bash -lc '
             python=$INFINITE_LOOP_APP/.venv/bin/python
             [[ -x $python ]] || { echo "Start the server once before applying MODs." >&2; exit 1; }
             "$python" -c "import UnityPy, Crypto"
             options=()
             [[ $ASCNET_GATE_MODE == off ]] || options+=(--gate-origin "$ASCNET_GATE_ORIGIN" --gate-region "$ASCNET_GATE_REGION")
+            [[ $ASCNET_CLASSIC == 1 ]] || options+=(--exclude-classic-lobby)
             "$python" /mnt/mod-builder/pgr_gm_bundle.py \
                 "/mnt/mod-staging/source/$ASCNET_MOD_BUNDLE" \
                 "/mnt/mod-staging/bundles/$ASCNET_MOD_BUNDLE" \
-                --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" --exclude-classic-lobby "${options[@]}"
+                --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" "${options[@]}"
         '
     phase 'Installing selected MODs' running
+    local classic_install=()
+    [[ $classic == 0 ]] || classic_install+=(--classic-verified)
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-        install --package "$package" --bundle "$bundle"
+        install --package "$package" --bundle "$bundle" "${classic_install[@]}"
 }
 
 prune_releases() {
@@ -879,7 +892,7 @@ case ${1:-} in
         trap 'exit 129' HUP
         mkdir -p "$stage/runtime" "$stage/rish" "$stage/builder/wheels" "$stage/Mods"
         install -m 0700 "$0" "$stage/setup.sh"
-        install -m 0700 "$script_dir/runtime/"{modctl.py,clientcdn.py,moddetect-aarch64} "$stage/runtime/"
+        install -m 0700 "$script_dir/runtime/"{modctl.py,clientcdn.py,moddetect-aarch64,outbound_proxy.py} "$stage/runtime/"
         install -m 0700 "$script_dir/runtime/rish/rish" "$stage/rish/"
         install -m 0600 "$script_dir/runtime/rish/"{rish_shizuku.dex,LICENSE} "$stage/rish/"
         install -m 0700 "$script_dir/pgr_gm_bundle.py" "$stage/builder/"

@@ -17,6 +17,7 @@ REPO = "owner/repo"
 TAG = "android-v0.3.0"
 ARCHIVE = "Infinite-Loop-Android.zip"
 SERVER_ARCHIVE = "Infinite-Loop-Server.zip"
+SETUP_ARCHIVE = "Infinite-Loop-Setup.zip"
 RUNTIME_ARCHIVE = "Infinite-Loop-Runtime.zip"
 RUNTIME_ID = "Infinite-Loop-Runtime.id"
 
@@ -156,6 +157,37 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         self.assertEqual(1, paths.count(SERVER_ARCHIVE))
         self.assertEqual(1, paths.count(RUNTIME_ARCHIVE))
         self.assertIn("server-" + "b" * 40 + ".tar.gz", paths)
+
+    def test_rolling_uses_verified_lightweight_setup_and_reuses_it(self):
+        self.publish_split()
+        with zipfile.ZipFile(self.release / SERVER_ARCHIVE) as source, zipfile.ZipFile(self.release / SETUP_ARCHIVE, "w") as target:
+            for name in source.namelist():
+                if name != "server-arm64.tar.gz":
+                    target.writestr(name, source.read(name))
+        digest = hashlib.sha256((self.release / SETUP_ARCHIVE).read_bytes()).hexdigest()
+        with (self.release / "SHA256SUMS").open("a", encoding="utf-8") as sums:
+            sums.write(f"{digest}  {SETUP_ARCHIVE}\n")
+        for commit in ("c" * 40, "d" * 40):
+            _, server_digest = self.publish_rolling(commit)
+            result = self.run_script(rolling_args=(commit, server_digest))
+            self.assertEqual(0, result.returncode, result.stderr)
+        paths = [url.rsplit("/", 1)[-1] for url in self.urls()]
+        self.assertNotIn(SERVER_ARCHIVE, paths)
+        self.assertEqual(1, paths.count(SETUP_ARCHIVE))
+        self.assertEqual(1, paths.count(RUNTIME_ARCHIVE))
+
+    def test_bad_lightweight_setup_checksum_stops_install(self):
+        self.publish_split()
+        with zipfile.ZipFile(self.release / SETUP_ARCHIVE, "w") as target:
+            target.writestr("setup.sh", "bad")
+        with (self.release / "SHA256SUMS").open("a", encoding="utf-8") as sums:
+            sums.write(f"{'0' * 64}  {SETUP_ARCHIVE}\n")
+        commit = "e" * 40
+        _, server_digest = self.publish_rolling(commit)
+        result = self.run_script(rolling_args=(commit, server_digest))
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Checksum mismatch", result.stderr)
+        self.assertFalse(self.marker.exists())
 
     def test_rolling_checksum_and_revision_mismatches_do_not_install(self):
         commit = "a1" * 20

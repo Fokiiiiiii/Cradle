@@ -113,4 +113,16 @@ public class ClientCdnTest {
         assertThrows(IOException.class, () -> ClientCdn.fetch("EN", null,
             officialFixture("prod-encdn-ak.pgr-game.com", "203", "{}", "xyz")));
     }
+    @Test public void cachedOfficialDownloadMustMatchTheSelectedRegion() {
+        String apk = "https://zspms-txcdn-media.kurogame.com/sdk/official.apk";
+        ClientCdn.Fetcher online = (url, limit) -> {
+            assertTrue(url.endsWith("/client/patch/config.js"));
+            return bytes("{\"18\":\"" + apk + "\"}");
+        };
+        assertEquals(apk, ClientCdn.fetchDownloadPage("CN", null, online).toString());
+        ClientCdn.Fetcher offline = (url, limit) -> { throw new IOException(); };
+        assertEquals(apk, ClientCdn.fetchDownloadPage("CN", apk, offline).toString());
+        assertEquals("play.google.com", ClientCdn.fetchDownloadPage("JP", apk, offline).getHost());
+        assertEquals("pns.kurogame.com", ClientCdn.fetchDownloadPage("CN", "file:///tmp/other.apk", offline).getHost());
+    }
 }

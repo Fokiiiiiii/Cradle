@@ -53,11 +53,12 @@ public final class ClientPackagesTest {
         assertEquals(-1, ClientPackages.detect(REGIONS, Collections.emptyList()));
     }
     @Test
-    public void aPreferredRegionIsKeptOnlyWhenItsClientIsInstalled() {
+    public void savedRegionIsKeptEvenWhenOnlyAnotherClientIsInstalled() {
         String en = "com.kurogame.gplay.punishing.grayraven.en";
         String jp = "com.herogame.gplay.punishing.grayraven.jp";
-        assertEquals(1, ClientPackages.detect(REGIONS, Arrays.asList(en, jp), 1));
-        assertEquals(0, ClientPackages.detect(REGIONS, Collections.singletonList(en), 1));
-        assertEquals(-1, ClientPackages.detect(REGIONS, Collections.emptyList(), 1));
+        assertEquals(1, ClientPackages.startupRegion(REGIONS, Arrays.asList(en, jp), 1));
+        assertEquals(1, ClientPackages.startupRegion(REGIONS, Collections.singletonList(en), 1));
+        assertEquals(0, ClientPackages.startupRegion(REGIONS, Collections.singletonList(en), -1));
+        assertEquals(1, ClientPackages.startupRegion(REGIONS, Collections.emptyList(), 1));
     }
 }

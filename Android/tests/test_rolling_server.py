@@ -68,6 +68,9 @@ class RollingPublishTests(unittest.TestCase):
         self.files = {}
         self.tag = None
         self.head = None
+        self.latest_build = None
+        self.detached = False
+        self.unrelated_push_during_upload = False
         self.fail_promotion = False
         self.new_head_during_upload = None
         self.counter = 0
@@ -93,10 +96,18 @@ class RollingPublishTests(unittest.TestCase):
                                              digest="sha256:" + hashlib.sha256(data).hexdigest(), data=data)
                 if path.name == publisher.NEXT and self.new_head_during_upload:
                     self.head = self.new_head_during_upload
+                    if not self.unrelated_push_during_upload:
+                        self.latest_build = self.head
             return ""
         endpoint = next(arg for arg in args if arg.startswith("repos/"))
-        if "/git/ref/heads/" in endpoint:
-            return self.head
+        if "/actions/workflows/" in endpoint:
+            self.assertIn("android-server.yml/runs?branch=main&per_page=1", endpoint)
+            return self.latest_build
+        if "/compare/" in endpoint:
+            self.assertEqual(f"repos/owner/repo/compare/{self.latest_build}...main?per_page=1", endpoint)
+            if self.latest_build == self.head:
+                return "identical"
+            return "diverged" if self.detached else "ahead"
         if "/git/ref/tags/" in endpoint:
             return self.tag
         if "/git/refs/tags/" in endpoint:
@@ -130,6 +141,7 @@ class RollingPublishTests(unittest.TestCase):
         commit = f"{n:040x}"
         if set_head:
             self.head = commit
+            self.latest_build = commit
         (self.directory / f"server-{commit}.tar.gz").write_bytes(data)
         (self.directory / publisher.POINTER).write_text(json.dumps({"commit": commit, "sha256": hashlib.sha256(data).hexdigest()}))
         publisher.publish(self.directory, "owner/repo", "main", commit)
@@ -170,3 +182,19 @@ class RollingPublishTests(unittest.TestCase):
         self.calls.clear()
         self.publish(1, set_head=False)
         self.assertEqual(1, len(self.calls))
+
+    def test_unrelated_push_before_and_during_publish_keeps_the_build_eligible(self):
+        self.latest_build = f"{1:040x}"
+        self.head = "b" * 40
+        self.new_head_during_upload = "c" * 40
+        self.unrelated_push_during_upload = True
+        self.publish(1, set_head=False)
+        self.assertEqual(self.latest_build, self.pointer()["commit"])
+        self.assertEqual(self.latest_build, self.tag)
+
+    def test_force_push_removing_the_last_build_prevents_publication(self):
+        self.latest_build = f"{1:040x}"
+        self.head = "b" * 40
+        self.detached = True
+        self.publish(1, set_head=False)
+        self.assertIsNone(self.tag)

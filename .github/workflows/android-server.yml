@@ -84,31 +84,21 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     concurrency:
       group: android-server-publish
       cancel-in-progress: false
     steps:
-      - name: Check default branch head
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
-          if [[ $head == "$GITHUB_SHA" ]]; then echo 'current=true' >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v5
-        if: steps.head.outputs.current == 'true'
         with:
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/download-artifact@v4
-        if: steps.head.outputs.current == 'true'
         with:
           name: android-server-${{ github.sha }}
           path: dist
       - name: Publish Android server
-        if: steps.head.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

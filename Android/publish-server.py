@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 TAG = "android-server-latest"
 POINTER = "android-server.json"
@@ -29,7 +30,12 @@ def publish(directory, repository, branch, commit):
     api = f"repos/{repository}"
 
     def current():
-        return gh("api", f"{api}/git/ref/heads/{branch}", "--jq", ".object.sha") == commit
+        branch_name = quote(branch, safe="")
+        runs = f"{api}/actions/workflows/android-server.yml/runs?branch={branch_name}&per_page=1"
+        if gh("api", runs, "--jq", ".workflow_runs[0].head_sha") != commit:
+            return False
+        comparison = f"{api}/compare/{commit}...{branch_name}?per_page=1"
+        return gh("api", comparison, "--jq", ".status") in ("identical", "ahead")
 
     if not current():
         return

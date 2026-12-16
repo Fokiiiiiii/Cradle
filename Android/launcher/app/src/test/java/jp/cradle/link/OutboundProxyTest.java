@@ -12,7 +12,7 @@ public final class OutboundProxyTest {
         assertEquals("http://example.com:8080", OutboundProxy.normalize(" http://example.com:8080/ "));
         assertEquals("socks5://[::1]:1080", OutboundProxy.normalize("socks5://[::1]:1080"));
         assertEquals("http://localhost:18086", OutboundProxy.normalize("http://localhost:18086"));
-        for (String value : new String[] {"https://host:80", "socks5://user:pass@host:1080", "http://host", "http://host:0", "http://host:65536", "http://host:123/path", "http://host:123?x=1", "http://host:123#x", "http://[fe80::1%25eth0]:80", "http://localhost:18084", "socks5://LOCALHOST:18085", "http://127.0.0.1:18085", "socks5://[::1]:18084"}) {
+        for (String value : new String[] {"https://host:80", "socks5://user:pass@host:1080", "http://host", "http://host:0", "http://host:65536", "http://host:123/path", "http://host:123?x=1", "http://host:123#x", "http://[fe80::1%25eth0]:80", "http://localhost:18084", "socks5://LOCALHOST:18085", "http://127.0.0.1:18085", "socks5://[::1]:18084", "http://127.0.0.1:18087", "socks5://[::1]:18087"}) {
             assertNull(value, OutboundProxy.normalize(value));
         }
     }

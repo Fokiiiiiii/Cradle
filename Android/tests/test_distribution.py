@@ -15,6 +15,15 @@ ANDROID = Path(__file__).parents[1]
 
 
 class DistributionTests(unittest.TestCase):
+    def test_runtime_state_refreshes_the_visible_stop_action(self):
+        activity = (ANDROID / 'launcher/app/src/main/java/jp/cradle/link/MainActivity.java').read_text(encoding='utf-8')
+        home = activity[activity.index('    private void renderMain()'):activity.index('    private View thinBar(')]
+        self.assertIn('runtimeState.canStop(', home)
+        self.assertIn('getString(R.string.stop_server), () -> runTermuxStack(true)', home)
+        callback = activity[activity.index('        if (RUNTIME_STATE_ACTION.equals(intent.getAction()))'):]
+        callback = callback[:callback.index('        if (ACCOUNT_CREATE_ACTION.equals(intent.getAction()))')]
+        self.assertIn('refreshServerButton()', callback)
+
     def test_mod_operation_lock_rejects_overlap_and_releases(self):
         try:
             import fcntl

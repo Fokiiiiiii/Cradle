@@ -39,6 +39,10 @@ final class RuntimeState {
         return remote ? mode == Mode.STOPPED && !relayUp : online == 0;
     }
 
+    boolean canStop(boolean busy, boolean playActive, int online) {
+        return !busy && !playActive && (mode != Mode.STOPPED || online > 0);
+    }
+
     static boolean startEndedDuringStartup(boolean waiting, boolean stopping) {
         return waiting && !stopping;
     }

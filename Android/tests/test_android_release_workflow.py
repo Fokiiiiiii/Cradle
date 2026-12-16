@@ -23,7 +23,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         steps = self.workflow["jobs"]["release"]["steps"]
         upload = next(step for step in steps if step.get("with", {}).get("name") == "android-release-candidate")
         self.assertIn("inputs.prepare_only", upload["if"])
-        self.assertEqual(6, len(upload["with"]["path"].splitlines()))
+        self.assertEqual(7, len(upload["with"]["path"].splitlines()))
         for name in ("Create the release", "Verify the release is what the updater expects"):
             step = next(step for step in steps if step.get("name") == name)
             self.assertIn("!inputs.prepare_only", step["if"])
@@ -32,7 +32,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         trigger = self.workflow.get("on", self.workflow.get(True))
         self.assertIn("version", trigger["workflow_dispatch"]["inputs"])
 
-    def test_rolling_publisher_accepts_only_the_default_branch_tip_artifact(self):
+    def test_rolling_publisher_checks_default_branch_workflow_runs(self):
         workflow = yaml.safe_load((WORKFLOW.parent / "android-server.yml").read_text(encoding="utf-8"))
         trigger = workflow.get("on", workflow.get(True))
         self.assertEqual(["main", "master"], trigger["push"]["branches"])
@@ -43,7 +43,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         build = workflow["jobs"]["build"]
         self.assertEqual("ubuntu-24.04-arm", build["runs-on"])
         publish = workflow["jobs"]["publish"]
-        self.assertEqual({"contents": "write"}, publish["permissions"])
+        self.assertEqual({"actions": "read", "contents": "write"}, publish["permissions"])
         self.assertIn("github.event.repository.default_branch", publish["if"])
         download = next(step for step in publish["steps"] if "download-artifact" in step.get("uses", ""))
         self.assertEqual("android-server-${{ github.sha }}", download["with"]["name"])
@@ -62,7 +62,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn(f"dist/{name}", self.text)
 
     def test_the_release_carries_the_split_archives_and_checks_them(self):
-        for name in ("Infinite-Loop-Server.zip", "Infinite-Loop-Runtime.zip", "Infinite-Loop-Runtime.id"):
+        for name in ("Infinite-Loop-Server.zip", "Infinite-Loop-Setup.zip", "Infinite-Loop-Runtime.zip", "Infinite-Loop-Runtime.id"):
             with self.subTest(name=name):
                 self.assertIn(f"dist/{name}", self.text)
                 self.assertIn(name, self.text.split("gh release create")[0])

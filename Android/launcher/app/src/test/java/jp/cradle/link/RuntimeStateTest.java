@@ -9,6 +9,20 @@ import org.junit.Test;
 
 public class RuntimeStateTest {
     @Test
+    public void stopIsAvailableForActiveOrPartiallyReachableRuntime() {
+        RuntimeState stopped = RuntimeState.read("stopped");
+        assertFalse(stopped.canStop(false, false, 0));
+        assertFalse(stopped.canStop(false, false, -1));
+        assertTrue(stopped.canStop(false, false, 1));
+        for (String state : new String[] {"local", "remote\nhttps://example.org", "maintenance", "recovery"}) {
+            RuntimeState runtime = RuntimeState.read(state);
+            assertTrue(state, runtime.canStop(false, false, 0));
+            assertTrue(state, runtime.canStop(false, false, -1));
+            assertFalse(state, runtime.canStop(true, false, 4));
+            assertFalse(state, runtime.canStop(false, true, 4));
+        }
+    }
+    @Test
     public void wholeOriginAndPortAreValidated() {
         assertEquals("http://[2001:db8::1]:65535", RuntimeState.origin("http://[2001:db8::1]:65535"));
         assertEquals("https://example.net", RuntimeState.origin("https://example.net"));

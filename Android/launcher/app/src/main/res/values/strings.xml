@@ -250,7 +250,7 @@
     <string name="outbound_direct">Direct</string>
     <string name="outbound_proxy_note">Leave empty for a direct connection. Changes apply after restarting the server. Authentication is not supported.</string>
     <string name="outbound_proxy_hint">http://host:port or socks5://host:port</string>
-    <string name="outbound_proxy_invalid">Enter an HTTP or SOCKS5 URL with a host and port, without credentials. Local relay ports 18084 and 18085 cannot be used.</string>
+    <string name="outbound_proxy_invalid">Enter an HTTP or SOCKS5 URL with a host and port, without credentials. Local ports 18084, 18085 and 18087 cannot be used.</string>
     <string name="outbound_save">Save</string>
     <string name="client_cdn_loading">Fetching official CDN data for %1$s…</string>
     <string name="client_cdn_summary">Current build %1$s\nPreload build %2$s\nLaunch build %3$s</string>

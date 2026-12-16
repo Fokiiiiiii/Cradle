@@ -250,7 +250,7 @@
     <string name="outbound_direct">直接接続</string>
     <string name="outbound_proxy_note">空欄の場合は直接接続します。変更はサーバーの再起動後に反映されます。認証には対応していません。</string>
     <string name="outbound_proxy_hint">http://ホスト:ポート または socks5://ホスト:ポート</string>
-    <string name="outbound_proxy_invalid">認証情報を含まない、ホストとポート付きの HTTP または SOCKS5 URL を入力してください。ローカルリレーのポート 18084 と 18085 は使用できません。</string>
+    <string name="outbound_proxy_invalid">認証情報を含まない、ホストとポート付きの HTTP または SOCKS5 URL を入力してください。ローカルのポート 18084、18085、18087 は使用できません。</string>
     <string name="outbound_save">保存</string>
     <string name="client_cdn_loading">%1$s の公式 CDN データを取得中…</string>
     <string name="client_cdn_summary">現行ビルド %1$s\n事前DLビルド %2$s\n起動ビルド %3$s</string>

@@ -668,9 +668,9 @@ class ModControlTests(unittest.TestCase):
             }), encoding="utf-8")
             partner = Mock()
             with patch.dict(os.environ, {"CRADLE_CLIENT_RUNTIME": directory}):
-                partner.run.side_effect = [f"{matrix}  index\n102\n"]
+                partner.run.side_effect = [f"{matrix}  index\n", "102\n"]
                 self.assertIsNone(modctl.preload_mod_source(partner, package, bundle))
-                partner.run.side_effect = [f"{matrix}  index\n101\n", "101\n"]
+                partner.run.side_effect = [f"{matrix}  index\n", "", "101\n"]
                 self.assertEqual((payload, matrix), modctl.preload_mod_source(partner, package, bundle))
 
     def test_install_validates_temporary_bundle_before_rename(self):

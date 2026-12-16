@@ -113,4 +113,14 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("SOMETHING_NEW", "x"));
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor(null, null));
     }
+
+    @Test
+    public void aRefusedOrRevokedVpnSaysSoAndOffersVpnSettings() {
+        assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("VPN_DENIED", "VPN consent not granted"));
+        assertEquals(R.string.err_vpn_revoked, ErrorHints.messageFor("RELAY", "RELAY_REVOKED"));
+        assertEquals(R.string.err_relay, ErrorHints.messageFor("RELAY", "RELAY_START_TIMEOUT"));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("VPN_DENIED", ""));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_REVOKED"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("RELAY", "RELAY_START_TIMEOUT"));
+    }
 }

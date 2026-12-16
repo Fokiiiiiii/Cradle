@@ -3357,7 +3357,8 @@ public final class MainActivity extends Activity {
                 : fix == ErrorHints.Fix.OPEN_TERMUX ? R.string.fix_open_termux
                 : fix == ErrorHints.Fix.UPGRADE_TERMUX ? R.string.fix_upgrade_termux
                 : fix == ErrorHints.Fix.OPEN_SHIZUKU ? R.string.fix_open_shizuku
-                : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage : R.string.export_logs;
+                : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage
+                : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings : R.string.export_logs;
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
             parent.addView(button, params);
@@ -3397,6 +3398,7 @@ public final class MainActivity extends Activity {
                     else installDependency(Dependencies.Kind.SHIZUKU);
                     break;
                 case STORAGE: startActivity(new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); break;
+                case VPN_SETTINGS: startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)); break;
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
                 default: break;
             }
@@ -3889,8 +3891,8 @@ public final class MainActivity extends Activity {
         } else if (requestCode == VPN_REQUEST && resultCode == RESULT_OK) {
             if (playStep == 2) startRelayVpn();
         } else if (requestCode == VPN_REQUEST) {
-            record("Relay permission not granted");
             playStep = 0;
+            reportError("VPN_DENIED", "VPN consent not granted");
             refreshWizard();
         } else if (requestCode == PROGRESS_FOLDER_REQUEST) {
             Uri chosen = resultCode == RESULT_OK && data != null ? data.getData() : null;

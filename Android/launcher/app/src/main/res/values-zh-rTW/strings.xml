@@ -70,6 +70,9 @@
     <string name="err_update_failed">伺服器更新失敗。請檢查網路連線後再試一次,或匯出記錄並傳送檔案。</string>
     <string name="err_download">下載失敗。請檢查網路連線後再試一次。</string>
     <string name="err_relay">無法啟動中繼。請停止伺服器後再重新啟動。</string>
+    <string name="err_vpn_denied">Android 未允許遊戲連線。請點按「開始遊戲」並選擇「確定」。如果沒有出現對話框，表示其他應用程式的永久連線 VPN 正在阻擋：請點按「VPN 設定」將其關閉。</string>
+    <string name="err_vpn_revoked">另一個 VPN 應用程式接管了連線。請在「VPN 設定」中關閉該 VPN，然後點按「開始遊戲」。</string>
+    <string name="fix_vpn_settings">VPN 設定</string>
     <string name="err_account">無法切換帳號。請確認資料庫正在執行。</string>
     <string name="err_launch">無法開啟遊戲。</string>
     <string name="err_mod_shizuku">Shizuku 未執行。請點按「開啟 Shizuku」並啟動它，然後重新套用 MOD。</string>

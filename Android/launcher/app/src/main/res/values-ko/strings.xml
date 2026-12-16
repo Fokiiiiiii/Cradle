@@ -70,6 +70,9 @@
     <string name="err_update_failed">서버 업데이트에 실패했습니다. 연결을 확인하고 다시 시도하거나, 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_download">다운로드에 실패했습니다. 연결을 확인하고 다시 시도해 주세요.</string>
     <string name="err_relay">릴레이를 시작할 수 없습니다. 서버를 중지했다가 다시 시작해 주세요.</string>
+    <string name="err_vpn_denied">Android가 게임 연결을 허용하지 않았습니다. 플레이를 탭하고 확인을 선택하세요. 대화상자가 나오지 않으면 다른 앱의 상시 VPN이 막고 있습니다. VPN 설정을 탭해 끄세요.</string>
+    <string name="err_vpn_revoked">다른 VPN 앱이 연결을 가져갔습니다. VPN 설정에서 그 VPN을 끈 뒤 플레이를 탭하세요.</string>
+    <string name="fix_vpn_settings">VPN 설정</string>
     <string name="err_account">계정을 전환할 수 없습니다. 데이터베이스가 실행 중인지 확인해 주세요.</string>
     <string name="err_launch">게임을 열 수 없습니다.</string>
     <string name="err_mod_shizuku">Shizuku가 실행 중이 아닙니다. Shizuku 열기를 탭해 시작한 뒤 MOD를 다시 적용하세요.</string>

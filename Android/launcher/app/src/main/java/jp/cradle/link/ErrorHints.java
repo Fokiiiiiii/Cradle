@@ -17,7 +17,8 @@ final class ErrorHints {
             case "MOD_CLIENT": return R.string.err_mod_client;
             case "UPDATE_FAILED": return updateFailed(text);
             case "APP_UPDATE": case "DEPENDENCY": return R.string.err_download;
-            case "RELAY": case "RELAY_DISPATCH": return R.string.err_relay;
+            case "RELAY": case "RELAY_DISPATCH": return text.contains("RELAY_REVOKED") ? R.string.err_vpn_revoked : R.string.err_relay;
+            case "VPN_DENIED": return R.string.err_vpn_denied;
             case "ACCOUNT_SELECT": return R.string.err_account;
             case "ACCOUNT_ADD": return R.string.err_account_add;
             case "ACCOUNT_DELETE": return R.string.err_account_delete;
@@ -29,7 +30,7 @@ final class ErrorHints {
     }
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
-    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, EXPORT_LOGS }
+    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, EXPORT_LOGS }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
@@ -40,6 +41,7 @@ final class ErrorHints {
         if (hint == R.string.err_termux_packages) return Fix.UPGRADE_TERMUX;
         if (hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth) return Fix.OPEN_SHIZUKU;
         if (hint == R.string.err_no_space) return Fix.STORAGE;
+        if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
         if (hint == R.string.err_server_timeout || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed) return Fix.EXPORT_LOGS;
         return Fix.NONE;

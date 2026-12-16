@@ -469,6 +469,36 @@ def apply_preload_compatibility(partner, package: str, matrix_sha: str, profile)
     return True
 
 
+def apply_generated_startup(partner, package: str, matrix_sha: str, profile) -> bool:
+    folder, _ = profile
+    manifest = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+    startup = manifest.get("startup")
+    if not startup:
+        return False
+    index = f"/sdcard/Android/data/{package}/files/document/launch/index"
+    q = shlex.quote
+    current = partner.run(
+        f"if [ -f {q(index)} ]; then sha1sum {q(index)} | cut -d ' ' -f1; fi",
+        verify_exit=True,
+    ).strip()
+    if current != startup["officialIndex"]:
+        return False
+
+    bundle = "launch/59507b0cd8f6e42f.uab"
+    files = {
+        "launch/index": {"originals": [startup["officialIndex"]], "patched": startup["installedIndex"]},
+        bundle: {"originals": [startup["officialBundle"]], "patched": startup["files"][bundle.split("/")[-1]]},
+    }
+    for relative, entry in files.items():
+        source = folder / relative
+        digests = [*entry["originals"], entry["patched"]]
+        if (any(not SHA1.fullmatch(digest) for digest in digests) or source.is_symlink()
+                or not source.is_file() or source.stat().st_size > 4 * 1024 * 1024
+                or not sha_matches(source, source.stat().st_size, entry["patched"])):
+            raise ValueError("Generated startup payload failed integrity verification")
+    return apply_preload_compatibility(partner, package, matrix_sha, (folder, files))
+
+
 def finish_preload_compatibility(partner, package: str, target: str, matrix_sha: str) -> None:
     profile = preload_compatibility(partner, package, target, matrix_sha)
     if profile is None:
@@ -481,7 +511,9 @@ def finish_preload_compatibility(partner, package: str, target: str, matrix_sha:
         'i=$((i+1)); sleep 3; done; exit 1',
         verify_exit=True, timeout=840,
     )
-    if apply_preload_compatibility(partner, package, matrix_sha, profile):
+    changed = apply_preload_compatibility(partner, package, matrix_sha, profile)
+    changed = apply_generated_startup(partner, package, matrix_sha, profile) or changed
+    if changed:
         component = partner.run(f"cmd package resolve-activity --brief -a android.intent.action.MAIN "
                                 f"-c android.intent.category.LAUNCHER {q(package)}",
                                 verify_exit=True).strip().splitlines()[-1]
@@ -492,19 +524,26 @@ def finish_preload_compatibility(partner, package: str, target: str, matrix_sha:
 
 
 def verify_ready_launch(partner, detector: str, package: str, launch_build: str,
-                        game: str, official: Path, installed: Path) -> None:
+                        game: str, official: Path, installed: Path, compatibility=None) -> None:
     official_hash = hashlib.sha1(official.read_bytes()).hexdigest()
     installed_hash = hashlib.sha1(installed.read_bytes()).hexdigest()
     expected = {row.name: row.sha for row in index_rows(partner, detector, official).values()}
     if installed_hash == official_hash:
         profile_name = "official"
     else:
-        runtime = Path(os.environ.get("CRADLE_CLIENT_RUNTIME", Path(__file__).parent))
-        profile_path = runtime / "launch-compatibility" / f"{package}.json"
-        try:
-            profile = json.loads(profile_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            raise ValueError("Installed startup index differs from the official build and has no verified compatibility profile") from None
+        startup = {}
+        if compatibility is not None:
+            manifest = compatibility[0] / "profile.json"
+            startup = json.loads(manifest.read_text(encoding="utf-8")).get("startup", {})
+        if startup.get("installedIndex") == installed_hash:
+            profile = startup
+        else:
+            runtime = Path(os.environ.get("CRADLE_CLIENT_RUNTIME", Path(__file__).parent))
+            profile_path = runtime / "launch-compatibility" / f"{package}.json"
+            try:
+                profile = json.loads(profile_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raise ValueError("Installed startup index differs from the official build and has no verified compatibility profile") from None
         hashes = profile.get("files", {})
         if (profile.get("launchBuild") != launch_build or profile.get("officialIndex") != official_hash
                 or profile.get("installedIndex") != installed_hash or not isinstance(hashes, dict)
@@ -576,13 +615,14 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
         compatibility = prepare_preload_compatibility(partner, package, target, matrix_sha)
         if compatibility is not None and old_digest == matrix_sha:
             apply_preload_compatibility(partner, package, matrix_sha, compatibility)
+            apply_generated_startup(partner, package, matrix_sha, compatibility)
         launch_current = stage / "launch-current-index"
         partner.run(f"if [ -f {q(game + '/document/launch/index')} ]; then "
                     f"cp {q(game + '/document/launch/index')} {q(str(launch_current))}; fi", verify_exit=True)
         if old_digest == matrix_sha and launch_current.is_file():
             report_progress("scan")
             try:
-                verify_ready_launch(partner, detector, package, launch_build, game, launch_index, launch_current)
+                verify_ready_launch(partner, detector, package, launch_build, game, launch_index, launch_current, compatibility)
             except ValueError:
                 if launch_current.read_bytes() == launch_index.read_bytes():
                     raise

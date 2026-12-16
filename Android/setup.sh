@@ -800,12 +800,11 @@ GATE_URL_CHECK
             remove --package "$package" --bundle "$bundle"
         return
     fi
+    phase 'Staging original Lua bundle' running
     if [[ $lua == 1 && $gate_region == jp ]]; then
-        phase 'Preparing the official 4.9 lobby' running
         CRADLE_CLIENT_SETUP="$active/setup.sh" python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             classic-lobby --package "$package"
     fi
-    phase 'Staging original Lua bundle' running
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle"
     phase 'Building selected MODs' running

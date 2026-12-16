@@ -17,6 +17,8 @@ JP_APK = "1792678401"
 JP_PRERELEASE = "1829549"
 JP_MATRIX = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159"
 MATRIX_LUA = "e6b53fac297abd1a.uab"
+STARTUP_LUA = "59507b0cd8f6e42f.uab"
+STARTUP_INDEX = "4bb1025bc051ff6108636a630fc4612f20fb3484"
 H_GAME_PREFS = "CS.Haru.Sqlite.Storage.PlayerPrefs"
 UNITY_PREFS = "CS.UnityEngine.PlayerPrefs"
 
@@ -117,6 +119,63 @@ def rewrite_lua_bundle(original: bytes, output: Path, transform) -> int:
     return len(changed)
 
 
+def prepare_startup(output: Path, metadata: dict, release: str, hosts: tuple) -> dict:
+    import msgpack
+    import UnityPy
+    from clientcdn import Row, build_path, fetch
+
+    build = str(metadata["LeastLaunchVersion"])
+    if build != JP_PRERELEASE:
+        raise ValueError("Unsupported JP prerelease startup revision")
+    index = fetch(hosts, f"{release}/{build}/launch/index", 1024 * 1024, sha=STARTUP_INDEX)
+    environment = UnityPy.load(index)
+    serialized = [obj for obj in environment.objects if obj.type.name == "TextAsset"]
+    if len(serialized) != 1:
+        raise ValueError("Official startup index has an unexpected object layout")
+    index_asset = serialized[0].parse_as_object()
+    index_data = index_asset.m_Script.encode("utf-8", "surrogateescape")
+    from_path = output / ".official-startup-index"
+    from_path.write_bytes(index)
+    try:
+        table = read_file_table(from_path)
+    finally:
+        from_path.unlink()
+    if not table or STARTUP_LUA not in table["files"]:
+        raise ValueError("Official startup index is missing its Lua bundle")
+    _, sha, size, revision, _, flag = table["files"][STARTUP_LUA]
+    row = Row(STARTUP_LUA, sha, size, str(revision), flag)
+    original = fetch(hosts, build_path(release, metadata["VersionPath"], row, "launch"), row.size, sha=row.sha)
+    bundle_path = output / "launch" / STARTUP_LUA
+    rewrite_lua_bundle(original, bundle_path, lambda _, script: script.replace(H_GAME_PREFS, UNITY_PREFS))
+    bundle_data = bundle_path.read_bytes()
+    adapted_sha = hashlib.sha1(bundle_data).hexdigest()
+    old_fields = msgpack.packb(sha) + msgpack.packb(size)
+    new_fields = msgpack.packb(adapted_sha) + msgpack.packb(len(bundle_data))
+    if index_data.count(old_fields) != 1:
+        raise ValueError("Could not identify the official startup index row")
+    index_asset.m_Script = index_data.replace(old_fields, new_fields, 1).decode("utf-8", "surrogateescape")
+    index_asset.save()
+    (serialized_file,) = environment.file.files.values()
+    rebuilt = standard_asset_bundle(index, serialized_file.save(), resize_serialized=True)
+
+    def verify(path: Path) -> None:
+        from_bytes = path.read_bytes()
+        adapted = read_file_table(from_bytes)
+        expected = table["files"]
+        expected[STARTUP_LUA][1:3] = [adapted_sha, len(bundle_data)]
+        if adapted is None or adapted["files"] != expected:
+            raise ValueError("Generated startup index failed integrity verification")
+
+    _write_verified(output / "launch" / "index", rebuilt, verify)
+    return {
+        "launchBuild": build,
+        "officialIndex": STARTUP_INDEX,
+        "installedIndex": hashlib.sha1(rebuilt).hexdigest(),
+        "officialBundle": sha,
+        "files": {name: record[1] for name, record in table["files"].items()},
+    }
+
+
 def prepare_profile(output: Path, building: str, matrix_sha: str, installed_source: Path | None = None) -> None:
     from clientcdn import REGIONS, Row, build_path, fetch, sha_matches
 
@@ -153,6 +212,7 @@ def prepare_profile(output: Path, building: str, matrix_sha: str, installed_sour
             "apkVersionCode": JP_APK,
             "matrixIndex": matrix_sha,
             "files": {relative: {"originals": [row.sha], "patched": hashlib.sha1(compatible.read_bytes()).hexdigest()}},
+            "startup": prepare_startup(output, metadata, release, hosts),
         }
         _write_verified(output / "profile.json", json.dumps(profile, sort_keys=True).encode(), lambda p: None)
         print(f"Generated compatibility for {building}: {count} Lua modules", flush=True)
@@ -160,7 +220,7 @@ def prepare_profile(output: Path, building: str, matrix_sha: str, installed_sour
         staged_index.unlink(missing_ok=True)
 
 
-def standard_asset_bundle(original: bytes, decoded: bytes) -> bytes:
+def standard_asset_bundle(original: bytes, decoded: bytes, *, resize_serialized: bool = False) -> bytes:
     import lz4.block
 
     source = Bundle(original)
@@ -169,6 +229,11 @@ def standard_asset_bundle(original: bytes, decoded: bytes) -> bytes:
             raise ValueError("Official resource bundle is missing its directory")
         header = original[source.base:source.base + source.header_fields]
         ordered_nodes = source.nodes
+        if resize_serialized:
+            ((offset, _, flags, name),) = ordered_nodes
+            if offset != 0 or not flags & 4:
+                raise ValueError("Expected only one serialized startup index")
+            ordered_nodes = [(0, len(decoded), flags, name)]
     finally:
         source.close()
     if not header.startswith(b"UnityFS\0"):

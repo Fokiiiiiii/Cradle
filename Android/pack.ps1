@@ -130,7 +130,11 @@ Invoke-Checked $python @((Join-Path $PSScriptRoot 'debbundle.py'), 'check', '--o
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_gm_bundle.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_bundles.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_prerelease.py') -Destination $package
-Copy-Item -LiteralPath (Join-Path $root 'Mods') -Destination (Join-Path $package 'Mods') -Recurse
+$packageMods = Join-Path $package 'Mods'
+[void][IO.Directory]::CreateDirectory($packageMods)
+Get-ChildItem -LiteralPath (Join-Path $root 'Mods') -Force |
+    Where-Object { $_.Name -ne 'classic-lobby' } |
+    Copy-Item -Destination $packageMods -Recurse
 
 function Write-Manifest([string] $Directory, [string] $Path, [string[]] $Extra = @()) {
     $files = @(Get-ChildItem -LiteralPath $Directory -File -Recurse | Where-Object {

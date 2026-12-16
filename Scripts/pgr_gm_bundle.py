@@ -192,7 +192,7 @@ def apply_diff(original: str, patch: str) -> str:
     return "".join(output)
 
 
-def selected_mod_ids(mods: Path, gm: bool, lua: bool) -> list[str]:
+def selected_mod_ids(mods: Path, gm: bool, lua: bool, *, exclude_classic_lobby: bool = False) -> list[str]:
     if not (gm or lua):
         return []
     selected = {"core"}
@@ -204,6 +204,8 @@ def selected_mod_ids(mods: Path, gm: bool, lua: bool) -> list[str]:
             for path in mods.iterdir()
             if path.is_dir() and (path / "mod.json").is_file() and path.name not in {"core", "gm-menu"}
         )
+    if exclude_classic_lobby:
+        selected.discard("classic-lobby")
     return sorted(selected)
 
 
@@ -239,8 +241,8 @@ LUA_MOD_ACTIVATION = (
 )
 
 
-def build_preload_runtime(mods: Path, gm: bool, lua: bool, *, activate: bool = True) -> str:
-    selected = selected_mod_ids(mods, gm=gm, lua=lua)
+def build_preload_runtime(mods: Path, gm: bool, lua: bool, *, activate: bool = True, exclude_classic_lobby: bool = False) -> str:
+    selected = selected_mod_ids(mods, gm=gm, lua=lua, exclude_classic_lobby=exclude_classic_lobby)
     if not selected:
         return ""
     sources: dict[str, str] = {}
@@ -332,7 +334,9 @@ def verify_object_integrity(before, after, changed) -> None:
             raise ValueError("Unexpected bundle object change")
 
 
-def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = False, gate_origin_value: str | None = None, gate_region: str | None = None) -> None:
+def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = False,
+          gate_origin_value: str | None = None, gate_region: str | None = None, *,
+          exclude_classic_lobby: bool = False) -> None:
     if source.resolve() == output.resolve() or (output.exists() and os.path.samefile(source, output)):
         raise ValueError("Output must not replace the source bundle")
     original = source.read_bytes()
@@ -376,7 +380,8 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         lua and boot is not None and "XMain.Step2 = function()" in boot.m_Script
         and "XMVCA:InitAllAgencyRpc()" in boot.m_Script
     )
-    runtime = build_preload_runtime(mods, gm=gm, lua=lua, activate=not load_from_main)
+    runtime = build_preload_runtime(mods, gm=gm, lua=lua, activate=not load_from_main,
+                                    exclude_classic_lobby=exclude_classic_lobby)
     if load_from_main:
         boot.m_Script += (
             "\n" + runtime + "\nlocal __ascnetOriginalStep2 = XMain.Step2\n"
@@ -391,7 +396,7 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         runtime = ""
     picker = assets.get("XScenePanelSkin.lua")
     picker_changed = (
-        load_from_main and picker is not None
+        load_from_main and not exclude_classic_lobby and picker is not None
         and "return XScenePanelSkin" in picker.m_Script
         and (mods / "classic-lobby" / "mod.json").is_file()
     )
@@ -459,8 +464,11 @@ def main() -> None:
     parser.add_argument("--lua", choices=("0", "1"), default="0")
     parser.add_argument("--gate-origin")
     parser.add_argument("--gate-region", choices=GATE_REGIONS)
+    parser.add_argument("--exclude-classic-lobby", action="store_true")
     args = parser.parse_args()
-    build(args.source, args.output, args.mods, gm=args.gm == "1", lua=args.lua == "1", gate_origin_value=args.gate_origin, gate_region=args.gate_region)
+    build(args.source, args.output, args.mods, gm=args.gm == "1", lua=args.lua == "1",
+          gate_origin_value=args.gate_origin, gate_region=args.gate_region,
+          exclude_classic_lobby=args.exclude_classic_lobby)
     print(args.output)
 
 

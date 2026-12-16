@@ -801,10 +801,6 @@ GATE_URL_CHECK
         return
     fi
     phase 'Staging original Lua bundle' running
-    if [[ $lua == 1 && $gate_region == jp ]]; then
-        CRADLE_CLIENT_SETUP="$active/setup.sh" python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-            classic-lobby --package "$package"
-    fi
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle"
     phase 'Building selected MODs' running
@@ -830,7 +826,7 @@ GATE_URL_CHECK
             "$python" /mnt/mod-builder/pgr_gm_bundle.py \
                 "/mnt/mod-staging/source/$ASCNET_MOD_BUNDLE" \
                 "/mnt/mod-staging/bundles/$ASCNET_MOD_BUNDLE" \
-                --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" "${options[@]}"
+                --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" --exclude-classic-lobby "${options[@]}"
         '
     phase 'Installing selected MODs' running
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \

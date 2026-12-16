@@ -29,6 +29,14 @@ class GmBundleTests(unittest.TestCase):
             2, patch_matrix_lua('XTaskConfig.lua', base).count('and XMVCA.XBigWorldService')
         )
 
+    def test_deferred_classic_lobby_does_not_boot_even_if_it_is_installed(self):
+        selected = selected_mod_ids(MODS, gm=True, lua=True, exclude_classic_lobby=True)
+        self.assertIn("gm-menu", selected)
+        self.assertIn("ascnet-menu", selected)
+        self.assertNotIn("classic-lobby", selected)
+        runtime = build_preload_runtime(MODS, gm=True, lua=True, exclude_classic_lobby=True)
+        self.assertNotIn("XAscNetLegacyLobbyBoot", runtime)
+
     def test_bundle_integrity_rejects_unexpected_changes(self):
         before = {1: ("TextAsset", "a"), 2: ("TextAsset", "b")}
         verify_object_integrity(before, {1: ("TextAsset", "changed"), 2: ("TextAsset", "b")}, {1})

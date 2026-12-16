@@ -37,11 +37,19 @@ local function note(message)
 end
 
 local function classicAssetDirectory()
-    return CS.UnityEngine.Application.persistentDataPath .. "/cradle/classic-lobby-1824259/"
+    return CS.UnityEngine.Application.persistentDataPath .. "/cradle/classic-lobby-1824259-isolated/"
 end
 
 local function hasClassicAssetFiles()
     return CS.System.IO.File.Exists(classicAssetDirectory() .. "bundles.txt")
+end
+
+local function unloadClassicAssets()
+    for _, bundle in pairs(state.bundles or {}) do
+        if not XTool.UObjIsNil(bundle) then bundle:Unload(false) end
+    end
+    state.bundles = nil
+    state.prefab = nil
 end
 
 local function loadClassicPrefab()
@@ -51,7 +59,12 @@ local function loadClassicPrefab()
     state.bundles = state.bundles or {}
     for file in string.gmatch(CS.System.IO.File.ReadAllText(directory .. "bundles.txt"), "[0-9a-f]+%.uab") do
         if not state.bundles[file] then
-            state.bundles[file] = CS.UnityEngine.AssetBundle.LoadFromFile(directory .. file)
+            local bundle = CS.UnityEngine.AssetBundle.LoadFromFile(directory .. file)
+            if not bundle or XTool.UObjIsNil(bundle) then
+                unloadClassicAssets()
+                return nil
+            end
+            state.bundles[file] = bundle
         end
     end
     local bundle = state.bundles[root]
@@ -278,6 +291,7 @@ local function createLobby(name, proxy)
                 end
             end
             if clone then CS.UnityEngine.Object.Destroy(clone) end
+            unloadClassicAssets()
             setEnabled(false)
         end
     end

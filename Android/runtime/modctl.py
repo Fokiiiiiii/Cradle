@@ -239,7 +239,7 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
         return False
 
     root = f"{game}/cradle"
-    target = f"{root}/classic-lobby-1824259"
+    target = f"{root}/classic-lobby-1824259-isolated"
     status = partner.run(
         f"set -eu; test ! -L '{root}'; test ! -L '{target}'; "
         f"if [ -e '{target}' ]; then cd '{target}'; sha256sum -c SHA256SUMS >/dev/null; printf ready; fi",

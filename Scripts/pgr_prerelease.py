@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -220,7 +221,8 @@ def prepare_profile(output: Path, building: str, matrix_sha: str, installed_sour
         staged_index.unlink(missing_ok=True)
 
 
-def standard_asset_bundle(original: bytes, decoded: bytes, *, resize_serialized: bool = False) -> bytes:
+def standard_asset_bundle(original: bytes, decoded: bytes, *, resize_serialized: bool = False,
+                          namespace: dict[bytes, bytes] | None = None) -> bytes:
     import lz4.block
 
     source = Bundle(original)
@@ -239,6 +241,13 @@ def standard_asset_bundle(original: bytes, decoded: bytes, *, resize_serialized:
     if not header.startswith(b"UnityFS\0"):
         raise ValueError("Unsupported official resource bundle header")
 
+    if namespace:
+        rename = lambda match: namespace.get(match[0], match[0])
+        decoded = CAB_NAME.sub(rename, decoded)
+        ordered_nodes = [
+            (offset, size, flags, CAB_NAME.sub(rename, name.encode()).decode())
+            for offset, size, flags, name in ordered_nodes
+        ]
     compressed = lz4.block.compress(decoded, store_size=False)
     directory = bytearray(16)
     directory.extend(struct.pack(">IIIHI", 1, len(decoded), len(compressed), 2, len(ordered_nodes)))
@@ -258,6 +267,32 @@ def standard_asset_bundle(original: bytes, decoded: bytes, *, resize_serialized:
     if payload(result) != decoded:
         raise ValueError("Classic lobby bundle failed standard UnityFS verification")
     return result
+
+
+CAB_NAME = re.compile(rb"CAB-[0-9a-fA-F]{32}")
+
+
+def namespace_classic_assets(directory: Path, ordered: list[str]) -> None:
+    names = set()
+    for file in ordered:
+        source = Bundle(directory / file)
+        try:
+            for _, _, _, name in source.nodes:
+                names.update(CAB_NAME.findall(name.encode()))
+        finally:
+            source.close()
+    namespace = {
+        name: b"CAB-" + hashlib.sha256(b"CradleClassicLobby:1824259:" + name).hexdigest()[:32].encode()
+        for name in names
+    }
+    if len(namespace) < len(ordered) or len(set(namespace.values())) != len(namespace) or names.intersection(namespace.values()):
+        raise ValueError("The official classic lobby resource identities could not be isolated")
+
+    for file in ordered:
+        path = directory / file
+        original = path.read_bytes()
+        separated = standard_asset_bundle(original, payload(original), namespace=namespace)
+        _write_verified(path, separated, lambda verified: None)
 
 
 def prepare_classic_lobby(output: Path) -> None:
@@ -283,7 +318,6 @@ def prepare_classic_lobby(output: Path) -> None:
     root = "825ed38c271a1c9d.uab"
     processed = set()
     ordered = []
-    checksums = []
     total = 0
 
     def visit(name: str) -> None:
@@ -309,14 +343,16 @@ def prepare_classic_lobby(output: Path) -> None:
                     visit(file)
         (output / name).write_bytes(data)
         ordered.append(name)
-        checksums.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+
 
     visit(root)
     if ordered[-1] != root or len(ordered) != 59:
         raise ValueError("Official classic lobby has an incomplete dependency graph")
+    namespace_classic_assets(output, ordered)
     order = ("\n".join(ordered) + "\n").encode()
     (output / "bundles.txt").write_bytes(order)
-    checksums.append(f"{hashlib.sha256(order).hexdigest()}  bundles.txt")
+    checksums = [f"{hashlib.sha256((output / name).read_bytes()).hexdigest()}  {name}"
+                 for name in (*ordered, "bundles.txt")]
     (output / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="ascii")
     print(f"Verified the official 4.9 lobby and {len(ordered) - 1} dependencies", flush=True)
 

@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import tempfile
 import time
 from collections.abc import Callable
@@ -381,6 +382,28 @@ def preload_compatibility(partner, package: str, target: str, matrix_sha: str):
     return folder, files
 
 
+def prepare_preload_compatibility(partner, package: str, target: str, matrix_sha: str):
+    profile = preload_compatibility(partner, package, target, matrix_sha)
+    if profile is not None or (package, target, matrix_sha) != (
+        "com.herogame.gplay.punishing.grayraven.jp", "1829549", "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159",
+    ):
+        return profile
+    setup = os.environ.get("CRADLE_CLIENT_SETUP")
+    if not setup:
+        raise RuntimeError("JP prerelease preparation must run through the launcher runtime")
+    version = partner.run(
+        f"dumpsys package {shlex.quote(package)} | sed -n 's/.*versionCode=\\([0-9]*\\).*/\\1/p' | head -1",
+        verify_exit=True,
+    ).strip()
+    if version != "1792678401":
+        return None
+    subprocess.run(["bash", setup, "prepare-jp-prerelease", target, matrix_sha], check=True)
+    profile = preload_compatibility(partner, package, target, matrix_sha)
+    if profile is None:
+        raise ValueError("Could not generate the installed client's prerelease compatibility")
+    return profile
+
+
 def apply_preload_compatibility(partner, package: str, matrix_sha: str, profile) -> bool:
     folder, files = profile
     q = shlex.quote
@@ -550,7 +573,7 @@ def apply(partner, detector: str, package: str, region: str, version: str, targe
         stage = Path(temporary)
         launch_index = stage / "launch-index"
         launch_index.write_bytes(fetch(hosts, f"{release}/{launch_build}/launch/index", 1024 * 1024))
-        compatibility = preload_compatibility(partner, package, target, matrix_sha)
+        compatibility = prepare_preload_compatibility(partner, package, target, matrix_sha)
         if compatibility is not None and old_digest == matrix_sha:
             apply_preload_compatibility(partner, package, matrix_sha, compatibility)
         launch_current = stage / "launch-current-index"

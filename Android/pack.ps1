@@ -129,6 +129,7 @@ Invoke-Checked $python @((Join-Path $PSScriptRoot 'wheelhouse.py'), 'verify', '-
 Invoke-Checked $python @((Join-Path $PSScriptRoot 'debbundle.py'), 'check', '--out', (Join-Path $packageRuntime 'debs'))
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_gm_bundle.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_bundles.py') -Destination $package
+Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_prerelease.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Mods') -Destination (Join-Path $package 'Mods') -Recurse
 
 function Write-Manifest([string] $Directory, [string] $Path, [string[]] $Extra = @()) {

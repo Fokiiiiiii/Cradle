@@ -36,6 +36,80 @@ local function note(message)
     if XLog and XLog.Debug then XLog.Debug("[Classic lobby] " .. message) end
 end
 
+local function classicAssetDirectory()
+    return CS.UnityEngine.Application.persistentDataPath .. "/cradle/classic-lobby-1824259/"
+end
+
+local function hasClassicAssetFiles()
+    return CS.System.IO.File.Exists(classicAssetDirectory() .. "bundles.txt")
+end
+
+local function loadClassicPrefab()
+    if state.prefab then return state.prefab end
+    local directory = classicAssetDirectory()
+    local root = "825ed38c271a1c9d.uab"
+    state.bundles = state.bundles or {}
+    for file in string.gmatch(CS.System.IO.File.ReadAllText(directory .. "bundles.txt"), "[0-9a-f]+%.uab") do
+        if not state.bundles[file] then
+            state.bundles[file] = CS.UnityEngine.AssetBundle.LoadFromFile(directory .. file)
+        end
+    end
+    local bundle = state.bundles[root]
+    if not bundle or XTool.UObjIsNil(bundle) then return nil end
+    state.prefab = bundle:LoadAsset("assets/product/ui/prefab/uimain.prefab", typeof(CS.UnityEngine.GameObject))
+    return state.prefab
+end
+
+local function forward(original, overrides)
+    return setmetatable(overrides, {
+        __index = function(_, key)
+            local value = original[key]
+            if type(value) == "function" then
+                return function(_, ...) return value(original, ...) end
+            end
+            return value
+        end,
+    })
+end
+
+local function mountClassicPrefab(proxy)
+    local prefab = loadClassicPrefab()
+    if not prefab or XTool.UObjIsNil(prefab) then return nil end
+    local parent = proxy.Ui.Transform
+    local stockChildren = {}
+    for i = 0, parent.childCount - 1 do
+        stockChildren[#stockChildren + 1] = parent:GetChild(i).gameObject
+    end
+    local clone = CS.UnityEngine.Object.Instantiate(prefab, parent, false)
+    local bindings = {Transform = clone.transform, GameObject = clone}
+    XTool.InitUiObject(bindings)
+    local function findGameObject(_, name)
+        local object = bindings[name]
+        if not object or XTool.UObjIsNil(object) then
+            local child = clone.transform:Find(name)
+            return child and child.gameObject or nil
+        end
+        local ok, go = pcall(function() return object.gameObject end)
+        return ok and go or object
+    end
+    local function findComponent(_, name, componentType)
+        local object = findGameObject(nil, name)
+        if object and not XTool.UObjIsNil(object) then
+            return object:GetComponent(componentType)
+        end
+    end
+    local wrapped = forward(proxy, {
+        Ui = forward(proxy.Ui, {GameObject = clone, Transform = clone.transform}),
+        FindGameObject = findGameObject,
+        FindComponent = findComponent,
+        FindTransform = function(_, name)
+            local object = findGameObject(nil, name)
+            return object and object.transform or nil
+        end,
+    })
+    return wrapped, clone, stockChildren
+end
+
 local function hasLegacyPanels(proxy)
     for _, name in ipairs(panelNames) do
         local found = proxy:FindGameObject(name)
@@ -169,6 +243,7 @@ local function addPickerEntry()
         if type(manager.PopAllThenOpen) ~= "function" then return end
         setEnabled(not enabled())
         self:ClearSkinPreview()
+        if type(manager.Remove) == "function" then manager.Remove("UiMain") end
         manager.PopAllThenOpen("UiMain")
     end
 end
@@ -179,15 +254,32 @@ manager.New = function(name, proxy, ...)
     elseif name == "UiMain" and proxy then
         state.active = false
         local ok, valid = pcall(hasLegacyPanels, proxy)
-        state.available = ok and valid and getLegacyClass() ~= nil
+        local mounted, clone, stockChildren
+        state.available = ((ok and valid) or hasClassicAssetFiles()) and getLegacyClass() ~= nil
         if state.available and enabled() then
-            local created, instance = pcall(state.class.New, name, proxy)
-            if created and instance then
-                proxy:SetLuaTable(instance)
-                state.active = true
-                note("Using the bundled legacy lobby.")
-                return instance
+            if not (ok and valid) then
+                local loaded, wrapped, newRoot, children = pcall(mountClassicPrefab, proxy)
+                if loaded and wrapped then
+                    mounted, clone, stockChildren = wrapped, newRoot, children
+                    ok, valid = pcall(hasLegacyPanels, mounted)
+                elseif not loaded then
+                    note("Could not load the classic lobby: " .. tostring(wrapped))
+                end
             end
+            if ok and valid then
+                local created, instance = pcall(state.class.New, name, mounted or proxy)
+                if created and instance then
+                    proxy:SetLuaTable(instance)
+                    for _, child in ipairs(stockChildren or {}) do child:SetActive(false) end
+                    state.active = true
+                    note("Using the bundled legacy lobby.")
+                    return instance
+                elseif not created then
+                    note("Could not initialize the classic lobby: " .. tostring(instance))
+                end
+            end
+            if clone then CS.UnityEngine.Object.Destroy(clone) end
+            setEnabled(false)
         end
     end
     return state.original(name, proxy, ...)

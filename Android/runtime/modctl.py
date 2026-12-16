@@ -230,6 +230,56 @@ def stage_preload_mod_source(partner, package_name: str, source: Path) -> str:
     return str(target)
 
 
+def prepare_classic_lobby(partner, package_name: str) -> bool:
+    import clientcdn
+
+    if package_name != "com.herogame.gplay.punishing.grayraven.jp":
+        return False
+    game = f"/sdcard/Android/data/{package_name}/files"
+    matrix = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159"
+    result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
+    if not result or result[0] != matrix:
+        return False
+
+    root = f"{game}/cradle"
+    target = f"{root}/classic-lobby-1824259"
+    status = partner.run(
+        f"set -eu; test ! -L '{root}'; test ! -L '{target}'; "
+        f"if [ -e '{target}' ]; then cd '{target}'; sha256sum -c SHA256SUMS >/dev/null; printf ready; fi",
+        verify_exit=True,
+    ).strip()
+    if status == "ready":
+        return True
+
+    setup = os.environ.get("CRADLE_CLIENT_SETUP")
+    if not setup:
+        raise RuntimeError("Classic lobby preparation must run through the launcher runtime")
+    clientcdn.SHARE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=clientcdn.SHARE, prefix="classic-lobby-") as temporary:
+        stage = Path(temporary)
+        subprocess.run(["bash", setup, "prepare-jp-classic", str(stage)], check=True)
+        entries = (stage / "bundles.txt").read_text(encoding="ascii").splitlines()
+        if (len(entries) != 59 or len(set(entries)) != 59 or entries[-1] != "825ed38c271a1c9d.uab"
+                or any(not re.fullmatch(r"[0-9a-f]{16}\.uab", name) for name in entries)):
+            raise ValueError("Invalid official classic lobby file list")
+        incoming = f"{root}/.{stage.name}"
+        q = shlex.quote
+        names = entries + ["bundles.txt", "SHA256SUMS"]
+        sources = " ".join(q(str(stage / name)) for name in names)
+        cleanup = "rm -f " + " ".join(q(f"{incoming}/{name}") for name in names)
+        incoming_files = " ".join(q(f"{incoming}/{name}") for name in names)
+        script = (
+            f"set -eu; test ! -L {q(root)}; test ! -e {q(target)}; test ! -L {q(target)}; "
+            f"mkdir -p {q(root)}; mkdir {q(incoming)}; "
+            f"trap {q(cleanup + '; rmdir ' + q(incoming))} EXIT; "
+            f"cp {sources} {q(incoming + '/')}; chmod o+rx {q(root)} {q(incoming)}; "
+            f"chmod o+r {incoming_files}; (cd {q(incoming)} && sha256sum -c SHA256SUMS); "
+            f"test ! -e {q(target)}; mv {q(incoming)} {q(target)}; trap - EXIT"
+        )
+        partner.run(script, verify_exit=True, timeout=120)
+    return True
+
+
 def stage_bundle_script(package_name: str, bundle_name: str) -> str:
     target = bundle_target(package_name, bundle_name)
     staged = f"{SOURCE_STAGING}/{bundle_name}"
@@ -487,6 +537,8 @@ def main() -> int:
     remove = subcommands.add_parser("remove")
     remove.add_argument("--package", required=True)
     remove.add_argument("--bundle")
+    classic = subcommands.add_parser("classic-lobby")
+    classic.add_argument("--package", required=True)
     stage = subcommands.add_parser("stage")
     stage.add_argument("--package", required=True)
     stage.add_argument("--bundle", required=True)
@@ -550,6 +602,12 @@ def main() -> int:
                 script = remove_script(args.package)
             partner.run(script, verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
+            return 0
+        if args.command == "classic-lobby":
+            if not PACKAGE.fullmatch(args.package):
+                raise ValueError("Invalid game package name")
+            partner = connected_client(args.rish, args.verified)
+            print(json.dumps({"ok": True, "available": prepare_classic_lobby(partner, args.package)}))
             return 0
         if args.command == "stage":
             partner = connected_client(args.rish, args.verified)

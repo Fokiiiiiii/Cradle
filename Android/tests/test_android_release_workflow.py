@@ -15,6 +15,19 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
         self.workflow = yaml.safe_load(self.text)
 
+    def test_device_candidate_can_be_built_without_publishing(self):
+        trigger = self.workflow.get("on", self.workflow.get(True))
+        option = trigger["workflow_dispatch"]["inputs"]["prepare_only"]
+        self.assertEqual("boolean", option["type"])
+        self.assertFalse(option["default"])
+        steps = self.workflow["jobs"]["release"]["steps"]
+        upload = next(step for step in steps if step.get("with", {}).get("name") == "android-release-candidate")
+        self.assertIn("inputs.prepare_only", upload["if"])
+        self.assertEqual(6, len(upload["with"]["path"].splitlines()))
+        for name in ("Create the release", "Verify the release is what the updater expects"):
+            step = next(step for step in steps if step.get("name") == name)
+            self.assertIn("!inputs.prepare_only", step["if"])
+
     def test_it_is_a_manual_dispatch_with_a_version_input(self):
         trigger = self.workflow.get("on", self.workflow.get(True))
         self.assertIn("version", trigger["workflow_dispatch"]["inputs"])

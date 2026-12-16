@@ -800,6 +800,11 @@ GATE_URL_CHECK
             remove --package "$package" --bundle "$bundle"
         return
     fi
+    if [[ $lua == 1 && $gate_region == jp ]]; then
+        phase 'Preparing the official 4.9 lobby' running
+        CRADLE_CLIENT_SETUP="$active/setup.sh" python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
+            classic-lobby --package "$package"
+    fi
     phase 'Staging original Lua bundle' running
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle"
@@ -855,7 +860,7 @@ case ${1:-} in
         [[ -f $script_dir/runtime/modctl.py && -f $script_dir/runtime/rish/rish \
             && -f $script_dir/runtime/rish/rish_shizuku.dex && -f $script_dir/runtime/moddetect-aarch64 \
             && -f $script_dir/pgr_gm_bundle.py \
-            && -f $script_dir/pgr_bundles.py && -d $script_dir/Mods \
+            && -f $script_dir/pgr_bundles.py && -f $script_dir/pgr_prerelease.py && -d $script_dir/Mods \
             && -f $script_dir/runtime/wheels/unitypy-1.25.2-cp312-cp312-linux_aarch64.whl \
             && -s $script_dir/runtime/debs/Packages && -s $script_dir/runtime/debs/install-roots.txt \
             && -f $script_dir/runtime/requirements.lock ]] \
@@ -884,6 +889,7 @@ case ${1:-} in
         install -m 0600 "$script_dir/runtime/rish/"{rish_shizuku.dex,LICENSE} "$stage/rish/"
         install -m 0700 "$script_dir/pgr_gm_bundle.py" "$stage/builder/"
         install -m 0600 "$script_dir/pgr_bundles.py" "$stage/builder/"
+        install -m 0700 "$script_dir/pgr_prerelease.py" "$stage/builder/"
         install -m 0600 "$script_dir"/runtime/wheels/*.whl "$stage/builder/wheels/"
         install -m 0600 "$script_dir/runtime/wheels/UnityPy-LICENSE" "$stage/builder/wheels/"
         install -m 0600 "$script_dir/runtime/requirements.lock" "$stage/builder/"
@@ -1074,7 +1080,26 @@ case ${1:-} in
         ;;
     cdn-apply)
         [[ $# == 6 ]] || die 'Usage: setup.sh cdn-apply <package> <region> <version> <build> <matrix-sha1>'
-        python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" cdn-apply "$2" "$3" "$4" "$5" "$6"
+        CRADLE_CLIENT_SETUP="$active/setup.sh" python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" cdn-apply "$2" "$3" "$4" "$5" "$6"
+        ;;
+    prepare-jp-prerelease)
+        [[ $# == 3 && $2 =~ ^[0-9]{1,10}$ && $3 =~ ^[0-9a-f]{40}$ ]] || die 'Invalid prerelease build'
+        mkdir -p "$termux_dir/preload-compatibility"
+        proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" \
+            --bind "$active/builder:/mnt/mod-builder" \
+            --bind "$active/runtime:/mnt/cradle-runtime" \
+            --bind "$termux_dir/preload-compatibility:/mnt/preload-compatibility" \
+            -- env PYTHONPATH=/mnt/cradle-runtime "$guest_app/.venv/bin/python" /mnt/mod-builder/pgr_prerelease.py \
+                "/mnt/preload-compatibility/com.herogame.gplay.punishing.grayraven.jp/$2" "$2" "$3"
+        ;;
+    prepare-jp-classic)
+        [[ $# == 2 && $2 == /sdcard/Download/InfiniteLoop/cdn-stage/classic-lobby-* && -d $2 ]] || die 'Invalid classic lobby staging directory'
+        proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" \
+            --bind "$active/builder:/mnt/mod-builder" \
+            --bind "$active/runtime:/mnt/cradle-runtime" \
+            --bind "$2:/mnt/classic-output" \
+            -- env PYTHONPATH=/mnt/cradle-runtime "$guest_app/.venv/bin/python" /mnt/mod-builder/pgr_prerelease.py \
+                /mnt/classic-output 1829549 7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159 --classic
         ;;
     shizuku-status)
         # "running": rish reaches Shizuku (`id` reports the shell user). "stopped": Shizuku says its server is not running.

@@ -14,6 +14,21 @@ MODS = Path(__file__).parents[2] / "Mods"
 
 
 class GmBundleTests(unittest.TestCase):
+    def test_jp_preload_rewrites_the_preferences_backend_and_checks_startup_anchors(self):
+        from Scripts.pgr_prerelease import patch_matrix_lua
+
+        original = 'local preferences = CS.Haru.Sqlite.Storage.PlayerPrefs'
+        self.assertEqual(
+            'local preferences = CS.UnityEngine.PlayerPrefs',
+            patch_matrix_lua('UnmodifiedModule.lua', original),
+        )
+        with self.assertRaisesRegex(ValueError, 'XTaskConfig'):
+            patch_matrix_lua('XTaskConfig.lua', 'the startup layout has changed')
+        base = '    if XMVCA.XBigWorldGamePlay:IsBigWorldOpen() then\n    end\n' * 2
+        self.assertEqual(
+            2, patch_matrix_lua('XTaskConfig.lua', base).count('and XMVCA.XBigWorldService')
+        )
+
     def test_bundle_integrity_rejects_unexpected_changes(self):
         before = {1: ("TextAsset", "a"), 2: ("TextAsset", "b")}
         verify_object_integrity(before, {1: ("TextAsset", "changed"), 2: ("TextAsset", "b")}, {1})

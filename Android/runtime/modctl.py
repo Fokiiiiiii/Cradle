@@ -191,14 +191,11 @@ def preload_mod_source(partner, package_name: str, bundle_name: str) -> tuple[Pa
     profiles = clientcdn.preload_compatibility_profiles(package_name).values()
     if not profiles:
         return None
-    output = partner.run(
-        f"set -eu; sha1sum {shlex.quote(str(index))}; "
-        f"dumpsys package {shlex.quote(package_name)} | sed -n 's/.*versionCode=\\([0-9]*\\).*/\\1/p' | head -1",
-        verify_exit=True,
-    ).split()
-    if len(output) < 3 or not clientcdn.SHA1.fullmatch(output[0]) or not output[-1].isdigit():
+    output = partner.run(f"sha1sum {shlex.quote(str(index))}", verify_exit=True).split()
+    if not output or not clientcdn.SHA1.fullmatch(output[0]):
         raise RuntimeError("Could not identify the installed preload build")
-    matrix_sha, apk_version = output[0], output[-1]
+    matrix_sha = output[0]
+    apk_version = clientcdn.installed_apk_version(partner, package_name)
     relative = f"matrix/{bundle_name}"
     matches = []
     for manifest in profiles:
@@ -211,7 +208,7 @@ def preload_mod_source(partner, package_name: str, bundle_name: str) -> tuple[Pa
         return None
     if len(matches) != 1 or not re.fullmatch(r"[0-9]+", matches[0]):
         raise ValueError("Ambiguous preload compatibility profile for this MOD")
-    folder, _ = clientcdn.preload_compatibility(partner, package_name, matches[0], matrix_sha)
+    folder, _ = clientcdn.preload_compatibility(partner, package_name, matches[0], matrix_sha, apk_version=apk_version)
     return folder / relative, matrix_sha
 
 

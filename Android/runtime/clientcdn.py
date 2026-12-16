@@ -344,7 +344,16 @@ def preload_compatibility_profiles(package: str) -> dict[str, Path]:
     }
 
 
-def preload_compatibility(partner, package: str, target: str, matrix_sha: str):
+def installed_apk_version(partner, package: str) -> str:
+    command = f"dumpsys package {shlex.quote(package)} | sed -n 's/^[[:space:]]*versionCode=\\([0-9]*\\).*/\\1/p'"
+    for _ in range(3):
+        versions = partner.run(command, verify_exit=True).split()
+        if versions and versions[0].isdigit():
+            return versions[0]
+    raise RuntimeError("Could not identify the installed Android APK version")
+
+
+def preload_compatibility(partner, package: str, target: str, matrix_sha: str, *, apk_version: str | None = None):
     manifest = preload_compatibility_profiles(package).get(target)
     if manifest is None:
         return None
@@ -354,11 +363,7 @@ def preload_compatibility(partner, package: str, target: str, matrix_sha: str):
     profile = json.loads(manifest.read_text(encoding="utf-8"))
     if profile["matrixIndex"] != matrix_sha or not re.fullmatch(r"[0-9]{1,19}", profile["apkVersionCode"]):
         raise ValueError("Preload compatibility profile does not match the selected build")
-    q = shlex.quote
-    version = partner.run(
-        f"dumpsys package {q(package)} | sed -n 's/.*versionCode=\\([0-9]*\\).*/\\1/p' | head -1",
-        verify_exit=True,
-    ).strip()
+    version = apk_version or installed_apk_version(partner, package)
     if version != profile["apkVersionCode"]:
         raise ValueError("Preload compatibility profile does not match the installed APK")
     files = profile["files"]
@@ -391,10 +396,7 @@ def prepare_preload_compatibility(partner, package: str, target: str, matrix_sha
     setup = os.environ.get("CRADLE_CLIENT_SETUP")
     if not setup:
         raise RuntimeError("JP prerelease preparation must run through the launcher runtime")
-    version = partner.run(
-        f"dumpsys package {shlex.quote(package)} | sed -n 's/.*versionCode=\\([0-9]*\\).*/\\1/p' | head -1",
-        verify_exit=True,
-    ).strip()
+    version = installed_apk_version(partner, package)
     if version != "1792678401":
         return None
     subprocess.run(["bash", setup, "prepare-jp-prerelease", target, matrix_sha], check=True)

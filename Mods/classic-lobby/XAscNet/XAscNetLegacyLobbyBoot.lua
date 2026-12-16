@@ -146,14 +146,14 @@ local function setVisible(control, visible)
     end
 end
 
-local function addPickerEntry()
+local function addPickerEntry(panel)
     if state.pickerChecked then return end
-    state.pickerChecked = true
-    local ok, panel = pcall(require, panelPath)
-    if not ok or type(panel) ~= "table" then
-        note("The client has no compatible lobby coating picker.")
-        return
+    if not panel then
+        local ok, loaded = pcall(require, panelPath)
+        if not ok then return end
+        panel = loaded
     end
+    if type(panel) ~= "table" then return end
     for _, method in ipairs({
         "GetSortedSkinIdList", "OnDynamicTableEvent", "SetSkinPreview", "ClearSkinPreview",
         "RefreshSkinDisplay", "RefreshSyncBtnState", "OnBtnSyncMainSceneClick",
@@ -161,6 +161,7 @@ local function addPickerEntry()
         if type(panel[method]) ~= "function" then return end
     end
 
+    state.pickerChecked = true
     local title = isJapanese() and "4.9 ロビー" or "4.9 Lobby"
     local missing = isJapanese() and "旧ロビー用の部品がありません" or "Classic lobby assets are unavailable"
     local apply = isJapanese() and "適用" or "Apply"
@@ -248,10 +249,8 @@ local function addPickerEntry()
     end
 end
 
-manager.New = function(name, proxy, ...)
-    if name == "UiSceneSettingMain" then
-        addPickerEntry()
-    elseif name == "UiMain" and proxy then
+local function createLobby(name, proxy)
+    if proxy then
         state.active = false
         local ok, valid = pcall(hasLegacyPanels, proxy)
         local mounted, clone, stockChildren
@@ -282,5 +281,23 @@ manager.New = function(name, proxy, ...)
             setEnabled(false)
         end
     end
-    return state.original(name, proxy, ...)
 end
+
+local function bindLobbyClass(class)
+    if type(class) ~= "table" or type(class.New) ~= "function" or state.bound == class then return end
+    state.bound = class
+    local fallback = class.New
+    class.New = function(name, proxy, ...)
+        return createLobby(name, proxy) or fallback(name, proxy, ...)
+    end
+end
+
+local register = manager.Register
+manager.Register = function(base, name)
+    local class = register(base, name)
+    if name == "UiMain" then bindLobbyClass(class) end
+    return class
+end
+if type(manager.GetUiClass) == "function" then bindLobbyClass(manager.GetUiClass("UiMain")) end
+addPickerEntry()
+return { InstallPicker = addPickerEntry }

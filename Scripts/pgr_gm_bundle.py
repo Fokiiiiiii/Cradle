@@ -360,7 +360,7 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         if reader.type.name != "TextAsset":
             continue
         asset = reader.parse_as_object()
-        if asset.m_Name in names or (lua and asset.m_Name == "XMain.lua"):
+        if asset.m_Name in names or (lua and asset.m_Name in {"XMain.lua", "XScenePanelSkin.lua"}):
             if asset.m_Name in assets:
                 raise ValueError("Duplicate target Lua asset")
             assets[asset.m_Name] = asset
@@ -389,6 +389,24 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         )
         boot.save()
         runtime = ""
+    picker = assets.get("XScenePanelSkin.lua")
+    picker_changed = (
+        load_from_main and picker is not None
+        and "return XScenePanelSkin" in picker.m_Script
+        and (mods / "classic-lobby" / "mod.json").is_file()
+    )
+    if picker_changed:
+        hook = (
+            "local __ascnetPickerStart = XScenePanelSkin.OnStart\n"
+            "XScenePanelSkin.OnStart = function(self, ...)\n"
+            '    local ok, classic = pcall(require, "XAscNet/XAscNetLegacyLobbyBoot")\n'
+            '    if ok and type(classic) == "table" then classic.InstallPicker(XScenePanelSkin) end\n'
+            "    return __ascnetPickerStart(self, ...)\n"
+            "end\n"
+        )
+        position = picker.m_Script.rindex("return XScenePanelSkin")
+        picker.m_Script = picker.m_Script[:position] + hook + picker.m_Script[position:]
+        picker.save()
     gm_manager = ""
     if gm:
         gm_manager = apply_diff(
@@ -407,6 +425,8 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
     changed = {asset_ids["XLoginManager.lua"]}
     if load_from_main:
         changed.add(asset_ids["XMain.lua"])
+    if picker_changed:
+        changed.add(asset_ids["XScenePanelSkin.lua"])
     if gm:
         changed.add(asset_ids["XGmTestManager.lua"])
 

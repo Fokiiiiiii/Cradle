@@ -32,6 +32,13 @@ final class ApkResourceSwap {
         }
     }
 
+    enum UninstallAction { WAIT, INSTALL, RESTORE }
+
+    static UninstallAction afterUninstall(boolean installed, boolean promptActive, boolean focused) {
+        if (!installed) return UninstallAction.INSTALL;
+        return !promptActive && focused ? UninstallAction.RESTORE : UninstallAction.WAIT;
+    }
+
     private ApkResourceSwap() { }
 
     private static SharedPreferences state(Context context) {

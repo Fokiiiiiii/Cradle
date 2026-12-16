@@ -35,6 +35,74 @@ from modctl import (
 
 
 class ModControlTests(unittest.TestCase):
+    def test_classic_selection_keeps_regular_mods_available(self):
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text()
+        apply = setup[setup.index("apply_mods() {"):setup.index("\nprune_releases() {")]
+        shell = r'''
+phase() { :; }
+mkdir() { :; }
+python3() {
+    if [[ $1 == -c ]]; then command python3 "$@"; return; fi
+    printf '%s\n' "$*" >> "$TRACE"
+    case " $* " in
+        *" discover "*) printf '%s\n' e6b53fac297abd1a.uab ;;
+        *" classic-lobby "*)
+            case "$CLASSIC_RESULT" in
+                success) printf '%s\n' '{"available":true}' ;;
+                mismatch) printf '%s\n' '{"available":false}' ;;
+                failure) return 1 ;;
+            esac ;;
+    esac
+}
+proot-distro() { printf 'proot %s\n' "$*" >> "$TRACE"; }
+active=/test/runtime
+termux_dir=/test/runtime
+guest_app=/test/app
+release_bind=()
+system_bind=()
+''' + apply + '\napply_mods "$TEST_PACKAGE" 1 1 off\n'
+        jp = modctl.CLASSIC_PACKAGE
+        for package, outcome, selected in (
+            (jp, "success", True), (jp, "failure", False),
+            (jp, "mismatch", False), ("com.kurogame.gplay.punishing.grayraven.en", "success", False),
+        ):
+            with self.subTest(package=package, outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                trace = Path(directory) / "trace"
+                env = dict(os.environ, TRACE=str(trace), TEST_PACKAGE=package, CLASSIC_RESULT=outcome)
+                result = subprocess.run(["bash", "-c", shell], env=env, capture_output=True, text=True)
+                self.assertEqual(0, result.returncode, result.stderr)
+                calls = trace.read_text()
+                self.assertIn(" stage --package ", calls)
+                self.assertIn(" install --package ", calls)
+                self.assertIn(f"ASCNET_CLASSIC={int(selected)}", calls)
+                self.assertEqual(selected, "--classic-verified" in calls)
+                self.assertEqual(package == jp, " classic-lobby --package " in calls)
+
+    def test_classic_lobby_rejects_matrix_mismatch_before_asset_access(self):
+        partner = Mock()
+        partner.run.return_value = "0000000000000000000000000000000000000000"
+        self.assertFalse(modctl.prepare_classic_lobby(partner, modctl.CLASSIC_PACKAGE))
+        self.assertEqual(1, partner.run.call_count)
+
+    def test_classic_lobby_rechecks_matrix_after_cached_asset_verification(self):
+        class Partner:
+            def __init__(self):
+                self.calls = 0
+
+            def run(self, script, **kwargs):
+                self.calls += 1
+                return (modctl.CLASSIC_MATRIX, "ready", "changed")[self.calls - 1]
+
+        self.assertFalse(modctl.prepare_classic_lobby(Partner(), modctl.CLASSIC_PACKAGE))
+
+    def test_classic_lobby_rejects_other_packages_without_access(self):
+        self.assertFalse(modctl.prepare_classic_lobby(None, "com.example.game"))
+
+    def test_classic_install_rechecks_matrix_and_keeps_normal_backup(self):
+        script = modctl.install_bundle_script(modctl.CLASSIC_PACKAGE, "e6b53fac297abd1a.uab", classic_verified=True)
+        self.assertEqual(2, script.count(modctl.CLASSIC_MATRIX))
+        self.assertIn("--prepare-backup", script)
+
     def test_client_audit_requires_live_shizuku_before_staging_the_detector(self):
         argv = ["modctl", "--verified", "cdn-audit", "com.herogame.gplay.punishing.grayraven.jp", "jp", "4.9.1"]
         with patch.object(sys, "argv", argv), \

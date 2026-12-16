@@ -22,8 +22,7 @@ final class LogZip {
     static final int GROUP_SERVER = 0;
     static final int GROUP_INSTALL = 1;
     static final int GROUP_APP = 2;
-    private static final int MAX_FILES = 24;
-    private static final int MAX_TOTAL = 104 << 20;
+    static final int MAX_TOTAL = 160 << 20;
 
     interface Progress {
         void done(int group);
@@ -46,7 +45,7 @@ final class LogZip {
     private LogZip() { }
 
     static boolean isInstallLog(String name) {
-        return name.startsWith("install") || name.startsWith("update") || name.startsWith("mod-");
+        return name.startsWith("install") || name.startsWith("update") || name.startsWith("mod-") || name.startsWith("cdn-");
     }
 
     static boolean isLogFile(String name) {
@@ -97,7 +96,6 @@ final class LogZip {
         Map<String, LogExport.Document> documents = new TreeMap<>();
         StringBuilder manifest = new StringBuilder();
         int failures = 0;
-        int files = 0;
         int total = 0;
         boolean captured = false;
         if (folder != null) {
@@ -120,7 +118,7 @@ final class LogZip {
                 boolean currentCapture = isCaptureFile(name, captureName, freshClientLog);
                 if (entry.getValue().directory || (!isLogFile(name) && !currentCapture) || isInstallLog(name) != (group == GROUP_INSTALL)) continue;
                 String path = (group == GROUP_INSTALL ? "install/" : "server/") + name;
-                if (files >= MAX_FILES || total >= MAX_TOTAL) {
+                if (total >= MAX_TOTAL) {
                     manifest.append(path).append(": skipped (limit)\n");
                     failures++;
                     continue;
@@ -144,7 +142,6 @@ final class LogZip {
                 zip.write(data, 0, length);
                 zip.closeEntry();
                 total += length;
-                files++;
                 if (length > 0 && (currentCapture || (captureName == null && name.equals("client.log") && freshClientLog))) captured = true;
                 manifest.append(path).append(": collected ").append(length).append(" bytes");
                 if (name.equals("client.log") && (!freshClientLog || captureName != null)) manifest.append(" (previous capture)");

@@ -23,6 +23,8 @@ public class LogZipTest {
         assertTrue(LogZip.isInstallLog("install.log.tmp"));
         assertTrue(LogZip.isInstallLog("update-progress.txt"));
         assertTrue(LogZip.isInstallLog("mod-apply.log"));
+        assertTrue(LogZip.isInstallLog("cdn-apply.log"));
+        assertTrue(LogZip.isInstallLog("cdn-audit.log.tmp"));
         assertFalse(LogZip.isInstallLog("start-cradle.log"));
         assertFalse(LogZip.isInstallLog("relay.log"));
     }
@@ -39,6 +41,18 @@ public class LogZipTest {
         assertFalse(LogZip.isLogFile("bundle.bin"));
         assertFalse(LogZip.isLogFile("personal.txt"));
         assertFalse(LogZip.isLogFile("another-app.log"));
+    }
+
+    @Test
+    public void allKnownLogsFitAlongsideFreshCapture() {
+        String[] names = {"start-cradle.log", "start-cradle.log.tmp", "relay.log", "outbound-proxy.log", "mongodb.log",
+            "client.log", "client-log.log", "client-log.log.tmp", "install.log", "install.log.tmp", "update-progress.txt",
+            "mod-apply.log", "mod-apply.log.tmp", "mod-install.log", "cdn-apply.log", "cdn-apply.log.tmp",
+            "cdn-audit.log", "cdn-audit.log.tmp", "mod-remove.log", "mod-remove.log.tmp", "mod-install.log.tmp",
+            "mod-probe.log", "mod-probe.log.tmp", "relay-only.log", "relay-only.log.tmp", "maintenance.log", "maintenance.log.tmp"};
+        assertTrue(names.length > 24);
+        for (String name : names) assertTrue(name, LogZip.isLogFile(name));
+        assertTrue((long) (names.length + 1) * LogExport.MAX_BYTES < LogZip.MAX_TOTAL);
     }
 
     @Test

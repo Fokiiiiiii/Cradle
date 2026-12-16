@@ -19,6 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -37,6 +38,8 @@ final class AppUpdater {
     private static final long MAX_APK_BYTES = 64L << 20;
     private static final int MAX_REDIRECTS = 5;
     private static final long MAX_DEPENDENCY_BYTES = 256L << 20;
+
+    private static final AtomicInteger liveGameSession = new AtomicInteger(-1);
 
     private AppUpdater() { }
 
@@ -182,19 +185,37 @@ final class AppUpdater {
         install(context, apk, context.getPackageName(), result);
     }
 
-    static void recoverInstallSession(int id, boolean sealed, IntConsumer abandon) throws IOException {
-        if (sealed) throw new IOException("An installation is already pending");
+    static void releaseGameSession(int id) {
+        liveGameSession.compareAndSet(id, -1);
+    }
+
+    static void recoverInstallSession(int id, boolean sealed, int live, int saved, int retired, IntConsumer abandon) throws IOException {
+        if (sealed || (id != retired && (id == live || id == saved))) throw new IOException("An installation is already pending");
         abandon.accept(id);
     }
 
-    static synchronized void install(Context context, File apk, String packageName, android.app.PendingIntent result) throws IOException {
+    static synchronized int createInstallSession(Context context, String packageName, boolean game) throws IOException {
+        ApkResourceSwap.Job swap = ApkResourceSwap.get(context);
+        boolean replacing = game && swap != null && ApkResourceSwap.AWAIT_APK.equals(swap.phase()) && packageName.equals(swap.packageName());
+        if (swap != null && !replacing && (game || !ApkResourceSwap.RESTORE_FAILED.equals(swap.phase()))) {
+            throw new IOException("An APK replacement is pending");
+        }
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        int saved = context.getSharedPreferences("official-apk", Context.MODE_PRIVATE).getInt("session", -1);
         for (PackageInstaller.SessionInfo previous : installer.getMySessions()) {
-            recoverInstallSession(previous.getSessionId(), previous.isSealed(), installer::abandonSession);
+            recoverInstallSession(previous.getSessionId(), previous.isSealed(), liveGameSession.get(), saved,
+                replacing ? swap.sessionId() : -1, installer::abandonSession);
         }
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(packageName);
         int id = installer.createSession(params);
+        if (game) liveGameSession.set(id);
+        return id;
+    }
+
+    static synchronized void install(Context context, File apk, String packageName, android.app.PendingIntent result) throws IOException {
+        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        int id = createInstallSession(context, packageName, false);
         try (PackageInstaller.Session session = installer.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("base.apk", 0, apk.length())) {
                 byte[] buffer = new byte[16 * 1024];

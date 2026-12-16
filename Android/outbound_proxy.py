@@ -14,7 +14,7 @@ def parse_proxy(value):
                 or parsed.username is not None or parsed.password is not None or parsed.path
                 or parsed.query or parsed.fragment or not 1 <= parsed.port <= 65535):
             raise ValueError()
-        if is_loopback(parsed.hostname) and parsed.port in (18084, 18085):
+        if is_loopback(parsed.hostname) and parsed.port in (18084, 18085, 18087):
             raise ValueError()
         return parsed.scheme, parsed.hostname, parsed.port
     except (TypeError, ValueError):
@@ -182,7 +182,8 @@ class Server(socketserver.ThreadingTCPServer):
 
 if __name__ == '__main__':
     try:
-        with Server(('127.0.0.1', 18085), sys.argv[1]) as server:
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else 18085
+        with Server(('127.0.0.1', port), sys.argv[1]) as server:
             server.serve_forever()
     except (IndexError, ValueError, OSError):
         raise SystemExit('Outbound proxy could not start') from None

@@ -253,7 +253,7 @@
     <string name="outbound_direct">直接連線</string>
     <string name="outbound_proxy_note">留空時直接連線。變更將在伺服器重新啟動後生效。不支援身分驗證。</string>
     <string name="outbound_proxy_hint">http://主機:連接埠 或 socks5://主機:連接埠</string>
-    <string name="outbound_proxy_invalid">請輸入包含主機與連接埠且不含憑證的 HTTP 或 SOCKS5 URL。不能使用本機中繼連接埠 18084 和 18085。</string>
+    <string name="outbound_proxy_invalid">請輸入包含主機與連接埠且不含憑證的 HTTP 或 SOCKS5 URL。不能使用本機連接埠 18084、18085 和 18087。</string>
     <string name="outbound_save">儲存</string>
     <string name="client_cdn_title">官方下載</string>
     <string name="client_cdn_loading">正在取得 %1$s 官方 CDN 資料…</string>

@@ -273,12 +273,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in Infinite-Loop.apk SHA256SUMS Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
+          for f in Infinite-Loop.apk SHA256SUMS Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Setup.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
             [ -s "dist/$f" ] || { echo "dist/$f is missing"; exit 1; }
           done
           # pack.ps1 writes the manifest with CRLF on Windows; the app and update-runtime.sh both accept that.
           tr -d '\r' < dist/SHA256SUMS > sums.txt
-          for f in Infinite-Loop.apk Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
+          for f in Infinite-Loop.apk Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Setup.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
             grep -q "  $f\$" sums.txt || { echo "SHA256SUMS does not list $f"; exit 1; }
           done
           grep -Eq '^[0-9a-f]{64}$' dist/Infinite-Loop-Runtime.id || { echo "Infinite-Loop-Runtime.id is not a SHA-256 id"; exit 1; }
@@ -296,6 +296,7 @@ jobs:
             dist/SHA256SUMS
             dist/Infinite-Loop-Android.zip
             dist/Infinite-Loop-Server.zip
+            dist/Infinite-Loop-Setup.zip
             dist/Infinite-Loop-Runtime.zip
             dist/Infinite-Loop-Runtime.id
 
@@ -310,7 +311,7 @@ jobs:
           notes="${NOTES:-Infinite Loop for Android $VERSION}"
           # "latest" only in this repository: upstream's desktop launcher reads releases/latest, so nowhere else.
           gh release create "android-v$VERSION" dist/Infinite-Loop.apk dist/SHA256SUMS dist/Infinite-Loop-Android.zip \
-            dist/Infinite-Loop-Server.zip dist/Infinite-Loop-Runtime.zip dist/Infinite-Loop-Runtime.id \
+            dist/Infinite-Loop-Server.zip dist/Infinite-Loop-Setup.zip dist/Infinite-Loop-Runtime.zip dist/Infinite-Loop-Runtime.id \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Infinite Loop for Android $VERSION" \
             --notes "$notes" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' }}
 
@@ -324,6 +325,6 @@ jobs:
           sleep 5
           gh release view "android-v$VERSION" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets > release.json
           jq -e --arg tag "android-v$VERSION" '.tagName == $tag and .isDraft == false and .isPrerelease == false' release.json
-          for f in Infinite-Loop.apk SHA256SUMS Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
+          for f in Infinite-Loop.apk SHA256SUMS Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Setup.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
             jq -e --arg f "$f" '[.assets[] | select(.name == $f)] | length == 1' release.json
           done

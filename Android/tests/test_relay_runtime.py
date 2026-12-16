@@ -39,6 +39,46 @@ relay_start "" local
             self.assertEqual(9, result.returncode)
             self.assertNotIn("Relay online", result.stdout)
 
+    def test_outbound_relay_can_start_with_the_account_maintenance_port_reserved(self):
+        android = Path(__file__).parents[1]
+        setup = (android / "setup.sh").read_text()
+        functions = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group()
+                              for name in ("relay_spawn", "process_alive"))
+        with socket.socket() as guard, tempfile.TemporaryDirectory() as directory:
+            guard.bind(("127.0.0.1", 18085))
+            guard.listen()
+            root = Path(directory)
+            app = root / "server"
+            tools = app / ".venv/bin"
+            tools.mkdir(parents=True)
+            (tools / "python").symlink_to(sys.executable)
+            helper = app / "outbound_proxy.py"
+            helper.symlink_to(android / "outbound_proxy.py")
+            mitm = tools / "mitmdump"
+            mitm.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$logs/arguments\"\n")
+            mitm.chmod(0o755)
+            script = functions + '''
+set -eu
+listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
+die() { echo "$1" >&2; exit 1; }
+service_exited() { die "$1 exited"; }
+trap 'if [[ -n ${outbound_pid:-} ]]; then kill "$outbound_pid"; wait "$outbound_pid" || :; fi' EXIT
+relay_spawn "" local
+wait "$relay_pid"
+target=$(sed -n 's,^upstream:http://127.0.0.1:,,p' "$logs/arguments")
+listening "$target"
+'''
+            for legacy_payload in (False, True):
+                with self.subTest(legacy_payload=legacy_payload):
+                    if legacy_payload:
+                        (root / "runtime").mkdir()
+                        (root / "runtime/outbound_proxy.py").symlink_to(android / "outbound_proxy.py")
+                        helper.unlink()
+                        helper.write_text("import socket\ns = socket.socket()\ns.bind(('127.0.0.1', 18085))\n")
+                    result = subprocess.run(["bash", "-c", script], env=dict(os.environ, app=str(app), logs=directory,
+                                            outbound_proxy="http://127.0.0.1:3128"), capture_output=True, text=True, timeout=25)
+                    self.assertEqual(0, result.returncode, result.stderr)
+
     def test_the_relay_starts_beside_the_database_and_is_awaited_after_the_account_check(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
         start = setup[setup.index("guest_start() {"):setup.index("guest_relay_only() (")]

@@ -133,6 +133,7 @@ public final class MainActivity extends Activity {
         }
     };
     private int officialPreparedSession = -1;
+    private boolean uninstallPromptActive;
     private final ExecutorService accountExecutor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean destroyed;
@@ -414,9 +415,8 @@ public final class MainActivity extends Activity {
             for (int index = 0; index < REGIONS.length; index++) {
                 if (REGIONS[index].packageName.equals(savedPackage)) saved = index;
             }
-            int detected = detectInstalledRegion(saved);
-            if (detected >= 0) selectedRegionIndex = detected;
-            else if (saved >= 0) selectedRegionIndex = saved;
+            int region = startupRegion(saved);
+            if (region >= 0) selectedRegionIndex = region;
         }
         long expires = runtimeUpdate.expires();
         if (expires > 0) {
@@ -800,7 +800,7 @@ public final class MainActivity extends Activity {
                 : wizardBase == SetupFlow.Step.NO_CLIENT ? getString(R.string.wiz_recheck) : stripNumber(getString(wizardStep.labelRes));
             Button primary = w.wide(UiKit.PRIMARY, label, this::onWizard);
             if (dependencyBusy) dependencyButton = primary;
-            primary.setEnabled(!dependencyBusy);
+            primary.setEnabled(!dependencyBusy && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate()));
             body.addView(primary);
             if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
             if (wizardBase == SetupFlow.Step.TERMUX_CONFIRM) {
@@ -932,8 +932,9 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canInstallAppUpdate() {
+        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
         return !appUpdating && !dependencyBusy && !officialApkWorking && !localApkWorking
-            && ApkResourceSwap.get(this) == null && officialApkState().getInt("session", -1) < 0
+            && (swap == null || ApkResourceSwap.RESTORE_FAILED.equals(swap.phase())) && officialApkState().getInt("session", -1) < 0
             && !InstallResultReceiver.pending(this);
     }
 
@@ -1030,6 +1031,7 @@ public final class MainActivity extends Activity {
     private long clientCdnProgressRequested;
     private final Runnable clientCdnProgressPoll = this::pollClientCdnProgress;
     private String clientCdnWorking;
+    private boolean distributionLoading;
     private record ClientNotice(String region, String message, boolean error) { }
 
     private ClientNotice clientCdnNotice;
@@ -1047,54 +1049,48 @@ public final class MainActivity extends Activity {
         return getSharedPreferences("official-cdn", MODE_PRIVATE);
     }
 
-    private int detectInstalledRegion(int preferred) {
+    private int startupRegion(int saved) {
         String[] names = new String[REGIONS.length];
         for (int index = 0; index < REGIONS.length; index++) names[index] = REGIONS[index].name;
-        return ClientPackages.detect(names, installedClients(), preferred);
-    }
-
-    private RegionProfile clientCdnRegion() {
-        int detected = detectInstalledRegion(selectedRegionIndex);
-        return detected >= 0 ? REGIONS[detected] : selectedRegion();
+        return ClientPackages.startupRegion(names, installedClients(), saved);
     }
 
     private void renderClientManagement() {
         addSubScreenBar(getString(R.string.client_manage_title));
-        RegionProfile auditRegion = clientCdnRegion();
-        RegionProfile updateRegion = selectedRegion();
-        boolean installedGame = installed(clientPackage(auditRegion));
-        boolean updateInstalled = installed(clientPackage(updateRegion));
+        RegionProfile region = selectedRegion();
+        boolean installedGame = installed(clientPackage(region));
         boolean busy = clientCdnApplying != null || clientCdnWorking != null;
 
         content.addView(w.section(getString(R.string.client_manage_files)));
         LinearLayout files = padded(8);
         files.addView(w.paragraph(getString(installedGame ? R.string.client_manage_check_help
             : R.string.client_cdn_install_first), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-        addClientNotice(files, auditRegion, true);
+        addClientNotice(files, region, true);
         if (installedGame) {
-            boolean repair = clientAuditPlan != null && auditRegion.name.equals(clientAuditRegion);
+            boolean repair = clientAuditPlan != null && region.name.equals(clientAuditRegion);
             if (repair) {
                 String size = android.text.format.Formatter.formatFileSize(this, clientAuditBytes);
                 files.addView(w.paragraph(getString(R.string.client_audit_repair_size, size), pal.sub),
                     w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
             }
             Button next = w.wide(UiKit.PRIMARY, getString(repair ? R.string.client_audit_repair : R.string.client_manage_quick),
-                () -> runClientCdn(auditRegion, repair ? "repair" : "quick"));
+                () -> runClientCdn(region, repair ? "repair" : "quick"));
             next.setEnabled(!busy);
             files.addView(next);
             if (!busy) {
                 files.addView(w.wide(UiKit.LINK, getString(R.string.client_manage_deep),
-                    () -> runClientCdn(auditRegion, "check")));
+                    () -> runClientCdn(region, "check")));
             }
-        } else {
-            files.addView(w.wide(UiKit.PRIMARY, getString(R.string.client_cdn_open),
-                () -> openClientDistribution(auditRegion, ClientCdn.downloadPage(auditRegion.name))));
         }
+        Button download = w.wide(installedGame ? UiKit.LINK : UiKit.PRIMARY,
+            distributionLoading ? getString(R.string.progress_check) : getString(R.string.client_cdn_open), () -> openClientDistribution(region));
+        download.setEnabled(!distributionLoading);
+        files.addView(download);
         content.addView(files);
         content.addView(w.divider());
         Button local = w.wide(UiKit.LINK, getString(localApkWorking
             ? R.string.local_apk_preparing : R.string.local_apk_patch),
-            () -> chooseGameApks(clientPackage(updateRegion), true));
+            () -> chooseGameApks(clientPackage(region), true));
         ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
         boolean swapBusy = swap != null && !ApkResourceSwap.AWAIT_APK.equals(swap.phase())
             && !ApkResourceSwap.RESTORE_FAILED.equals(swap.phase());
@@ -1109,39 +1105,40 @@ public final class MainActivity extends Activity {
             content.addView(w.paragraph(getString(hint), pal.sub),
                 w.params(Widgets.MATCH, Widgets.WRAP, 0, 8));
         }
-        local.setEnabled(!busy && !swapBusy && !officialApkWorking && !appUpdating);
+        boolean canSelectApk = !busy && !swapBusy && !officialApkWorking && !appUpdating && !dependencyBusy
+            && !InstallResultReceiver.pending(this);
+        local.setEnabled(canSelectApk);
         content.addView(local);
         Button official = w.wide(UiKit.LINK, getString(R.string.official_apk_restore),
-            () -> chooseGameApks(clientPackage(updateRegion), false));
-        official.setEnabled(!busy && !swapBusy && !officialApkWorking && !appUpdating);
+            () -> chooseGameApks(clientPackage(region), false));
+        official.setEnabled(canSelectApk);
         content.addView(official);
 
         content.addView(w.divider());
-        content.addView(w.section(getString(R.string.client_manage_updates, updateRegion.name)));
+        content.addView(w.section(getString(R.string.client_manage_updates, region.name)));
         LinearLayout updates = padded(8);
-        if (!updateInstalled) {
+        if (!installedGame) {
             updates.addView(w.paragraph(getString(R.string.client_cdn_install_first), pal.sub));
             content.addView(updates);
             return;
         }
         updates.addView(w.paragraph(getString(R.string.client_manage_update_help), pal.sub),
             w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-        addClientNotice(updates, updateRegion, false);
+        addClientNotice(updates, region, false);
 
         SharedPreferences prefs = clientCdnPrefs();
-        String prefix = updateRegion.name + ".";
+        String prefix = region.name + ".";
         String live = prefs.getString(prefix + "live", "");
-        boolean fresh = updateRegion.name.equals(clientCdnFreshRegion);
+        boolean fresh = region.name.equals(clientCdnFreshRegion);
         if (fresh && !live.isEmpty()) {
             String unavailable = getString(R.string.client_cdn_unavailable);
             updates.addView(w.paragraph(getString(R.string.client_cdn_summary, live,
                 prefs.getString(prefix + "preload", unavailable), prefs.getString(prefix + "launch", unavailable)),
                 pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
         }
-        int style = installedGame ? UiKit.TONAL : UiKit.PRIMARY;
-        int label = updateRegion.name.equals(clientCdnWorking)
+        int label = region.name.equals(clientCdnWorking)
             ? R.string.client_manage_preload_check : R.string.client_manage_preload_start;
-        Button update = w.wide(style, getString(label), () -> fetchClientCdn(updateRegion));
+        Button update = w.wide(UiKit.TONAL, getString(label), () -> fetchClientCdn(region));
         update.setEnabled(!busy && swap == null && !officialApkWorking && !modBusy);
         updates.addView(update);
         content.addView(updates);
@@ -1153,7 +1150,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseGameApks(String requestedPackage, boolean localPatch) {
-        if (officialApkWorking || modBusy || clientCdnApplying != null) return;
+        if (officialApkWorking || appUpdating || dependencyBusy || modBusy || clientCdnApplying != null || InstallResultReceiver.pending(this)) return;
         ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
         String packageName = swap == null ? requestedPackage : swap.packageName();
         if (swap != null) {
@@ -1182,7 +1179,6 @@ public final class MainActivity extends Activity {
             OfficialApkInstaller.abandon(this, waiting);
             officialApkState().edit().clear().apply();
         }
-        OfficialApkInstaller.abandon(this, officialApkState().getInt("staged", -1));
         officialApkState().edit().remove("staged").apply();
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
@@ -1362,14 +1358,17 @@ public final class MainActivity extends Activity {
             }
             Intent uninstall = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + job.packageName()));
             uninstall.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            uninstallPromptActive = true;
             startActivityForResult(uninstall, OFFICIAL_UNINSTALL_REQUEST);
         } catch (IOException | RuntimeException error) {
+            uninstallPromptActive = false;
             OfficialApkInstaller.abandon(this, job.sessionId());
             ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
         }
     }
 
     private void completeOfficialUninstall(int resultCode) {
+        uninstallPromptActive = false;
         ApkResourceSwap.Job job = ApkResourceSwap.get(this);
         if (job == null || !ApkResourceSwap.UNINSTALL.equals(job.phase())) return;
         try {
@@ -1397,9 +1396,13 @@ public final class MainActivity extends Activity {
         if (!visible || job == null || ApkResourceSwap.running(this, job)) return;
         if (ApkResourceSwap.HELD.equals(job.phase())) {
             beginUninstallAfterHold(job);
-        } else if (ApkResourceSwap.UNINSTALL.equals(job.phase()) &&
-                OfficialApkInstaller.installed(this, job.packageName()) == null) {
-            completeOfficialUninstall(RESULT_OK);
+        } else if (ApkResourceSwap.UNINSTALL.equals(job.phase())) {
+            boolean installed = OfficialApkInstaller.installed(this, job.packageName()) != null;
+            switch (ApkResourceSwap.afterUninstall(installed, uninstallPromptActive, hasWindowFocus())) {
+                case INSTALL -> completeOfficialUninstall(RESULT_OK);
+                case RESTORE -> completeOfficialUninstall(RESULT_CANCELED);
+                case WAIT -> { }
+            }
         } else if (ApkResourceSwap.RESTORE.equals(job.phase())) {
             startResourceRestore(job);
         } else if (ApkResourceSwap.HOLD.equals(job.phase())) {
@@ -1486,12 +1489,25 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private void openClientDistribution(RegionProfile region, java.net.URI source) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(source.toString())));
-        } catch (android.content.ActivityNotFoundException error) {
-            setClientAuditNotice(region.name, getString(R.string.client_cdn_open_failed), true);
-        }
+    private void openClientDistribution(RegionProfile region) {
+        if (distributionLoading) return;
+        distributionLoading = true;
+        render();
+        String cached = clientCdnPrefs().getString(region.name + ".source", null);
+        executeIfActive(updateExecutor, () -> {
+            java.net.URI source = ClientCdn.fetchDownloadPage(region.name, cached);
+            postIfActive(() -> {
+                distributionLoading = false;
+                if (screen != Screen.CLIENT_CDN && screen != Screen.CLIENT_CHECK) return;
+                render();
+                if (!visible || !region.name.equals(selectedRegion().name)) return;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(source.toString())));
+                } catch (android.content.ActivityNotFoundException error) {
+                    setClientAuditNotice(region.name, getString(R.string.client_cdn_open_failed), true);
+                }
+            });
+        });
     }
 
     private void addClientNotice(LinearLayout panel, RegionProfile region, boolean audit) {
@@ -1944,7 +1960,7 @@ public final class MainActivity extends Activity {
         if (!shizuku) {
             Button install = w.small(dependencyBusy ? dependencyStatus : getString(R.string.install), () -> installDependency(Dependencies.Kind.SHIZUKU));
             if (dependencyBusy) dependencyButton = install;
-            install.setEnabled(!dependencyBusy);
+            install.setEnabled(canInstallAppUpdate());
             trailing = install;
         }
         String shizukuSub = !shizuku ? getString(R.string.shizuku_missing)
@@ -1987,6 +2003,7 @@ public final class MainActivity extends Activity {
         Runnable primaryAction;
         if (!termuxInstalled) {
             primaryLabel = stripNumber(getString(R.string.step_termux_missing));
+            primaryEnabled &= canInstallAppUpdate();
             primaryAction = () -> installDependency(Dependencies.Kind.TERMUX);
         } else if (termuxDisabled) {
             primaryLabel = getString(R.string.mod_step_termux_enable);
@@ -2004,6 +2021,7 @@ public final class MainActivity extends Activity {
             };
         } else if (!shizuku) {
             primaryLabel = dependencyBusy ? dependencyStatus : getString(R.string.install_shizuku);
+            primaryEnabled &= canInstallAppUpdate();
             primaryAction = () -> installDependency(Dependencies.Kind.SHIZUKU);
         } else if (shizukuChecking) {
             primaryLabel = getString(R.string.shizuku_checking);
@@ -2763,7 +2781,7 @@ public final class MainActivity extends Activity {
                 choice = AppUpdater.checkServer(repository);
                 cacheServerBuild(choice);
             } catch (Exception error) {
-                choice = installed.isEmpty() || (cached != null && installed.equals(cached.commit)) ? cached : null;
+                choice = cached;
                 record("Server update metadata unavailable: " + error.getClass().getSimpleName());
             }
             if (!installed.isEmpty() && choice == null && cached != null && installed.equals(cached.commit)) choice = cached;
@@ -2877,7 +2895,7 @@ public final class MainActivity extends Activity {
     }
 
     private void installDependency(Dependencies.Kind kind) {
-        if (dependencyBusy) return;
+        if (!canInstallAppUpdate()) return;
         String deviceIssue = Dependencies.deviceIssue(android.os.Build.SUPPORTED_ABIS, getCacheDir().getUsableSpace(), kind);
         if (deviceIssue != null) {
             Toast.makeText(this, deviceIssue, Toast.LENGTH_LONG).show();

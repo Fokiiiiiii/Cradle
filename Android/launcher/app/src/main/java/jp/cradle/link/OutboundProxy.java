@@ -19,7 +19,7 @@ final class OutboundProxy {
                 || uri.getHost().contains("%")
                 || !uri.getRawAuthority().matches("(?:[A-Za-z0-9.-]+|\\[[0-9a-fA-F:.]+\\]):[0-9]{1,5}")) return null;
             String host = uri.getHost();
-            if ((uri.getPort() == 18084 || uri.getPort() == 18085)
+            if ((uri.getPort() == 18084 || uri.getPort() == 18085 || uri.getPort() == 18087)
                 && (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("[::1]") || host.equals("::1"))) return null;
             String result = uri.toASCIIString();
             return path.equals("/") ? result.substring(0, result.length() - 1) : result;

@@ -253,7 +253,7 @@
     <string name="outbound_direct">直接连接</string>
     <string name="outbound_proxy_note">留空时直接连接。更改将在服务器重启后生效。不支持身份验证。</string>
     <string name="outbound_proxy_hint">http://主机:端口 或 socks5://主机:端口</string>
-    <string name="outbound_proxy_invalid">请输入包含主机和端口且不含凭据的 HTTP 或 SOCKS5 URL。不能使用本地中继端口 18084 和 18085。</string>
+    <string name="outbound_proxy_invalid">请输入包含主机和端口且不含凭据的 HTTP 或 SOCKS5 URL。不能使用本地端口 18084、18085 和 18087。</string>
     <string name="outbound_save">保存</string>
     <string name="client_cdn_title">官方下载</string>
     <string name="client_cdn_loading">正在获取 %1$s 官方 CDN 数据…</string>

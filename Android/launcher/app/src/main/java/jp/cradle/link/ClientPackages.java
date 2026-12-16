@@ -55,20 +55,15 @@ final class ClientPackages {
 
     /** Index of the first region in {@code regions} that has an installed build, or -1. */
     static int detect(String[] regions, Collection<String> installed) {
-        return detect(regions, installed, -1);
-    }
-
-    static int detect(String[] regions, Collection<String> installed, int preferred) {
-        if (preferred >= 0 && preferred < regions.length) {
-            for (String candidate : installed) {
-                if (regions[preferred].equals(region(candidate))) return preferred;
-            }
-        }
         for (int index = 0; index < regions.length; index++) {
             for (String candidate : installed) {
                 if (regions[index].equals(region(candidate))) return index;
             }
         }
         return -1;
+    }
+
+    static int startupRegion(String[] regions, Collection<String> installed, int saved) {
+        return saved >= 0 && saved < regions.length ? saved : detect(regions, installed);
     }
 }

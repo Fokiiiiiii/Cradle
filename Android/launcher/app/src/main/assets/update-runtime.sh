@@ -91,6 +91,7 @@ sha256() {
 
 archive=Infinite-Loop-Android.zip
 server_archive=Infinite-Loop-Server.zip
+setup_archive=Infinite-Loop-Setup.zip
 runtime_archive=Infinite-Loop-Runtime.zip
 runtime_id_file=Infinite-Loop-Runtime.id
 runtime_cache=$cache/infinite-loop-runtime-cache
@@ -148,6 +149,7 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
     runtime_id=$(tr -d '\r\n ' < "$work/$runtime_id_file")
     [[ $runtime_id =~ ^[0-9a-f]{64}$ ]] || die 'Release runtime id is invalid.'
     files=("$server_archive")
+    if [[ -n $revision && -n $(listed "$setup_archive") ]]; then files=("$setup_archive"); fi
     if [[ -f $runtime_cache/complete && $(cat "$runtime_cache/id" 2>/dev/null) == "$runtime_id" \
         && -s $runtime_cache/runtime/debs/Packages && -s $runtime_cache/runtime/requirements.lock && -d $runtime_cache/runtime/wheels \
         && -s $runtime_cache/digest ]] && cached_digest=$(runtime_digest "$runtime_cache/runtime" 2>/dev/null) \
@@ -159,14 +161,16 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
 fi
 archives=("${files[@]}")
 if [[ -n $revision ]]; then files+=("$rolling"); fi
+base_archive=${archives[0]}
 cached_base=$cache/infinite-loop-server-base.zip
+if [[ $base_archive == "$setup_archive" ]]; then cached_base=$cache/infinite-loop-setup-base.zip; fi
 downloads=()
 total=0
 for name in "${files[@]}"; do
     if [[ $name != "$rolling" ]]; then
         expected=$(listed "$name")
         [[ -n $expected ]] || die "Release has no checksum for $name."
-        if [[ -n $revision && $name == "$server_archive" && -f $cached_base && $(sha256 "$cached_base") == "$expected" ]] && ln -- "$cached_base" "$work/$name"; then
+        if [[ -n $revision && $name == "$base_archive" && -f $cached_base && $(sha256 "$cached_base") == "$expected" ]] && ln -- "$cached_base" "$work/$name"; then
             continue
         fi
     fi
@@ -196,7 +200,7 @@ done
 note 'Unpacking'
 mkdir "$work/package"
 for name in "${archives[@]}"; do
-    if [[ -n $revision && $name != "$runtime_archive" ]]; then
+    if [[ -n $revision && $name != "$runtime_archive" && $name != "$setup_archive" ]]; then
         unzip -q "$work/$name" -d "$work/package" -x server-arm64.tar.gz
     else
         unzip -q "$work/$name" -d "$work/package"
@@ -206,8 +210,8 @@ if [[ -n $revision ]]; then
     embedded=$(tar -xzOf "$work/$rolling" ./server-revision 2>/dev/null || tar -xzOf "$work/$rolling" server-revision) || die 'Server revision is missing.'
     [[ $embedded == "$revision" ]] || die 'Server revision mismatch.'
     mv -- "$work/$rolling" "$work/package/server-arm64.tar.gz"
-    if (( split )) && [[ ! "$work/$server_archive" -ef $cached_base ]]; then
-        mv -Tf -- "$work/$server_archive" "$cached_base"
+    if (( split )) && [[ ! "$work/$base_archive" -ef $cached_base ]]; then
+        mv -Tf -- "$work/$base_archive" "$cached_base"
     fi
 fi
 if (( split && reuse )); then

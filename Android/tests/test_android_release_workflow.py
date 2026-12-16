@@ -23,7 +23,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         steps = self.workflow["jobs"]["release"]["steps"]
         upload = next(step for step in steps if step.get("with", {}).get("name") == "android-release-candidate")
         self.assertIn("inputs.prepare_only", upload["if"])
-        self.assertEqual(6, len(upload["with"]["path"].splitlines()))
+        self.assertEqual(7, len(upload["with"]["path"].splitlines()))
         for name in ("Create the release", "Verify the release is what the updater expects"):
             step = next(step for step in steps if step.get("name") == name)
             self.assertIn("!inputs.prepare_only", step["if"])
@@ -62,7 +62,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn(f"dist/{name}", self.text)
 
     def test_the_release_carries_the_split_archives_and_checks_them(self):
-        for name in ("Infinite-Loop-Server.zip", "Infinite-Loop-Runtime.zip", "Infinite-Loop-Runtime.id"):
+        for name in ("Infinite-Loop-Server.zip", "Infinite-Loop-Setup.zip", "Infinite-Loop-Runtime.zip", "Infinite-Loop-Runtime.id"):
             with self.subTest(name=name):
                 self.assertIn(f"dist/{name}", self.text)
                 self.assertIn(name, self.text.split("gh release create")[0])

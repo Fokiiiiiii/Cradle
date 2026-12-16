@@ -9,7 +9,7 @@ RECEIVER = (JAVA / "InstallResultReceiver.java").read_text(encoding="utf-8")
 
 
 def method(source, name):
-    signature = re.search(r"^    (?:\w+ )+\b" + name + r"\([^\n]*\) \{", source, re.M)
+    signature = re.search(r"^    (?:[\w.]+ )+\b" + name + r"\([^\n]*\) \{", source, re.M)
     start = signature.end()
     return source[start:source.index("\n    }", start)]
 
@@ -38,6 +38,13 @@ class UpdateScreenTests(unittest.TestCase):
         self.assertIn("\n            }\n            boolean serverFailed", check[apk:server])
         self.assertIn("boolean success = !appFailure && !serverFailed", check)
         self.assertIn("updateCheckFailed = !success;", check)
+
+    def test_server_metadata_failure_keeps_the_verified_cached_candidate(self):
+        select = method(ACTIVITY, "selectRuntimeUpdate")
+        fallback = select.split("catch (Exception error)", 1)[1].split("}", 1)[0]
+        self.assertIn("choice = cached;", fallback)
+        self.assertNotIn("installed.equals", fallback)
+        self.assertIn("UpdateChecker.ServerBuild.from", method(ACTIVITY, "cachedServerBuild"))
 
     def test_pending_install_blocks_duplicate_actions_and_refreshes_on_completion(self):
         self.assertIn("!InstallResultReceiver.pending(this)", method(ACTIVITY, "canInstallAppUpdate"))

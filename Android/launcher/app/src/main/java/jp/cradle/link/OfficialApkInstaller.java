@@ -73,7 +73,6 @@ final class OfficialApkInstaller {
             throw new IOException("Certificate does not match the official package");
         }
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
-        if (!installer.getMySessions().isEmpty()) throw new IOException("Another installation is pending");
 
         int sessionId = -1;
         try {
@@ -84,9 +83,7 @@ final class OfficialApkInstaller {
             PackageInfo current = installed(context, packageName);
             List<Part> parts = new ArrayList<>();
             Set<String> seenSplits = new HashSet<>();
-            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            params.setAppPackageName(packageName);
-            sessionId = installer.createSession(params);
+            sessionId = AppUpdater.createInstallSession(context, packageName, true);
             try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                 for (Uri uri : inputs) {
                     File source = File.createTempFile("official-", ".apk", context.getCacheDir());
@@ -316,7 +313,9 @@ final class OfficialApkInstaller {
 
     static void abandon(Context context, int id) {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
-        if (id < 0 || installer.getSessionInfo(id) == null) return;
+        if (id < 0) return;
+        AppUpdater.releaseGameSession(id);
+        if (installer.getSessionInfo(id) == null) return;
         try {
             installer.abandonSession(id);
         } catch (SecurityException | IllegalStateException ignored) { }
@@ -333,6 +332,7 @@ final class OfficialApkInstaller {
         try (PackageInstaller.Session session = installer.openSession(id)) {
             if (!InstallResultReceiver.recordSession(context, id)) throw new IOException("Cannot save installation state");
             session.commit(callback.getIntentSender());
+            AppUpdater.releaseGameSession(id);
         } catch (IOException | RuntimeException error) {
             InstallResultReceiver.clearSession(context, id);
             abandon(context, id);

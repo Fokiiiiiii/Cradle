@@ -232,7 +232,14 @@ def _catalog(mods: Path, selected: list[str], modules: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def build_preload_runtime(mods: Path, gm: bool, lua: bool) -> str:
+LUA_MOD_ACTIVATION = (
+    'local __ascnetOk, __ascnetError = pcall(require, "XAscNet/XAscNetModList")\n'
+    'if not __ascnetOk then XLog.Error("AscNet MOD bootstrap failed: " .. tostring(__ascnetError)) end\n'
+    'if __ascnetOk then XLog.Debug("AscNet Lua MODs loaded") end\n'
+)
+
+
+def build_preload_runtime(mods: Path, gm: bool, lua: bool, *, activate: bool = True) -> str:
     selected = selected_mod_ids(mods, gm=gm, lua=lua)
     if not selected:
         return ""
@@ -252,15 +259,8 @@ def build_preload_runtime(mods: Path, gm: bool, lua: bool) -> str:
     lines = ["-- AscNet embedded modules", "local __ascnetPreload = package.preload"]
     for module, source in sorted(sources.items()):
         lines.append(f"__ascnetPreload[{_lua_string(module)}] = function(...)\n{source}\nend")
-    if lua:
-        lines.extend(
-            (
-                'local __ascnetOk, __ascnetError = pcall(require, "XAscNet/XAscNetModList")',
-                'if not __ascnetOk then XLog.Error("AscNet MOD bootstrap failed: " .. tostring(__ascnetError)) end',
-                'if __ascnetOk then XLog.Debug("AscNet Lua MODs loaded") end',
-                "",
-            )
-        )
+    if lua and activate:
+        lines.append(LUA_MOD_ACTIVATION)
     return "\n".join(lines)
 
 
@@ -371,21 +371,21 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
     login = assets["XLoginManager.lua"].m_Script
     if gate_origin_value is not None:
         login = patch_gate_login(login, gate_origin_value, gate_region)
-    runtime = build_preload_runtime(mods, gm=gm, lua=lua)
     boot = assets.get("XMain.lua")
     load_from_main = (
         lua and boot is not None and "XMain.Step2 = function()" in boot.m_Script
         and "XMVCA:InitAllAgencyRpc()" in boot.m_Script
     )
+    runtime = build_preload_runtime(mods, gm=gm, lua=lua, activate=not load_from_main)
     if load_from_main:
         boot.m_Script += (
-            "\nlocal __ascnetOriginalStep2 = XMain.Step2\n"
+            "\n" + runtime + "\nlocal __ascnetOriginalStep2 = XMain.Step2\n"
             "local __ascnetStarted = false\n"
             "XMain.Step2 = function(...)\n"
             "    __ascnetOriginalStep2(...)\n"
             "    if __ascnetStarted then return end\n"
             "    __ascnetStarted = true\n"
-            + runtime + "\nend\n"
+            + LUA_MOD_ACTIVATION + "end\n"
         )
         boot.save()
         runtime = ""

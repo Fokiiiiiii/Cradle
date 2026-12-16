@@ -109,7 +109,7 @@ final class AppUpdater {
         new Thread(sums, "update-checksums").start();
         try {
             String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
-            String actual = Retry.run(3, 2_000, () -> fetch(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress));
+            String actual = downloadTo(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress);
             String expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), UpdateChecker.APK);
             if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
             if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
@@ -172,7 +172,7 @@ final class AppUpdater {
         String actual;
         String expected = null;
         try {
-            actual = Retry.run(3, 2_000, () -> fetch(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress));
+            actual = downloadTo(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress);
             if (sums != null) {
                 expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), asset.name);
                 if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
@@ -259,20 +259,50 @@ final class AppUpdater {
         }
     }
 
-    /** Downloads {@code url} into {@code target} from the start and returns the SHA-256 of what was written. */
-    private static String fetch(String url, File target, long limit, String tooLarge, int step, Progress progress) throws IOException {
+    /**
+     * Downloads {@code url} into {@code target} and returns the SHA-256 of the whole file. The first attempt starts from
+     * nothing; a retry after a dropped connection asks for the rest of the file and hashes the bytes already written, so
+     * the returned hash always covers every byte of {@code target}, and the caller still compares it with the release's.
+     */
+    private static String downloadTo(String url, File target, long limit, String tooLarge, int step, Progress progress) throws IOException {
+        if (target.exists() && !target.delete()) throw new IOException("Cannot replace " + target.getName());
+        boolean[] started = {false};
+        return Retry.run(3, 2_000, () -> {
+            long resumeFrom = started[0] ? target.length() : 0;
+            started[0] = true;
+            return fetch(url, target, resumeFrom, limit, tooLarge, step, progress);
+        });
+    }
+
+    private static String fetch(String url, File target, long resumeFrom, long limit, String tooLarge, int step, Progress progress)
+            throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception) {
             throw new IOException(exception);
         }
-        HttpURLConnection connection = open(url);
-        try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(target)) {
-            byte[] buffer = new byte[32 * 1024];
-            long total = 0;
-            long reported = 0;
-            long length = connection.getContentLengthLong();
+        long offset = 0;
+        HttpURLConnection connection = null;
+        if (resumeFrom > 0 && resumeFrom < limit) {
+            connection = open(url, resumeFrom);
+            if (connection.getResponseCode() == HttpURLConnection.HTTP_PARTIAL) {
+                if (partialStart(connection.getHeaderField("Content-Range")) == resumeFrom) {
+                    offset = resumeFrom;
+                } else {
+                    connection.disconnect();
+                    connection = null;
+                }
+            }
+        }
+        if (connection == null) connection = open(url, 0);
+        if (offset > 0) hashPrefix(target, offset, digest);
+        try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(target, offset > 0)) {
+            byte[] buffer = new byte[64 * 1024];
+            long total = offset;
+            long reported = offset;
+            long body = connection.getContentLengthLong();
+            long length = body < 0 ? -1 : offset + body;
             for (int count; (count = in.read(buffer)) > 0; ) {
                 total += count;
                 if (total > limit) throw new IOException(tooLarge);
@@ -287,6 +317,33 @@ final class AppUpdater {
             connection.disconnect();
         }
         return hex(digest.digest());
+    }
+
+    /** The first byte of a {@code bytes first-last/total} range, or -1 when the header is missing or malformed. */
+    static long partialStart(String contentRange) {
+        if (contentRange == null) return -1;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$")
+            .matcher(contentRange.trim());
+        if (!match.matches()) return -1;
+        try {
+            long first = Long.parseLong(match.group(1));
+            return first <= Long.parseLong(match.group(2)) ? first : -1;
+        } catch (NumberFormatException exception) {
+            return -1;
+        }
+    }
+
+    private static void hashPrefix(File file, long length, MessageDigest digest) throws IOException {
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            long left = length;
+            while (left > 0) {
+                int count = in.read(buffer, 0, (int) Math.min(buffer.length, left));
+                if (count < 0) throw new IOException("Partial download changed");
+                digest.update(buffer, 0, count);
+                left -= count;
+            }
+        }
     }
 
     private static byte[] read(String url, int limit) throws IOException {
@@ -310,6 +367,11 @@ final class AppUpdater {
 
     /** GET with redirects followed by hand, so every hop is checked against the trusted GitHub hosts. */
     private static HttpURLConnection open(String url) throws IOException {
+        return open(url, 0);
+    }
+
+    /** As {@link #open(String)}; with {@code rangeStart > 0} it asks for the file from that byte and also accepts 206. */
+    private static HttpURLConnection open(String url, long rangeStart) throws IOException {
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!UpdateChecker.isTrustedUrl(url)) throw new IOException("Untrusted update URL");
             HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
@@ -318,8 +380,12 @@ final class AppUpdater {
             connection.setReadTimeout(15_000);
             connection.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
             connection.setRequestProperty("User-Agent", "InfiniteLoopLauncher");
+            if (rangeStart > 0) {
+                connection.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+            }
             int code = connection.getResponseCode();
-            if (code == HttpURLConnection.HTTP_OK) return connection;
+            if (code == HttpURLConnection.HTTP_OK || rangeStart > 0 && code == HttpURLConnection.HTTP_PARTIAL) return connection;
             String location = connection.getHeaderField("Location");
             connection.disconnect();
             if (code >= 301 && code <= 308 && code != 304 && location != null) {

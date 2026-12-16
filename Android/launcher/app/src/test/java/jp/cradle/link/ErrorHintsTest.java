@@ -123,4 +123,14 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_REVOKED"));
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("RELAY", "RELAY_START_TIMEOUT"));
     }
+
+    @Test
+    public void theCopiedReportHasTheWholeCauseAndVersionsButNoSecrets() {
+        String detail = "x".repeat(600) + " password=hunter2\nphase=Building selected MODs status=failed exit=1";
+        String report = ErrorHints.report("MOD_APPLY", detail, "1.5.6", 34);
+        assertEquals(true, report.startsWith("Infinite Loop 1.5.6 · Android API 34\nMOD_APPLY · phase: Building selected MODs\n"));
+        assertEquals(true, report.contains("x".repeat(600)));
+        assertEquals(false, report.contains("hunter2"));
+        assertEquals("Infinite Loop 1.5.6 · Android API 34\nVPN_DENIED", ErrorHints.report("VPN_DENIED", null, "1.5.6", 34));
+    }
 }

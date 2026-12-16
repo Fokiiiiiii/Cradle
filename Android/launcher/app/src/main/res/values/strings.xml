@@ -31,6 +31,7 @@
     <string name="download_failed">Download failed. Opening the %1$s download page</string>
     <string name="allow_install">Allow installing apps from Infinite Loop, then tap again</string>
     <string name="copied_paste">Copied. Paste it in Termux and press Enter</string>
+    <string name="error_copied">Error details copied. Paste them into your support message.</string>
     <string name="client_not_found">%1$s client not found</string>
     <string name="collecting_log">Collecting client log…</string>
     <string name="select_log_folder">Select Downloads / InfiniteLoop for server logs</string>

@@ -47,6 +47,20 @@ final class ErrorHints {
         return Fix.NONE;
     }
 
+    /**
+     * The text a long press on an error copies, to paste into a support message: what failed, the whole untruncated
+     * cause, and the versions, with credentials redacted. Never more than the error itself.
+     */
+    static String report(String code, String detail, String appVersion, int api) {
+        String cause = display(code, detail);
+        StringBuilder text = new StringBuilder("Infinite Loop ").append(appVersion).append(" · Android API ").append(api)
+            .append('\n').append(code);
+        String phase = phase(detail);
+        if (!phase.isEmpty()) text.append(" · phase: ").append(phase);
+        if (cause != null && !cause.trim().isEmpty()) text.append('\n').append(cause.trim());
+        return LogRedaction.text(text.toString());
+    }
+
     /** The command that brings Termux's own packages back in step; copied for the user, never typed by them. */
     static final String TERMUX_UPGRADE_COMMAND = "apt update && apt full-upgrade -y";
 

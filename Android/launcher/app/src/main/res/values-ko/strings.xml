@@ -31,6 +31,7 @@
     <string name="download_failed">다운로드에 실패했습니다. %1$s 다운로드 페이지를 엽니다</string>
     <string name="allow_install">Infinite Loop에서 앱 설치를 허용한 뒤 다시 누르세요</string>
     <string name="copied_paste">복사했습니다. Termux에 붙여넣고 Enter를 누르세요</string>
+    <string name="error_copied">오류 세부 정보를 복사했습니다. 문의 메시지에 붙여넣으세요.</string>
     <string name="client_not_found">%1$s 클라이언트를 찾을 수 없습니다</string>
     <string name="collecting_log">클라이언트 로그 수집 중…</string>
     <string name="select_log_folder">서버 로그를 위해 Download / InfiniteLoop를 선택하세요</string>

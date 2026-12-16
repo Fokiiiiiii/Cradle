@@ -225,6 +225,8 @@ public final class MainActivity extends Activity {
     /** The errorText that {@link #errorFix} belongs to; any other errorText (or none) shows no fix button. */
     private String errorFixText;
     private ErrorHints.Fix errorFix = ErrorHints.Fix.NONE;
+    /** What a long press on {@link #errorFixText} copies for a support message. */
+    private String errorReport;
     /** The errorText whose entrance animation already played, so a re-render does not replay it. */
     private String errorAnimated;
     private String notice;
@@ -3351,6 +3353,14 @@ public final class MainActivity extends Activity {
     private void addErrorFix(LinearLayout parent, TextView message) {
         ErrorHints.Fix fix = errorText != null && errorText == errorFixText ? errorFix : ErrorHints.Fix.NONE;
         View button = null;
+        if (errorText != null && errorText == errorFixText && errorReport != null) {
+            String report = errorReport;
+            message.setOnLongClickListener(view -> {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Infinite Loop error", report));
+                Toast.makeText(this, R.string.error_copied, Toast.LENGTH_SHORT).show();
+                return true;
+            });
+        }
         if (fix != ErrorHints.Fix.NONE) {
             int label = fix == ErrorHints.Fix.ALLOW_TERMUX ? R.string.fix_allow
                 : fix == ErrorHints.Fix.TERMUX_SETTINGS ? R.string.fix_termux_settings
@@ -3975,6 +3985,7 @@ public final class MainActivity extends Activity {
         errorText = hint == 0 ? message : getString(hint, ErrorHints.phase(detail)) + "\n(" + message + ")";
         errorFix = ErrorHints.fixFor(code, detail);
         errorFixText = errorText;
+        errorReport = ErrorHints.report(code, detail, currentVersion(), android.os.Build.VERSION.SDK_INT);
         render();
     }
 

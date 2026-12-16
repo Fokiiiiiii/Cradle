@@ -14,14 +14,18 @@ from Android.runtime import clientcdn
 class PreloadCompatibilityTests(unittest.TestCase):
     def test_ready_compatible_files_do_not_stop_the_game(self):
         profile = (Path("unused"), {"matrix/test.uab": {"originals": ["a" * 40], "patched": "b" * 40}})
-        client = Mock(run=Mock(return_value="b" * 40))
+        path = "/sdcard/Android/data/com.kurogame.punishing.grayraven.jp/files/document/"
+        profile[1]["launch/index"] = {"originals": ["c" * 40], "patched": "d" * 40}
+        reply = f"{'d' * 40}  {path}launch/index\nRish warning\n{'b' * 40}  {path}matrix/test.uab"
+        client = Mock(run=Mock(return_value=reply))
         self.assertFalse(clientcdn.apply_preload_compatibility(client, "com.kurogame.punishing.grayraven.jp",
                                                               "c" * 40, profile))
         self.assertNotIn("force-stop", client.run.call_args.args[0])
 
     def test_foreign_asset_is_rejected_before_stopping_game(self):
         profile = (Path("unused"), {"matrix/test.uab": {"originals": ["a" * 40], "patched": "b" * 40}})
-        client = Mock(run=Mock(return_value="d" * 40))
+        path = "/sdcard/Android/data/com.kurogame.punishing.grayraven.jp/files/document/matrix/test.uab"
+        client = Mock(run=Mock(return_value=f"{'d' * 40}  {path}"))
         with self.assertRaisesRegex(ValueError, "modified by another patch"):
             clientcdn.apply_preload_compatibility(client, "com.kurogame.punishing.grayraven.jp",
                                                   "c" * 40, profile)

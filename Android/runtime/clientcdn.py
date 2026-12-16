@@ -378,19 +378,28 @@ def apply_preload_compatibility(partner, package: str, matrix_sha: str, profile)
     locations = " ".join(q(document + "/" + rel) for rel in files)
     checks = (
         f"set -eu; {verify_index}; for f in {locations}; do "
-        'test ! -L "$f"; if [ -f "$f" ]; then sha1sum "$f" | cut -d " " -f1; '
-        'elif [ ! -e "$f" ]; then printf "%s\\n" missing; else exit 1; fi; done'
+        'test ! -L "$f"; if [ -f "$f" ]; then sha1sum "$f"; '
+        'elif [ ! -e "$f" ]; then printf "missing  %s\\n" "$f"; else exit 1; fi; done'
     )
-    installed = partner.run(checks, verify_exit=True).splitlines()
-    if len(installed) != len(files):
+    installed = {}
+    expected_paths = {document + "/" + rel: rel for rel in files}
+    for line in partner.run(checks, verify_exit=True).splitlines():
+        match = re.fullmatch(r"([a-fA-F0-9]{40}|missing) [ *](.+)", line)
+        if match is None or match[2] not in expected_paths:
+            continue
+        rel = expected_paths[match[2]]
+        if rel in installed:
+            raise ValueError("Duplicate verification for a preload compatibility file")
+        installed[rel] = "" if match[1] == "missing" else match[1].lower()
+    if installed.keys() != files.keys():
         raise ValueError("Could not verify installed preload compatibility files")
     pending = []
-    for (rel, entry), digest in zip(files.items(), installed, strict=True):
+    for rel, entry in files.items():
+        digest = installed[rel]
         if digest == entry["patched"]:
             continue
-        digest = "" if digest == "missing" else digest
         if digest not in entry["originals"]:
-            raise ValueError("A preload compatibility target was modified by another patch")
+            raise ValueError(f"Preload compatibility target was modified by another patch: {rel}")
         pending.append((rel, entry["patched"], digest))
     if not pending:
         return False

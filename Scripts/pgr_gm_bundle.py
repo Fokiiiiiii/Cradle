@@ -360,18 +360,35 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         if reader.type.name != "TextAsset":
             continue
         asset = reader.parse_as_object()
-        if asset.m_Name in names:
+        if asset.m_Name in names or (lua and asset.m_Name == "XMain.lua"):
             if asset.m_Name in assets:
                 raise ValueError("Duplicate target Lua asset")
             assets[asset.m_Name] = asset
             asset_ids[asset.m_Name] = reader.path_id
-    if assets.keys() != names:
+    if not names.issubset(assets):
         raise ValueError("Lua bundle is missing a required MOD asset")
 
     login = assets["XLoginManager.lua"].m_Script
     if gate_origin_value is not None:
         login = patch_gate_login(login, gate_origin_value, gate_region)
     runtime = build_preload_runtime(mods, gm=gm, lua=lua)
+    boot = assets.get("XMain.lua")
+    load_from_main = (
+        lua and boot is not None and "XMain.Step2 = function()" in boot.m_Script
+        and "XMVCA:InitAllAgencyRpc()" in boot.m_Script
+    )
+    if load_from_main:
+        boot.m_Script += (
+            "\nlocal __ascnetOriginalStep2 = XMain.Step2\n"
+            "local __ascnetStarted = false\n"
+            "XMain.Step2 = function(...)\n"
+            "    __ascnetOriginalStep2(...)\n"
+            "    if __ascnetStarted then return end\n"
+            "    __ascnetStarted = true\n"
+            + runtime + "\nend\n"
+        )
+        boot.save()
+        runtime = ""
     gm_manager = ""
     if gm:
         gm_manager = apply_diff(
@@ -388,6 +405,8 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
     rebuilt = _protected_bundle(original, serialized)
     expected = {name: asset.m_Script for name, asset in assets.items()}
     changed = {asset_ids["XLoginManager.lua"]}
+    if load_from_main:
+        changed.add(asset_ids["XMain.lua"])
     if gm:
         changed.add(asset_ids["XGmTestManager.lua"])
 

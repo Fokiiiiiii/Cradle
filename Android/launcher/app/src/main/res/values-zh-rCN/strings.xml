@@ -319,6 +319,7 @@
     <string name="official_apk_failed_title">无法安装游戏</string>
     <string name="official_apk_err_signer">这些文件不是游戏发行商签名的，或属于其他商店版本。请从可信来源重新下载。</string>
     <string name="official_apk_err_not_apk">该文件不是 APK。请选择游戏的 .apk 文件，或单个 .xapk 文件。</string>
+    <string name="official_apk_err_abi">这些文件是游戏的 32 位（或非 ARM）版本。请改为下载 arm64-v8a 版本。</string>
     <string name="official_apk_err_incomplete">缺少部分游戏文件。请一次选择游戏的全部 .apk 文件，或单个 .xapk 文件。</string>
     <string name="official_apk_err_mixed">这些文件来自不同的游戏版本。请只使用同一次下载的文件。</string>
     <string name="official_apk_err_package">这些文件属于其他游戏或其他地区。请选择本应用中所选地区的文件。</string>

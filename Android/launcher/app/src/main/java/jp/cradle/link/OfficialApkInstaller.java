@@ -152,7 +152,12 @@ final class OfficialApkInstaller {
             }
 
             Part base = verifySet(parts, packageName);
-            if (localPatch && !nativePatched) throw new IOException("Include the APK containing the ARM64 game loader");
+            if (localPatch && !nativePatched) {
+                String other = otherAbiSplit(seenSplits);
+                // APK sites sometimes hand out the 32-bit build even when arm64 was asked for: say so, not "missing".
+                if (other != null) throw new IOException("Not the ARM64 build: only " + other + " was selected");
+                throw new IOException("Include the APK containing the ARM64 game loader");
+            }
             if (current != null && base.version() == current.getLongVersionCode() && current.splitNames != null &&
                     !seenSplits.containsAll(java.util.Arrays.asList(current.splitNames))) {
                 throw new IOException("Some installed split APKs are missing");
@@ -202,6 +207,16 @@ final class OfficialApkInstaller {
         }
         if (names.isEmpty()) throw new IOException("Not an APK or APK bundle");
         return names;
+    }
+
+    /** The ABI split of a set that has no arm64 one (e.g. "config.armeabi_v7a"), or null. */
+    static String otherAbiSplit(Set<String> splits) {
+        String other = null;
+        for (String split : splits) {
+            if (split.equals("config.arm64_v8a")) return null;
+            if (split.startsWith("config.armeabi") || split.startsWith("config.x86")) other = split;
+        }
+        return other;
     }
 
     static void extractEntry(File bundle, String name, File target) throws IOException {

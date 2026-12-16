@@ -86,6 +86,7 @@ final class ErrorHints {
         if (lower.contains("no space left") || lower.contains("enospc")) return R.string.err_no_space;
         if (text.contains("official signing certificate") || text.contains("Certificate does not match")) return R.string.official_apk_err_signer;
         if (text.contains("Not an APK")) return R.string.official_apk_err_not_apk;
+        if (text.contains("Not the ARM64 build")) return R.string.official_apk_err_abi;
         if (text.contains("Incomplete APK set") || text.contains("split APKs are missing") || text.contains("ARM64 game loader"))
             return R.string.official_apk_err_incomplete;
         if (text.contains("versions do not match")) return R.string.official_apk_err_mixed;

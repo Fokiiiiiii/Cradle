@@ -319,6 +319,7 @@
     <string name="official_apk_failed_title">ゲームをインストールできませんでした</string>
     <string name="official_apk_err_signer">このファイルはゲーム配信元の署名ではないか、別ストア版です。信頼できる配布元から再度ダウンロードしてください。</string>
     <string name="official_apk_err_not_apk">これはAPKファイルではありません。ゲームの.apkファイル、または1つの.xapkファイルを選んでください。</string>
+    <string name="official_apk_err_abi">これはゲームの32ビット版（またはARM以外向け）です。arm64-v8a版をダウンロードしてください。</string>
     <string name="official_apk_err_incomplete">ゲームの一部のファイルが足りません。ゲームの.apkファイルをすべてまとめて選ぶか、1つの.xapkファイルを選んでください。</string>
     <string name="official_apk_err_mixed">異なるバージョンのファイルが混ざっています。1回のダウンロードで得たファイルだけを使ってください。</string>
     <string name="official_apk_err_package">別のゲームまたは別リージョンのファイルです。このアプリで選んだリージョンのファイルを選んでください。</string>

@@ -91,4 +91,13 @@ public final class OfficialApkInstallerTest {
         java.nio.file.Files.write(text.toPath(), new byte[] {1, 2, 3});
         assertThrows(IOException.class, () -> OfficialApkInstaller.bundleEntries(text));
     }
+
+    @Test
+    public void aSetWithOnlyA32BitAbiSplitIsNamedAsSuch() {
+        assertEquals("config.armeabi_v7a", OfficialApkInstaller.otherAbiSplit(Set.of("", "AssetPack", "config.armeabi_v7a")));
+        assertEquals(null, OfficialApkInstaller.otherAbiSplit(Set.of("", "config.armeabi_v7a", "config.arm64_v8a")));
+        assertEquals(null, OfficialApkInstaller.otherAbiSplit(Set.of("", "config.en")));
+        assertEquals(R.string.official_apk_err_abi,
+            ErrorHints.officialApk("IOException: Not the ARM64 build: only config.armeabi_v7a was selected"));
+    }
 }

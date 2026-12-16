@@ -26,9 +26,10 @@ BpBuyUnavailableTip	Advanced Protocol is currently unavailable for purchase
 BpBuyLabel	Purchase	
 BpOwnedLabel	Owned	
 BpUnavailableLabel	Unavailable	
-PlanLimitedRewardTips	期間限定報酬は{0}後販売終了	913
-CoreRewardTitle	目玉報酬	
-BpSwitchTip	タップで異なる協議に切り替える	
-BpPastRewardTip	<color=#FF8673>購入済みの協議報酬</color>は保留され、報酬受取の時にまとめて受け取れます	
-LottoCountdownFormat	終了カウントダウン：{0}	
-LimitedRewardCountdownFormat	期間限定報酬：{0}	
+PlanLimitedRewardTips	Limited-time rewards expire in {0}	913
+CoreRewardTitle	Core Reward	
+CoreRewardBubbleRewardId	704007	
+BpSwitchTip	Tap to switch between Protocols	
+BpPastRewardTip	<color=#FF8673>Rewards from purchased protocols</color> are retained and will be collected together with your current rewards.	
+LottoCountdownFormat	Ends in: {0}	
+LimitedRewardCountdownFormat	Limited-Time Reward: {0}	

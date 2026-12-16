@@ -620,6 +620,10 @@ namespace AscNet.Common.MsgPack
         public List<Object>? WeekActivityInfos { get; set; } = new();
         public List<Int32> BluePointSet { get; set; } = new();
         public List<Int64> RedPointSet { get; set; } = new();
+        public List<Int32> UnlockSeniorManualIds { get; set; } = new();
+        public Dictionary<Int32, List<Int32>> GetAdditionRewardInfos { get; set; } = new();
+        public List<Int32> ReissueExtRewardPlanIds { get; set; } = new();
+        public Dictionary<Int32, List<Int32>> GetManualAdditionRewardIds { get; set; } = new();
     }
 
     [global::MessagePack.MessagePackObject(true)]
@@ -674,6 +678,26 @@ namespace AscNet.Common.MsgPack
         public RedPointRecords RedPointRecords { get; set; } = new();
         public AudioPlayerLoginData AudioPlayerLoginData { get; set; } = new();
         public PlayerKeyPadSetting? KeyPadSetting { get; set; }
+        public List<Int32> HaveMainUiSkinIds { get; set; } = new();
+        public Int32 UseMainUiSkinId { get; set; }
+        public EvolutionHeadPortraitData EvolutionHeadPortraitData { get; set; } = new();
+        public Dictionary<Int32, Object> UrlContigDictionary { get; set; } = new();
+        public Dictionary<Int32, Int32> FashionActionCounts { get; set; } = new();
+        public List<BigWorldStageData>? BigWorldStageDataList { get; set; }
+        public List<BigWorldMainlineMainData>? BigWorldMainlineMainDataList { get; set; }
+        public Dictionary<Int32, Int32>? BigWorldMainlineMessageState { get; set; }
+    }
+
+    [MessagePackObject(true)]
+    public sealed class FashionActionCountNotify
+    {
+        public Dictionary<Int32, Int32> FashionActionCounts { get; set; } = new();
+    }
+
+    [MessagePackObject(true)]
+    public sealed class NotifyUrlConfig
+    {
+        public Dictionary<Int32, Object> UrlContigDictionary { get; set; } = new();
     }
 
     [MessagePackObject(true)]
@@ -2614,7 +2638,7 @@ public sealed class NotifyBfrtProgressInfo
     public class NotifyItemDataList
     {
         public List<Item> ItemDataList { get; set; } = new();
-        public dynamic? ItemRecycleDict { get; set; } = new Dictionary<int, object>();
+        public Dictionary<int, List<ItemRecycleData>> ItemRecycleDict { get; set; } = new();
     }
 
 

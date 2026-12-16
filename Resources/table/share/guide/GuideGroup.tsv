@@ -12,15 +12,15 @@ Id	Priority	Ignore	Desc	GuideType	ConditionId[1]	ConditionId[2]	ConditionId[3]	C
 50203	50203	0	Complete 1-4 Guide: Lucia Upgrade (Originally Lucia Skill Upgrade)	1	70102	863074			50203	UiBattleRoleRoom		0	50201
 50301	50301	0	Complete 1-4 Guide: Lucia Upgrade (Originally Lucia Skill Upgrade)	1	70103				50301	UiMain		0	50301
 50610	50610	0	Complete 1-4 Guide: Thunderbolt Manual	1	84100111	863057			50610	UiMain		0	50610
-50611	50611	0	Complete 1-4 Guide: Thunderbolt Manual	1	70103	863057			50611	UiMain	GridBtnActivity13	0	50611
+50611	50611	0	Complete 1-4 Guide: Firestorm Manual	1	70103	863057			50611	UiMain	GridBtnActivity13	0	50611
 50612	50612	0	Complete 1-6 Guide: Memory Equipment (Originally 1-8 Guide: Promotion)	1	863065	863066			50612	UiMain		0	50612
-50613	50613	0	Complete 1-8 Guide: Member Info (Originally 2-1 Return to Main Story Guide)	1	84100112	863060			50613	UiMain	GridBtnActivity13	0	50613
-50614	50614	0	Complete 1-8 Guide: Check Research	1	84100112	863280	863284	363	50614	UiWheelchairManualMain		0	50614
-50615	50615	0	1-12 ガイドファイアマニュアル 火ヴィラフォローを完了	1	84100112	863281	863285		50615	UiWheelchairManualMain		0	50615
-50616	50616	0	Lv11 任務画面から 火ヴィラを受取	1	770417	863106			50616	UiFubenMainLineChapter|UiMain		0	50616
-50617	50617	0	Lv11 ファイアマニュアル 火ヴィラの指南に進む	1	863090	863282			50617	UiWheelchairManualMain		0	50617
-50618	50618	0	Lv11 ファイアマニュアル 後続をフォロー	1	863091				50618	UiWheelchairManualMain		0	50618
-50619	50619	0	Lv22 ファイアマニュアル 残りの任務をフォロー	1	770424	863092			50619	UiMain	GridBtnActivity13	0	50619
+50613	50613	0	Complete 1-12 Guide: Firestorm Manual Claim Lucia: Pyroath	1	84100112	863060			50613	UiMain	GridBtnActivity13	0	50613
+50614	50614	0	Complete 1-12 Guide: Firestorm Manual Lucia: Pyroath Tutorial	1	84100112	863280	863284	363	50614	UiWheelchairManualMain		0	50614
+50615	50615	0	Complete 1-12 Guide: Firestorm Manual Check Vera: Geiravor	1	84100112	863281	863285		50615	UiWheelchairManualMain		0	50615
+50616	50616	0	Lv.11 Guide: Claim Vera: Geiravor from the mission screen	1	770417	863106			50616	UiFubenMainLineChapter|UiMain		0	50616
+50617	50617	0	Lv.11 Firestorm Manual Guide: Start the Vera: Geiravor tutorial	1	863090	863282			50617	UiWheelchairManualMain		0	50617
+50618	50618	0	Lv.11 Firestorm Manual Guide: Check upcoming missions	1	863091				50618	UiWheelchairManualMain		0	50618
+50619	50619	0	Lv.22 Firestorm Manual Guide: Check remaining missions	1	770424	863092			50619	UiMain	GridBtnActivity13	0	50619
 50401	50401	0	Lv11 引导新手目标	1	770417				50401	UiTask		0	50401
 50501	51602	0	Lv24 引导意识装备	1	863061	863071	363		50501	UiMain		0	50501
 50701	50701	0	Complete 1-8 Unlock Research to get R&D Tickets	1	770402				50701	UiMain		1300	50701
@@ -897,7 +897,6 @@ Id	Priority	Ignore	Desc	GuideType	ConditionId[1]	ConditionId[2]	ConditionId[3]	C
 65214	65214	0	v7.0 relink装备	1	862112	774800	864025		65214	UiDlcRelinkRoom		0	65214
 65215	65215	0	v7.0 relink潜能	1	862112	774800	864026		65215	UiDlcRelinkRoom|UiDlcRelinkRoom		0	65215
 65216	65216	0	v7.0 relink深数作战	1	863300	774800	863291	864023	65216	UiDlcRelinkRoom		0	65216
-65217	65217	0	v7.0 relink角色解锁	1	774800	864018			65217	UiDlcRelinkRoom		0	65217
 65221	65221	1	v7.0 跑马2.0主界面	1	774800	863112	863288		65221	UiRaceMain		0	65221
 65222	65222	1	v7.0 跑马2.0应援界面	1	774800	863112	863288		65222	UiRacePredict|UiRacePopupEventRecordToday		0	65222
 65223	65223	1	v7.0 跑马2.0赛程（主界面触发）	1	774800	863112	863288	863289	65223	UiRaceMain		0	65223
@@ -910,6 +909,7 @@ Id	Priority	Ignore	Desc	GuideType	ConditionId[1]	ConditionId[2]	ConditionId[3]	C
 65236	65236	0	v7.0 大染色2.0 3-1	1	862112	774800	863296		65236	UiDyeMergeGame		0	65236
 65237	65237	0	v7.0 大染色2.0 4-1	1	862112	774800	863297		65237	UiDyeMergeGame		0	65237
 65238	65238	0	v7.0 大染色2.0 4-4	1	862112	774800	863298		65238	UiDyeMergeGame		0	65238
+65217	65217	0	v7.0 relink角色解锁	1	774800	864018			65217	UiDlcRelinkRoom		0	65217
 65241	65241	0	v7.0 新主线挑战模式	1	850000				65241	UiMainLineBWChapter	GuideCheckObject	0	65241
 65242	65242	0	v7.0 新主线挑战模式关卡机制	1	850000				65242	UiMainLineBWDetailBattleChallenge		0	65242
 65243	65243	0	v7.0 新主线战术特化	1	850000	863299			65243	UiMainLineBWChapter	BtnCharacterCulture	0	65243

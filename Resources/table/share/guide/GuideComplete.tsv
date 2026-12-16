@@ -11,18 +11,18 @@ Id	Desc	Param[1]	Param[2]	Param[3]	Param[4]	Param[5]	Param[6]	Param[7]	Param[8]	
 50202	Guide to upgrade Liv	1									
 50203	Guide to deploy Liv	1									
 50301	Complete 1-4 Guide: Lucia Upgrade (Originally Lucia Skill Upgrade)	1									
-50611	Complete 1-4 Guide: Thunderbolt Manual	1									
+50611	Complete 1-4 Guide: Firestorm Manual	1									
 50401	Complete 1-6 Guide: Beginner Target	1									
 50501	Complete 1-6 Guide: Memory Equipment (Originally 1-8 Guide: Promotion)	1									
 50610	Complete 1-4 Guide: Thunderbolt Manual	1									
 50612	Complete 1-6 Guide: Memory Equipment (Originally 1-8 Guide: Promotion)	1									
-50613	Complete 1-8 Guide: Member Info (Originally 2-1 Return to Main Story Guide)	1									
-50614	Complete 1-8 Guide: Check Research	1									
-50615	1-12 ガイドファイアマニュアル 火ヴィラフォローを完了	1									
-50616	Lv11 任務画面から 火ヴィラを受取	1									
-50617	Lv11 ファイアマニュアル 火ヴィラの指南に進む	1									
-50618	Lv11 ファイアマニュアル 後続をフォロー	1									
-50619	Lv22 ファイアマニュアル 残りの任務をフォロー	1									
+50613	Complete 1-12 Guide: Firestorm Manual Claim Lucia: Pyroath	1									
+50614	Complete 1-12 Guide: Firestorm Manual Lucia: Pyroath Tutorial	1									
+50615	Complete 1-12 Guide: Firestorm Manual Check Vera: Geiravor	1									
+50616	Lv.11 Guide: Claim Vera: Geiravor from the mission screen	1									
+50617	Lv.11 Firestorm Manual Guide: Start the Vera: Geiravor tutorial	1									
+50618	Lv.11 Firestorm Manual Guide: Check upcoming missions	1									
+50619	Lv.22 Firestorm Manual Guide: Check remaining missions	1									
 50601	4★ katana Distribution	1									
 50602	Equip 4★ katana	1									
 50603	Enhance 4★ katana	1									
@@ -905,7 +905,6 @@ Id	Desc	Param[1]	Param[2]	Param[3]	Param[4]	Param[5]	Param[6]	Param[7]	Param[8]	
 65214	v7.0 relink装备	1									
 65215	v7.0 relink潜能	1									
 65216	v7.0 relink深数作战	1									
-65217	v7.0 relink角色解锁	1									
 65221	v7.0 跑马2.0主界面	1									
 65222	v7.0 跑马2.0应援界面	1									
 65223	v7.0 跑马2.0赛程	1									
@@ -918,6 +917,7 @@ Id	Desc	Param[1]	Param[2]	Param[3]	Param[4]	Param[5]	Param[6]	Param[7]	Param[8]	
 65236	v7.0 大染色2.0 3-1	1									
 65237	v7.0 大染色2.0 4-1	1									
 65238	v7.0 大染色2.0 4-4	1									
+65217	v7.0 relink角色解锁	1									
 65241	v7.0 新主线挑战模式	1									
 65242	v7.0 新主线挑战模式关卡机制	1									
 65243	v7.0 新主线战术特化	1									

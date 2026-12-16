@@ -388,4 +388,5 @@ UseItemSpecialDropId	1050
 UseItemSpecialDropTimeId	50114
 SeasonCardPurchasePackageId	10009
 AnnounceRecruitCdSec	30
-AnnounceRecruitTitleLimit	30
+AnnounceRecruitTitleLimit	40
+SeasonCardCPurchasePackageId	90945

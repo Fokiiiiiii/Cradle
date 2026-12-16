@@ -1451,16 +1451,16 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 8011	6	UiTask		Go to Mission (Guide)	10435	1	1	0	0										
 8012	7	OnOpenMainLineStage		Main Story Chapter 9		1	10090101												
 8013	7	SkipToWheelchairManualMainUi		Clear the Lucia: Crimson Weave Tutorial Stage in the manual		1	0	7											
-8014	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
+8014	7	SkipToCharacterV2P6		Go to Members - Pyroath	101	1	1021006												
 8015	1	UiCourseMain		Go to Exam Course Screen	1802	1							1						
 8016	7	OnOpenMainLineStage		Main Story Chapter 9		1	10090101												
 8017	7	SkipToTeamRecommendView	0	Go to Team Upgrade Recommendations	0	1	1021006					0	0	0					
-8018	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
+8018	7	SkipToCharacterV2P6		Go to Members - Pyroath	101	1	1021006												
 8019	8	SkipDormWork		Go to Chores	902	1													
 8020	7	OnOpenGuild		Go to Guild	1901	1							1						
 8021	7	OnOpenUiArena		War Zone	10204	1							1						
 8022	1	UiNewFuben		Go to Main Stage		1													
-8023	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
+8023	7	SkipToCharacterV2P6		Go to Members - Pyroath	101	1	1021006												
 8024	7	SkipToWheelchairManualMainUi		Clear all Tutorial Stages in the manual		1	0	7											
 8025	1	UiTrial		Go to Memory Rescue	1601	1	22						1						
 8026	1	UiCourseCombatlicense		Go to Exam Screen	1802	1							1						
@@ -1468,17 +1468,17 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 8028	1	UiNewFuben		Go to Main Stage		1													
 8029	1	UiNewFuben		Go to Commandant Level Up (new battle screen)		1													
 8030	4	UiMain		Go to Main Screen (login for 7 days)		1													
-8031	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
+8031	7	SkipToCharacterV2P6		Go to Members - Pyroath	101	1	1021006												
 8032	7	SkipUiNewFubenChapterBfrt	1	Go to Stronghold Chapter List (Jump to the latest chapter)	10103	1													
 8033	7	SkipToStrongholdMain		Norman Revival Plan	10205	1													
 8034	1	UiNewFuben		Go to Main Stage		1													
 8035	1	UiNewFuben		Go to Commandant Level Up (new battle screen)		1													
-8036	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
+8036	7	SkipToCharacterV2P6		Go to Members - Pyroath	101	1	1021006												
 8037	1	UiTrial		Go to Memory Rescue	1601	1	22						1						
 8038	1	UiCourseCombatlicense		Go to Exam Screen	1802	1							1						
 8039	7	SkipToFubenAssign		Advance to Border Pact	10311	1													
 8040	1	UiNewFuben		Go to Commandant Level Up (new battle screen)		1													
-8041	7	SkipToCharacterV2P6		Advance to Members - Crimson Weave	101	1	1021006												
+8041	7	SkipToCharacterV2P6		Go to Members - Pyroath	101	1	1021006												
 8042	7	SkipToTransfinite		Clash Reflection	10451														
 8043	1	UiCourseCombatlicense		Go to Exam Screen	1802	1							1						
 8044	7	SkipToFubenAssign		Advance to Border Pact	10311	1													
@@ -1650,7 +1650,7 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 10005	6	UiBag		Recycle 5★ Memory	301	1	2	0	0										
 10006	6	UiBag		Recycle 6★ Memory	301	1	2	0	0						UiTemple2Shop				
 10007	8	SkipDormMain		Dormitory Event	902	1													
-10008	6	UiPurchase		Obtain Pack	5	1	2	0	0										
+10008	6	UiPurchase		Supply Pack	5	1	2	0	0										
 10009	7	OnOpenUiFubenBossSingle		Phantom Pain Cage	10203	1							1						
 10010	4			Recycle HQ Facility	901	1													
 10011	7	OnOpenMainlineSubtab		Interlude	1701	1	2												
@@ -3448,7 +3448,7 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 20418	6	UiPurchase	0	Reserved String	3	1	2	0	5			0	0	0				2026/11/5 5:00	2026/12/16 23:00
 20419	7	SkipToMainLine2	0		0	1	1044					0	0	0					
 20420	7	SkipToCharacterV2P6	0		101	1	1431003					0	0	0					
-20421	7	SkipToAnniversaryPreHeating	0		10522	1						0	0	0					
+20421	7	SkipToAnniversaryPreHeating	0		10522	1						1050153	0	0					
 80330	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/11/5 0:00	2026/12/16 23:00
 80331	6	UiShop	3	Coating Shop	1001	1	6	0	504			0	0	0				2026/12/16 23:00	
 80332	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/11/5 0:00	2026/12/16 23:00
@@ -3456,60 +3456,63 @@ SkipId	Origin	UiName	ParamId	Explain	FunctionalId	IsHideFunc	CustomParams[1]	Cus
 80334	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/11/5 0:00	2026/12/16 23:00
 80335	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/11/5 0:00	2026/12/16 23:00
 80336	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/11/5 0:00	2026/12/16 23:00
-189074	10	XReCallActivity	19	Reserved String	0	0						0	0	0					
+189074	10	XReCallActivity	19	Reserved String	10479	0						601000	0	0					
 89115	7	SkipToRegression4	0	Reserved String	0	1						0	0	0					
 90082	7	SkipToSkyTowerMain	0	Reserved String	10514	1						774800	1	51011					
 1300718	6	UiActivityBriefBase	0	EN4.9活动主题面板deeplink	10303	1	0	0	0			0	0	2160723					
 1300719	7	SkipToNewDrawMain	0	EN4.9莱亚卡池deeplink	401	1	1526					0	0	2160724					
 1300654	7	OpenUiPaintingExperiencePass	0	涂装试玩-4.9莱亚	0	0	141					1050153	0	0					
 1300655	7	OpenUiPaintingExperiencePass	0	涂装试玩-4.9小梅	0	0	140					1050153	0	0					
+40209	2	UiAutoWindow	210	v4.9跨7.0预热打脸	0	1						1050153	0	0					
 40210	2	UiAutoWindow	211	7.0卡俄斯特效皮	0	1						1050153	0	0					
 40211	2	UiAutoWindow	212	7.0海伦汀特效皮	0	1						1050153	0	0					
 40212	2	UiAutoWindow	213	7.0冰毛国分500卡池皮	0	1						1050153	0	0					
-50129	2	UiSignBanner	121	【毎回新規作成】v7.0 5日返礼ログインポップアップ移動	0	1						0	0	0					
-50130	2	UiSignBanner	122	7.0バージョンログイン	0	1						0	0	52905					
-50131	2	UiSignBanner	123	7.0元日ログイン	0	1						0	0	52906					
-50132	2	UiSignBanner	124	7.0周年ログイン	0	1						0	0	52907					
+50129	2	UiSignBanner	121	[Each Create New] To v7.0 5-Day Boon Sign-in Prompt Window	0	1						0	0	0					
+50130	2	UiSignBanner	122	7.0 Version Sign-in	0	1						0	0	52905					
+50131	2	UiSignBanner	123	7.0 New Year's Day Sign-in	0	1						0	0	52906					
+50132	2	UiSignBanner	124	7.0 Anniversary Sign-in	0	1						0	0	52907					
 50133	2	UiSignBanner	125	7.0双周签到	0	1						0	0	52935					
-539	7	SkipToMainLineBW	0	新本編第45章	10104	1	1045					0	0	0					
-7147	7	SkipToPartnerTeachingChapter	0	補機テストプレイ指南へ-第40章	1801	1	40					0	0	0					
-7221	7	SkipToNewDrawGroup	0	開発へ	401	1	1	1				0	0	0					
-8047	7	SkipToWheelchairManualMainUi	0	ファイアマニュアル段階報酬	10478	1	0	1				0	1	0					
-8048	7	SkipToWheelchairManualMainUi	0	ファイアマニュアルBP報酬	10478	1	0	2				0	1	0					
-8049	7	SkipToWheelchairManualMainUi	0	ファイアマニュアルサンダー開発	10478	1	0	4				0	1	0					
-8050	7	SkipToWheelchairManualMainUi	0	ファイアマニュアルファイア開発	10478	1	0	5				0	1	0					
-8051	7	SkipToCharacterV2P6	0	隊員機能-ヴィラへ	101	1	1131004					0	0	0					
-8052	6	UiEquipPreviewV2P6	0	武器詳細-ヴィラ専用武器へ	101	1	2546001					0	0	0					
-19086	7	SkipToCharacterV2P6	0	隊員機能へ	101	1	1441003					0	0	0					
-20422	7	SkipToCharacterStory	0	カイウス好感度シナリオへ	1402	1	1441003					1050153	1	0					
+539	7	SkipToMainLineBW	0	New Main Story Chapter 45	10104	1	1045					0	0	0					
+7147	7	SkipToPartnerTeachingChapter	0	To CUB Tutorial Trial - Chapter 40	1801	1	40					0	0	0					
+8047	7	SkipToWheelchairManualMainUi	0	Thunderblaze Manual Phase Rewards	10478	1	0	1				0	1	0					
+8048	7	SkipToWheelchairManualMainUi	0	Thunderblaze Manual BP Reward	10478	1	0	2				0	1	0					
+8049	7	SkipToWheelchairManualMainUi	0	Thunderblaze Manual Thunderbolt Research	10478	1	0	4				0	1	0					
+8050	7	SkipToWheelchairManualMainUi	0	Thunderblaze Manual Thunderblaze Research	10478	1	0	5				0	1	0					
+8051	7	SkipToCharacterV2P6	0	Advance to Members - Vera	101	1	1131004					0	0	0					
+8052	6	UiEquipPreviewV2P6	0	Advance to Weapon Details - Vera Exclusive Weapon	101	1	2546001					0	0	0					
+19086	7	SkipToCharacterV2P6	0	Go to Members	101	1	1441003					0	0	0					
+20422	7	SkipToCharacterStory	0	Go to Chaos Affection Story	1402	1	1441003					1050153	1	0					
 20423	7	SkipToCharacterV2P6	0		101	1	1441003					0	0	0					
 20424	7	SkipToMainLineBW	0		10104	1	1045					0	0	0					
 20425	7	OnOpenGacha	0		1308	1	54	1				0	0	0					
-20426	6	UiFubenPracticeStageListRoot	0	セリカのカイウス戦闘講座へ（33期の後、移動id追加）	10325	1	54					0	1	0					
-20427	7	SkipToNewDrawGroup	0	【v7.0卡俄斯】前往主题卡池	401	1	11					0	0	0				2026/12/17 5:00	2027/1/28 5:00
-20428	6	UiPurchase	0	【v7.0卡俄斯】前往涂装补给包	3	1	2	0	5			0	0	0				2026/12/17 5:00	2027/1/28 5:00
-80337	6	UiPurchase	0	塗装補給パックを購入	5	1	2	0	5			0	0	0				2026/12/17 5:00	2027/1/28 5:00
-80338	6	UiShop	3	塗装ストア	1001	1	6	0	502			0	0	0				2027/1/28 5:00	
-80339	6	UiPurchase	0	塗装補給パックを購入	5	1	2	0	5			0	0	0				2026/12/17 5:00	2027/1/28 5:00
-80340	7	OnOpenGacha	0	イベント「拭剣問塵」へ	403	1	54					0	0	0				2026/12/17 5:00	2027/1/28 5:00
-80341	7	OnOpenGacha	0	イベント「拭剣問塵」へ	403	1	54	0				0	0	52000					
-80342	6	UiPurchase	0	塗装補給パックを購入	5	1	2	0	5			0	0	0				2026/12/17 5:00	2027/1/28 5:00
-80343	6	UiShop	3	塗装ストア	1001	1	6	0	504			0	0	0				2027/1/28 5:00	
-80344	6	UiPurchase	0	塗装補給パックを購入	5	1	2	0	5			0	0	0				2026/12/17 5:00	2027/1/28 5:00
+20426	6	UiFubenPracticeStageListRoot	0	To Chaos: Celica's Class (New jump ID after the 33rd event)	10325	1	54					0	1	0					
+20427	7	SkipToNewDrawGroup	0	【v7.0卡俄斯】前往主题卡池	401	1	11					0	0	0				2026/12/17 5:00	2027/1/27 5:00
+20428	6	UiPurchase	0	【v7.0卡俄斯】前往涂装补给包	3	1	2	0	5			0	0	0				2026/12/17 5:00	2027/1/27 5:00
+80337	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/12/17 0:00	2027/1/27 23:00
+80338	6	UiShop	3	Coating Shop	1001	1	6	0	502			0	0	0				2027/1/27 23:00	
+80339	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/12/17 0:00	2027/1/27 23:00
+80340	7	OnOpenGacha	0	Go to Event [The Sword's Reflection]	403	1	54					0	0	0				2026/12/17 0:00	2027/1/27 23:00
+80341	7	OnOpenGacha	0	Go to Event [The Sword's Reflection]	403	1	54	0				0	0	52000					
+80342	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/12/17 0:00	2027/1/27 23:00
+80343	6	UiShop	3	Coating Shop	1001	1	6	0	504			0	0	0				2027/1/27 23:00	
+80344	6	UiPurchase	0	Purchase Coating Supply Pack	5	1	2	0	5			0	0	0				2026/12/17 0:00	2027/1/27 23:00
 89116	10	XActivityCenter	0	跳转到7.0活动中心	0	1						0	0	0					
 90083	1	UiLoginVideoV7P0	0	7.0神卡登录视频	0	1						0	0	0					
-90084	7	SkipToNewDrawMain	0	ラディクスカイウス開発へ	401	1	1536					0	0	0					
-90085	7	SkipToNewDrawMain	0	ラディクスα開発へ	401	1	1546					0	0	0					
+90084	7	SkipToNewDrawMain	0	Go to Phylotree Chaos Research	401	1	1536					0	0	0					
+90085	7	SkipToNewDrawMain	0	Go to Phylotree Alpha Research	401	1	1546					0	0	0					
 90089	10	XActivityCenter	0	跳转至首充活动界面	0	1	1006					0	0	0					
 90090	10	XActivityCenter	0	跳转至7.0周年面板	0	1	70402					0	0	0					
-1100254	10	XActivityCenter	0	JP7.0活动面板deeplink	0	1						0	0	2121406					
-1100255	7	SkipToNewDrawMain	0	JP7.0卡俄斯卡池deeplink	401	1	1536					0	0	2121407					
-1100256	7	OnOpenGacha	0	JP7.0冰毛涂装卡池deeplink	403	1	54	0				0	0	2121408					
+1300720	10	XActivityCenter	0	EN7.0活动面板deeplink	0	1						0	0	2160725					
+1300721	7	SkipToNewDrawMain	0	EN7.0卡俄斯卡池deeplink	401	1	1536					0	0	2160726					
 1300657	7	OpenUiPaintingExperiencePass	0	涂装试玩-7.0卡俄斯	10305	0	142					1050153	0	0					
 1300658	7	OpenUiPaintingExperiencePass	0	涂装试玩-7.0海伦汀	10305	0	143					1050153	0	0					
 1300659	7	OpenUiPaintingExperiencePass	0	涂装试玩-7.0阿尔法	10305	0	122					1050153	0	0					
 89117	2	UiDownloadChapter	0	Chapter download manager	0	0						0	0	0					
 90086	6	UiAnniversaryReviewEntrance	0	七周年回顾入口	10516	0						862429	0	52001					
 189075	9		20	七周年回顾H5	10516	0						862429	0	52001					
-90087	7	SkipToNewDrawGroup	0	周年開発室	401	1	17					0	0	52113					
-90088	9		21	周年動画Skip	0	0						0	0	52111					
+90087	7	SkipToNewDrawGroup	0	Anniversary Pool	401	1	17					0	0	52113					
+90088	9		21	Anniversary Animation Link	0	0						0	0	52111					
+40213	2	UiAutoWindow	214	v4.9跨7.0卡俄斯H5直播宣图	0	1						1050153	0	0					
+7221	7	SkipToNewDrawGroup	0	Go to Research	401	1	1	1				0	0	0					
+90091	9		22	卡俄斯H5	0	0						0	0	52937					
+1300722	7	OnOpenGacha	0	EN7.0冰毛涂装卡池deeplink	403	1	54	0				0	0	2160727					

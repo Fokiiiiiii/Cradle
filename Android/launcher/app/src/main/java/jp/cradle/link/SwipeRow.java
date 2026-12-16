@@ -65,6 +65,7 @@ final class SwipeRow extends FrameLayout {
         action.setBackgroundColor(shortcut ? palette.brand : palette.bad);
         action.setClickable(true);
         action.setOnClickListener(v -> {
+            if (!Widgets.TAPS.accept(android.os.SystemClock.uptimeMillis())) return;
             close();
             onAction.run();
         });

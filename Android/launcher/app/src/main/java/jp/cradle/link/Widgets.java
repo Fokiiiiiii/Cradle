@@ -15,6 +15,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class Widgets {
+    /** Shared by every screen: a double tap anywhere in the launcher runs once. */
+    static final TapGuard TAPS = new TapGuard();
+
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -81,7 +84,7 @@ final class Widgets {
         view.setBackground(background);
         view.setClickable(true);
         view.setFocusable(true);
-        view.setOnClickListener(v -> click.run());
+        view.setOnClickListener(v -> { if (TAPS.accept(android.os.SystemClock.uptimeMillis())) click.run(); });
         return view;
     }
 
@@ -223,7 +226,7 @@ final class Widgets {
 
     Button button(int style, CharSequence label, Runnable click) {
         Button button = UiKit.button(context, palette, style, label);
-        button.setOnClickListener(v -> click.run());
+        button.setOnClickListener(v -> { if (TAPS.accept(android.os.SystemClock.uptimeMillis())) click.run(); });
         return button;
     }
 

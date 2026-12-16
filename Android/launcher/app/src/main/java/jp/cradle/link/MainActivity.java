@@ -3418,7 +3418,11 @@ public final class MainActivity extends Activity {
 
     private void launchShizuku() {
         Intent launch = getPackageManager().getLaunchIntentForPackage(Dependencies.Kind.SHIZUKU.packageName);
-        if (launch == null) return;
+        if (launch == null) {
+            // Installed but with no home-screen entry (hidden or disabled): its app page is where it can be turned on.
+            openAppSettings(Dependencies.Kind.SHIZUKU.packageName);
+            return;
+        }
         shizukuRecheck = true;
         openSafely(launch);
     }

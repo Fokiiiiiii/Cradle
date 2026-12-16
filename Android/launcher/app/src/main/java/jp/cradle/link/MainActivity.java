@@ -3399,7 +3399,8 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
             parent.addView(button, params);
         }
-        if (errorText == null || errorText.equals(errorAnimated) || !UiKit.animationsEnabled(this)) return;
+        // By identity: the same failure reported again is a new string and shakes again, a re-render is not.
+        if (errorText == null || errorText == errorAnimated || !UiKit.animationsEnabled(this)) return;
         errorAnimated = errorText;
         float shake = w.dp(6);
         message.setTranslationX(shake);

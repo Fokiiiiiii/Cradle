@@ -62,7 +62,7 @@
     <string name="step_busy_hint">잠시 기다려 주세요.</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 마지막 사용</string>
-    <string name="err_server_timeout">서버가 제한 시간 내에 응답하지 않았습니다. 진단을 누르거나 로그를 내보내 파일을 보내 주세요.</string>
+    <string name="err_server_timeout">서버가 제한 시간 내에 응답하지 않았습니다. 다시 시도를 탭하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
     <string name="err_termux_missing">Termux가 설치되어 있지 않습니다. 설치하기를 탭하세요.</string>
     <string name="err_termux_permission">이 앱에 아직 Termux 제어 권한이 없습니다. 허용을 탭하세요.</string>
     <string name="err_termux_blocked">Termux를 시작하지 못했습니다. Termux 열기를 탭하고, 열리면 돌아와 다시 시도하세요.</string>

@@ -70,7 +70,7 @@
     <string name="step_busy_hint">Please wait.</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · last used</string>
-    <string name="err_server_timeout">The server did not respond in time. Tap Diagnostics, or Export Logs and send the file.</string>
+    <string name="err_server_timeout">The server did not respond in time. Tap Try again. If it happens again, tap Export Logs and send the file.</string>
     <string name="err_termux_missing">Termux is not installed. Tap Set up to install it.</string>
     <string name="err_termux_permission">This app is not allowed to control Termux yet. Tap Allow.</string>
     <string name="err_termux_blocked">Termux could not be started. Tap Open Termux, wait until it opens, then come back and try again.</string>

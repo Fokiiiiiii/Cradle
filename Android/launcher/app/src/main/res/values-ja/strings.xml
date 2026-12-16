@@ -62,7 +62,7 @@
     <string name="step_busy_hint">お待ちください。</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 最後に使用</string>
-    <string name="err_server_timeout">サーバーが時間内に応答しませんでした。診断をタップするか、ログを書き出してファイルを送ってください。</string>
+    <string name="err_server_timeout">サーバーが時間内に応答しませんでした。「もう一度試す」をタップしてください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
     <string name="err_termux_missing">Termuxがインストールされていません。「セットアップ」をタップしてインストールしてください。</string>
     <string name="err_termux_permission">このアプリにはまだTermuxを操作する許可がありません。「許可」をタップしてください。</string>
     <string name="err_termux_blocked">Termuxを起動できませんでした。「Termuxを開く」をタップし、開いたら戻ってもう一度試してください。</string>

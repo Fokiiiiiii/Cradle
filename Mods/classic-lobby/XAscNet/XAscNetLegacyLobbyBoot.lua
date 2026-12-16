@@ -217,7 +217,7 @@ local function addPickerEntry(panel)
 
     local preview = panel.SetSkinPreview
     panel.SetSkinPreview = function(self, id, ...)
-        if id == entry then return self:ClearSkinPreview() end
+        if id == entry then return end
         return preview(self, id, ...)
     end
 
@@ -256,8 +256,6 @@ local function addPickerEntry(panel)
         if not enabled() and not state.available then return end
         if type(manager.PopAllThenOpen) ~= "function" then return end
         setEnabled(not enabled())
-        self:ClearSkinPreview()
-        if type(manager.Remove) == "function" then manager.Remove("UiMain") end
         manager.PopAllThenOpen("UiMain")
     end
 end
@@ -313,5 +311,20 @@ manager.Register = function(base, name)
     return class
 end
 if type(manager.GetUiClass) == "function" then bindLobbyClass(manager.GetUiClass("UiMain")) end
+local function protectActivityButtonLifecycle()
+    local ok, button = pcall(require, "XUi/XUiMain/XUiChildItem/XUiGridActivityButton")
+    if not ok or type(button) ~= "table" then return end
+    local methods = type(GetClassVirtualTable) == "function" and GetClassVirtualTable(button) or button
+    for _, name in ipairs({"InitEvent", "OnRelease"}) do
+        local original = methods[name]
+        if type(original) == "function" then
+            methods[name] = function(self, ...)
+                if self.Config then return original(self, ...) end
+            end
+        end
+    end
+end
+
+protectActivityButtonLifecycle()
 addPickerEntry()
 return { InstallPicker = addPickerEntry }

@@ -3452,8 +3452,12 @@ public final class MainActivity extends Activity {
             parent.addView(button, params);
         }
         // By identity: the same failure reported again is a new string and shakes again, a re-render is not.
-        if (errorText == null || errorText == errorAnimated || !UiKit.animationsEnabled(this)) return;
+        if (errorText == null || errorText == errorAnimated) return;
         errorAnimated = errorText;
+        // TalkBack users hear a new error once, like sighted users see it shake once.
+        String announced = errorText;
+        message.post(() -> message.announceForAccessibility(announced));
+        if (!UiKit.animationsEnabled(this)) return;
         float shake = w.dp(6);
         message.setTranslationX(shake);
         message.animate().translationX(0f).setDuration(420)

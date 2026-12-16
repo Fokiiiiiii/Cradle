@@ -6,7 +6,7 @@ end
 local hookKey = "AscNetLegacyLobby"
 if rawget(manager, hookKey) then return end
 
-local state = { original = manager.New }
+local state = {}
 manager[hookKey] = state
 
 local legacyPath = "XUi/XUiMain/Legacy/XUiMain"
@@ -94,6 +94,7 @@ local function mountClassicPrefab(proxy)
         stockChildren[#stockChildren + 1] = parent:GetChild(i).gameObject
     end
     local clone = CS.UnityEngine.Object.Instantiate(prefab, parent, false)
+    clone:SetActive(false)
     local bindings = {Transform = clone.transform, GameObject = clone}
     XTool.InitUiObject(bindings)
     local function findGameObject(_, name)
@@ -167,6 +168,9 @@ local function addPickerEntry(panel)
         panel = loaded
     end
     if type(panel) ~= "table" then return end
+    if type(GetClassVirtualTable) == "function" then
+        panel = GetClassVirtualTable(panel) or panel
+    end
     for _, method in ipairs({
         "GetSortedSkinIdList", "OnDynamicTableEvent", "SetSkinPreview", "ClearSkinPreview",
         "RefreshSkinDisplay", "RefreshSyncBtnState", "OnBtnSyncMainSceneClick",
@@ -253,46 +257,109 @@ local function addPickerEntry(panel)
     local sync = panel.OnBtnSyncMainSceneClick
     panel.OnBtnSyncMainSceneClick = function(self, ...)
         if self.CurSelectedSkinId ~= entry then return sync(self, ...) end
-        if not enabled() and not state.available then return end
-        if type(manager.PopAllThenOpen) ~= "function" then return end
-        setEnabled(not enabled())
-        manager.PopAllThenOpen("UiMain")
+        local requested = not enabled()
+        if requested and not state.available then return end
+        if type(manager.CloseWithCallback) ~= "function" or type(manager.PopAllThenOpen) ~= "function" then return end
+        if requested and not state.stockHasLegacyPanels then
+            local ok, prefab = pcall(loadClassicPrefab)
+            if not ok or not prefab or XTool.UObjIsNil(prefab) then
+                unloadClassicAssets()
+                note("The classic lobby could not be prepared.")
+                return
+            end
+        end
+        manager.CloseWithCallback("UiSceneSettingMain", function()
+            state.requested = requested
+            local ok, failure = pcall(manager.PopAllThenOpen, "UiMain")
+            if not ok then
+                state.requested = nil
+                note("The lobby transition could not open: " .. tostring(failure))
+            end
+        end)
     end
 end
 
-local function createLobby(name, proxy)
-    if proxy then
-        state.active = false
-        local ok, valid = pcall(hasLegacyPanels, proxy)
-        local mounted, clone, stockChildren
-        state.available = ((ok and valid) or hasClassicAssetFiles()) and getLegacyClass() ~= nil
-        if state.available and enabled() then
-            if not (ok and valid) then
-                local loaded, wrapped, newRoot, children = pcall(mountClassicPrefab, proxy)
-                if loaded and wrapped then
-                    mounted, clone, stockChildren = wrapped, newRoot, children
-                    ok, valid = pcall(hasLegacyPanels, mounted)
-                elseif not loaded then
-                    note("Could not load the classic lobby: " .. tostring(wrapped))
+local function activateWhenReady(instance, proxy, clone, stockChildren, createStock)
+    local callbacks, completed, originals = {}, {}, {}
+    local stock
+    for _, method in ipairs({"OnAwakeUi", "OnStartUi", "OnEnableUi"}) do
+        local original = instance[method]
+        originals[method] = original
+        rawset(instance, method, function(self, ...)
+            if stock then return stock[method](stock, ...) end
+            local args = table.pack(...)
+            callbacks[#callbacks + 1] = {method, args}
+            local ok, failure = pcall(original, self, ...)
+            if not ok then
+                state.requested = nil
+                state.active = false
+                if clone then CS.UnityEngine.Object.Destroy(clone) end
+                unloadClassicAssets()
+                note("Could not initialize the classic lobby: " .. tostring(failure))
+                stock = createStock()
+                proxy:SetLuaTable(stock)
+                for _, callback in ipairs(callbacks) do
+                    local replayOk, replayError = pcall(stock[callback[1]], stock,
+                        table.unpack(callback[2], 1, callback[2].n))
+                    if not replayOk then note("Could not reopen the regular lobby: " .. tostring(replayError)) end
                 end
+                return
             end
-            if ok and valid then
-                local created, instance = pcall(state.class.New, name, mounted or proxy)
-                if created and instance then
-                    proxy:SetLuaTable(instance)
-                    for _, child in ipairs(stockChildren or {}) do child:SetActive(false) end
-                    state.active = true
-                    note("Using the bundled legacy lobby.")
-                    return instance
-                elseif not created then
-                    note("Could not initialize the classic lobby: " .. tostring(instance))
-                end
+            completed[method] = true
+            if completed.OnAwakeUi and completed.OnStartUi and completed.OnEnableUi then
+                if clone then clone:SetActive(true) end
+                for _, child in ipairs(stockChildren or {}) do child:SetActive(false) end
+                if not enabled() then setEnabled(true) end
+                state.requested = nil
+                state.active = true
+                for key, implementation in pairs(originals) do rawset(instance, key, implementation) end
+                note("Using the bundled legacy lobby.")
             end
-            if clone then CS.UnityEngine.Object.Destroy(clone) end
-            unloadClassicAssets()
-            setEnabled(false)
+        end)
+    end
+end
+
+local function createLobby(name, proxy, createStock)
+    if not proxy then return end
+    state.active = false
+    local ok, valid = pcall(hasLegacyPanels, proxy)
+    state.stockHasLegacyPanels = ok and valid
+    state.available = (state.stockHasLegacyPanels or hasClassicAssetFiles()) and getLegacyClass() ~= nil
+    local requested = state.requested
+    if requested == false then
+        state.requested = nil
+        setEnabled(false)
+        unloadClassicAssets()
+        return
+    end
+    if not state.available or not (requested or enabled()) then
+        state.requested = nil
+        return
+    end
+
+    local mounted, clone, stockChildren
+    if not state.stockHasLegacyPanels then
+        local loaded, wrapped, newRoot, children = pcall(mountClassicPrefab, proxy)
+        if loaded and wrapped then
+            mounted, clone, stockChildren = wrapped, newRoot, children
+            ok, valid = pcall(hasLegacyPanels, mounted)
+        else
+            ok, valid = false, false
+            if not loaded then note("Could not load the classic lobby: " .. tostring(wrapped)) end
         end
     end
+    if ok and valid then
+        local created, instance = pcall(state.class.New, name, mounted or proxy)
+        if created and instance then
+            activateWhenReady(instance, proxy, clone, stockChildren, createStock)
+            return instance
+        elseif not created then
+            note("Could not create the classic lobby: " .. tostring(instance))
+        end
+    end
+    if clone then CS.UnityEngine.Object.Destroy(clone) end
+    unloadClassicAssets()
+    state.requested = nil
 end
 
 local function bindLobbyClass(class)
@@ -300,7 +367,11 @@ local function bindLobbyClass(class)
     state.bound = class
     local fallback = class.New
     class.New = function(name, proxy, ...)
-        return createLobby(name, proxy) or fallback(name, proxy, ...)
+        local args = table.pack(...)
+        local function createStock()
+            return fallback(name, proxy, table.unpack(args, 1, args.n))
+        end
+        return createLobby(name, proxy, createStock) or createStock()
     end
 end
 

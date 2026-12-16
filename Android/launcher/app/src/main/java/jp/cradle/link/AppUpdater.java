@@ -31,8 +31,10 @@ import org.json.JSONObject;
  * the system confirmation dialog, and Android refuses an APK signed with a different key than the installed app.
  */
 final class AppUpdater {
-    private static final int MAX_LIST_BYTES = 1 << 20;
+    private static final int MAX_LIST_BYTES = 4 << 20;
     private static final int RELEASES_PER_PAGE = 30;
+    /** GitHub's largest page: the launcher's own release list fits in one request instead of two or more. */
+    private static final int APP_RELEASES_PER_PAGE = 100;
     private static final int MAX_RELEASE_PAGES = 5;
     private static final int MAX_SUMS_BYTES = 1 << 16;
     private static final long MAX_APK_BYTES = 64L << 20;
@@ -48,10 +50,10 @@ final class AppUpdater {
         if (!UpdateChecker.validRepository(repository)) throw new IOException("Invalid update repository");
         List<UpdateChecker.ReleaseInfo> releases = new ArrayList<>();
         for (int page = 1; page <= MAX_RELEASE_PAGES; page++) {
-            String url = "https://api.github.com/repos/" + repository + "/releases?per_page=" + RELEASES_PER_PAGE + "&page=" + page;
+            String url = "https://api.github.com/repos/" + repository + "/releases?per_page=" + APP_RELEASES_PER_PAGE + "&page=" + page;
             List<UpdateChecker.ReleaseInfo> found = parse(new String(read(url, MAX_LIST_BYTES), StandardCharsets.UTF_8));
             releases.addAll(found);
-            if (found.size() < RELEASES_PER_PAGE) break;
+            if (found.size() < APP_RELEASES_PER_PAGE) break;
         }
         return UpdateChecker.newest(repository, currentVersion, releases);
     }

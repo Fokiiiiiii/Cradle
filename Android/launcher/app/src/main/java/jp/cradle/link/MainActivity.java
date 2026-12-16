@@ -49,8 +49,10 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 
 import jp.cradle.link.RuntimeUpdate.Phase;
 
@@ -2763,6 +2765,10 @@ public final class MainActivity extends Activity {
         String repository = getString(R.string.update_repository);
         String current = currentVersion();
         executeIfActive(updateExecutor, () -> {
+            // The server manifest and the release list are independent requests: fetch them side by side.
+            FutureTask<UpdateChecker.ServerBuild> serverCheck = new FutureTask<>(() -> AppUpdater.checkServer(repository));
+            if (checkApp) new Thread(serverCheck, "server-update-check").start();
+            else serverCheck.run();
             boolean appFailed = previousAppFailure;
             if (checkApp) {
                 try {
@@ -2776,10 +2782,16 @@ public final class MainActivity extends Activity {
             }
             boolean serverFailed = false;
             try {
-                cacheServerBuild(AppUpdater.checkServer(repository));
-            } catch (Exception error) {
+                cacheServerBuild(serverCheck.get());
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                serverCheck.cancel(true);
                 serverFailed = true;
                 record("Server update check failed: " + error.getClass().getSimpleName());
+            } catch (Exception error) {
+                Throwable cause = error instanceof ExecutionException && error.getCause() != null ? error.getCause() : error;
+                serverFailed = true;
+                record("Server update check failed: " + cause.getClass().getSimpleName());
             }
             boolean appFailure = appFailed;
             boolean success = !appFailure && !serverFailed;

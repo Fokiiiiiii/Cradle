@@ -88,7 +88,7 @@ public final class OfficialApkInstallerTest {
         assertThrows(IOException.class, () -> OfficialApkInstaller.bundleEntries(zip("readme.txt")));
         File text = File.createTempFile("not-zip-", ".apk");
         text.deleteOnExit();
-        java.nio.file.Files.writeString(text.toPath(), "hello");
+        java.nio.file.Files.write(text.toPath(), new byte[] {1, 2, 3});
         assertThrows(IOException.class, () -> OfficialApkInstaller.bundleEntries(text));
     }
 }

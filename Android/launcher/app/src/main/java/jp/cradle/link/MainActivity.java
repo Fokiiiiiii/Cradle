@@ -181,6 +181,8 @@ public final class MainActivity extends Activity {
     private PreloadCompatibility preloadCompatibility;
     private String preloadPlayRegion;
     private boolean preloadWaitingForProbe;
+    /** Play was tapped while the service state was stale: the probe it started carries the tap through when it ends. */
+    private boolean playWaitingForProbe;
     private long vpnStartDeadline;
     private boolean playSawStart;
     private RuntimeUpdate runtimeUpdate;
@@ -2268,6 +2270,8 @@ public final class MainActivity extends Activity {
 
     private void showProgress(int online, String details) {
         probing = false;
+        boolean playAsked = playWaitingForProbe;
+        playWaitingForProbe = false;
         if (!visible) return;
         lastServiceCheckAt = SystemClock.elapsedRealtime();
         ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
@@ -2333,6 +2337,7 @@ public final class MainActivity extends Activity {
         }
         refreshServerButton();
         if (preloadWaitingForProbe) startPreparedPreloadPlay();
+        else if (playAsked && playStep == 0) beginPlay();
         else advancePlay();
     }
 
@@ -2973,10 +2978,12 @@ public final class MainActivity extends Activity {
             playStep = 0;
             preloadPlayRegion = null;
             preloadWaitingForProbe = false;
+            playWaitingForProbe = false;
             refreshWizard();
             return;
         }
         if (serviceProbeStale()) {
+            playWaitingForProbe = true;
             checkServices();
             return;
         }

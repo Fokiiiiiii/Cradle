@@ -19,6 +19,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
@@ -98,22 +100,39 @@ final class AppUpdater {
 
     static File download(Context context, String repository, String tag, Progress progress) throws IOException {
         if (!UpdateChecker.validRepository(repository) || UpdateChecker.versionOfTag(tag) == null) throw new IOException("Invalid update release");
-        String sums = new String(read(UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS), MAX_SUMS_BYTES), StandardCharsets.UTF_8);
-        String expected = UpdateChecker.expectedHash(sums, UpdateChecker.APK);
-        if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
-
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, UpdateChecker.APK);
+        // The checksum list downloads beside the APK; nothing is trusted until the two are compared below.
+        String sumsUrl = UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS);
+        FutureTask<byte[]> sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
+        new Thread(sums, "update-checksums").start();
         try {
             String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
             String actual = Retry.run(3, 2_000, () -> fetch(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress));
+            String expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), UpdateChecker.APK);
+            if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
             if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
             verifyPackage(context, apk);
             return apk;
         } catch (IOException | RuntimeException exception) {
+            sums.cancel(true);
             apk.delete();
             throw exception;
+        }
+    }
+
+    private static byte[] await(FutureTask<byte[]> task) throws IOException {
+        try {
+            return task.get();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException("Interrupted");
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof IOException) throw (IOException) cause;
+            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+            throw new IOException(cause);
         }
     }
 
@@ -139,20 +158,27 @@ final class AppUpdater {
         Dependencies.Download choice = Dependencies.pick(kind, releases);
         if (choice == null) throw new IOException("No download found for " + kind.title);
         UpdateChecker.Asset asset = choice.apk;
-        String expected = null;
+        // A published checksum list downloads beside the APK and is compared before the APK is used.
+        FutureTask<byte[]> sums = null;
         if (choice.checksum != null) {
-            String sums = new String(read(choice.checksum.url, MAX_SUMS_BYTES), StandardCharsets.UTF_8);
-            expected = UpdateChecker.expectedHash(sums, asset.name);
-            if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
+            String sumsUrl = choice.checksum.url;
+            sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
+            new Thread(sums, "dependency-checksums").start();
         }
 
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, kind.name().toLowerCase(Locale.ROOT) + ".apk");
         String actual;
+        String expected = null;
         try {
             actual = Retry.run(3, 2_000, () -> fetch(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress));
+            if (sums != null) {
+                expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), asset.name);
+                if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
+            }
         } catch (IOException | RuntimeException exception) {
+            if (sums != null) sums.cancel(true);
             apk.delete();
             throw exception;
         }

@@ -1,0 +1,53 @@
+import re
+import unittest
+from pathlib import Path
+
+
+JAVA = Path(__file__).resolve().parents[1] / "launcher/app/src/main/java/jp/cradle/link"
+ACTIVITY = (JAVA / "MainActivity.java").read_text(encoding="utf-8")
+RECEIVER = (JAVA / "InstallResultReceiver.java").read_text(encoding="utf-8")
+
+
+def method(source, name):
+    signature = re.search(r"^    (?:\w+ )+\b" + name + r"\([^\n]*\) \{", source, re.M)
+    start = signature.end()
+    return source[start:source.index("\n    }", start)]
+
+
+class UpdateScreenTests(unittest.TestCase):
+    def test_home_and_update_screen_share_the_actions_and_download_progress(self):
+        for screen in ("renderMain", "renderUpdates"):
+            self.assertIn("renderUpdateActions();", method(ACTIVITY, screen))
+        actions = method(ACTIVITY, "renderUpdateActions")
+        for text in ("this::installAppUpdate", "this::requestRuntimeUpdate", 'thinBar("app", appFraction)',
+                     "R.string.server_revision", "action.setEnabled(canInstallAppUpdate())"):
+            self.assertIn(text, actions)
+        self.assertIn("HomeSetting.UPDATES, updateSummary()", method(ACTIVITY, "renderSettings"))
+        for text in ("R.string.update_last_success", "R.string.server_revision"):
+            self.assertIn(text, method(ACTIVITY, "renderUpdates"))
+
+    def test_manual_check_refreshes_both_release_sources_and_bypasses_auto_cooldown(self):
+        self.assertIn("checkUpdates(true)", method(ACTIVITY, "renderUpdates"))
+        self.assertIn("checkUpdates(false)", method(ACTIVITY, "onStart"))
+        check = method(ACTIVITY, "checkUpdates")
+        self.assertIn("boolean checkApp = manual || (!recentlyChecked && !fresh)", check)
+        self.assertIn("if (updateChecking) return", check)
+        apk = check.index("if (checkApp) {")
+        server = check.index("AppUpdater.checkServer(repository)")
+        self.assertIn("AppUpdater.check(repository, current)", check[apk:server])
+        self.assertIn("\n            }\n            boolean serverFailed", check[apk:server])
+        self.assertIn("boolean success = !appFailure && !serverFailed", check)
+        self.assertIn("updateCheckFailed = !success;", check)
+
+    def test_pending_install_blocks_duplicate_actions_and_refreshes_on_completion(self):
+        self.assertIn("!InstallResultReceiver.pending(this)", method(ACTIVITY, "canInstallAppUpdate"))
+        self.assertIn("!canInstallAppUpdate()", method(ACTIVITY, "installAppUpdate"))
+        self.assertIn("registerOnSharedPreferenceChangeListener(installStateChanged)", method(ACTIVITY, "onStart"))
+        self.assertIn("unregisterOnSharedPreferenceChangeListener(installStateChanged)", method(ACTIVITY, "onStop"))
+        self.assertIn("session.isSealed()", method(RECEIVER, "pending"))
+        clear = method(RECEIVER, "clearSession")
+        self.assertIn('remove("id")', clear)
+        self.assertIn("clearNotification(context)", clear)
+        resume = method(RECEIVER, "resumePending")
+        self.assertIn("clearSession(context, id)", resume)
+        self.assertLess(resume.index("pending.send()"), resume.index("clearNotification(context)"))

@@ -160,7 +160,12 @@ public final class MainActivity extends Activity {
     private Screen renderedScreen;
 
     private boolean updateChecking;
-    private static long lastUpdateCheckAt;
+    private long lastUpdateCheckAt;
+    private final SharedPreferences.OnSharedPreferenceChangeListener installStateChanged = (state, key) -> {
+        if ((key == null || "id".equals(key)) && MainActivity.this.visible &&
+                (screen == Screen.MAIN || screen == Screen.SETTINGS || screen == Screen.UPDATES)) render();
+    };
+    private boolean appCheckFailed;
     private boolean updateCheckFailed;
     private boolean updateChecked;
     private boolean appUpdating;
@@ -183,7 +188,6 @@ public final class MainActivity extends Activity {
     private long vpnStartDeadline;
     private boolean playSawStart;
     private RuntimeUpdate runtimeUpdate;
-    private boolean serverUpdateChecking;
     private boolean runtimeMetadataChecking;
     private UpdateChecker.ServerBuild selectedServerBuild;
     private Phase updatePhase = Phase.IDLE;
@@ -574,6 +578,7 @@ public final class MainActivity extends Activity {
 
     private void renderMain() {
         content.addView(w.topBar("Infinite Loop", true, null, () -> go(Screen.SETTINGS), null, getString(R.string.settings)));
+        renderUpdateActions();
         UiKit.Band band = new UiKit.Band(this, pal);
         band.setPadding(w.dp(20), w.dp(22), w.dp(20), w.dp(28));
         LinearLayout head = new LinearLayout(this);
@@ -905,7 +910,7 @@ public final class MainActivity extends Activity {
         content.addView(w.section(getString(R.string.settings_launcher_group)));
         content.addView(settingShortcut(HomeSetting.DISPLAY, themeLabel(Palette.theme(this)) + " · " + languageLabel()));
         content.addView(w.divider());
-        content.addView(settingShortcut(HomeSetting.UPDATES, null));
+        content.addView(settingShortcut(HomeSetting.UPDATES, updateSummary()));
         content.addView(w.divider());
         content.addView(settingShortcut(HomeSetting.DIAGNOSTICS, null));
         content.addView(w.divider());
@@ -914,32 +919,63 @@ public final class MainActivity extends Activity {
         content.addView(hint);
     }
 
+    private String updateSummary() {
+        if (appUpdating) return getString(R.string.downloading);
+        if (InstallResultReceiver.pending(this)) return getString(R.string.progress_install);
+        if (updatePhase == Phase.INSTALLING) return updateDetail;
+        if (runtimeMetadataChecking || updatePhase != Phase.IDLE) return getString(R.string.checking_server);
+        if (updateChecking) return getString(R.string.progress_check);
+        if (availableTag != null) return getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), currentVersion());
+        if (runtimeOutdated()) return getString(R.string.update_server, currentVersion());
+        if (updateCheckFailed) return getString(R.string.update_check_failed);
+        return getString(updateChecked ? R.string.up_to_date : R.string.update_unchecked);
+    }
+
+    private boolean canInstallAppUpdate() {
+        return !appUpdating && !dependencyBusy && !officialApkWorking && !localApkWorking
+            && ApkResourceSwap.get(this) == null && officialApkState().getInt("session", -1) < 0
+            && !InstallResultReceiver.pending(this);
+    }
+
+    private void renderUpdateActions() {
+        if (availableTag != null) {
+            int label = appUpdating ? R.string.downloading : InstallResultReceiver.pending(this) ? R.string.progress_install : R.string.update_action;
+            Button action = w.small(getString(label), this::installAppUpdate);
+            action.setEnabled(canInstallAppUpdate());
+            content.addView(w.row(getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), currentVersion()), null, pal.sub, action, null));
+        }
+        if (appUpdating) content.addView(thinBar("app", appFraction));
+        if (runtimeOutdated() && updatePhase == Phase.IDLE) {
+            Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdate);
+            action.setEnabled(startDeadline == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging);
+            UpdateChecker.ServerBuild build = cachedServerBuild();
+            String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
+            content.addView(w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null));
+        }
+    }
+
     private void renderUpdates() {
         addSubScreenBar(getString(R.string.set_update));
-        String runtime = getSharedPreferences("setup", MODE_PRIVATE).getString("runtimeVersion", "");
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        String runtime = setup.getString("runtimeVersion", "");
         String appVersion = currentVersion();
         String version = runtime.isEmpty() || runtime.equals(appVersion) ? appVersion : appVersion + " · " + runtime;
-        String update = appUpdating ? getString(R.string.downloading)
-            : updatePhase != Phase.IDLE ? updateDetail
-            : updateChecking ? getString(R.string.progress_check)
-            : availableTag != null ? currentVersion() + " → " + UpdateChecker.versionOfTag(availableTag)
-            : runtimeOutdated() ? getString(R.string.update_server, currentVersion())
-            : updateCheckFailed ? getString(R.string.update_check_failed)
-            : updateChecked ? getString(R.string.up_to_date) : getString(R.string.update_unchecked);
+        String revision = setup.getString("serverRevision", "");
+        if (revision.matches("[0-9a-f]{40}")) version += " · " + getString(R.string.server_revision, revision.substring(0, 12));
         LinearLayout panel = padded(20);
-        panel.addView(w.paragraph(update == null ? version : version + "\n" + update, pal.ink),
-            w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-        Button next = w.wide(UiKit.PRIMARY, getString(availableTag != null || runtimeOutdated()
-            ? R.string.update_action : R.string.settings_check_updates), () -> {
-                if (appUpdating || updatePhase != Phase.IDLE || runtimeMetadataChecking) return;
-                if (availableTag != null) installAppUpdate();
-                else if (runtimeOutdated()) requestRuntimeUpdate();
-                else checkAppUpdate();
-            });
-        next.setEnabled(!appUpdating && updatePhase == Phase.IDLE && !runtimeMetadataChecking && !updateChecking);
-        panel.addView(next);
+        String detail = version;
+        if ((availableTag == null && !runtimeOutdated()) || updateChecking || updatePhase != Phase.IDLE || updateCheckFailed) {
+            detail += "\n" + (updateCheckFailed && !updateChecking ? getString(R.string.update_check_failed) : updateSummary());
+        }
+        long lastSuccess = getSharedPreferences("app-update", MODE_PRIVATE).getLong("lastSuccess", 0);
+        if (lastSuccess > 0) detail += "\n" + getString(R.string.update_last_success,
+            java.text.DateFormat.getDateTimeInstance().format(new Date(lastSuccess)));
+        panel.addView(w.paragraph(detail, pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        Button check = w.wide(UiKit.OUTLINE, getString(R.string.settings_check_updates), () -> checkUpdates(true));
+        check.setEnabled(!updateChecking && !appUpdating && !runtimeMetadataChecking && updatePhase == Phase.IDLE);
+        panel.addView(check);
         content.addView(panel);
-        if (appUpdating) content.addView(thinBar("app", appFraction));
+        renderUpdateActions();
     }
 
     private String outboundProxy() {
@@ -2653,33 +2689,50 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private void checkAppUpdate() {
-        long now = SystemClock.elapsedRealtime();
-        if (updateChecking || (lastUpdateCheckAt != 0 && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS)) return;
-        lastUpdateCheckAt = now;
-        updateChecking = true;
-        if (screen == Screen.SETTINGS || screen == Screen.UPDATES) render();
+    private void checkUpdates(boolean manual) {
+        if (updateChecking) return;
         SharedPreferences preferences = getSharedPreferences("app-update", MODE_PRIVATE);
+        long now = SystemClock.elapsedRealtime();
+        long lastSuccess = preferences.getLong("lastAppCheck", preferences.getLong("lastSuccess", 0));
+        long age = System.currentTimeMillis() - lastSuccess;
+        boolean recentlyChecked = lastUpdateCheckAt != 0 && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS;
+        boolean fresh = lastSuccess > 0 && age >= 0 && age < UPDATE_CHECK_INTERVAL_MS;
+        boolean checkApp = manual || (!recentlyChecked && !fresh);
+        if (checkApp) lastUpdateCheckAt = now;
+        boolean previousAppFailure = appCheckFailed;
+        updateChecking = true;
+        render();
         String repository = getString(R.string.update_repository);
         String current = currentVersion();
         executeIfActive(updateExecutor, () -> {
-            try {
-                String tag = AppUpdater.check(repository, current);
-                preferences.edit().putString("availableTag", tag).putLong("lastSuccess", System.currentTimeMillis()).apply();
-                postIfActive(() -> {
-                    updateChecking = false;
-                    updateChecked = true;
-                    updateCheckFailed = false;
-                    showAvailableUpdate();
-                });
-            } catch (Exception exception) {
-                postIfActive(() -> {
-                    updateChecking = false;
-                    updateCheckFailed = true;
-                    record("Update check failed: " + exception.getClass().getSimpleName());
-                    if (screen == Screen.SETTINGS || screen == Screen.UPDATES) render();
-                });
+            boolean appFailed = previousAppFailure;
+            if (checkApp) {
+                try {
+                    String tag = AppUpdater.check(repository, current);
+                    preferences.edit().putString("availableTag", tag).putLong("lastAppCheck", System.currentTimeMillis()).apply();
+                    appFailed = false;
+                } catch (Exception error) {
+                    appFailed = true;
+                    record("Update check failed: " + error.getClass().getSimpleName());
+                }
             }
+            boolean serverFailed = false;
+            try {
+                cacheServerBuild(AppUpdater.checkServer(repository));
+            } catch (Exception error) {
+                serverFailed = true;
+                record("Server update check failed: " + error.getClass().getSimpleName());
+            }
+            boolean appFailure = appFailed;
+            boolean success = !appFailure && !serverFailed;
+            if (success) preferences.edit().putLong("lastSuccess", preferences.getLong("lastAppCheck", lastSuccess)).apply();
+            postIfActive(() -> {
+                appCheckFailed = appFailure;
+                updateChecking = false;
+                updateChecked = success;
+                updateCheckFailed = !success;
+                showAvailableUpdate();
+            });
         });
     }
 
@@ -2695,27 +2748,6 @@ public final class MainActivity extends Activity {
         if (build == null) state.remove("commit").remove("sha256");
         else state.putString("commit", build.commit).putString("sha256", build.sha256);
         state.apply();
-    }
-
-    private void checkServerUpdate() {
-        if (serverUpdateChecking) return;
-        serverUpdateChecking = true;
-        String repository = getString(R.string.update_repository);
-        executeIfActive(updateExecutor, () -> {
-            try {
-                UpdateChecker.ServerBuild build = AppUpdater.checkServer(repository);
-                cacheServerBuild(build);
-                postIfActive(() -> {
-                    serverUpdateChecking = false;
-                    if (screen == Screen.MAIN || screen == Screen.SETTINGS || screen == Screen.UPDATES) render();
-                });
-            } catch (Exception error) {
-                postIfActive(() -> {
-                    serverUpdateChecking = false;
-                    record("Server update check failed: " + error.getClass().getSimpleName());
-                });
-            }
-        });
     }
 
     private void selectRuntimeUpdate() {
@@ -2762,8 +2794,7 @@ public final class MainActivity extends Activity {
 
     private void installAppUpdate() {
         String tag = availableTag;
-        if (tag == null || appUpdating || officialApkWorking || ApkResourceSwap.get(this) != null ||
-                officialApkState().getInt("session", -1) >= 0) return;
+        if (tag == null || !canInstallAppUpdate()) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
@@ -4123,14 +4154,14 @@ public final class MainActivity extends Activity {
         }
         restoreAccountCreation();
         checkTermuxStatus();
+        getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         InstallResultReceiver.resumePending(this);
         ui.removeCallbacks(apkResourcePoll);
         ui.post(apkResourcePoll);
         refreshVpnButton();
         refreshWizard();
         checkServices();
-        checkAppUpdate();
-        checkServerUpdate();
+        checkUpdates(false);
         if (shizukuRecheck || (screen == Screen.MOD && !Boolean.TRUE.equals(shizukuRunning))) {
             shizukuRecheck = false;
             if (screen == Screen.MOD) checkShizuku();
@@ -4139,6 +4170,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
         visible = false;
         lastServiceCheckAt = 0;
         foreground = false;

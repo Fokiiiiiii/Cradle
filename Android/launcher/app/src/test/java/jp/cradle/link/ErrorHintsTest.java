@@ -122,6 +122,8 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("VPN_DENIED", ""));
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_REVOKED"));
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("RELAY", "RELAY_START_TIMEOUT"));
+        assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
     }
 
     @Test

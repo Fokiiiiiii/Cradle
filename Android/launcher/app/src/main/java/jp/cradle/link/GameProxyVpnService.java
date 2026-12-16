@@ -59,7 +59,7 @@ public final class GameProxyVpnService extends VpnService {
                 }
             }
         } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException exception) {
-            lastError.set("RELAY_START: " + exception.getClass().getSimpleName());
+            lastError.set("RELAY_START: " + ErrorHints.describe(exception));
             closeTunnel();
             stopSelf();
         }

@@ -17,7 +17,11 @@ final class ErrorHints {
             case "MOD_CLIENT": return R.string.err_mod_client;
             case "UPDATE_FAILED": return updateFailed(text);
             case "APP_UPDATE": case "DEPENDENCY": return download(text);
-            case "RELAY": case "RELAY_DISPATCH": return text.contains("RELAY_REVOKED") ? R.string.err_vpn_revoked : R.string.err_relay;
+            case "RELAY": case "RELAY_DISPATCH":
+                if (text.contains("RELAY_REVOKED")) return R.string.err_vpn_revoked;
+                // VpnService.Builder.establish() returns null only when this app's VPN consent is gone.
+                if (text.contains("RELAY_ESTABLISH")) return R.string.err_vpn_denied;
+                return R.string.err_relay;
             case "VPN_DENIED": return R.string.err_vpn_denied;
             case "ACCOUNT_SELECT": return R.string.err_account;
             case "ACCOUNT_ADD": return R.string.err_account_add;

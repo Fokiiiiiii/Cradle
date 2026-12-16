@@ -164,4 +164,11 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", full));
         assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", full));
     }
+
+    @Test
+    public void aMissingTermuxOrServerLeadsBackToSetupEvenAfterSkipping() {
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("TERMUX_MISSING", "Termux not installed"));
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("MOD_APPLY", "Run install first."));
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("UPDATE_FAILED", "Run install first"));
+    }
 }

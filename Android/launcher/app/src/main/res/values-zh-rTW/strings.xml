@@ -63,7 +63,7 @@
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 上次使用</string>
     <string name="err_server_timeout">伺服器未在時間內回應。請點選「診斷」,或匯出記錄並傳送檔案。</string>
-    <string name="err_termux_missing">尚未安裝 Termux。請依照上方的設定步驟操作。</string>
+    <string name="err_termux_missing">未安裝 Termux。請點按「開始安裝」。</string>
     <string name="err_termux_permission">本應用程式尚未獲准控制 Termux。請點按「允許」。</string>
     <string name="err_termux_blocked">無法啟動 Termux。請點按「開啟 Termux」，開啟後返回並重試。</string>
     <string name="err_mod_server">請先啟動伺服器和中繼,再套用模組。</string>
@@ -89,13 +89,14 @@
     <string name="err_no_space">儲存空間不足。請點按「釋放空間」，刪除不需要的內容後重試。</string>
     <string name="fix_open_failed">此手機無法開啟該頁面。請從 Android 設定中開啟。</string>
     <string name="fix_storage">釋放空間</string>
+    <string name="fix_setup">開始安裝</string>
     <string name="fix_open_shizuku">開啟 Shizuku</string>
     <string name="fix_upgrade_termux">在 Termux 中修復</string>
     <string name="fix_open_termux">開啟 Termux</string>
     <string name="fix_termux_settings">開啟 Termux 設定</string>
     <string name="fix_allow">允許</string>
     <string name="err_update_packages">安裝伺服器元件失敗。請匯出記錄並傳送檔案。</string>
-    <string name="err_run_install">尚未安裝伺服器。請先依照設定步驟操作。</string>
+    <string name="err_run_install">伺服器尚未安裝。請點按「開始安裝」。</string>
     <string name="err_update_missing">找不到此版本的更新檔,可能尚未發布。請稍後再試,或匯出記錄並傳送檔案。</string>
     <string name="err_termux_packages">Termux 本身的套件已過期。點按「在 Termux 中修復」會複製指令。在 Termux 中貼上並按 Enter，等待完成後重試。</string>
     <string name="updating_server_step">正在更新伺服器 · %1$s · %2$s</string>

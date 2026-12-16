@@ -30,7 +30,7 @@ final class ErrorHints {
     }
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
-    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, EXPORT_LOGS }
+    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
@@ -41,6 +41,7 @@ final class ErrorHints {
         if (hint == R.string.err_termux_packages) return Fix.UPGRADE_TERMUX;
         if (hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth) return Fix.OPEN_SHIZUKU;
         if (hint == R.string.err_no_space) return Fix.STORAGE;
+        if (hint == R.string.err_termux_missing || hint == R.string.err_run_install) return Fix.SETUP;
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
         if (hint == R.string.err_server_timeout || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed) return Fix.EXPORT_LOGS;

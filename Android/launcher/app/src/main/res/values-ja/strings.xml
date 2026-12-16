@@ -63,7 +63,7 @@
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 最後に使用</string>
     <string name="err_server_timeout">サーバーが時間内に応答しませんでした。診断をタップするか、ログを書き出してファイルを送ってください。</string>
-    <string name="err_termux_missing">Termuxがインストールされていません。上のセットアップ手順に従ってください。</string>
+    <string name="err_termux_missing">Termuxがインストールされていません。「セットアップ」をタップしてインストールしてください。</string>
     <string name="err_termux_permission">このアプリにはまだTermuxを操作する許可がありません。「許可」をタップしてください。</string>
     <string name="err_termux_blocked">Termuxを起動できませんでした。「Termuxを開く」をタップし、開いたら戻ってもう一度試してください。</string>
     <string name="err_mod_server">先にサーバーとリレーを起動してから、MODを適用してください。</string>
@@ -89,13 +89,14 @@
     <string name="err_no_space">空き容量が足りません。「空き容量を増やす」をタップして不要なものを削除し、もう一度試してください。</string>
     <string name="fix_open_failed">この端末ではその画面を開けませんでした。Androidの設定から開いてください。</string>
     <string name="fix_storage">空き容量を増やす</string>
+    <string name="fix_setup">セットアップ</string>
     <string name="fix_open_shizuku">Shizukuを開く</string>
     <string name="fix_upgrade_termux">Termuxで修正</string>
     <string name="fix_open_termux">Termuxを開く</string>
     <string name="fix_termux_settings">Termuxの設定を開く</string>
     <string name="fix_allow">許可</string>
     <string name="err_update_packages">サーバーの部品のインストールに失敗しました。ログを書き出してファイルを送ってください。</string>
-    <string name="err_run_install">サーバーがまだインストールされていません。先にセットアップの手順を進めてください。</string>
+    <string name="err_run_install">サーバーがまだインストールされていません。「セットアップ」をタップしてインストールしてください。</string>
     <string name="err_update_missing">このバージョンの更新ファイルが見つかりません。まだ公開されていない可能性があります。しばらくしてからお試しいただくか、ログを書き出してファイルを送ってください。</string>
     <string name="err_termux_packages">Termux本体のパッケージが古くなっています。「Termuxで修正」をタップするとコマンドがコピーされます。Termuxに貼り付けてEnterを押し、終わるまで待ってからもう一度試してください。</string>
     <string name="updating_server_step">サーバーを更新中 · %1$s · %2$s</string>

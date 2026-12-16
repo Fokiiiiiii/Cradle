@@ -3446,7 +3446,8 @@ public final class MainActivity extends Activity {
                 : fix == ErrorHints.Fix.UPGRADE_TERMUX ? R.string.fix_upgrade_termux
                 : fix == ErrorHints.Fix.OPEN_SHIZUKU ? R.string.fix_open_shizuku
                 : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage
-                : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings : R.string.export_logs;
+                : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings
+                : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
             parent.addView(button, params);
@@ -3493,6 +3494,14 @@ public final class MainActivity extends Activity {
                 case STORAGE: startActivity(new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); break;
                 case VPN_SETTINGS: startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)); break;
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
+                case SETUP:
+                    // Back to the guided setup, even after "Skip setup": it shows the one step that is missing.
+                    getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", false).apply();
+                    errorText = null;
+                    backStack.clear();
+                    screen = Screen.MAIN;
+                    refreshWizard();
+                    break;
                 default: break;
             }
         } catch (ActivityNotFoundException | SecurityException error) {

@@ -333,4 +333,7 @@
     <string name="local_apk_prepare_failed">無法準備本機 APK。請檢查官方來源、分割 APK 和可用空間。</string>
     <string name="client_cdn_transfer_rate">%1$s/秒 · 預計剩餘 %2$s</string>
     <string name="client_cdn_transfer_measuring">正在測量速度和剩餘時間…</string>
+    <string name="server_revision">伺服器版本 %1$s</string>
+    <string name="update_available">有可用更新:%1$s(目前 %2$s)</string>
+    <string name="update_last_success">上次成功檢查：%1$s</string>
 </resources>

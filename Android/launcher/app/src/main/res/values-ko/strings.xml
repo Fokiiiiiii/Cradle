@@ -333,4 +333,7 @@
     <string name="local_apk_prepare_failed">로컬 APK를 준비하지 못했습니다. 공식 배포처, 분할 APK 및 여유 공간을 확인하세요.</string>
     <string name="client_cdn_transfer_rate">%1$s/초 · 약 %2$s 남음</string>
     <string name="client_cdn_transfer_measuring">속도와 남은 시간 측정 중…</string>
+    <string name="server_revision">서버 리비전 %1$s</string>
+    <string name="update_available">업데이트가 있습니다: %1$s(현재 %2$s)</string>
+    <string name="update_last_success">마지막 확인 성공: %1$s</string>
 </resources>

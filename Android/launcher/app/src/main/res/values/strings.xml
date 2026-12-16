@@ -333,4 +333,7 @@
     <string name="local_apk_prepare_failed">Could not prepare the local APKs. Check the official source, split files and available storage.</string>
     <string name="client_cdn_transfer_rate">%1$s/s · about %2$s left</string>
     <string name="client_cdn_transfer_measuring">Measuring speed and time remaining…</string>
+    <string name="server_revision">Server revision %1$s</string>
+    <string name="update_available">Update available: %1$s (installed %2$s)</string>
+    <string name="update_last_success">Last successful check: %1$s</string>
 </resources>

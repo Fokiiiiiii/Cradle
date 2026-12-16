@@ -36,6 +36,10 @@
     <string name="select_log_folder">サーバーログのために Download / InfiniteLoop を選んでください</string>
     <string name="select_progress_folder">更新の進行状況を表示するため Download / InfiniteLoop を選んでください</string>
     <string name="install_failed">インストールに失敗しました</string>
+    <string name="notify_channel_relay">ゲーム接続</string>
+    <string name="notify_relay_active">ゲーム接続中 · タップで開く</string>
+    <string name="notify_channel_installs">インストール</string>
+    <string name="notify_install_confirm">タップしてインストールを完了</string>
     <string name="install_failed_detail">インストールに失敗しました: %1$s</string>
     <string name="step_termux_missing">1 · Termuxをインストール</string>
     <string name="step_termux_missing_hint">Termuxをダウンロードします。次の画面で「インストール」をタップしてください。</string>

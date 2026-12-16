@@ -88,11 +88,11 @@ public final class InstallResultReceiver extends BroadcastReceiver {
     private static void notifyUser(Context context, PendingIntent confirmation) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Installs", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_installs), NotificationManager.IMPORTANCE_DEFAULT));
         manager.notify(2, new Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Infinite Loop")
-            .setContentText("Tap to finish installing")
+            .setContentText(context.getString(R.string.notify_install_confirm))
             .setContentIntent(confirmation)
             .setAutoCancel(true)
             .build());

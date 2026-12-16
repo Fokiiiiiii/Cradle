@@ -36,6 +36,10 @@
     <string name="select_log_folder">Select Downloads / InfiniteLoop for server logs</string>
     <string name="select_progress_folder">Select Downloads / InfiniteLoop to show the update\'s progress</string>
     <string name="install_failed">Install failed</string>
+    <string name="notify_channel_relay">Game connection</string>
+    <string name="notify_relay_active">Game connection active · tap to open</string>
+    <string name="notify_channel_installs">Installs</string>
+    <string name="notify_install_confirm">Tap to finish installing</string>
     <string name="install_conflict">Install failed because the installed package conflicts with this APK, possibly due to a different signing key.</string>
     <string name="install_incompatible">Install failed because this APK is incompatible with this device.</string>
     <string name="update_unchecked">Update status not checked</string>

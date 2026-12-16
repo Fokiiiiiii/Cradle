@@ -85,6 +85,7 @@ public final class MainActivity extends Activity {
     private static final int CLIENT_CDN_PERMISSION_REQUEST = 18;
     private static final int OFFICIAL_APK_REQUEST = 19;
     private static final int OFFICIAL_UNINSTALL_REQUEST = 20;
+    private static final int NOTIFICATION_PERMISSION_REQUEST = 21;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
     private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
@@ -414,6 +415,7 @@ public final class MainActivity extends Activity {
             if (detected >= 0) selectedRegionIndex = detected;
             else if (saved >= 0) selectedRegionIndex = saved;
         }
+        if (savedInstanceState == null) requestNotificationsOnce();
         long expires = runtimeUpdate.expires();
         if (expires > 0) {
             updatePhase = Phase.INSTALLING;
@@ -3332,6 +3334,19 @@ public final class MainActivity extends Activity {
         startActivity(launch);
     }
 
+    /**
+     * Android 13+ drops the "tap to finish installing" and relay notifications until they are allowed. Ask once, on a
+     * fresh start; the answer never blocks anything, and a refusal is not asked again.
+     */
+    private void requestNotificationsOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33
+            || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        if (setup.getBoolean("notificationsAsked", false)) return;
+        setup.edit().putBoolean("notificationsAsked", true).apply();
+        requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, NOTIFICATION_PERMISSION_REQUEST);
+    }
+
     private void requestTermuxPermissionWithFallback() {
         if (termuxPermissionRequested && !shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION)) {
             openAppSettings(getPackageName());
@@ -3739,6 +3754,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) return;
         if (requestCode == WIZARD_PERMISSION_REQUEST) {
             checkTermuxStatus();
             if (screen == Screen.MOD) checkShizuku();

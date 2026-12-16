@@ -68,12 +68,16 @@ public final class GameProxyVpnService extends VpnService {
 
     private Notification notification() {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Infinite Loop", NotificationManager.IMPORTANCE_LOW));
-        return new Notification.Builder(this, CHANNEL_ID)
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID, getString(R.string.notify_channel_relay), NotificationManager.IMPORTANCE_LOW));
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Infinite Loop")
-            .setContentText("Local relay active")
+            .setContentText(getString(R.string.notify_relay_active))
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .build();
+            .setOngoing(true);
+        // Tapping the notification brings the launcher back, where the relay can be stopped.
+        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (open != null) builder.setContentIntent(android.app.PendingIntent.getActivity(this, 0, open, android.app.PendingIntent.FLAG_IMMUTABLE));
+        return builder.build();
     }
 
     @Override

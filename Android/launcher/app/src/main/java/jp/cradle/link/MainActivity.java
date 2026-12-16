@@ -2879,7 +2879,7 @@ public final class MainActivity extends Activity {
 
     private void installDependency(Dependencies.Kind kind) {
         if (dependencyBusy) return;
-        String deviceIssue = Dependencies.deviceIssue(android.os.Build.SUPPORTED_ABIS, getCacheDir().getUsableSpace(), kind);
+        String deviceIssue = Dependencies.deviceIssue(android.os.Build.SUPPORTED_ABIS, freeBytes(getCacheDir()), kind);
         if (deviceIssue != null) {
             reportError("DEPENDENCY", deviceIssue);
             return;
@@ -2938,6 +2938,20 @@ public final class MainActivity extends Activity {
                 refreshWizard();
             });
         });
+    }
+
+    /**
+     * Space a download can use, counting cached data Android will clear on its own; a phone full of other apps' caches
+     * is not "full". Falls back to the plain free space when the storage cannot say.
+     */
+    private long freeBytes(File directory) {
+        try {
+            android.os.storage.StorageManager storage = getSystemService(android.os.storage.StorageManager.class);
+            if (storage != null) return storage.getAllocatableBytes(storage.getUuidForPath(directory));
+        } catch (IOException | RuntimeException ignored) {
+            // Unknown volume or a vendor that refuses: the plain figure below is still honest, only more cautious.
+        }
+        return directory.getUsableSpace();
     }
 
     /** Back from "Install unknown apps": carry on with the download the user asked for, once, if the switch is now on. */

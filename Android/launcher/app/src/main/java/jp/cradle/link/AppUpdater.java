@@ -303,6 +303,8 @@ final class AppUpdater {
             long reported = offset;
             long body = connection.getContentLengthLong();
             long length = body < 0 ? -1 : offset + body;
+            File folder = target.getAbsoluteFile().getParentFile();
+            FreeSpace.require(body, folder == null ? -1 : folder.getUsableSpace());
             for (int count; (count = in.read(buffer)) > 0; ) {
                 total += count;
                 if (total > limit) throw new IOException(tooLarge);
@@ -313,6 +315,8 @@ final class AppUpdater {
                     progress.update(total, length);
                 }
             }
+            // A connection closed early can end the body without an error; resume it rather than hash a short file.
+            if (length >= 0 && total < length) throw new java.io.EOFException("Download ended at " + total + " of " + length + " bytes");
         } finally {
             connection.disconnect();
         }

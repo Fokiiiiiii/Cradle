@@ -143,6 +143,7 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_download_corrupt, ErrorHints.messageFor("APP_UPDATE", "EOFException"));
         assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", "Shizuku: IOException: write failed: ENOSPC (No space left on device)"));
         assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", "IOException: No space left on device"));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("APP_UPDATE", "IOException: 54 MB more free storage is required"));
     }
 
     @Test

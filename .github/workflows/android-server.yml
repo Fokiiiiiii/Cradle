@@ -15,6 +15,7 @@ on:
       - 'Android/outbound_proxy.py'
       - 'Android/pack-server.ps1'
       - 'Android/publish-server.py'
+      - 'Android/server_parts.py'
       - 'Android/tests/test_rolling_server.py'
       - '.github/workflows/android-server.yml'
       - 'global.json'
@@ -51,7 +52,9 @@ jobs:
             AscNet.Table/obj
           key: ${{ runner.os }}-${{ runner.arch }}-table-${{ hashFiles('AscNet.Table/**', 'Resources/table/**/*.tsv') }}
       - name: Test Android server packaging
-        run: python3 -m unittest discover -s Android/tests -p test_rolling_server.py
+        run: |
+          python3 -m unittest discover -s Android/tests -p test_rolling_server.py
+          python3 -m unittest discover -s Android/tests -p test_server_parts.py
       # Error reporting for this repository only. The SDK lives on the sentry-overlay branch, never on this one.
       - name: Apply the Sentry overlay
         if: github.repository == 'Fokiiiiiii/Cradle'
@@ -67,7 +70,8 @@ jobs:
           out="$PWD/dist/$GITHUB_SHA"
           mkdir -p "$out"
           payload="$out/server-$GITHUB_SHA.tar.gz"
-          pwsh -NoProfile -File Android/pack-server.ps1 -Archive "$payload" -Revision "$GITHUB_SHA"
+          pwsh -NoProfile -File Android/pack-server.ps1 -Archive "$payload" -Revision "$GITHUB_SHA" \
+            -PartsDirectory "$out" -Manifest "$out/server-$GITHUB_SHA.parts"
           digest=$(sha256sum "$payload" | cut -d' ' -f1)
           jq -n --arg commit "$GITHUB_SHA" --arg sha256 "$digest" '{commit:$commit,sha256:$sha256}' > "$out/android-server.json"
       - uses: actions/upload-artifact@v4

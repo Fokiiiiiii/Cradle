@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +14,7 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).parents[1] / "launcher/app/src/main/assets/update-runtime.sh"
+PARTS_SCRIPT = Path(__file__).parents[1] / "server_parts.py"
 REPO = "owner/repo"
 TAG = "android-v0.3.0"
 ARCHIVE = "Infinite-Loop-Android.zip"
@@ -404,6 +406,107 @@ ln -s releases/test "$root/current"
         self.assertEqual(sorted([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"]), sorted(self.urls()))
         self.assertEqual("lock-2", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual("b" * 64, (self.home / ".cache/infinite-loop-runtime-cache/id").read_text(encoding="utf-8").strip())
+
+    def pack_server(self, commit, notice=b"notice", code=b"code"):
+        """A server build packed as server_parts.py packs it: the archive, its parts and their list, all in the release."""
+        source = self.root / f"src-{commit}"
+        shutil.rmtree(source, ignore_errors=True)
+        (source / "Configs/Notices/7.0.0").mkdir(parents=True)
+        (source / "table").mkdir()
+        (source / "Configs/Notices/7.0.0/GameNotice.json").write_bytes(notice)
+        (source / "table/a.tsv").write_bytes(b"table")
+        (source / "AscNet.dll").write_bytes(code)
+        (source / "server-revision").write_text(commit + "\n", encoding="utf-8")
+        archive = self.release / f"server-{commit}.tar.gz"
+        manifest = self.release / f"server-{commit}.parts"
+        subprocess.run([sys.executable, "-I", str(PARTS_SCRIPT), "pack", str(source), str(archive),
+                        "--parts-dir", str(self.release), "--manifest", str(manifest)], check=True, capture_output=True)
+        names = [line.split()[2] for line in manifest.read_text(encoding="utf-8").splitlines()]
+        return archive, hashlib.sha256(archive.read_bytes()).hexdigest(), names
+
+    def test_rolling_server_downloads_only_the_parts_it_does_not_have(self):
+        captured = self.root / "installed.tar.gz"
+        self.publish(setup_extra=f'cp -- "$2" "{captured.as_posix()}"\n')
+        first = "1" * 40
+        archive, digest, names = self.pack_server(first)
+        self.assertEqual(3, len(names))
+        result = self.run_script(rolling_args=(first, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        paths = [url.rsplit("/", 1)[-1] for url in self.urls()]
+        self.assertNotIn(archive.name, paths)
+        self.assertEqual(sorted(names), sorted(name for name in paths if name.startswith("server-part-")))
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+        self.assertEqual(sorted(names), sorted(path.name for path in (self.home / ".cache/infinite-loop-server-parts").iterdir()))
+        # The next build changed only the server code: only that part is downloaded.
+        (self.root / "curl.log").unlink()
+        second = "2" * 40
+        archive, digest, new_names = self.pack_server(second, code=b"code 2")
+        self.assertEqual(names[:2], new_names[:2])
+        result = self.run_script(rolling_args=(second, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        paths = [url.rsplit("/", 1)[-1] for url in self.urls()]
+        self.assertEqual([new_names[2]], [name for name in paths if name.startswith("server-part-")])
+        self.assertNotIn(archive.name, paths)
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+        self.assertEqual(sorted(new_names), sorted(path.name for path in (self.home / ".cache/infinite-loop-server-parts").iterdir()))
+
+    def test_damaged_kept_parts_fall_back_to_the_whole_archive(self):
+        captured = self.root / "installed.tar.gz"
+        self.publish(setup_extra=f'cp -- "$2" "{captured.as_posix()}"\n')
+        first = "3" * 40
+        _, digest, names = self.pack_server(first)
+        self.assertEqual(0, self.run_script(rolling_args=(first, digest)).returncode)
+        kept = self.home / ".cache/infinite-loop-server-parts" / names[0]
+        kept.write_bytes(b"x" * kept.stat().st_size)
+        (self.root / "curl.log").unlink()
+        second = "4" * 40
+        archive, digest, _ = self.pack_server(second, code=b"code 4")
+        result = self.run_script(rolling_args=(second, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(archive.name, [url.rsplit("/", 1)[-1] for url in self.urls()])
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+        self.assertFalse((self.home / ".cache/infinite-loop-server-parts").exists())
+
+    def test_a_missing_part_falls_back_to_the_whole_archive(self):
+        captured = self.root / "installed.tar.gz"
+        self.publish(setup_extra=f'cp -- "$2" "{captured.as_posix()}"\n')
+        commit = "5" * 40
+        archive, digest, names = self.pack_server(commit)
+        (self.release / names[1]).unlink()
+        result = self.run_script(rolling_args=(commit, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+
+    def test_parts_that_do_not_add_up_install_nothing_wrong(self):
+        self.publish()
+        commit = "6" * 40
+        _, digest, names = self.pack_server(commit)
+        (self.release / names[2]).write_bytes(b"tampered")
+        (self.release / f"server-{commit}.tar.gz").write_bytes(b"tampered too")
+        result = self.run_script(rolling_args=(commit, digest))
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Checksum mismatch", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_release_with_parts_installs_from_the_setup_files_and_the_parts(self):
+        captured = self.root / "installed.tar.gz"
+        self.publish_split()
+        with zipfile.ZipFile(self.release / SETUP_ARCHIVE, "w") as bundle:
+            bundle.writestr("setup.sh", f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" > "{self.marker.as_posix()}"\n'
+                            f'cp -- "$2" "{captured.as_posix()}"\n')
+        archive, _, names = self.pack_server("7" * 40)
+        (self.release / f"server-{'7' * 40}.parts").rename(self.release / "Infinite-Loop-Server.parts")
+        with (self.release / "SHA256SUMS").open("a", encoding="utf-8") as sums:
+            for name, path in ((SETUP_ARCHIVE, self.release / SETUP_ARCHIVE), ("server-arm64.tar.gz", archive),
+                               ("Infinite-Loop-Server.parts", self.release / "Infinite-Loop-Server.parts")):
+                sums.write(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n")
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        paths = [url.rsplit("/", 1)[-1] for url in self.urls()]
+        self.assertNotIn(SERVER_ARCHIVE, paths)
+        self.assertIn(SETUP_ARCHIVE, paths)
+        self.assertEqual(sorted(names), sorted(name for name in paths if name.startswith("server-part-")))
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
 
     def test_server_and_runtime_archives_download_side_by_side(self):
         self.publish_split()

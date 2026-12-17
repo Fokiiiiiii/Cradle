@@ -60,7 +60,7 @@ exec 8>"$cache/infinite-loop-runtime.lock"
 flock -w 10 8 || die 'Another runtime operation is active.'
 owns_progress=1
 find "$operations" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
-for abandoned in "$cache"/infinite-loop-{update,runtime-cache}.????????; do
+for abandoned in "$cache"/infinite-loop-{update,runtime-cache,server-parts}.????????; do
     if [[ -d $abandoned && ! -L $abandoned && ${abandoned##*.} =~ ^[a-zA-Z0-9]{8}$ ]]; then
         rm -rf -- "$abandoned"
     fi
@@ -105,8 +105,15 @@ runtime_id_file=Infinite-Loop-Runtime.id
 runtime_cache=$cache/infinite-loop-runtime-cache
 base=https://github.com/$repo/releases/download/$tag
 rolling=server-$revision.tar.gz
+# The server archive is also published as parts that add up to it byte for byte (server_parts.py). The parts of the last
+# install are kept, so an update downloads only the parts that changed (usually the server build, not the notices or
+# tables) and the whole archive is still checked against its checksum. Anything wrong with the parts and the whole archive
+# is downloaded as before.
+parts_cache=$cache/infinite-loop-server-parts
+parts_list=Infinite-Loop-Server.parts
+if [[ -n $revision ]]; then parts_list=server-$revision.parts; fi
 asset_url() {
-    if [[ -n $revision && $1 == "$rolling" ]]; then
+    if [[ -n $revision && ( $1 == "$rolling" || $1 == "$parts_list" || $1 == server-part-* ) ]]; then
         printf 'https://github.com/%s/releases/download/android-server-latest/%s' "$repo" "$1"
     else
         printf '%s/%s' "$base" "$1"
@@ -162,6 +169,40 @@ for path, file_digest in zip(paths, hashes):
 print(digest.hexdigest())
 PY
 }
+part_names=() part_sums=() part_sizes=()
+read_parts() {
+    local sha size name extra count=0
+    part_names=() part_sums=() part_sizes=()
+    while read -r sha size name extra; do
+        [[ $sha =~ ^[0-9a-f]{64}$ && $size =~ ^[1-9][0-9]{0,11}$ && $name == "server-part-$sha.tar.gz" && -z $extra ]] || return 1
+        count=$(( count + 1 ))
+        (( count <= 64 )) || return 1
+        part_names+=("$name") part_sums+=("$sha") part_sizes+=("$size")
+    done < <(tr -d '\r' < "$1")
+    (( count > 0 ))
+}
+part_source() { if [[ -f $work/$1 ]]; then printf '%s' "$work/$1"; else printf '%s' "$parts_cache/$1"; fi; }
+# Puts the parts together as $1 and checks it against $2. The parts are kept for the next update only when it matches.
+assemble_parts() {
+    local index name keep
+    for index in "${!part_names[@]}"; do
+        name=${part_names[$index]}
+        if [[ -f $work/$name ]]; then
+            [[ -s $work/.sum.$name && $(<"$work/.sum.$name") == "${part_sums[$index]}" ]] || return 1
+        else
+            [[ -f $parts_cache/$name && $(stat -c %s "$parts_cache/$name") == "${part_sizes[$index]}" ]] || return 1
+        fi
+    done
+    for name in "${part_names[@]}"; do part_source "$name"; printf '\0'; done | xargs -0 cat -- > "$1" || return 1
+    [[ $(sha256 "$1") == "$2" ]] || return 1
+    keep=$(mktemp -d "$cache/infinite-loop-server-parts.XXXXXXXX") || return 0
+    for name in "${part_names[@]}"; do
+        link_or_copy "$(part_source "$name")" "$keep/$name" || { rm -rf -- "$keep"; return 0; }
+    done
+    rm -rf -- "$parts_cache"
+    mv -T -- "$keep" "$parts_cache" || rm -rf -- "$keep"
+}
+
 # Moves everything in $1 into $2, merging folders both archives have (the server and runtime archives share runtime/).
 merge_into() {
     local entry name
@@ -219,6 +260,12 @@ note 'Checking release'
 # the request simply fails and nothing waits for it.
 ( fetch_once "$runtime_id_file" "$work/.early.$runtime_id_file" ) 5>&- 8>&- >/dev/null 2>&1 &
 early_id=$!
+# A rolling build's parts list is asked for beside the checksums; a release lists its own in SHA256SUMS.
+early_parts=
+if [[ -n $revision ]]; then
+    ( fetch_once "$parts_list" "$work/.early.parts" ) 5>&- 8>&- >/dev/null 2>&1 &
+    early_parts=$!
+fi
 fetch SHA256SUMS "$work/SHA256SUMS"
 files=("$archive") split=0 reuse=0 runtime_id= runtime_check= base_check=
 if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(listed "$runtime_id_file") ]]; then
@@ -246,6 +293,24 @@ else
     wait "$early_id" 2>/dev/null || true
     rm -f -- "$work/.early.$runtime_id_file"
 fi
+use_parts=0 parts_failed=0 parts_expected= parts_target=
+if [[ -n $revision ]]; then
+    parts_expected=$digest parts_target=$work/$rolling
+elif (( split )) && [[ -n $(listed "$setup_archive") && -n $(listed server-arm64.tar.gz) && -n $(listed "$parts_list") ]]; then
+    parts_expected=$(listed server-arm64.tar.gz) parts_target=$work/server-arm64.tar.gz
+    if ! { fetch_once "$parts_list" "$work/.early.parts" && [[ $(sha256 "$work/.early.parts") == "$(listed "$parts_list")" ]]; }; then
+        rm -f -- "$work/.early.parts"
+    fi
+fi
+if [[ -n $parts_expected ]] && { [[ -z $early_parts ]] || wait "$early_parts"; } && [[ -s $work/.early.parts ]] \
+    && read_parts "$work/.early.parts"; then
+    use_parts=1
+    # The setup files without the server archive: the parts make the archive.
+    if [[ -z $revision ]]; then files=("$setup_archive"); fi
+elif [[ -n $early_parts ]]; then
+    kill "$early_parts" 2>/dev/null || true
+    wait "$early_parts" 2>/dev/null || true
+fi
 archives=("${files[@]}")
 base_archive=${archives[0]}
 cached_base=$cache/infinite-loop-server-base.zip
@@ -259,7 +324,14 @@ if [[ -n $revision && -f $cached_base ]]; then
 fi
 note 'Downloading 0%'
 last_note='Downloading 0%'
-if [[ -n $revision ]]; then start_download "$rolling"; fi
+if (( use_parts )); then
+    for index in "${!part_names[@]}"; do
+        name=${part_names[$index]}
+        [[ -f $parts_cache/$name && $(stat -c %s "$parts_cache/$name") == "${part_sizes[$index]}" ]] || start_download "$name"
+    done
+elif [[ -n $revision ]]; then
+    start_download "$rolling"
+fi
 [[ -n $base_check ]] || start_download "$base_archive"
 if (( split )) && [[ -z $runtime_check ]]; then start_download "$runtime_archive"; archives+=("$runtime_archive"); fi
 if [[ -n $base_check ]]; then
@@ -284,8 +356,34 @@ for index in "${!download_pids[@]}"; do
         download_note
         sleep .25
     done
-    wait "${download_pids[$index]}" || die "Download failed: ${download_names[$index]}"
+    if ! wait "${download_pids[$index]}"; then
+        [[ ${download_names[$index]} == server-part-* ]] || die "Download failed: ${download_names[$index]}"
+        parts_failed=1
+    fi
 done
+if (( use_parts )); then
+    note 'Verifying'
+    if ! (( parts_failed )) && assemble_parts "$parts_target" "$parts_expected"; then
+        printf '%s\n' "$parts_expected" > "$work/.sum.${parts_target##*/}"
+    else
+        # Not the archive the release lists: forget the kept parts and download the whole archive instead.
+        rm -rf -- "$parts_cache" "$parts_target"
+        for name in "${part_names[@]}"; do rm -f -- "$work/$name"; done
+        fallback=$rolling
+        if [[ -z $revision ]]; then
+            fallback=$server_archive
+            for index in "${!archives[@]}"; do [[ ${archives[$index]} != "$setup_archive" ]] || archives[index]=$server_archive; done
+            for index in "${!files[@]}"; do [[ ${files[$index]} != "$setup_archive" ]] || files[index]=$server_archive; done
+        fi
+        [[ -n $(listed "$fallback") || -n $revision ]] || die "Release has no checksum for $fallback."
+        download_pids=() download_names=()
+        last_note=
+        start_download "$fallback"
+        while kill -0 "${download_pids[0]}" 2>/dev/null; do download_note; sleep .25; done
+        wait "${download_pids[0]}" || die "Download failed: $fallback"
+    fi
+    for name in "${part_names[@]}"; do rm -f -- "$work/$name"; done
+fi
 download_note
 note 'Verifying'
 for name in "${files[@]}"; do
@@ -322,6 +420,10 @@ if [[ -n $revision ]]; then
     if (( split )) && [[ ! "$work/$base_archive" -ef $cached_base ]]; then
         mv -Tf -- "$work/$base_archive" "$cached_base"
     fi
+fi
+if [[ -z $revision && -f $work/server-arm64.tar.gz ]]; then
+    [[ ! -e $work/package/server-arm64.tar.gz ]] || die 'Release archive is incomplete.'
+    mv -- "$work/server-arm64.tar.gz" "$work/package/server-arm64.tar.gz"
 fi
 keeper=
 if (( split && reuse )); then

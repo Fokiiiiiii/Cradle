@@ -12,6 +12,39 @@ POINTER = "android-server.json"
 NEXT = "android-server.next.json"
 PREVIOUS = "android-server.previous.json"
 PAYLOAD = re.compile(r"server-[0-9a-f]{40}\.tar\.gz")
+PARTS = re.compile(r"server-([0-9a-f]{40})\.parts")
+PART = re.compile(r"server-part-([0-9a-f]{64})\.tar\.gz")
+
+
+def read_parts(text):
+    """The parts a manifest lists, in order, as (sha256, size, name); ValueError when it is not one server_parts.py wrote."""
+    result = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or not re.fullmatch(r"[0-9a-f]{64}", fields[0]) or not fields[1].isdigit() \
+                or fields[2] != f"server-part-{fields[0]}.tar.gz":
+            raise ValueError("Invalid server parts manifest")
+        result.append((fields[0], int(fields[1]), fields[2]))
+    if not 1 <= len(result) <= 64:
+        raise ValueError("Invalid server parts manifest")
+    return result
+
+
+def local_parts(directory, commit, digest):
+    """The parts of this build when they add up to the payload byte for byte, else None (the app then takes the payload)."""
+    manifest = directory / f"server-{commit}.parts"
+    if not manifest.is_file():
+        return None
+    parts = read_parts(manifest.read_text(encoding="utf-8"))
+    whole = hashlib.sha256()
+    for sha, size, name in parts:
+        data = (directory / name).read_bytes()
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+            raise ValueError("Server part does not match its manifest")
+        whole.update(data)
+    if whole.hexdigest() != digest:
+        raise ValueError("Server parts do not add up to the payload")
+    return manifest, parts
 
 
 def gh(*args):
@@ -76,6 +109,29 @@ def publish(directory, repository, branch, commit):
             (not existing and remote_digest != f"sha256:{digest}")):
         raise ValueError("Invalid uploaded server payload")
 
+    # The parts go up before the pointer moves, so an app that sees the new revision finds its parts. They only describe
+    # the payload uploaded by this run: a payload kept from an earlier build of the commit keeps the manifest it had.
+    parts = local_parts(directory, commit, digest) if not existing else None
+    if parts:
+        manifest, entries = parts
+        for sha, size, name in entries:
+            asset = listed.get(name)
+            if asset and asset["state"] == "uploaded" and asset.get("digest") == f"sha256:{sha}" and asset["size"] == size:
+                continue
+            if asset:
+                delete(asset)
+            gh("release", "upload", TAG, str(directory / name), "--repo", repository)
+        listed = assets()
+        for sha, size, name in entries:
+            if listed.get(name, {}).get("digest") != f"sha256:{sha}":
+                raise ValueError("Invalid uploaded server part")
+        if manifest.name in listed:
+            delete(listed[manifest.name])
+        gh("release", "upload", TAG, str(manifest), "--repo", repository)
+        listed = assets()
+        if listed[manifest.name].get("digest") != "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest():
+            raise ValueError("Invalid uploaded server parts manifest")
+
     previous = {}
     if POINTER in listed:
         previous = json.loads(gh("api", "-H", "Accept: application/octet-stream", f"{api}/releases/assets/{listed[POINTER]['id']}"))
@@ -114,6 +170,22 @@ def publish(directory, repository, branch, commit):
                    key=lambda asset: asset["id"], reverse=True)
     for asset in older[2:]:
         delete(asset)
+    # Manifests of payloads that are gone, and parts no remaining manifest lists, go too.
+    listed = assets()
+    kept = {name[7:47] for name in listed if PAYLOAD.fullmatch(name)}
+    needed = set()
+    for name, asset in listed.items():
+        match = PARTS.fullmatch(name)
+        if not match:
+            continue
+        if match.group(1) not in kept:
+            delete(asset)
+            continue
+        text = gh("api", "-H", "Accept: application/octet-stream", f"{api}/releases/assets/{asset['id']}")
+        needed.update(part for _, _, part in read_parts(text))
+    for name, asset in listed.items():
+        if PART.fullmatch(name) and name not in needed:
+            delete(asset)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,8 @@ final class ClientCdnCommand {
 
     static boolean run(Context context, String job, String[] arguments, Intent callback) throws IOException {
         String script = "set -e; mkdir -p \"$HOME/.cache\"; "
-            + "exec 8>\"$HOME/.cache/infinite-loop-mod.lock\"; flock -w 10 8; "
+            // Emptied once held: a job does not record itself, so no MOD command takes the lock for an ended run's.
+            + "exec 8>>\"$HOME/.cache/infinite-loop-mod.lock\"; flock -w 10 8; : > \"$HOME/.cache/infinite-loop-mod.lock\"; "
             + "exec 7>\"$HOME/.cache/infinite-loop-components.lock\"; flock -s -w 10 7; "
             + "active=$(realpath \"$HOME/.local/share/infinite-loop/current\"); "
             + "runtime=\"$active/runtime\"; test -d \"$runtime\"; "

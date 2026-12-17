@@ -58,6 +58,7 @@ final class Widgets {
         TextView view = text(value, 28, palette.ink);
         view.setTypeface(UiKit.display(palette));
         view.setLineSpacing(0, 1.1f);
+        view.setAccessibilityHeading(true);
         return view;
     }
 
@@ -100,6 +101,8 @@ final class Widgets {
         }
         TextView label = text(title, main ? 18 : 20, palette.ink);
         label.setTypeface(UiKit.display(palette));
+        // TalkBack lands here when a screen opens (see MainActivity.render) and can jump between headings.
+        label.setAccessibilityHeading(true);
         LinearLayout.LayoutParams labelParams = params(0, WRAP);
         labelParams.weight = 1;
         labelParams.leftMargin = dp(main ? 10 : 4);
@@ -180,6 +183,18 @@ final class Widgets {
         return group;
     }
 
+    /**
+     * A row that cannot be used right now: dimmed, and still one item for TalkBack, which then says "disabled" instead of
+     * skipping it or reading its texts one by one.
+     */
+    <T extends View> T disabled(T row) {
+        row.setAlpha(0.6f);
+        row.setEnabled(false);
+        row.setFocusable(true);
+        row.setScreenReaderFocusable(true);
+        return row;
+    }
+
     LinearLayout radioRow(CharSequence title, CharSequence sub, boolean checked, Runnable click) {
         LinearLayout result = row(title, sub, palette.sub, new UiKit.Radio(context, palette, checked), click);
         result.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -221,6 +236,7 @@ final class Widgets {
         TextView view = text(value, 13, palette.sub);
         view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         view.setPadding(dp(20), dp(20), dp(20), dp(6));
+        view.setAccessibilityHeading(true);
         return view;
     }
 

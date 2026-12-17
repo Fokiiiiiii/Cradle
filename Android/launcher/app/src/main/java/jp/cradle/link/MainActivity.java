@@ -180,6 +180,23 @@ public final class MainActivity extends Activity {
     private Screen renderedScreen;
     /** The back stack depth of the rendered screen, to tell a forward move from a back move. */
     private int renderedDepth;
+    /** What the last full render showed (see renderSignature) and when it ran, for ScreenRefresh.skip. */
+    private String renderedSignature;
+    private long renderedAt;
+    /** True only while a service probe refreshes the screen: the one refresh that may keep an unchanged screen. */
+    private boolean periodicRefresh;
+    private boolean refreshSkipLogged;
+    /** The home status the last render showed, to speak a change once; 0 while another screen shows. */
+    private int shownHeadlineRes;
+    /** TalkBack's reading position to put back after the next rebuild: one key per view and the focused index. */
+    private List<String> focusKeys;
+    private int focusIndex = -1;
+    /** After a move to another screen, TalkBack starts at that screen's first heading (its title). */
+    private boolean focusHeading;
+    /** A status change to speak once the rebuilt screen is laid out, and the headline that shows it. */
+    private String pendingAnnouncement;
+    private View pendingAnnouncementView;
+    private int renderGeneration;
 
     private boolean updateChecking;
     private long lastUpdateCheckAt;
@@ -678,6 +695,23 @@ public final class MainActivity extends Activity {
 
     private void render() {
         if (content == null) return;
+        String signature = renderSignature();
+        long renderNow = SystemClock.elapsedRealtime();
+        if (ScreenRefresh.skip(periodicRefresh, renderedScreen == screen, renderedSignature, signature, renderedAt, renderNow)) {
+            if (!refreshSkipLogged) {
+                refreshSkipLogged = true;
+                LauncherLog.event("a11y", "Periodic refresh on " + screen + ": nothing shown changed, the screen is kept"
+                    + " (rebuilt again on a change or after " + seconds(ScreenRefresh.MAX_UNCHANGED_MS) + ")");
+            }
+            trackState();
+            return;
+        }
+        renderedSignature = signature;
+        renderedAt = renderNow;
+        refreshSkipLogged = false;
+        boolean exploring = touchExploring();
+        if (exploring) rememberReadingPosition();
+        if (screen != Screen.MAIN || fullScreenWizard) shownHeadlineRes = 0;
         if (renderedScreen != screen) {
             LauncherLog.event("nav", (renderedScreen == null ? "first screen " : renderedScreen + " -> ") + screen
                 + " depth " + renderedDepth + " -> " + backStack.size()
@@ -746,10 +780,159 @@ public final class MainActivity extends Activity {
             content.animate().alpha(1f).translationX(0f).setDuration(200)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
         }
+        Screen previousScreen = renderedScreen;
         renderedScreen = screen;
         renderedDepth = backStack.size();
         scroll.post(() -> { if (!destroyed) scroll.scrollTo(0, offset); });
+        if (exploring) {
+            if (previousScreen != null && previousScreen != screen) {
+                focusHeading = true;
+                focusKeys = null;
+                focusIndex = -1;
+            }
+            restoreReadingPositionAfterLayout();
+        } else if (pendingAnnouncement != null) {
+            String spoken = pendingAnnouncement;
+            pendingAnnouncement = null;
+            pendingAnnouncementView = null;
+            content.post(() -> { if (!destroyed) content.announceForAccessibility(spoken); });
+        }
         trackState();
+    }
+
+    /** Whether TalkBack (or another touch-exploring screen reader) runs: only then is the reading position kept. */
+    private boolean touchExploring() {
+        android.view.accessibility.AccessibilityManager manager =
+            getSystemService(android.view.accessibility.AccessibilityManager.class);
+        return manager != null && manager.isEnabled() && manager.isTouchExplorationEnabled();
+    }
+
+    /**
+     * Notes which view of the screen TalkBack is reading before render() rebuilds it. A position noted by an earlier
+     * rebuild and not put back yet stays, since the views TalkBack was on are gone already.
+     */
+    private void rememberReadingPosition() {
+        if (renderedScreen != screen) return;
+        List<View> views = new ArrayList<>();
+        collectViews(content, views);
+        for (int index = 0; index < views.size(); index++) {
+            android.view.accessibility.AccessibilityNodeInfo info = views.get(index).createAccessibilityNodeInfo();
+            if (info == null) continue;
+            boolean focused = info.isAccessibilityFocused();
+            info.recycle();
+            if (!focused) continue;
+            focusKeys = accessibilityKeys(views);
+            focusIndex = index;
+            return;
+        }
+    }
+
+    /**
+     * Once the rebuilt screen is laid out, puts TalkBack back on the view it was reading (or, after a move to another
+     * screen, on that screen's title), then speaks a status change. Only the newest rebuild does this.
+     */
+    private void restoreReadingPositionAfterLayout() {
+        int generation = ++renderGeneration;
+        content.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                content.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                if (destroyed || generation != renderGeneration) return;
+                List<View> views = new ArrayList<>();
+                collectViews(content, views);
+                View target = null;
+                if (focusHeading) {
+                    for (View view : views) {
+                        if (view.isAccessibilityHeading()) {
+                            target = view;
+                            break;
+                        }
+                    }
+                } else if (focusKeys != null) {
+                    int index = ScreenRefresh.refocus(focusKeys, focusIndex, accessibilityKeys(views));
+                    if (index >= 0) target = views.get(index);
+                    else LauncherLog.event("a11y", "Reading position not found after the rebuild of " + screen);
+                }
+                focusHeading = false;
+                focusKeys = null;
+                focusIndex = -1;
+                if (target != null) {
+                    target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                }
+                String spoken = pendingAnnouncement;
+                View shows = pendingAnnouncementView;
+                pendingAnnouncement = null;
+                pendingAnnouncementView = null;
+                // The headline TalkBack was just put on is read anyway: no second time.
+                if (spoken != null && target != shows) content.announceForAccessibility(spoken);
+            }
+        });
+    }
+
+    /** The shown views under {@code parent}, depth first, in the order TalkBack would walk them. */
+    private static void collectViews(android.view.ViewGroup parent, List<View> views) {
+        for (int index = 0; index < parent.getChildCount(); index++) {
+            View child = parent.getChildAt(index);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            views.add(child);
+            if (child instanceof android.view.ViewGroup) collectViews((android.view.ViewGroup) child, views);
+        }
+    }
+
+    /**
+     * A key per view that survives a rebuild: its kind and what it says (a row says what its first text says). Kept in
+     * memory only, never logged: it can hold account names.
+     */
+    private static List<String> accessibilityKeys(List<View> views) {
+        List<String> keys = new ArrayList<>(views.size());
+        for (View view : views) {
+            StringBuilder key = new StringBuilder(view.getClass().getName()).append(':');
+            CharSequence description = view.getContentDescription();
+            if (description != null) key.append('d').append(description);
+            else if (view instanceof TextView) key.append('t').append(((TextView) view).getText());
+            else if (view instanceof android.view.ViewGroup) key.append('g').append(firstText((android.view.ViewGroup) view));
+            keys.add(key.toString());
+        }
+        return keys;
+    }
+
+    private static CharSequence firstText(android.view.ViewGroup parent) {
+        for (int index = 0; index < parent.getChildCount(); index++) {
+            View child = parent.getChildAt(index);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            if (child instanceof TextView && ((TextView) child).length() > 0) return ((TextView) child).getText();
+            if (child instanceof android.view.ViewGroup) {
+                CharSequence text = firstText((android.view.ViewGroup) child);
+                if (text.length() > 0) return text;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * What the screens show, in one string: a probe's refresh that finds it unchanged keeps the screen (see
+     * ScreenRefresh.skip). Progress views that update in place (runtimeDetail, updatesDetail and the bars) are left out.
+     */
+    private String renderSignature() {
+        long now = SystemClock.elapsedRealtime();
+        return new ScreenRefresh.Signature()
+            .add(screen).add(backStack.size()).add(fullScreenWizard).add(wizardStep).add(wizardBase).add(headlineRes())
+            .add(updatePhase).add(updateStage).add(updateDetail).add(updateStepLabel)
+            .add(playStep).add(startDeadline != 0).add(stopping).add(lastTimedOut).add(playAfterRestart)
+            .add(onlineServices).add(serviceUp).add(runningSince == 0 ? -1 : (now - runningSince) / 60_000)
+            .add(errorText).add(System.identityHashCode(errorText)).add(errorText != null && errorText == errorFixText)
+            .add(errorFix).add(lastErrorCode).add(dependencyManualUrl).add(notice)
+            .add(termuxStatusReady).add(termuxStatusAssumed).add(runtimeStatusInstalled).add(clientInstalled)
+            .add(installAfterStatus).add(runtimeMetadataChecking)
+            .add(playerSynced).add(playerSyncing).add(accountChanging).add(accountDeleting).add(maintenanceRequested)
+            .add(playerNames).add(playerLabels).add(playerCurrent)
+            .add(runtimeState.mode).add(runtimeState.address).add(runtimeState.databasePassword != null).add(vpnConnected)
+            .add(appUpdating).add(availableTag).add(updateChecking).add(updateCheckFailed).add(appCheckFailed)
+            .add(dependencyBusy).add(dependencyStatus).add(setupFailed).add(setupFinished).add(noClientDismissed)
+            .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(unBusy).add(unFilesDone)
+            .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
+            .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(collectingClientLog)
+            .add(exportPhase).add(exportStep)
+            .toString();
     }
 
     private LinearLayout padded(float top) {
@@ -834,7 +1017,17 @@ public final class MainActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headlineParams = w.params(0, Widgets.WRAP);
         headlineParams.weight = 1;
-        head.addView(w.headline(getString(headlineRes())), headlineParams);
+        int status = headlineRes();
+        TextView headline = w.headline(getString(status));
+        head.addView(headline, headlineParams);
+        // A status change is spoken once (the rebuilt headline carries no live region, which would repeat it).
+        if (ScreenRefresh.announce(shownHeadlineRes, status, renderedScreen == screen)) {
+            pendingAnnouncement = getString(status);
+            pendingAnnouncementView = headline;
+            LauncherLog.event("a11y", "Status change announced: " + getResources().getResourceEntryName(shownHeadlineRes)
+                + " -> " + getResources().getResourceEntryName(status));
+        }
+        shownHeadlineRes = status;
         boolean allUp = servicesReady();
         boolean updating = updatePhase != Phase.IDLE;
         if (updating && updatePhase == Phase.INSTALLING) {
@@ -1290,7 +1483,9 @@ public final class MainActivity extends Activity {
         note.setPadding(0, w.dp(12), 0, w.dp(12));
         body.addView(note);
         EditText field = accountField(getString(R.string.outbound_proxy_hint));
-        field.setContentDescription(getString(R.string.outbound_proxy));
+        // The note above names the field for TalkBack; a content description would replace the typed address.
+        field.setId(View.generateViewId());
+        note.setLabelFor(field.getId());
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setText(getSharedPreferences("outbound-proxy", MODE_PRIVATE).getString("url", ""));
         body.addView(field);
@@ -2276,7 +2471,7 @@ public final class MainActivity extends Activity {
             boolean current = name.equals(playerCurrent);
             // A row switches only while the server's database answers; otherwise the status line says what to do.
             LinearLayout row = w.radioRow(label, null, current, current || !state.rowsEnabled ? null : () -> selectPlayer(name));
-            if (!current && !state.rowsEnabled) row.setAlpha(0.6f);
+            if (!current && !state.rowsEnabled) w.disabled(row);
             // The account in use cannot be deleted, so its row neither slides nor reacts to a long press.
             content.addView(current || !canDelete ? row
                 : new SwipeRow(this, pal, w, row, getString(R.string.un_delete), group, () -> confirmDeleteAccount(name, label)));
@@ -2296,7 +2491,7 @@ public final class MainActivity extends Activity {
                     showEditAccountDialog(playerUids.get(selected), playerNames.get(selected));
                 }
             });
-            if (!state.rowsEnabled) edit.setAlpha(0.6f);
+            if (!state.rowsEnabled) w.disabled(edit);
             content.addView(edit);
             content.addView(w.divider());
         }
@@ -2314,7 +2509,7 @@ public final class MainActivity extends Activity {
                     if (databaseUp) showAddAccountDialog();
                     else if (startable) startServerForAccounts();
                 });
-            if (!addable) add.setAlpha(0.6f);
+            if (!addable) w.disabled(add);
             content.addView(add);
         }
         content.addView(w.divider());
@@ -3037,9 +3232,33 @@ public final class MainActivity extends Activity {
         box.setBackground(UiKit.rect(pal.band, w.dp(pal.asc ? 2 : 10), pal.rule, w.dp(1)));
         TextView heading = w.text(title, 19, pal.ink);
         heading.setTypeface(UiKit.display(pal));
-        box.addView(heading);
-        box.addView(body);
-        LinearLayout buttons = new LinearLayout(this);
+        heading.setAccessibilityHeading(true);
+        // At a large font or in landscape the text scrolls and the buttons stay at the bottom, never off screen.
+        LinearLayout scrolled = w.column();
+        scrolled.addView(heading);
+        scrolled.addView(body);
+        ScrollView scroller = new ScrollView(this);
+        scroller.setFillViewport(false);
+        scroller.addView(scrolled, new FrameLayout.LayoutParams(Widgets.MATCH, Widgets.WRAP));
+        LinearLayout.LayoutParams scrollerParams = w.params(Widgets.MATCH, 0);
+        scrollerParams.weight = 1;
+        box.addView(scroller, scrollerParams);
+        LinearLayout buttons = new LinearLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // Side by side when both labels fit on one line, otherwise one above the other (still right-aligned).
+                int[] widths = new int[getChildCount()];
+                int unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                for (int index = 0; index < widths.length; index++) {
+                    View child = getChildAt(index);
+                    child.measure(unspecified, unspecified);
+                    widths[index] = child.getMeasuredWidth();
+                }
+                boolean stack = MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED && ScreenRefresh.stackButtons(widths,
+                    MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());
+                setOrientation(stack ? VERTICAL : HORIZONTAL);
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         buttons.setGravity(Gravity.END);
         boolean logged = !apkFlowText(title);
         String named = clip(String.valueOf(title), 60);
@@ -3354,7 +3573,14 @@ public final class MainActivity extends Activity {
             render();
             return;
         }
-        refreshServerButton();
+        // The probe's own refresh: the one render that keeps the screen when nothing on it changed, so TalkBack keeps its
+        // place instead of the screen being rebuilt every 15 seconds.
+        periodicRefresh = true;
+        try {
+            refreshServerButton();
+        } finally {
+            periodicRefresh = false;
+        }
         if (preloadWaitingForProbe) startPreparedPreloadPlay();
         else if ((playAsked || playNow) && playStep == 0) beginPlay();
         else advancePlay();
@@ -3455,10 +3681,13 @@ public final class MainActivity extends Activity {
         LinearLayout fields = w.column();
         EditText loginId = accountField(getString(R.string.account_login_id));
         loginId.setText(oldLoginId);
+        // The login ID is filled in, so its hint is gone: a visible label says what each field is, also to TalkBack.
+        fields.addView(fieldLabel(getString(R.string.account_login_id), loginId));
         fields.addView(loginId);
         EditText password = accountField(getString(R.string.account_new_password));
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setSaveEnabled(false);
+        fields.addView(fieldLabel(getString(R.string.account_new_password), password));
         fields.addView(password);
         showDialog(getString(R.string.account_edit), fields, getString(R.string.account_save), () -> {
             String name = loginId.getText().toString().trim();
@@ -3527,6 +3756,18 @@ public final class MainActivity extends Activity {
             addAccount(name.trim());
             return true;
         }, true, pal.ink);
+    }
+
+    /** A visible name above {@code field}, tied to it so TalkBack reads it with the field. */
+    private TextView fieldLabel(CharSequence name, EditText field) {
+        if (field.getId() == View.NO_ID) field.setId(View.generateViewId());
+        TextView label = w.text(name, 13, pal.sub);
+        label.setPadding(0, w.dp(14), 0, 0);
+        label.setLabelFor(field.getId());
+        if (field.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) field.getLayoutParams()).topMargin = w.dp(2);
+        }
+        return label;
     }
 
     private EditText accountField(String hint) {
@@ -5084,6 +5325,7 @@ public final class MainActivity extends Activity {
             String url = dependencyManualUrl;
             Button browser = w.button(UiKit.LINK, getString(R.string.download_in_browser, dependencyManualTitle),
                 () -> openDependencyInBrowser(url));
+            browser.setMinHeight(w.dp(48));
             parent.addView(browser, w.params(Widgets.WRAP, Widgets.WRAP, 4, 0));
         }
         // By identity: reportError keeps the shown string when the same failure comes again (an automatic retry), so

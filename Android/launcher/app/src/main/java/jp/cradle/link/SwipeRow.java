@@ -77,20 +77,32 @@ final class SwipeRow extends FrameLayout {
         addView(front, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         action.setVisibility(View.INVISIBLE);
 
-        setAccessibilityDelegate(new AccessibilityDelegate() {
+        // TalkBack focuses the row inside, not this frame: the slide action goes on that row, added to what its own
+        // delegate already says (a radio row's checked state, for one).
+        content.setAccessibilityDelegate(withAction(content.getAccessibilityDelegate(), label, onAction));
+        if (!content.isFocusable()) content.setScreenReaderFocusable(true);
+    }
+
+    /** {@code inner} (may be null) with one more custom action, {@code label}, that runs {@code run}. */
+    static AccessibilityDelegate withAction(AccessibilityDelegate inner, CharSequence label, Runnable run) {
+        return new AccessibilityDelegate() {
             @Override
             public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (inner != null) inner.onInitializeAccessibilityNodeInfo(host, info);
+                else super.onInitializeAccessibilityNodeInfo(host, info);
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(SWIPE_ACTION, label));
             }
 
             @Override
             public boolean performAccessibilityAction(View host, int actionId, android.os.Bundle arguments) {
-                if (actionId != SWIPE_ACTION) return super.performAccessibilityAction(host, actionId, arguments);
-                onAction.run();
-                return true;
+                if (actionId == SWIPE_ACTION) {
+                    run.run();
+                    return true;
+                }
+                return inner != null ? inner.performAccessibilityAction(host, actionId, arguments)
+                    : super.performAccessibilityAction(host, actionId, arguments);
             }
-        });
+        };
     }
 
     private View action() {

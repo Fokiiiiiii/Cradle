@@ -468,6 +468,11 @@ jobs:
             timeout 1 bash -c ": </dev/tcp/127.0.0.1/18084" 2>/dev/null || { echo "relay not restarted"; exit 1; }
             kill -0 "$runner" 2>/dev/null || { echo "the server stopped when the relay died"; exit 1; }
             echo "relay back after seconds: $((SECONDS - begin))"
+            # Adding a player account, as the launcher does, while the server runs.
+            begin=$SECONDS
+            bash "$il" account-create smoketest > "$HOME/account.log" 2>&1 || { cat "$HOME/account.log"; echo "account-create failed"; exit 1; }
+            echo "account-create seconds: $((SECONDS - begin))"
+            tail -n 3 "$HOME/account.log"
             stop_server first
             start_server again
             stop_server again

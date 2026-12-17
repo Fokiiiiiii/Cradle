@@ -48,7 +48,7 @@ jobs:
           gradle-version: "8.10.2"
       - uses: android-actions/setup-android@v4.0.4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
 
       - name: Build a release APK with a throwaway key and check the manifest
         run: |

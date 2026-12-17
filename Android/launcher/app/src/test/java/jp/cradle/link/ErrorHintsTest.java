@@ -95,7 +95,7 @@ public class ErrorHintsTest {
 
     @Test
     public void aGameThatNeedsItsModsAppliedAgainOffersTheModSettings() {
-        assertEquals(R.string.gate_mod_reapply, ErrorHints.messageFor("MOD_GATE", "Applied MOD state does not match the installed game"));
+        assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", "Applied MOD state does not match the installed game"));
         assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the applied MOD state"));
         assertEquals(R.string.err_mod_client, ErrorHints.messageFor("MOD_CLIENT", "Game package not found: com.example"));
         assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
@@ -153,6 +153,15 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.RESTART_SERVER, ErrorHints.fixFor("RELAY_DISPATCH", "IllegalStateException: VPN service unavailable"));
         assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
+    }
+
+    @Test
+    public void aStaleGameServerConnectionSaysToApplyTheModsAgainAndOpensThem() {
+        String detail = "The applied game server connection does not match this game or server setting";
+        assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", detail));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", detail));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the MOD state"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_CLIENT", "EN client not installed"));
     }
 
     @Test

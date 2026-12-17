@@ -16,7 +16,6 @@
     <string name="gm_menu">GM 菜单</string>
     <string name="lua_mods">Lua 模组</string>
     <string name="gate_mod">游戏服务器连接</string>
-    <string name="gate_mod_reapply">启动游戏前，请重新应用模组设置。</string>
     <string name="apply_mods">应用模组</string>
     <string name="building">构建中…</string>
     <string name="restoring">还原中…</string>
@@ -73,6 +72,7 @@
     <string name="err_termux_permission">本应用尚未获准控制 Termux。请点按“允许”。</string>
     <string name="err_termux_blocked">无法启动 Termux。请点按“打开 Termux”，打开后返回并重试。</string>
     <string name="err_mod_server">请先启动服务器和中继,再应用 MOD。</string>
+    <string name="err_mod_gate">应用模组后，游戏或服务器设置已更改。请重新应用模组，然后再开始游戏。</string>
     <string name="err_mod_client">此手机上未安装游戏客户端。</string>
     <string name="err_update_failed">服务器更新失败。请检查网络连接后再试一次,或导出日志并发送文件。</string>
     <string name="err_download">下载失败。请检查网络连接后再试一次。</string>
@@ -162,6 +162,7 @@
     <string name="err_account_delete">无法删除账号。数据库没有响应。</string>
     <string name="err_account_sync">无法读取账号列表。请确认数据库正在运行。</string>
     <string name="account_delete_pending">此账号发起的公会操作尚未完成。请等待操作完成后再删除账号。</string>
+    <string name="account_delete_busy">服务器正在执行其他操作。请等待完成后再删除账号。</string>
     <string name="theme">主题</string>
     <string name="theme_system">跟随设备</string>
     <string name="theme_dark">深色</string>

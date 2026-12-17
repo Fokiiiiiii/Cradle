@@ -16,7 +16,6 @@
     <string name="gm_menu">GM 메뉴</string>
     <string name="lua_mods">Lua 모드</string>
     <string name="gate_mod">게임 서버 연결</string>
-    <string name="gate_mod_reapply">게임을 시작하기 전에 모드 설정을 다시 적용하세요.</string>
     <string name="apply_mods">모드 적용</string>
     <string name="building">빌드 중…</string>
     <string name="restoring">복원 중…</string>
@@ -73,6 +72,7 @@
     <string name="err_termux_permission">이 앱에 아직 Termux 제어 권한이 없습니다. 허용을 탭하세요.</string>
     <string name="err_termux_blocked">Termux를 시작하지 못했습니다. Termux 열기를 탭하고, 열리면 돌아와 다시 시도하세요.</string>
     <string name="err_mod_server">먼저 서버와 릴레이를 시작한 뒤 MOD를 적용해 주세요.</string>
+    <string name="err_mod_gate">모드를 적용한 뒤 게임 또는 서버 설정이 바뀌었습니다. 모드를 다시 적용한 다음 플레이하세요.</string>
     <string name="err_mod_client">이 휴대폰에 게임 클라이언트가 설치되어 있지 않습니다.</string>
     <string name="err_update_failed">서버 업데이트에 실패했습니다. 연결을 확인하고 다시 시도하거나, 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_download">다운로드에 실패했습니다. 연결을 확인하고 다시 시도해 주세요.</string>
@@ -162,6 +162,7 @@
     <string name="err_account_delete">계정을 삭제하지 못했습니다. 데이터베이스가 응답하지 않습니다.</string>
     <string name="err_account_sync">계정 목록을 불러오지 못했습니다. 데이터베이스가 실행 중인지 확인해 주세요.</string>
     <string name="account_delete_pending">이 계정으로 시작한 길드 작업이 아직 끝나지 않았습니다. 작업이 끝난 후 계정을 삭제해 주세요.</string>
+    <string name="account_delete_busy">서버에서 다른 작업이 진행 중입니다. 끝난 후 계정을 다시 삭제하세요.</string>
     <string name="theme">테마</string>
     <string name="theme_system">기기 설정에 따르기</string>
     <string name="theme_dark">다크</string>

@@ -19,6 +19,7 @@ final class ErrorHints {
             case "TERMUX_SERVICE": case "TERMUX_START_BLOCKED": return R.string.err_termux_blocked;
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
+            case "MOD_GATE": return R.string.err_mod_gate;
             case "UPDATE_FAILED": return updateFailed(text);
             case "APP_UPDATE": case "DEPENDENCY": return download(text);
             case "RELAY": case "RELAY_DISPATCH":
@@ -34,7 +35,6 @@ final class ErrorHints {
             case "LAUNCH": return R.string.err_launch;
             case "MOD_APPLY": return modApply(text);
             case "SERVER_DROPPED": return R.string.err_server_dropped;
-            case "MOD_GATE": return R.string.gate_mod_reapply;
             case "PUBLIC_ADDRESS": return R.string.public_address_invalid;
             default: return R.string.err_generic;
         }
@@ -48,6 +48,7 @@ final class ErrorHints {
         if (code == null) return Fix.NONE;
         int hint = messageFor(code, detail);
         if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
+        if (hint == R.string.err_mod_gate) return Fix.MODS;
         if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
         if (hint == R.string.err_termux_blocked) return Fix.OPEN_TERMUX;
@@ -57,7 +58,6 @@ final class ErrorHints {
         if (hint == R.string.err_termux_missing || hint == R.string.err_run_install) return Fix.SETUP;
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
         if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
-        if (hint == R.string.gate_mod_reapply) return Fix.MODS;
         if (hint == R.string.err_server_timeout || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
         return Fix.NONE;

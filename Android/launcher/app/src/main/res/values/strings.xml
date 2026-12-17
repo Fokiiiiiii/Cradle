@@ -16,7 +16,6 @@
     <string name="gm_menu">GM Menu</string>
     <string name="lua_mods">Lua Mods</string>
     <string name="gate_mod">Game server connection</string>
-    <string name="gate_mod_reapply">Apply MOD settings again before starting the game.</string>
     <string name="apply_mods">Apply Mods</string>
     <string name="building">Building…</string>
     <string name="restoring">Restoring…</string>
@@ -81,6 +80,7 @@
     <string name="err_termux_permission">This app is not allowed to control Termux yet. Tap Allow.</string>
     <string name="err_termux_blocked">Termux could not be started. Tap Open Termux, wait until it opens, then come back and try again.</string>
     <string name="err_mod_server">Start the server and relay first, then apply MODs.</string>
+    <string name="err_mod_gate">The game or its server setting changed after the MODs were applied. Apply the MODs again, then play.</string>
     <string name="err_mod_client">The game client is not installed on this phone.</string>
     <string name="err_update_failed">The server update failed. Check your connection, then try again, or tap Export Logs and send the file.</string>
     <string name="err_download">Download failed. Check your connection and try again.</string>
@@ -170,6 +170,7 @@
     <string name="err_account_delete">The account could not be deleted. The database is not responding.</string>
     <string name="err_account_sync">The account list could not be read. Make sure the database is running.</string>
     <string name="account_delete_pending">This account started a guild operation that has not finished. Wait for it to finish, then delete the account.</string>
+    <string name="account_delete_busy">Another server task is still running. Wait until it finishes, then delete the account again.</string>
     <string name="theme">Theme</string>
     <string name="theme_system">Follow device</string>
     <string name="theme_dark">Dark</string>

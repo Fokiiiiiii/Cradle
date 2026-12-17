@@ -2018,10 +2018,38 @@ public final class MainActivity extends Activity {
             }));
             content.addView(w.divider());
         }
+        // With the local server stopped, adding an account starts it: the database comes up with it.
+        boolean startable = !databaseUp && !customServer() && !servicesReady();
         content.addView(w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null, () -> {
             if (databaseUp) showAddAccountDialog();
+            else if (startable) startServerForAccounts();
         }));
         content.addView(w.divider());
+        LinearLayout body = padded(14);
+        if (errorText != null) {
+            TextView error = w.paragraph(errorText, pal.bad);
+            body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+            addErrorFix(body, error);
+        }
+        if (startable) {
+            boolean idle = startDeadline == 0 && updatePhase == Phase.IDLE && !maintenanceRequested && !accountChanging && !accountDeleting;
+            Button start = w.wide(UiKit.PRIMARY, getString(startDeadline != 0 ? (stopping ? R.string.stopping : R.string.starting)
+                : R.string.start_server), this::startServerForAccounts);
+            start.setEnabled(idle);
+            body.addView(start, w.params(Widgets.MATCH, Widgets.WRAP, errorText != null ? 12 : 0, 0));
+        }
+        if (body.getChildCount() > 0) content.addView(body);
+    }
+
+    /** The main screen's Start Server, from the account screen. */
+    private void startServerForAccounts() {
+        if (startDeadline != 0 || updatePhase != Phase.IDLE || maintenanceRequested || accountChanging || accountDeleting
+            || customServer() || servicesReady()) return;
+        lastTimedOut = false;
+        errorText = null;
+        notice = null;
+        runTermuxStack(false);
+        render();
     }
 
     private void renderDisplay() {
@@ -2755,18 +2783,22 @@ public final class MainActivity extends Activity {
     private boolean accountMaintenanceAttempted;
 
     private void deleteAccount(String username) {
-        requestMaintenance(username);
+        if (requestMaintenance(username)) return;
+        // The row could be swiped while something else ran; say why nothing happened and what to do.
+        errorText = getString(R.string.account_delete_busy);
+        render();
     }
 
-    private void requestMaintenance(String username) {
+    private boolean requestMaintenance(String username) {
         if (accountChanging || playerSyncing || maintenanceRequested || startDeadline != 0 || updatePhase != Phase.IDLE
-            || !runtimeStatusInstalled || onlineServices < 0) return;
+            || !runtimeStatusInstalled || onlineServices < 0) return false;
         maintenanceDelete = username;
         maintenanceRequested = true;
         accountMaintenanceAttempted = true;
         maintenanceDeadline = SystemClock.elapsedRealtime() + 2 * START_TIMEOUT_MS;
         if (onlineServices == 0) dispatchMaintenance();
         else dispatchStack(true, false);
+        return true;
     }
 
     private void dispatchMaintenance() {
@@ -3279,6 +3311,8 @@ public final class MainActivity extends Activity {
                     || "legacy".equals(getSharedPreferences("setup", MODE_PRIVATE).getString("runtimeVersion", "")))) {
             return false;
         }
+        // Before the server or the VPN starts: a game that would open with stale MOD settings is stopped here.
+        if (preloadPlayRegion == null && gateBlocksPlay()) return false;
         playStep = 1;
         playSawStart = false;
         errorText = null;
@@ -3400,10 +3434,23 @@ public final class MainActivity extends Activity {
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
         catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", "Game package not found: " + gamePackage); return false; }
         if (!gateReady(gamePackage, info)) {
-            reportError("MOD_GATE", "Applied MOD state does not match the installed game");
+            reportError("MOD_GATE", GATE_STALE);
             return false;
         }
         return openInstalledGame(gamePackage);
+    }
+
+    private static final String GATE_STALE = "The applied game server connection does not match this game or server setting";
+
+    /** True, with the error shown, when the selected game is installed but its applied MOD gate no longer matches. */
+    private boolean gateBlocksPlay() {
+        String gamePackage = clientPackage(selectedRegion());
+        android.content.pm.PackageInfo info;
+        try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
+        catch (PackageManager.NameNotFoundException missing) { return false; }
+        if (gateReady(gamePackage, info)) return false;
+        reportError("MOD_GATE", GATE_STALE);
+        return true;
     }
 
     private boolean gateReady(String gamePackage, android.content.pm.PackageInfo info) {

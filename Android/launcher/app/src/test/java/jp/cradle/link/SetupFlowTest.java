@@ -62,9 +62,6 @@ public final class SetupFlowTest {
         assertEquals(SetupFlow.Step.BUSY, SetupFlow.next(state));
         state.playing = true;
         assertEquals(SetupFlow.Step.CANCEL, SetupFlow.next(state));
-        assertTrue(SetupFlow.Step.CANCEL.enabled);
-        assertFalse(SetupFlow.Step.BUSY.enabled);
-        assertFalse(SetupFlow.Step.NO_CLIENT.enabled);
     }
 
     @Test
@@ -77,7 +74,6 @@ public final class SetupFlowTest {
         // "I pasted it" waits for Termux's answer; then the server's release information loads.
         state.checking = true;
         assertEquals(SetupFlow.Step.CHECKING, SetupFlow.next(state));
-        assertFalse(SetupFlow.Step.CHECKING.enabled);
         assertEquals(R.string.step_checking, SetupFlow.Step.CHECKING.labelRes);
         state.termuxReady = true;
         assertEquals(SetupFlow.Step.CHECKING, SetupFlow.next(state));

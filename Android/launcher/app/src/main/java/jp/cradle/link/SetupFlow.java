@@ -6,25 +6,23 @@ package jp.cradle.link;
  */
 final class SetupFlow {
     enum Step {
-        TERMUX_MISSING(true, R.string.step_termux_missing),
-        TERMUX_PERMISSION(true, R.string.step_termux_permission),
-        TERMUX_BOOTSTRAP(true, R.string.step_termux_bootstrap),
-        TERMUX_CONFIRM(true, R.string.step_termux_confirm),
-        RUNTIME(true, R.string.step_runtime),
+        TERMUX_MISSING(R.string.step_termux_missing),
+        TERMUX_PERMISSION(R.string.step_termux_permission),
+        TERMUX_BOOTSTRAP(R.string.step_termux_bootstrap),
+        TERMUX_CONFIRM(R.string.step_termux_confirm),
+        RUNTIME(R.string.step_runtime),
         /** No game on the phone: the wizard's button downloads it. */
-        NO_CLIENT(false, R.string.wiz_download_game),
-        PLAY(true, R.string.step_play),
-        CANCEL(true, R.string.step_cancel),
-        BUSY(false, R.string.step_busy),
+        NO_CLIENT(R.string.wiz_download_game),
+        PLAY(R.string.step_play),
+        CANCEL(R.string.step_cancel),
+        BUSY(R.string.step_busy),
         /** Waiting on a short check (Termux's status, the server's release information): shown, and not tappable again. */
-        CHECKING(false, R.string.step_checking);
+        CHECKING(R.string.step_checking);
 
-        final boolean enabled;
         /** The button's label as a string resource, in the device's language. */
         final int labelRes;
 
-        Step(boolean enabled, int labelRes) {
-            this.enabled = enabled;
+        Step(int labelRes) {
             this.labelRes = labelRes;
         }
     }

@@ -28,8 +28,14 @@ final class ModSelection {
     }
 
     static boolean gateMatches(String applied, boolean enabled, boolean remote, String origin, long savedVersion, long currentVersion, long savedInstall, long currentInstall) {
-        return gateMatches(applied, enabled, remote, origin)
-            && (!enabled || savedVersion >= 0 && savedVersion == currentVersion && savedInstall >= 0 && savedInstall == currentInstall);
+        boolean target = gateMatches(applied, enabled, remote, origin);
+        boolean build = !enabled || savedVersion >= 0 && savedVersion == currentVersion && savedInstall >= 0 && savedInstall == currentInstall;
+        String inputs = "applied " + applied + ", wanted " + (enabled ? (remote ? "remote " + RuntimeState.origin(origin == null ? "" : origin) : "local") : "off")
+            + ", client version code saved " + savedVersion + " / installed " + currentVersion + ", install time saved " + savedInstall
+            + " / installed " + currentInstall;
+        LogDetail.changed("state", "gate-match", target + "|" + build + "|" + inputs, "server gate " + (target && build ? "matches" : "does NOT match")
+            + " (" + (target ? "" : "target differs; ") + (build ? "" : "client build changed since it was applied; ") + inputs + ")");
+        return target && build;
     }
 
     /** bash arguments that write the game's logcat to Download/InfiniteLoop/client.log. */
@@ -38,6 +44,7 @@ final class ModSelection {
     }
 
     static String[] clientLogArguments(String setup, String packageName, String captureId) {
+        LogDetail.event("state", "client log capture requested for " + packageName + " (capture " + captureId + ")");
         return new String[] {setup, "client-log", packageName, captureId};
     }
 
@@ -46,6 +53,8 @@ final class ModSelection {
     }
 
     String[] setupArguments(String setup, String packageName) {
+        LogDetail.event("state", "MOD selection for " + packageName + ": GM " + gm + ", Lua " + lua + ", server gate " + gateMode
+            + (gateOrigin.isEmpty() ? "" : " " + gateOrigin) + (restoring() ? " (restoring the original client)" : ""));
         if (!gateMode.equals("off")) return new String[] {setup, "mod-apply", packageName, gm ? "1" : "0", lua ? "1" : "0", gateMode, gateOrigin};
         return new String[] {
             setup,

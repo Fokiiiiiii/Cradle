@@ -78,9 +78,16 @@ final class LogExport {
             Document nested = documents.get("InfiniteLoop");
             if (!documents.containsKey(name) && nested != null && nested.directory) documents = list(resolver, folder, nested.id);
             Document document = documents.get(name);
-            if (document == null) return null;
-            return new String(readProgress(resolver, folder, document, tailBytes), StandardCharsets.UTF_8);
+            if (document == null) {
+                LogDetail.repeated("export", "read:" + name, "missing", "log folder has no " + name + " (" + documents.size() + " entries)");
+                return null;
+            }
+            String text = new String(readProgress(resolver, folder, document, tailBytes), StandardCharsets.UTF_8);
+            LogDetail.recovered("export", "read:" + name, "reading " + name + " from the log folder works again");
+            return text;
         } catch (Exception ignored) {
+            LogDetail.repeated("export", "read:" + name, ignored.getClass().getName(),
+                "reading " + name + " from the log folder failed: " + LogDetail.brief(ignored));
             return null;
         }
     }
@@ -107,6 +114,7 @@ final class LogExport {
 
     /** {@code clientLogcat}, when not null, is the client section: it was read just now, unlike a client.log left by Termux. */
     static String write(ContentResolver resolver, Uri destination, Uri folder, String appEvents, byte[] clientLogcat) {
+        long started = LogDetail.now();
         List<Section> sections = new ArrayList<>();
         Map<String, Document> documents = new HashMap<>();
         String folderNote = "Log folder: not selected";
@@ -120,8 +128,11 @@ final class LogExport {
                 folderNote = "Log folder: " + (documents.isEmpty() ? "empty" : String.join(", ", new java.util.TreeSet<>(documents.keySet())));
             } catch (Exception error) {
                 folderNote = "Log folder: unreadable (" + error.getClass().getSimpleName() + ")";
+                LogDetail.event("export", "text export: log folder unreadable: " + LogDetail.throwable(error));
             }
         }
+        LogDetail.event("export", "text export: " + folderNote + "; app events " + appEvents.length() + " chars"
+            + (clientLogcat == null ? "" : ", fresh client logcat " + LogDetail.bytes(clientLogcat.length)));
         appEvents = appEvents + "\n" + folderNote;
         for (String[] source : SOURCES) {
             Document chosen = null;
@@ -133,19 +144,30 @@ final class LogExport {
             if (chosen != null) {
                 try {
                     body = read(resolver, folder, chosen, MAX_BYTES);
-                } catch (Exception ignored) { }
+                } catch (Exception ignored) {
+                    LogDetail.event("export", "text export: reading " + source[0] + " failed: " + LogDetail.brief(ignored));
+                }
             }
             if (clientLogcat != null && source[0].startsWith("Client log (logcat)")) body = clientLogcat;
+            LogDetail.event("export", "text export: " + source[0] + " -> " + (chosen == null && body == null ? "not found"
+                : (body == null ? "unreadable" : LogDetail.bytes(body.length)) + (chosen == null ? "" : " of " + LogDetail.bytes(chosen.size)
+                    + (chosen.size > MAX_BYTES ? " (tail kept)" : ""))));
             sections.add(new Section(source[0], body));
         }
 
         try (OutputStream out = resolver.openOutputStream(destination, "wt")) {
-            if (out == null) return "Log export failed";
-            out.write(compose(appEvents, sections));
+            if (out == null) {
+                LogDetail.event("export", "text export failed: the destination could not be opened");
+                return "Log export failed";
+            }
+            byte[] composed = compose(appEvents, sections);
+            out.write(composed);
             boolean any = false;
             for (Section section : sections) any |= section.body != null;
+            LogDetail.event("export", "text export written: " + LogDetail.bytes(composed.length) + " in " + (LogDetail.now() - started) + " ms");
             return any ? "Logs exported" : "App log exported";
         } catch (Exception ignored) {
+            LogDetail.event("export", "text export failed after " + (LogDetail.now() - started) + " ms: " + LogDetail.throwable(ignored));
             return "Log export failed";
         }
     }

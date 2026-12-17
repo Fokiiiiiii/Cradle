@@ -18,13 +18,21 @@ final class RuntimeState {
 
     static RuntimeState read(String output) {
         String[] lines = output.trim().split("\\R");
+        RuntimeState state;
         switch (lines[0]) {
-            case "local": return new RuntimeState(Mode.LOCAL, null, credential(lines, 1));
-            case "recovery": return new RuntimeState(Mode.RECOVERY, null, credential(lines, 1));
-            case "maintenance": return new RuntimeState(Mode.MAINTENANCE, null, credential(lines, 1));
-            case "remote": return new RuntimeState(Mode.REMOTE, lines.length >= 2 ? origin(lines[1]) : null, null);
-            default: return new RuntimeState(Mode.STOPPED, null, null);
+            case "local": state = new RuntimeState(Mode.LOCAL, null, credential(lines, 1)); break;
+            case "recovery": state = new RuntimeState(Mode.RECOVERY, null, credential(lines, 1)); break;
+            case "maintenance": state = new RuntimeState(Mode.MAINTENANCE, null, credential(lines, 1)); break;
+            case "remote": state = new RuntimeState(Mode.REMOTE, lines.length >= 2 ? origin(lines[1]) : null, null); break;
+            default: state = new RuntimeState(Mode.STOPPED, null, null); break;
         }
+        String first = lines[0].matches("[a-z-]{0,20}") ? lines[0] : "(" + lines[0].length() + " chars)";
+        String summary = state.mode + (state.address == null ? "" : " " + state.address)
+            + (state.mode == Mode.LOCAL || state.mode == Mode.RECOVERY || state.mode == Mode.MAINTENANCE
+                ? ", database credential " + (state.databasePassword != null ? "present" : lines.length > 1 ? "malformed" : "missing") : "");
+        LogDetail.changed("state", "runtime-state", summary, "runtime state: " + summary + " (reported \"" + first + "\", "
+            + lines.length + " line(s)" + (state.mode == Mode.REMOTE && state.address == null && lines.length >= 2 ? ", remote origin rejected" : "") + ")");
+        return state;
     }
 
     private static String credential(String[] lines, int at) {

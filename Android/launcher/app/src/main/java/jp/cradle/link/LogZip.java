@@ -93,11 +93,15 @@ final class LogZip {
     }
 
     static int collect(ZipOutputStream zip, ContentResolver resolver, Uri folder, String appText, byte[] clientLog, boolean freshClientLog, String captureName, Progress progress) throws IOException {
+        long started = LogDetail.now();
         Map<String, LogExport.Document> documents = new TreeMap<>();
         StringBuilder manifest = new StringBuilder();
         int failures = 0;
         int total = 0;
         boolean captured = false;
+        LogDetail.event("export", "zip export: collecting; folder " + (folder == null ? "not selected" : "selected") + ", app text "
+            + appText.length() + " chars, client log " + (clientLog == null ? "none" : LogDetail.bytes(clientLog.length))
+            + ", fresh client log " + freshClientLog + ", capture " + (captureName == null ? "none" : captureName));
         if (folder != null) {
             try {
                 documents.putAll(LogExport.documents(resolver, folder));
@@ -107,6 +111,7 @@ final class LogZip {
             } catch (Exception error) {
                 manifest.append("folder: failed ( ").append(error.getClass().getSimpleName()).append(" )\n");
                 failures++;
+                LogDetail.event("export", "zip export: log folder: " + LogDetail.brief(error) + " (" + documents.size() + " entries listed)");
             }
         } else {
             manifest.append("folder: not selected\n");
@@ -129,6 +134,8 @@ final class LogZip {
                 } catch (Exception error) {
                     manifest.append(path).append(": failed ( ").append(error.getClass().getSimpleName()).append(" )\n");
                     failures++;
+                    LogDetail.event("export", "zip export: reading " + path + " (" + LogDetail.bytes(entry.getValue().size) + ") failed: "
+                        + LogDetail.brief(error));
                     continue;
                 }
                 if (data.length == 0 && entry.getValue().size > LogExport.MAX_BYTES) {
@@ -178,6 +185,9 @@ final class LogZip {
         zip.putNextEntry(new ZipEntry("collect-errors.txt"));
         zip.write(manifest.toString().getBytes(StandardCharsets.UTF_8));
         zip.closeEntry();
+        LogDetail.event("export", "zip export: " + LogDetail.bytes(total) + " collected (limit " + LogDetail.bytes(MAX_TOTAL) + "), "
+            + failures + " problem(s), " + documents.size() + " file(s) in the folder, in " + (LogDetail.now() - started) + " ms:\n"
+            + manifest.toString().trim());
         return failures;
     }
 
@@ -188,8 +198,12 @@ final class LogZip {
         values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
         values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/InfiniteLoop");
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        long started = LogDetail.now();
         Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) throw new IOException("Could not create the file");
+        if (uri == null) {
+            LogDetail.event("export", "zip export: Downloads/InfiniteLoop/" + name + " could not be created");
+            throw new IOException("Could not create the file");
+        }
         int failures;
         try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
             if (out == null) throw new IOException("Could not open the file");
@@ -197,7 +211,9 @@ final class LogZip {
                 failures = collect(zip, resolver, folder, appText, clientLog, freshClientLog, captureName, progress);
             }
         } catch (IOException | RuntimeException error) {
-            resolver.delete(uri, null, null);
+            int deleted = resolver.delete(uri, null, null);
+            LogDetail.event("export", "zip export failed after " + (LogDetail.now() - started) + " ms (partial file "
+                + (deleted > 0 ? "deleted" : "not deleted") + "): " + LogDetail.throwable(error));
             throw error;
         }
         values.clear();
@@ -210,6 +226,8 @@ final class LogZip {
                 name = cursor.getString(1);
             }
         }
+        LogDetail.event("export", "zip export saved as Downloads/InfiniteLoop/" + name + ", " + LogDetail.bytes(size) + ", " + failures
+            + " problem(s), in " + (LogDetail.now() - started) + " ms");
         return new Result(uri, name, size, failures);
     }
 

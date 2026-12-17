@@ -7,6 +7,16 @@ final class OutboundProxy {
     private OutboundProxy() { }
 
     static String normalize(String value) {
+        String result = parse(value);
+        String text = value.trim();
+        int scheme = text.indexOf("://");
+        String shown = result == null ? "rejected (" + text.length() + " chars, scheme "
+            + (scheme > 0 && scheme <= 10 ? text.substring(0, scheme) : "none") + ")" : result.isEmpty() ? "none" : result;
+        LogDetail.changed("state", "outbound-proxy", shown, "outbound proxy setting: " + shown);
+        return result;
+    }
+
+    private static String parse(String value) {
         String text = value.trim();
         if (text.isEmpty()) return "";
         try {
@@ -29,6 +39,8 @@ final class OutboundProxy {
     }
 
     static String[] arguments(boolean remote, String target, String proxy) {
+        LogDetail.event("state", "server start mode: " + (remote ? "remote relay to " + target : "local server")
+            + ", outbound proxy " + (proxy.isEmpty() ? "none" : proxy));
         if (remote) return proxy.isEmpty() ? new String[] {"relay-only", target} : new String[] {"relay-only", target, proxy};
         return proxy.isEmpty() ? new String[] {"start"} : new String[] {"start", proxy};
     }

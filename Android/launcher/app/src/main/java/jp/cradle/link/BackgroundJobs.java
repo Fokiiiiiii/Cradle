@@ -22,6 +22,8 @@ final class BackgroundJobs {
         private volatile long total = -1;
         private volatile boolean finished;
         private volatile Throwable error;
+        private final long startedAt = LogDetail.now();
+        private final LogDetail.Milestones milestones = new LogDetail.Milestones();
 
         Job(String key, String detail) {
             this.key = key;
@@ -32,6 +34,11 @@ final class BackgroundJobs {
         void progress(long done, long total) {
             this.done = done;
             this.total = total;
+            long elapsed = LogDetail.now() - startedAt;
+            if (milestones.due(done, total, elapsed)) {
+                LogDetail.event("jobs", "job " + key + " (" + detail + ") " + LogDetail.percent(done, total) + ": " + LogDetail.bytes(done)
+                    + " of " + LogDetail.bytes(total) + " after " + elapsed + " ms (" + LogDetail.rate(done, elapsed) + ")");
+            }
             changed();
         }
 
@@ -58,10 +65,20 @@ final class BackgroundJobs {
         Job job;
         synchronized (BackgroundJobs.class) {
             Job previous = jobs.get(key);
-            if (previous != null && !previous.finished) return null;
+            if (previous != null && !previous.finished) {
+                LogDetail.event("jobs", "job " + key + " (" + detail + ") refused: " + previous.detail + " is still running, "
+                    + LogDetail.bytes(previous.done) + " of " + LogDetail.bytes(previous.total) + " after "
+                    + (LogDetail.now() - previous.startedAt) + " ms");
+                return null;
+            }
+            if (previous != null) {
+                LogDetail.event("jobs", "job " + key + ": replacing an uncollected finished job (" + previous.detail + ", "
+                    + (previous.error == null ? "succeeded" : "failed: " + LogDetail.brief(previous.error)) + ")");
+            }
             job = new Job(key, detail);
             jobs.put(key, job);
         }
+        LogDetail.event("jobs", "job " + key + " (" + detail + ") started");
         try {
             executor.execute(() -> {
                 Throwable failure = null;
@@ -73,6 +90,7 @@ final class BackgroundJobs {
                 finish(job, failure);
             });
         } catch (RuntimeException rejected) {
+            LogDetail.event("jobs", "job " + key + " could not be started: " + LogDetail.brief(rejected));
             finish(job, rejected);
         }
         return job;
@@ -82,6 +100,14 @@ final class BackgroundJobs {
         synchronized (BackgroundJobs.class) {
             job.error = failure;
             job.finished = true;
+        }
+        long elapsed = LogDetail.now() - job.startedAt;
+        if (failure == null) {
+            LogDetail.event("jobs", "job " + job.key + " (" + job.detail + ") finished in " + elapsed + " ms, " + LogDetail.bytes(job.done)
+                + (watcher == null ? "; no screen is watching, the result waits to be collected" : ""));
+        } else {
+            LogDetail.event("jobs", "job " + job.key + " (" + job.detail + ") failed after " + elapsed + " ms at " + LogDetail.bytes(job.done)
+                + " of " + LogDetail.bytes(job.total) + ": " + LogDetail.throwable(failure));
         }
         changed();
     }
@@ -96,11 +122,14 @@ final class BackgroundJobs {
         Job job = jobs.get(key);
         if (job == null || !job.finished) return null;
         jobs.remove(key);
+        LogDetail.event("jobs", "job " + key + " (" + job.detail + ") collected " + (LogDetail.now() - job.startedAt) + " ms after it started, "
+            + (job.error == null ? "success" : "error " + job.error.getClass().getSimpleName()));
         return job;
     }
 
     /** {@code listener} runs on the worker thread after each progress step and once the job ends. */
     static synchronized void watch(Runnable listener) {
+        if (watcher != null && watcher != listener) LogDetail.event("jobs", "job watcher replaced by a new screen");
         watcher = listener;
     }
 

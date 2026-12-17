@@ -62,6 +62,16 @@ final class SetupFlow {
     }
 
     static Step next(State state) {
+        Step step = decide(state);
+        String inputs = "termux " + (state.termuxInstalled ? "installed" : "missing") + ", permission " + state.termuxPermission
+            + ", ready " + state.termuxReady + ", bootstrap opened " + state.bootstrapOpened + ", server installed " + state.runtimeInstalled
+            + ", client installed " + state.clientInstalled + ", busy " + state.busy + ", playing " + state.playing;
+        // The screen asks twice per refresh (with and without busy/playing); each kind is logged only when it changes.
+        LogDetail.changed("state", "setup-step:" + (state.busy || state.playing), step + "|" + inputs, "setup step " + step + " (" + inputs + ")");
+        return step;
+    }
+
+    private static Step decide(State state) {
         if (state.playing) return Step.CANCEL;
         if (state.busy) return Step.BUSY;
         if (!state.termuxInstalled) return Step.TERMUX_MISSING;

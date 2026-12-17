@@ -45,6 +45,14 @@ final class ClientPackages {
 
     /** The installed build to use for a region: the canonical id when installed, else the first other build, else the canonical id. */
     static String choose(String region, Collection<String> installed, String canonical) {
+        String chosen = pick(region, installed, canonical);
+        LogDetail.changed("region", "choose:" + region, chosen + "|" + new java.util.TreeSet<>(installed), "region " + region + ": using " + chosen
+            + (installed.contains(chosen) ? "" : " (not installed)") + (chosen.equals(canonical) ? "" : " instead of " + canonical)
+            + "; installed clients " + new java.util.TreeSet<>(installed));
+        return chosen;
+    }
+
+    private static String pick(String region, Collection<String> installed, String canonical) {
         if (installed.contains(canonical)) return canonical;
         String best = null;
         for (String candidate : installed) {
@@ -64,6 +72,10 @@ final class ClientPackages {
     }
 
     static int startupRegion(String[] regions, Collection<String> installed, int saved) {
-        return saved >= 0 && saved < regions.length ? saved : detect(regions, installed);
+        int region = saved >= 0 && saved < regions.length ? saved : detect(regions, installed);
+        LogDetail.event("region", "startup region: " + (region >= 0 ? regions[region] : "none") + " ("
+            + (saved >= 0 && saved < regions.length ? "saved choice" : "detected from installed clients" + (saved >= 0 ? ", saved index " + saved + " is out of range" : ""))
+            + "; installed clients " + new java.util.TreeSet<>(installed) + ")");
+        return region;
     }
 }

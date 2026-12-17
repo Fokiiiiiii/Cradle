@@ -86,6 +86,7 @@ final class OfficialApkInstaller {
             sessionId = AppUpdater.createInstallSession(context, packageName, true);
             try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                 for (Uri uri : inputs) {
+                    FreeSpace.require(declaredLength(context, uri), context.getCacheDir().getUsableSpace());
                     File selected = File.createTempFile("official-", ".apk", context.getCacheDir());
                     try {
                         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
@@ -122,11 +123,13 @@ final class OfficialApkInstaller {
                                 nativePatched |= nativeMain;
                                 File input = source;
                                 if (part.split().isEmpty() || nativeMain) {
+                                    FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
                                     LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(), nativeMain ? router : null);
                                     deleteWorkFile(source);
                                     input = patchedBase;
                                 }
+                                FreeSpace.require(input.length(), context.getCacheDir().getUsableSpace());
                                 signed = File.createTempFile("local-signed-", ".apk", context.getCacheDir());
                                 LocalSdkApk.sign(input, signed, localKey);
                                 deleteWorkFile(input);
@@ -220,9 +223,19 @@ final class OfficialApkInstaller {
         try (ZipFile zip = new ZipFile(bundle)) {
             var entry = zip.getEntry(name);
             if (entry == null) throw new IOException("Bundle entry missing: " + name);
+            FreeSpace.require(Math.max(0, entry.getSize()), target.getAbsoluteFile().getParentFile().getUsableSpace());
             try (InputStream input = zip.getInputStream(entry); OutputStream output = Files.newOutputStream(target.toPath())) {
                 copy(input, output);
             }
+        }
+    }
+
+    /** The picked file's size if the provider says it, else 0 (the copy then finds out the hard way). */
+    private static long declaredLength(Context context, Uri uri) {
+        try (var descriptor = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            return descriptor == null ? 0 : Math.max(0, descriptor.getLength());
+        } catch (IOException | RuntimeException unknown) {
+            return 0;
         }
     }
 

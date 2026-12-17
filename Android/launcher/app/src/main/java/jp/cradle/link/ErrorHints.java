@@ -84,7 +84,8 @@ final class ErrorHints {
     static int officialApk(String detail) {
         String text = detail == null ? "" : detail;
         String lower = text.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("no space left") || lower.contains("enospc")) return R.string.err_no_space;
+        if (lower.contains("no space left") || lower.contains("enospc") || lower.contains("free storage is required"))
+            return R.string.err_no_space;
         if (text.contains("official signing certificate") || text.contains("Certificate does not match")) return R.string.official_apk_err_signer;
         if (text.contains("Not an APK")) return R.string.official_apk_err_not_apk;
         if (text.contains("Not the ARM64 build")) return R.string.official_apk_err_abi;

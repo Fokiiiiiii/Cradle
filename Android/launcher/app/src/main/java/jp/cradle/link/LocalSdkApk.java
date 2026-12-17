@@ -119,6 +119,8 @@ final class LocalSdkApk {
         if (router != null && (source.getEntry(NATIVE_MAIN) == null || source.getEntry(ORIGINAL_MAIN) != null)) {
             throw new IOException("Clean ARM64 game loader is required");
         }
+        File file = new File(source.getName());
+        if (ZipCopy.rewrite(file, target, name -> edits(name, config, router))) return;
         byte[] buffer = new byte[64 * 1024];
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
             var entries = source.entries();
@@ -131,8 +133,7 @@ final class LocalSdkApk {
                     output.putNextEntry(entry);
                     output.write(config);
                 } else {
-                    if (nativeMain || original.getMethod() == ZipEntry.STORED || name.startsWith("res/raw/") ||
-                        (name.startsWith("res/raw-") && name.indexOf('/', 8) >= 0)) {
+                    if (nativeMain || original.getMethod() == ZipEntry.STORED || rawResource(name)) {
                         entry.setMethod(ZipEntry.STORED);
                         entry.setSize(original.getSize());
                         entry.setCompressedSize(original.getSize());
@@ -163,6 +164,20 @@ final class LocalSdkApk {
                 }
             }
         }
+    }
+
+    /** The entries written for {@code name}: copied as is apart from the SDK config and the ARM64 loader swap. */
+    private static List<ZipCopy.Out> edits(String name, byte[] config, byte[] router) {
+        if (config != null && SDK_CONFIG.equals(name)) return List.of(new ZipCopy.Out(name, config, false));
+        if (router != null && NATIVE_MAIN.equals(name)) {
+            return List.of(new ZipCopy.Out(ORIGINAL_MAIN, null, true), new ZipCopy.Out(NATIVE_MAIN, router, true));
+        }
+        return List.of(new ZipCopy.Out(name, null, rawResource(name)));
+    }
+
+    /** Raw resources are opened by file descriptor, so they stay uncompressed (stored entries stay stored anyway). */
+    static boolean rawResource(String name) {
+        return name.startsWith("res/raw/") || (name.startsWith("res/raw-") && name.indexOf('/', 8) >= 0);
     }
 
     static X509Certificate certificate(KeyStore.PrivateKeyEntry key) {

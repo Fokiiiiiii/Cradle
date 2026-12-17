@@ -188,6 +188,7 @@ public class ErrorHintsTest {
     @Test
     public void aRefusedGameApkSaysWhichPartOfTheSelectionIsWrong() {
         assertEquals(R.string.official_apk_err_signer, ErrorHints.officialApk("IOException: APK does not match the official signing certificate"));
+        assertEquals(R.string.err_no_space, ErrorHints.officialApk("IOException: 812 MB more free storage is required"));
         assertEquals(R.string.official_apk_err_not_apk, ErrorHints.officialApk("IOException: Not an APK or APK bundle ← ZipException: zip END header not found"));
         assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Incomplete APK set"));
         assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Include the APK containing the ARM64 game loader"));

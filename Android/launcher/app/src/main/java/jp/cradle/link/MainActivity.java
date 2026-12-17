@@ -179,9 +179,13 @@ public final class MainActivity extends Activity {
     private boolean appCheckFailed;
     private boolean updateCheckFailed;
     private boolean updateChecked;
+    /** The app update or dependency download runs as a {@link BackgroundJobs} job; these mirror it (see readJobs). */
     private boolean appUpdating;
     private String availableTag;
     private boolean dependencyBusy;
+    private static final String APP_UPDATE_JOB = "app-update";
+    private static final String DEPENDENCY_JOB = "dependency";
+    private final Runnable jobWatcher = () -> postIfActive(this::syncJobs);
     private boolean termuxStatusReady;
     private boolean runtimeStatusInstalled;
     /** termuxStatusReady came from the last answer, kept in the setup prefs, and this Activity has not heard Termux yet. */
@@ -468,6 +472,7 @@ public final class MainActivity extends Activity {
             if (region >= 0) selectedRegionIndex = region;
         }
         if (savedInstanceState == null) requestNotificationsOnce();
+        readJobs();
         long expires = runtimeUpdate.expires();
         if (expires > 0) {
             updatePhase = Phase.INSTALLING;
@@ -3190,34 +3195,83 @@ public final class MainActivity extends Activity {
             openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
-        appUpdating = true;
-        appFraction = -1f;
-        render();
         String repository = getString(R.string.update_repository);
-        executeIfActive(updateExecutor, () -> {
-            try {
-                int[] shownPercent = {-2};
-                File apk = AppUpdater.download(this, repository, tag, (done, total) -> {
-                    int percent = total > 0 ? (int) (done * 100 / total) : -1;
-                    if (percent == shownPercent[0]) return;
-                    shownPercent[0] = percent;
-                    postIfActive(() -> {
-                        appFraction = percent < 0 ? -1f : percent / 100f;
-                        if (appProgress != null) appProgress.set("app", appFraction);
-                    });
-                });
-                PendingIntent result = PendingIntent.getBroadcast(this, 0, new Intent(this, InstallResultReceiver.class),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                AppUpdater.install(this, apk, result);
-                record("Update " + tag + " handed to the installer");
-            } catch (Exception exception) {
-                postIfActive(() -> reportError("APP_UPDATE", ErrorHints.describe(exception)));
-            }
-            postIfActive(() -> {
-                appUpdating = false;
-                showAvailableUpdate();
+        Context app = getApplicationContext();
+        // Runs outside this Activity: a rotation or a theme switch meanwhile shows the same download, never a second one.
+        BackgroundJobs.start(APP_UPDATE_JOB, tag, job -> {
+            int[] shownPercent = {-2};
+            File apk = AppUpdater.download(app, repository, tag, (done, total) -> {
+                int percent = total > 0 ? (int) (done * 100 / total) : -1;
+                if (percent == shownPercent[0]) return;
+                shownPercent[0] = percent;
+                job.progress(done, total);
             });
-        });
+            PendingIntent result = PendingIntent.getBroadcast(app, 0, new Intent(app, InstallResultReceiver.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            AppUpdater.install(app, apk, result);
+        }, BackgroundJobs.THREAD);
+        syncJobs();
+    }
+
+    /** Mirrors the background downloads, also those an earlier Activity started, into the flags the screens read. */
+    private void readJobs() {
+        BackgroundJobs.Job app = BackgroundJobs.find(APP_UPDATE_JOB);
+        appUpdating = app != null;
+        if (app != null) appFraction = jobFraction(app);
+        BackgroundJobs.Job dependency = BackgroundJobs.find(DEPENDENCY_JOB);
+        dependencyBusy = dependency != null;
+        if (dependency != null) {
+            String title = Dependencies.Kind.valueOf(dependency.detail).title;
+            dependencyStatus = dependency.done() > 0 ? getString(R.string.downloading_dep_mb, title, dependency.done() >> 20)
+                : getString(R.string.downloading_dep, title);
+            dependencyFraction = jobFraction(dependency);
+        }
+    }
+
+    private static float jobFraction(BackgroundJobs.Job job) {
+        return job.total() > 0 ? (float) job.done() / job.total() : -1f;
+    }
+
+    /** Takes a finished download's result once and shows the current state; runs on the UI thread. */
+    private void syncJobs() {
+        if (destroyed) return;
+        boolean wasUpdating = appUpdating, wasBusy = dependencyBusy;
+        BackgroundJobs.Job app = BackgroundJobs.collect(APP_UPDATE_JOB);
+        BackgroundJobs.Job dependency = BackgroundJobs.collect(DEPENDENCY_JOB);
+        readJobs();
+        if (appUpdating && appProgress != null) appProgress.set("app", appFraction);
+        if (dependencyBusy) {
+            if (dependencyProgress != null) dependencyProgress.set("dependency", dependencyFraction);
+            if (dependencyButton != null) dependencyButton.setText(dependencyStatus);
+        }
+        if (app != null) {
+            if (app.error() == null) record("Update " + app.detail + " handed to the installer");
+            else reportError("APP_UPDATE", ErrorHints.describe(app.error()));
+        }
+        if (dependency != null) finishDependency(Dependencies.Kind.valueOf(dependency.detail), dependency.error());
+        if (app != null || appUpdating != wasUpdating) showAvailableUpdate();
+        if (dependency != null || dependencyBusy != wasBusy) refreshWizard();
+    }
+
+    private void finishDependency(Dependencies.Kind kind, Throwable error) {
+        if (error == null) {
+            record(kind.title + " handed to the installer");
+            dependencyFailures = 0;
+            errorText = null;
+            return;
+        }
+        String detail = kind.title + ": " + ErrorHints.describe(error);
+        reportError("DEPENDENCY", detail);
+        // The first failure is retried with the same button. Only a repeat (and not a full phone) opens the
+        // release page as the manual way out.
+        if (++dependencyFailures >= 2 && ErrorHints.messageFor("DEPENDENCY", detail) != R.string.err_no_space) {
+            Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
+            } catch (ActivityNotFoundException ignored) {
+                // No browser: the error above still says what to do.
+            }
+        }
     }
 
     private void refreshWizard() {
@@ -3286,53 +3340,20 @@ public final class MainActivity extends Activity {
             openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
-        dependencyBusy = true;
-        dependencyStatus = getString(R.string.downloading_dep, kind.title);
-        dependencyFraction = -1f;
-        refreshWizard();
-        executeIfActive(updateExecutor, () -> {
-            try {
-                long[] shownStep = {-2};
-                File apk = AppUpdater.downloadDependency(this, kind, (done, total) -> {
-                    long step = total > 0 ? done * 100 / total : done >> 20;
-                    if (step == shownStep[0]) return;
-                    shownStep[0] = step;
-                    postIfActive(() -> {
-                        dependencyStatus = getString(R.string.downloading_dep_mb, kind.title, done >> 20);
-                        dependencyFraction = total > 0 ? (float) done / total : -1f;
-                        if (dependencyProgress != null) dependencyProgress.set("dependency", dependencyFraction);
-                        if (dependencyButton != null) dependencyButton.setText(dependencyStatus);
-                    });
-                });
-                PendingIntent result = PendingIntent.getBroadcast(this, 0, new Intent(this, InstallResultReceiver.class),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                AppUpdater.install(this, apk, kind.packageName, result);
-                record(kind.title + " handed to the installer");
-                postIfActive(() -> {
-                    dependencyFailures = 0;
-                    errorText = null;
-                });
-            } catch (Exception exception) {
-                String detail = kind.title + ": " + ErrorHints.describe(exception);
-                postIfActive(() -> {
-                    reportError("DEPENDENCY", detail);
-                    // The first failure is retried with the same button. Only a repeat (and not a full phone) opens the
-                    // release page as the manual way out.
-                    if (++dependencyFailures >= 2 && ErrorHints.messageFor("DEPENDENCY", detail) != R.string.err_no_space) {
-                        Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
-                        } catch (ActivityNotFoundException ignored) {
-                            // No browser: the error above still says what to do.
-                        }
-                    }
-                });
-            }
-            postIfActive(() -> {
-                dependencyBusy = false;
-                refreshWizard();
+        Context app = getApplicationContext();
+        BackgroundJobs.start(DEPENDENCY_JOB, kind.name(), job -> {
+            long[] shownStep = {-2};
+            File apk = AppUpdater.downloadDependency(app, kind, (done, total) -> {
+                long step = total > 0 ? done * 100 / total : done >> 20;
+                if (step == shownStep[0]) return;
+                shownStep[0] = step;
+                job.progress(done, total);
             });
-        });
+            PendingIntent result = PendingIntent.getBroadcast(app, 0, new Intent(app, InstallResultReceiver.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            AppUpdater.install(app, apk, kind.packageName, result);
+        }, BackgroundJobs.THREAD);
+        syncJobs();
     }
 
     /**
@@ -4884,6 +4905,8 @@ public final class MainActivity extends Activity {
         visible = true;
         foreground = true;
         TermuxResultReceiver.attach(this);
+        BackgroundJobs.watch(jobWatcher);
+        syncJobs();
         if (clientCdnApplying != null
                 && !getSharedPreferences("termux-operations", MODE_PRIVATE).contains(CLIENT_CDN_APPLY_RESULT)) {
             clientCdnApplying = null;
@@ -4923,6 +4946,7 @@ public final class MainActivity extends Activity {
         lastServiceCheckAt = 0;
         foreground = false;
         TermuxResultReceiver.detach(this);
+        BackgroundJobs.unwatch(jobWatcher);
         ui.removeCallbacks(apkResourcePoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);

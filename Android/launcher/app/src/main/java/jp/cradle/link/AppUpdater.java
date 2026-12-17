@@ -45,6 +45,8 @@ final class AppUpdater {
     private static final long MAX_DEPENDENCY_BYTES = 256L << 20;
 
     private static final AtomicInteger liveGameSession = new AtomicInteger(-1);
+    /** Files a download is writing in this process; a second download of the same file must not delete it. */
+    private static final java.util.Set<String> writing = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private AppUpdater() { }
 
@@ -104,22 +106,27 @@ final class AppUpdater {
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, UpdateChecker.APK);
-        // The checksum list downloads beside the APK; nothing is trusted until the two are compared below.
-        String sumsUrl = UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS);
-        FutureTask<byte[]> sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
-        new Thread(sums, "update-checksums").start();
+        claim(apk);
         try {
-            String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
-            String actual = downloadTo(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress);
-            String expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), UpdateChecker.APK);
-            if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
-            if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
-            verifyPackage(context, apk);
-            return apk;
-        } catch (IOException | RuntimeException exception) {
-            sums.cancel(true);
-            apk.delete();
-            throw exception;
+            // The checksum list downloads beside the APK; nothing is trusted until the two are compared below.
+            String sumsUrl = UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS);
+            FutureTask<byte[]> sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
+            new Thread(sums, "update-checksums").start();
+            try {
+                String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
+                String actual = downloadTo(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress);
+                String expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), UpdateChecker.APK);
+                if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
+                if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
+                verifyPackage(context, apk);
+                return apk;
+            } catch (IOException | RuntimeException exception) {
+                sums.cancel(true);
+                apk.delete();
+                throw exception;
+            }
+        } finally {
+            release(apk);
         }
     }
 
@@ -170,29 +177,34 @@ final class AppUpdater {
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, kind.name().toLowerCase(Locale.ROOT) + ".apk");
-        String actual;
-        String expected = null;
+        claim(apk);
         try {
-            actual = downloadTo(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress);
-            if (sums != null) {
-                expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), asset.name);
-                if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
+            String actual;
+            String expected = null;
+            try {
+                actual = downloadTo(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress);
+                if (sums != null) {
+                    expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), asset.name);
+                    if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
+                }
+            } catch (IOException | RuntimeException exception) {
+                if (sums != null) sums.cancel(true);
+                apk.delete();
+                throw exception;
             }
-        } catch (IOException | RuntimeException exception) {
-            if (sums != null) sums.cancel(true);
-            apk.delete();
-            throw exception;
+            if (expected != null && !actual.equals(expected)) {
+                apk.delete();
+                throw new IOException("Checksum mismatch");
+            }
+            PackageInfo archive = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+            if (archive == null || !kind.packageName.equals(archive.packageName)) {
+                apk.delete();
+                throw new IOException("Download is not " + kind.title);
+            }
+            return apk;
+        } finally {
+            release(apk);
         }
-        if (expected != null && !actual.equals(expected)) {
-            apk.delete();
-            throw new IOException("Checksum mismatch");
-        }
-        PackageInfo archive = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
-        if (archive == null || !kind.packageName.equals(archive.packageName)) {
-            apk.delete();
-            throw new IOException("Download is not " + kind.title);
-        }
-        return apk;
     }
 
     /** The APK must be this app, and newer than what is installed. */
@@ -306,6 +318,15 @@ final class AppUpdater {
         });
     }
 
+    /** Claims {@code file} for one download in this process; a second claim fails before anything touches the file. */
+    private static void claim(File file) throws IOException {
+        if (!writing.add(file.getAbsolutePath())) throw new IOException("Download already running");
+    }
+
+    private static void release(File file) {
+        writing.remove(file.getAbsolutePath());
+    }
+
     private static String fetch(String url, File target, long resumeFrom, long limit, String tooLarge, int step, Progress progress)
             throws IOException {
         MessageDigest digest;
@@ -338,6 +359,7 @@ final class AppUpdater {
             File folder = target.getAbsoluteFile().getParentFile();
             FreeSpace.require(body, folder == null ? -1 : folder.getUsableSpace());
             for (int count; (count = in.read(buffer)) > 0; ) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Interrupted");
                 total += count;
                 if (total > limit) throw new IOException(tooLarge);
                 digest.update(buffer, 0, count);
@@ -392,6 +414,7 @@ final class AppUpdater {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8 * 1024];
             for (int count; (count = in.read(buffer)) > 0; ) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Interrupted");
                 if (out.size() + count > limit) throw new IOException("Response is too large");
                 out.write(buffer, 0, count);
             }

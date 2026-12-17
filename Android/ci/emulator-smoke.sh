@@ -16,14 +16,21 @@ shot() {
     [[ -s $out/$1.xml ]] && grep -o 'text="[^"]\+"' "$out/$1.xml" | sed 's/^text="//; s/"$//' || true
 }
 alive() { adb shell pidof "$package" >/dev/null; }
+# Taps the middle of the element whose text is exactly $1 in a UI dump.
+tap_text() {
+    local bounds
+    bounds=$(grep -o "text=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" "$2" 2>/dev/null | head -n 1 \
+        | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]"/\1 \2 \3 \4/') || return 1
+    [[ -n $bounds ]] || return 1
+    set -- $bounds
+    adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
 
 launch
 shot 0-notification-question
 # The player answers Allow; the rest of the test looks at the launcher itself.
-adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
-adb shell input keyevent KEYCODE_BACK
-sleep 1
-launch
+tap_text "Allow" "$out/0-notification-question.xml" || adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+sleep 3
 shot 1-first-start
 alive || { echo "the launcher is not running after it was opened"; exit 1; }
 first_pid=$(adb shell pidof "$package")

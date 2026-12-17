@@ -2789,7 +2789,9 @@ public final class MainActivity extends Activity {
         } else if (failure == null && vpnStartDeadline != 0 && SystemClock.elapsedRealtime() >= vpnStartDeadline) {
             failure = "RELAY_START_TIMEOUT";
         }
-        if (failure != null && playStep == 2 && !relayRetried) {
+        // Another VPN taking over or the VPN consent being gone are the user's choices: never undone behind their back.
+        if (failure != null && playStep == 2 && !relayRetried
+                && !failure.contains("RELAY_REVOKED") && !failure.contains("RELAY_ESTABLISH")) {
             // One quiet retry first: a relay that failed to come up usually starts on a second try, and asking the user to
             // stop and start the server for it is the one thing they should not have to work out.
             relayRetried = true;

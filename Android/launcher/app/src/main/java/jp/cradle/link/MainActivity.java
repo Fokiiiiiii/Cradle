@@ -836,11 +836,14 @@ public final class MainActivity extends Activity {
                 refreshWizard();
             }));
         } else if (setupFailed) {
-            body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
-                setupFailed = false;
-                errorText = null;
-                requestRuntimeUpdate();
-            }));
+            // A phone that cannot run the server gets no "Try again": it would only fail the same way.
+            if (errorText == null || !errorText.startsWith(getString(R.string.err_device_abi))) {
+                body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
+                    setupFailed = false;
+                    errorText = null;
+                    requestRuntimeUpdate();
+                }));
+            }
             body.addView(w.wide(UiKit.OUTLINE, getString(R.string.export_logs), () -> go(Screen.EXPORT)));
         } else {
             if (wizardBase == SetupFlow.Step.TERMUX_BOOTSTRAP) {
@@ -3522,6 +3525,12 @@ public final class MainActivity extends Activity {
     }
 
     private void dispatchRuntimeUpdate() {
+        String deviceIssue = Dependencies.serverIssue(android.os.Build.SUPPORTED_ABIS);
+        if (deviceIssue != null) {
+            updatePhase = Phase.INSTALLING;
+            finishRuntimeUpdate(false, deviceIssue);
+            return;
+        }
         String repository = getString(R.string.update_repository);
         String tag = UpdateChecker.TAG_PREFIX + currentVersion();
         String[] arguments;

@@ -134,6 +134,8 @@ if [[ -n $termux ]]; then
         echo "the launcher did not reach the server install through Termux"
         exit 1
     fi
+    # Nothing to retry on a phone that cannot run the server.
+    ! screen_has "Try again" 12-install-result || { echo "a retry that can only fail is offered"; exit 1; }
 fi
 
 adb logcat -d > "$out/logcat.txt"

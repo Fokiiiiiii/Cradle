@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
@@ -182,6 +183,12 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("DEPENDENCY", abi));
         assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", full));
         assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", full));
+        // A Termux installed by hand on such a phone: the server install says the same, whether the launcher or the
+        // runtime script finds it, never "check your connection".
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("UPDATE_FAILED", Dependencies.serverIssue(new String[] {"x86_64"})));
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("UPDATE_FAILED",
+            "Install requires an ARM64 device.\nphase=initializing status=failed exit=1 line=1040 command=die · Export Logs"));
+        assertNull(Dependencies.serverIssue(new String[] {"arm64-v8a", "armeabi-v7a"}));
     }
 
     @Test

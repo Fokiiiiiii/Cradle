@@ -126,6 +126,7 @@ final class ErrorHints {
 
     private static int updateFailed(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("requires an arm64")) return R.string.err_device_abi;
         if (lower.contains("cannot link executable") || lower.contains("curl does not work")) return R.string.err_termux_packages;
         if (lower.contains("error: 404")) return R.string.err_update_missing;
         if (lower.contains("checksum") || lower.contains("incomplete") || lower.contains("unexpected end")) return R.string.err_update_corrupt;

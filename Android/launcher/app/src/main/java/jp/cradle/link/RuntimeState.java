@@ -27,11 +27,13 @@ final class RuntimeState {
             default: state = new RuntimeState(Mode.STOPPED, null, null); break;
         }
         String first = lines[0].matches("[a-z-]{0,20}") ? lines[0] : "(" + lines[0].length() + " chars)";
-        String summary = state.mode + (state.address == null ? "" : " " + state.address)
-            + (state.mode == Mode.LOCAL || state.mode == Mode.RECOVERY || state.mode == Mode.MAINTENANCE
-                ? ", database credential " + (state.databasePassword != null ? "present" : lines.length > 1 ? "malformed" : "missing") : "");
-        LogDetail.changed("state", "runtime-state", summary, "runtime state: " + summary + " (reported \"" + first + "\", "
-            + lines.length + " line(s)" + (state.mode == Mode.REMOTE && state.address == null && lines.length >= 2 ? ", remote origin rejected" : "") + ")");
+        String database = state.mode == Mode.LOCAL || state.mode == Mode.RECOVERY || state.mode == Mode.MAINTENANCE
+            ? ", database credential " + (state.databasePassword != null ? "present" : lines.length > 1 ? "malformed" : "missing") : "";
+        // The raw address only tells changes apart; the line names its kind.
+        String summary = state.mode + (state.address == null ? "" : " " + LogDetail.address(state.address)) + database;
+        LogDetail.changed("state", "runtime-state", state.mode + "|" + state.address + database, "runtime state: " + summary
+            + " (reported \"" + first + "\", " + lines.length + " line(s)"
+            + (state.mode == Mode.REMOTE && state.address == null && lines.length >= 2 ? ", remote origin rejected" : "") + ")");
         return state;
     }
 

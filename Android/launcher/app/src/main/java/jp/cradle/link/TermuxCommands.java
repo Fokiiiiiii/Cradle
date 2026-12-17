@@ -46,8 +46,10 @@ final class TermuxCommands {
 
     static boolean run(Context context, String[] args, Intent result) {
         String what = describe(args);
+        String action = result == null ? null : result.getAction();
+        boolean polled = LogDetail.isPolled(action);
         if (context.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            LogDetail.event("termux", "command " + what + " not sent: " + PERMISSION + " is not granted");
+            note(polled, action, "not granted", "command " + what + " not sent: " + PERMISSION + " is not granted");
             return false;
         }
         Intent command = new Intent("com.termux.RUN_COMMAND");
@@ -58,13 +60,20 @@ final class TermuxCommands {
         if (result != null) command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(context, result));
         try {
             boolean started = context.startForegroundService(command) != null;
-            LogDetail.event("termux", "command " + what + (result == null ? " (no result wanted)" : " (result to " + result.getAction() + ")")
+            note(polled, action, started ? "sent" : "no service", "command " + what
+                + (result == null ? " (no result wanted)" : " (result to " + action + ")")
                 + (started ? " sent to Termux" : " NOT sent: Termux's command service was not found"));
             return started;
         } catch (SecurityException | IllegalStateException error) {
-            LogDetail.event("termux", "command " + what + " refused by Android: " + LogDetail.brief(error));
+            note(polled, action, "refused " + error.getClass().getName(), "command " + what + " refused by Android: " + LogDetail.brief(error));
             return false;
         }
+    }
+
+    /** A command polled every few seconds is noted only when how its sending went changes; any other, every time. */
+    private static void note(boolean polled, String action, String outcome, String message) {
+        if (polled) LogDetail.polled("termux", "send " + action, outcome, message);
+        else LogDetail.event("termux", message);
     }
 
     /**

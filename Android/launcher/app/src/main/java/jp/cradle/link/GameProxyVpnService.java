@@ -38,6 +38,9 @@ public final class GameProxyVpnService extends VpnService {
     private volatile long lastProbeMillis;
     private long checks, answeredChecks, probeMillisTotal, probeMillisMax, statsSince, firstMissAt, downAt, tunnelAt;
     private static final long STATS_INTERVAL_MS = 5 * 60_000L;
+    private static final String TUNNEL_ADDRESS = "10.18.0.2";
+    private static final String PROXY_HOST = "127.0.0.1";
+    private static final int PROXY_PORT = 18084;
     private final Runnable check = new Runnable() {
         @Override public void run() {
             if (tunnel == null) return;
@@ -94,14 +97,15 @@ public final class GameProxyVpnService extends VpnService {
             }
             if (tunnel == null) {
                 startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-                LogDetail.event("vpn", "foreground started (special use); building tunnel: session \"Infinite Loop\", address 10.18.0.2/32, "
-                    + "no routes, no DNS, allowed application " + gamePackage + ", HTTP proxy 127.0.0.1:18084");
+                LogDetail.event("vpn", "foreground started (special use); building tunnel: session \"Infinite Loop\", "
+                    + "address " + LogDetail.address(TUNNEL_ADDRESS) + "/32, no routes, no DNS, allowed application " + gamePackage
+                    + ", HTTP proxy " + LogDetail.address(PROXY_HOST + ":" + PROXY_PORT));
                 long started = LogDetail.now();
                 tunnel = new Builder()
                     .setSession("Infinite Loop")
-                    .addAddress("10.18.0.2", 32)
+                    .addAddress(TUNNEL_ADDRESS, 32)
                     .addAllowedApplication(gamePackage)
-                    .setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", 18084))
+                    .setHttpProxy(ProxyInfo.buildDirectProxy(PROXY_HOST, PROXY_PORT))
                     .establish();
                 if (tunnel != null) {
                     appliedPackage = gamePackage;
@@ -147,10 +151,11 @@ public final class GameProxyVpnService extends VpnService {
 
     private static boolean relayAnswers(String[] failure) {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", 18084), 2000);
+            socket.connect(new InetSocketAddress(PROXY_HOST, PROXY_PORT), 2000);
             return true;
         } catch (java.io.IOException exception) {
-            failure[0] = exception.getClass().getSimpleName() + (exception.getMessage() == null ? "" : ": " + exception.getMessage());
+            failure[0] = exception.getClass().getSimpleName()
+                + (exception.getMessage() == null ? "" : ": " + LogDetail.withoutAddresses(exception.getMessage()));
             return false;
         }
     }
@@ -185,7 +190,7 @@ public final class GameProxyVpnService extends VpnService {
         long now = LogDetail.now();
         if (!answered && change == RelayWatch.Change.NONE && !watch.down()) {
             if (watch.misses() == 1) firstMissAt = now;
-            LogDetail.event("relay", "relay 127.0.0.1:18084 missed check " + watch.misses() + "/" + RelayWatch.MISSES + " after "
+            LogDetail.event("relay", "relay " + LogDetail.address(PROXY_HOST + ":" + PROXY_PORT) + " missed check " + watch.misses() + "/" + RelayWatch.MISSES + " after "
                 + lastProbeMillis + " ms: " + lastProbeFailure);
         } else if (answered && change == RelayWatch.Change.NONE && firstMissAt != 0) {
             LogDetail.event("relay", "relay answered again after " + (now - firstMissAt) + " ms of misses (not reported as down)");

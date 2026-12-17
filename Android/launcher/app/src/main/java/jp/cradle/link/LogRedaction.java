@@ -29,6 +29,7 @@ final class LogRedaction {
     private static final Pattern SETUP_RECORD = Pattern.compile("^(?:phase=(?:Checking network|Installing Ubuntu|Installing system packages|System packages already installed|Reusing Python runtime|Installing Python packages|Dependencies installed|Runtime verified|Starting MongoDB|MongoDB online|Relay online|Starting relay|Starting AscNet|AscNet online|Detecting client Lua bundle|Staging original Lua bundle|Building selected MODs|Installing selected MODs|Runtime rolled back|Preparing Termux|Setup complete) status=(?:running|ok)|Repairing Termux packages|Checking release|Downloading [0-9]+(?:%| MB)|Verifying|Unpacking|Installing)\\s*$");
     private static final Pattern EMAIL = Pattern.compile("\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b");
     private static final Pattern DISPLAY_UID = Pattern.compile("(?i)(\\bUID[ \\t]+)\\d+\\b");
+    private static final Pattern PROC_NET_SOCKET = Pattern.compile("\\b(tcp6?) ([0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}):([0-9A-Fa-f]{4})\\b");
     private static final Pattern ACCOUNT_EVENT = Pattern.compile("(?im)(\\bAccount(?: added| deleted)?:[ \\t]*)[^\\r\\n]+");
 
     private LogRedaction() { }
@@ -109,7 +110,21 @@ final class LogRedaction {
         output = BARE_TOKEN.matcher(output).replaceAll("$1" + REDACTED);
         output = DISPLAY_UID.matcher(output).replaceAll("$1" + REDACTED);
         output = ACCOUNT_EVENT.matcher(output).replaceAll("$1" + REDACTED);
-        return EMAIL.matcher(output).replaceAll(REDACTED);
+        output = EMAIL.matcher(output).replaceAll(REDACTED);
+        return socketAddresses(output);
+    }
+
+    /** /proc/net/tcp sockets that the runtime notes for a busy port ("tcp 0100007F:1F90"): only their kind and port stay. */
+    private static String socketAddresses(String text) {
+        Matcher socket = PROC_NET_SOCKET.matcher(text);
+        if (!socket.find()) return text;
+        StringBuffer described = new StringBuffer();
+        do {
+            socket.appendReplacement(described, Matcher.quoteReplacement(socket.group(1) + " "
+                + LogDetail.procNetAddress(socket.group(2), socket.group(3))));
+        } while (socket.find());
+        socket.appendTail(described);
+        return described.toString();
     }
 
     static byte[] bytes(byte[] input) {

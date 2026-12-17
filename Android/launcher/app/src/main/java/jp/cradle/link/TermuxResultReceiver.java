@@ -21,7 +21,8 @@ public final class TermuxResultReceiver extends BroadcastReceiver {
         boolean saved = preferences.edit().putString(action, id).remove(action + ".result").commit();
         result.setClass(context, TermuxResultReceiver.class);
         result.setData(android.net.Uri.parse("cradle-result://operation/" + id));
-        LogDetail.event("termux", "result channel for " + shortAction(action) + " opened as " + id.substring(0, 8)
+        note(action, "channel", (replaced != null) + "|" + hadResult + "|" + saved, "result channel for " + shortAction(action)
+            + " opened as " + id.substring(0, 8)
             + (replaced == null ? "" : ", replacing unanswered " + shortId(replaced)) + (hadResult ? ", dropping an undelivered result" : "")
             + (saved ? "" : " (SAVE FAILED)"));
         return PendingIntent.getBroadcast(context, 0, result, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_MUTABLE);
@@ -77,11 +78,13 @@ public final class TermuxResultReceiver extends BroadcastReceiver {
         String id = intent.getData() == null ? null : intent.getData().getLastPathSegment();
         String expected = preferences.getString(action, null);
         if (id == null || !id.equals(expected)) {
-            LogDetail.event("termux", "stale result for " + shortAction(action) + " dropped: id " + shortId(id) + ", expected " + shortId(expected));
+            note(action, "stale", "dropped", "stale result for " + shortAction(action) + " dropped: id " + shortId(id)
+                + ", expected " + shortId(expected));
             return;
         }
         preferences.edit().remove(action).remove(action + ".result").commit();
-        LogDetail.event("termux", "result " + shortAction(action) + " " + shortId(id) + " delivered: " + summary(intent));
+        String delivered = summary(intent);
+        note(action, "delivery", shape(delivered), "result " + shortAction(action) + " " + shortId(id) + " delivered: " + delivered);
         current.handleTermuxResult(intent);
     }
 
@@ -100,6 +103,20 @@ public final class TermuxResultReceiver extends BroadcastReceiver {
             + (result.containsKey("stdout_original_length") ? " (original " + result.getString("stdout_original_length", "?") + ")" : "")
             + ", stderr " + (stderr == null ? 0 : stderr.length()) + " chars"
             + (result.containsKey("stderr_original_length") ? " (original " + result.getString("stderr_original_length", "?") + ")" : "");
+    }
+
+    /**
+     * Results polled every few seconds (runtime state, update status, download progress) are noted only when their summary
+     * changes, with a count of unchanged ones at most every five minutes; every other result is noted each time.
+     */
+    private static void note(String action, String stage, String key, String message) {
+        if (LogDetail.isPolled(action)) LogDetail.polled("termux", stage + " " + shortAction(action), key, message);
+        else LogDetail.event("termux", message);
+    }
+
+    /** A summary with its numbers (sizes, ids) blanked, so that only a change in kind counts as a change. */
+    private static String shape(String summary) {
+        return summary == null ? "null" : summary.replaceAll("[0-9]+", "#");
     }
 
     private static String shortAction(String action) {
@@ -124,8 +141,9 @@ public final class TermuxResultReceiver extends BroadcastReceiver {
         String id = intent.getData().getLastPathSegment();
         String expected = preferences.getString(action, null);
         if (id == null || !id.equals(expected)) {
-            LogDetail.event("termux", "stale result for " + shortAction(action) + " ignored: id " + shortId(id) + ", expected "
-                + shortId(expected) + "; " + summary(intent));
+            String stale = summary(intent);
+            note(action, "stale", "ignored " + shape(stale), "stale result for " + shortAction(action) + " ignored: id " + shortId(id)
+                + ", expected " + shortId(expected) + "; " + stale);
             return;
         }
         if (activity != null) {
@@ -136,8 +154,9 @@ public final class TermuxResultReceiver extends BroadcastReceiver {
                 intent.writeToParcel(parcel, 0);
                 byte[] marshalled = parcel.marshall();
                 boolean saved = preferences.edit().putString(action + ".result", Base64.encodeToString(marshalled, Base64.NO_WRAP)).commit();
-                LogDetail.event("termux", "result " + shortAction(action) + " " + shortId(id) + " stored for later (no screen open, "
-                    + marshalled.length + " bytes" + (saved ? "" : ", SAVE FAILED") + "): " + summary(intent));
+                String stored = summary(intent);
+                note(action, "stored", saved + " " + shape(stored), "result " + shortAction(action) + " " + shortId(id)
+                    + " stored for later (no screen open, " + marshalled.length + " bytes" + (saved ? "" : ", SAVE FAILED") + "): " + stored);
             } finally {
                 parcel.recycle();
             }

@@ -2293,7 +2293,8 @@ public final class MainActivity extends Activity {
         DiagnosticsSummary.Next next = summary.next;
         String step = next.arg == 0 ? getString(next.text) : getString(next.text, getString(next.arg));
         text.append('\n').append(getString(R.string.diag_next, step));
-        record("Diagnostics: next " + next + "\n" + diagnosticsText());
+        DiagnosticsInput diagnosticsInput = diagnosticsInput();
+        executeIfActive(executor, () -> record("Diagnostics: next " + next + "\n" + diagnosticsText(diagnosticsInput)));
         TextView message = w.paragraph(text.toString(), pal.sub);
         message.setPadding(0, w.dp(12), w.dp(8), w.dp(8));
         if (next.action == 0) {
@@ -2318,9 +2319,9 @@ public final class MainActivity extends Activity {
         exportSizes = null;
         Uri folder = savedLogFolder();
         if (folder == null) return;
-        String diagnostics = diagnosticsText();
+        DiagnosticsInput diagnostics = diagnosticsInput();
         executeIfActive(executor, () -> {
-            String appText = diagnostics + launcherLogText();
+            String appText = diagnosticsText(diagnostics) + launcherLogText();
             long[] sizes = LogZip.sizes(getContentResolver(), folder, appText);
             postIfActive(() -> {
                 exportSizes = sizes;
@@ -4683,8 +4684,18 @@ public final class MainActivity extends Activity {
         return saved == null ? null : Uri.parse(saved);
     }
 
-    private String diagnosticsText() {
-        String gamePackage = clientPackage(selectedRegion());
+    /** What the diagnostics text needs from the screen's state, taken on the UI thread; the text itself is built off it. */
+    private record DiagnosticsInput(String gamePackage, boolean logFolderSelected, int onlineServices, boolean[] serviceUp,
+                                    boolean customServer) { }
+
+    private DiagnosticsInput diagnosticsInput() {
+        return new DiagnosticsInput(clientPackage(selectedRegion()), savedLogFolder() != null, onlineServices, serviceUp.clone(),
+            customServer());
+    }
+
+    /** Package queries and the system snapshot: slow, so never on the UI thread. */
+    private String diagnosticsText(DiagnosticsInput input) {
+        String gamePackage = input.gamePackage();
         StringBuilder text = new StringBuilder();
         text.append("App ").append(currentVersion()).append(", server installed ")
             .append(getSharedPreferences("setup", MODE_PRIVATE).getString("runtimeVersion", "unknown"));
@@ -4702,15 +4713,17 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo game = getPackageManager().getPackageInfo(gamePackage, 0);
             text.append(", version ").append(game.versionName).append(" (").append(game.getLongVersionCode()).append(")");
         } catch (PackageManager.NameNotFoundException ignored) { }
-        text.append("\nLog folder: ").append(savedLogFolder() == null ? "not selected" : "selected");
-        text.append("\nServices online: ").append(onlineServices < 0 ? "unknown" : onlineServices + "/" + SERVICE_PORTS.length);
-        if (onlineServices >= 0) {
+        text.append("\nLog folder: ").append(input.logFolderSelected() ? "selected" : "not selected");
+        int online = input.onlineServices();
+        boolean[] up = input.serviceUp();
+        text.append("\nServices online: ").append(online < 0 ? "unknown" : online + "/" + SERVICE_PORTS.length);
+        if (online >= 0) {
             text.append(" (");
             for (int index = 0; index < SERVICE_PORTS.length; index++) {
                 if (index > 0) text.append(", ");
-                text.append(SERVICE_PORTS[index]).append(serviceUp[index] ? " up" : " down");
+                text.append(SERVICE_PORTS[index]).append(up[index] ? " up" : " down");
             }
-            text.append(customServer() ? "; custom server" : "").append(")");
+            text.append(input.customServer() ? "; custom server" : "").append(")");
         }
         text.append('\n').append(SystemSnapshot.text(this));
         return text.toString();
@@ -4734,16 +4747,17 @@ public final class MainActivity extends Activity {
     private record Dispatch(int id, String what, long sentAt) { }
     private static final Map<String, Dispatch> DISPATCHES = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.atomic.AtomicInteger DISPATCH_IDS = new java.util.concurrent.atomic.AtomicInteger();
-    /** Answers polled every few seconds: logged when their outcome changes, otherwise only counted in the heartbeat. */
-    private static final java.util.Set<String> POLLED_RESULTS =
-        java.util.Set.of(RUNTIME_STATE_ACTION, UPDATE_STATUS_ACTION, CLIENT_CDN_PROGRESS_RESULT);
+    /**
+     * Answers polled every few seconds (RUNTIME_STATE_ACTION, UPDATE_STATUS_ACTION, CLIENT_CDN_PROGRESS_RESULT): logged when
+     * their outcome changes, otherwise counted in the heartbeat and in an "unchanged" line at most every five minutes.
+     */
+    private static final java.util.Set<String> POLLED_RESULTS = LogDetail.POLLED_ACTIONS;
     /** Answers whose output can hold the database credential or account names: only their sizes are logged. */
     private static final java.util.Set<String> PRIVATE_OUTPUT = java.util.Set.of(RUNTIME_STATE_ACTION, ACCOUNT_CREATE_ACTION);
     private static final java.util.regex.Pattern PLAIN_ARGUMENT = java.util.regex.Pattern.compile("[A-Za-z0-9._,:=+/-]{1,96}");
     private static final long HEARTBEAT_MS = 5 * 60_000;
     private static final int TAIL_LINES = 20;
     private static final int TAIL_CHARS = 2048;
-    private final Map<String, String> polledOutcome = new java.util.HashMap<>();
     private int polledSent;
     private int polledAnswered;
     private long heartbeatAt;
@@ -4835,9 +4849,8 @@ public final class MainActivity extends Activity {
         if (value == null) return "null";
         if (value.isEmpty()) return "''";
         if (value.contains("://")) {
-            // Only an address the launcher validated, which carries no user, password, query or fragment.
-            return value.equals(RuntimeState.origin(value)) || value.equals(OutboundProxy.normalize(value))
-                ? value : "<address " + value.length() + " chars>";
+            // Only what kind of address it is (scheme, loopback/private/public/host name, port), never the address itself.
+            return LogDetail.address(value);
         }
         if (value.matches("[0-9a-fA-F]{32,}")) return value.substring(0, 12) + "…";
         return PLAIN_ARGUMENT.matcher(value).matches() ? value : "<" + value.length() + " chars>";
@@ -4868,14 +4881,16 @@ public final class MainActivity extends Activity {
             polledSent++;
             return;
         }
-        LauncherLog.event("termux", "#" + id + (sent ? " sent " : " NOT SENT ") + what + " -> " + shortAction(result)
-            + (sent ? "" : " (" + failure + ")") + " [screen=" + screen + " phase=" + updatePhase + " play=" + playStep + "]");
+        String line = "#" + id + (sent ? " sent " : " NOT SENT ") + what + " -> " + shortAction(result)
+            + (sent ? "" : " (" + failure + ")") + " [screen=" + screen + " phase=" + updatePhase + " play=" + playStep + "]";
+        if (polled) LogDetail.polled("termux", "dispatch " + shortAction(result), "not sent: " + failure, line);
+        else LauncherLog.event("termux", line);
     }
 
     private String polledSummary(String action, String stdout) {
         if (RUNTIME_STATE_ACTION.equals(action)) {
             RuntimeState state = RuntimeState.read(stdout);
-            return "mode=" + state.mode + (state.address == null ? "" : " address=" + state.address)
+            return "mode=" + state.mode + (state.address == null ? "" : " address=" + LogDetail.address(state.address))
                 + (state.databasePassword == null ? "" : " mongo=locked");
         }
         String last = lastLines(stdout.trim(), 1);
@@ -4905,11 +4920,11 @@ public final class MainActivity extends Activity {
             polledAnswered++;
             String summary = polledSummary(action, stdout == null ? "" : stdout);
             String outcome = codes + " " + summary;
-            String before = polledOutcome.put(action, outcome.replaceAll("[0-9]+", "#"));
             boolean slow = took > 15_000;
-            if (outcome.replaceAll("[0-9]+", "#").equals(before) && !slow) return;
-            LauncherLog.event("termux", head + ": " + outcome + (slow ? " (slow)" : "")
-                + (errmsg == null || errmsg.isEmpty() ? "" : " errmsg=" + clip(errmsg, 300)));
+            String shown = errmsg == null || errmsg.isEmpty() ? "" : " errmsg=" + clip(errmsg, 300);
+            LogDetail.polled("termux", "answer " + shortAction(action),
+                (outcome + (slow ? " slow" : "") + shown).replaceAll("[0-9]+", "#"),
+                head + ": " + outcome + (slow ? " (slow)" : "") + shown);
             return;
         }
         StringBuilder text = new StringBuilder(head).append(": ").append(codes)
@@ -4996,7 +5011,9 @@ public final class MainActivity extends Activity {
         track(changes, "playerSynced", playerSynced, null);
         track(changes, "players", playerNames.size(), null);
         track(changes, "runtime", runtimeState.mode + (runtimeState.address == null ? "" : " " + runtimeState.address)
-            + (runtimeState.databasePassword == null ? "" : " mongo=locked"), null);
+            + (runtimeState.databasePassword == null ? "" : " mongo=locked"),
+            runtimeState.mode + (runtimeState.address == null ? "" : " " + LogDetail.address(runtimeState.address))
+            + (runtimeState.databasePassword == null ? "" : " mongo=locked"));
         track(changes, "termuxReady", termuxStatusReady, null);
         track(changes, "termuxAssumed", termuxStatusAssumed, null);
         track(changes, "runtimeInstalled", runtimeStatusInstalled, null);
@@ -5442,9 +5459,9 @@ public final class MainActivity extends Activity {
         String captureName = clientLogCaptureName;
         String cacheName = exportCaptureCache;
         exportCaptureCache = null;
-        String diagnostics = diagnosticsText();
+        DiagnosticsInput diagnostics = diagnosticsInput();
         executeIfActive(executor, () -> {
-            String appText = diagnostics + launcherLogText();
+            String appText = diagnosticsText(diagnostics) + launcherLogText();
             ExportCapture.delete(getCacheDir(), cacheName);
             try {
                 LogZip.Result saved = LogZip.save(getContentResolver(), folder, appText, client, freshClient, captureName, group -> postIfActive(() -> {

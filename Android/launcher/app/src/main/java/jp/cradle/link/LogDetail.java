@@ -22,6 +22,9 @@ final class LogDetail {
     /** How long identical errors are only counted before the count is written. */
     static final long REPEAT_WINDOW_MS = 5 * 60_000L;
     private static final Pattern QUERY = Pattern.compile("(\\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s?#\"'<>]*)[?#][^\\s\"'<>]*");
+    private static final Pattern IPV4_LITERAL = Pattern.compile("(?<![0-9.])((?:[0-9]{1,3}\\.){3}[0-9]{1,3})(?![0-9.])");
+    private static final Pattern IPV6_LITERAL = Pattern.compile(
+        "(?<![0-9A-Za-z:])((?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{0,4}::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{0,4})(?:%[A-Za-z0-9_.]+)?(?![0-9A-Za-z:])");
     private static final Map<String, String> lastValues = new HashMap<>();
     private static final Map<String, Repeat> repeats = new HashMap<>();
 
@@ -100,6 +103,221 @@ final class LogDetail {
         }
     }
 
+    /**
+     * Termux answers the launcher asks for every few seconds (runtime state, update status, client download progress): their
+     * sending, delivery and outcome are logged through {@link #polled} so that only changes reach the log.
+     */
+    static final Set<String> POLLED_ACTIONS = Set.of("jp.cradle.link.RUNTIME_STATE", "jp.cradle.link.UPDATE_STATUS",
+        "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT");
+    /** How long a polled result that stays the same is only counted before a summary line says so. */
+    static final long UNCHANGED_SUMMARY_MS = 5 * 60_000L;
+    private static final Map<String, Poll> polls = new HashMap<>();
+
+    static boolean isPolled(String action) {
+        return action != null && POLLED_ACTIONS.contains(action);
+    }
+
+    /** {@link #polled(String, String, String, String, long)} on the monotonic clock. */
+    static boolean polled(String tag, String channel, String key, String message) {
+        return polled(tag, channel, key, message, now());
+    }
+
+    /**
+     * Logs {@code message} when {@code key} (the summarized result) differs from the last one of {@code channel}; an
+     * unchanged result is only counted, and the count is written at most once per {@link #UNCHANGED_SUMMARY_MS}.
+     * Returns whether a line was written.
+     */
+    static boolean polled(String tag, String channel, String key, String message, long now) {
+        String line;
+        synchronized (polls) {
+            Poll state = polls.get(tag + "|" + channel);
+            if (state != null && state.key.equals(key)) {
+                state.unchanged++;
+                if (now - state.writtenAt < UNCHANGED_SUMMARY_MS) return false;
+                line = channel + ": unchanged x" + state.unchanged + " in the last " + (now - state.writtenAt) / 1000 + " s";
+                state.unchanged = 0;
+                state.writtenAt = now;
+            } else {
+                int before = state == null ? 0 : state.unchanged;
+                polls.put(tag + "|" + channel, new Poll(key, now));
+                line = before > 0 ? message + " (previous result unchanged x" + before + ")" : message;
+            }
+        }
+        event(tag, line);
+        return true;
+    }
+
+    private static final class Poll {
+        final String key;
+        long writtenAt;
+        int unchanged;
+
+        Poll(String key, long writtenAt) {
+            this.key = key;
+            this.writtenAt = writtenAt;
+        }
+    }
+
+    /**
+     * What a proxy, server or socket address is, without the address itself: the scheme, whether the host is loopback,
+     * private (LAN, link-local, carrier NAT), any (unspecified), public or a host name, and the port.
+     * "http://192.168.1.20:8080/x" reads "http://private:8080". Only for the log: it never changes what is connected to.
+     */
+    static String address(String value) {
+        if (value == null) return "null";
+        String text = value.trim();
+        if (text.isEmpty()) return "none";
+        String scheme = null;
+        int separator = text.indexOf("://");
+        if (separator > 0) {
+            scheme = text.substring(0, separator).toLowerCase(Locale.ROOT);
+            if (!scheme.matches("[a-z][a-z0-9+.-]{0,15}")) scheme = "?";
+            text = text.substring(separator + 3);
+        }
+        for (char end : new char[] {'/', '?', '#'}) {
+            int index = text.indexOf(end);
+            if (index >= 0) text = text.substring(0, index);
+        }
+        int at = text.lastIndexOf('@');
+        if (at >= 0) text = text.substring(at + 1);
+        String host;
+        String port = null;
+        if (text.startsWith("[")) {
+            int close = text.indexOf(']');
+            if (close < 0) return "(unparsed address, " + value.length() + " chars)";
+            host = text.substring(1, close);
+            String rest = text.substring(close + 1);
+            if (rest.startsWith(":")) port = rest.substring(1);
+            else if (!rest.isEmpty()) return "(unparsed address, " + value.length() + " chars)";
+        } else {
+            int colon = text.indexOf(':');
+            if (colon >= 0 && colon == text.lastIndexOf(':')) {
+                host = text.substring(0, colon);
+                port = text.substring(colon + 1);
+            } else {
+                host = text;
+            }
+        }
+        if (port != null && !port.matches("[0-9]{1,5}")) port = "?";
+        if (port == null && scheme != null) {
+            if (scheme.equals("http") || scheme.equals("ws")) port = "80";
+            else if (scheme.equals("https") || scheme.equals("wss")) port = "443";
+        }
+        return (scheme == null ? "" : scheme + "://") + hostKind(host) + (port == null ? "" : ":" + port);
+    }
+
+    /** A socket address as /proc/net/tcp and tcp6 print it (little-endian hex words, hex port), described like {@link #address}. */
+    static String procNetAddress(String hexAddress, String hexPort) {
+        int port;
+        try {
+            port = Integer.parseInt(hexPort, 16);
+        } catch (NumberFormatException invalid) {
+            return "(unparsed socket address)";
+        }
+        if (hexAddress == null || (hexAddress.length() != 8 && hexAddress.length() != 32)) return "(unparsed socket address)";
+        byte[] bytes = new byte[hexAddress.length() / 2];
+        try {
+            for (int word = 0; word < bytes.length / 4; word++) {
+                for (int index = 0; index < 4; index++) {
+                    // Each 32-bit word is printed in the kernel's byte order (little-endian on every Android ABI).
+                    int at = word * 8 + (3 - index) * 2;
+                    bytes[word * 4 + index] = (byte) Integer.parseInt(hexAddress.substring(at, at + 2), 16);
+                }
+            }
+        } catch (NumberFormatException invalid) {
+            return "(unparsed socket address)";
+        }
+        return kind(bytes) + ":" + port;
+    }
+
+    private static String hostKind(String host) {
+        if (host == null || host.isEmpty()) return "no-host";
+        String lower = host.toLowerCase(Locale.ROOT);
+        if (lower.equals("localhost") || lower.endsWith(".localhost")) return "loopback";
+        byte[] v4 = ipv4(lower);
+        if (v4 != null) return kind(v4);
+        if (lower.contains(":")) {
+            byte[] v6 = ipv6(lower);
+            return v6 == null ? "(unparsed address)" : kind(v6);
+        }
+        return lower.matches("[a-z0-9.-]+") ? "hostname" : "(unparsed host)";
+    }
+
+    private static byte[] ipv4(String text) {
+        String[] parts = text.split("\\.", -1);
+        if (parts.length != 4) return null;
+        byte[] bytes = new byte[4];
+        for (int index = 0; index < 4; index++) {
+            if (!parts[index].matches("[0-9]{1,3}")) return null;
+            int value = Integer.parseInt(parts[index]);
+            if (value > 255) return null;
+            bytes[index] = (byte) value;
+        }
+        return bytes;
+    }
+
+    private static byte[] ipv6(String text) {
+        int zone = text.indexOf('%');
+        if (zone >= 0) text = text.substring(0, zone);
+        byte[] tail = null;
+        int lastColon = text.lastIndexOf(':');
+        if (text.indexOf('.', lastColon) > 0) {
+            tail = ipv4(text.substring(lastColon + 1));
+            if (tail == null) return null;
+            text = text.substring(0, lastColon + 1) + "0:0";
+        }
+        String[] halves = text.split("::", -1);
+        if (halves.length > 2) return null;
+        String[] head = halves[0].isEmpty() ? new String[0] : halves[0].split(":", -1);
+        String[] rest = halves.length < 2 || halves[1].isEmpty() ? new String[0] : halves[1].split(":", -1);
+        if (halves.length == 1 && head.length != 8) return null;
+        if (head.length + rest.length > 8) return null;
+        int[] groups = new int[8];
+        try {
+            for (int index = 0; index < head.length; index++) groups[index] = group(head[index]);
+            for (int index = 0; index < rest.length; index++) groups[8 - rest.length + index] = group(rest[index]);
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+        byte[] bytes = new byte[16];
+        for (int index = 0; index < 8; index++) {
+            bytes[index * 2] = (byte) (groups[index] >> 8);
+            bytes[index * 2 + 1] = (byte) groups[index];
+        }
+        if (tail != null) System.arraycopy(tail, 0, bytes, 12, 4);
+        return bytes;
+    }
+
+    private static int group(String text) {
+        if (!text.matches("[0-9a-f]{1,4}")) throw new NumberFormatException(text);
+        return Integer.parseInt(text, 16);
+    }
+
+    private static String kind(byte[] address) {
+        if (address.length == 16) {
+            boolean zeroHead = true;
+            for (int index = 0; index < 10; index++) zeroHead &= address[index] == 0;
+            if (zeroHead && (address[10] & 0xff) == 0xff && (address[11] & 0xff) == 0xff) {
+                return kind(java.util.Arrays.copyOfRange(address, 12, 16));
+            }
+            boolean zero = true;
+            for (int index = 0; index < 15; index++) zero &= address[index] == 0;
+            if (zero && address[15] == 0) return "any";
+            if (zero && address[15] == 1) return "loopback";
+            int first = address[0] & 0xff;
+            int second = address[1] & 0xff;
+            if ((first & 0xfe) == 0xfc || (first == 0xfe && (second & 0xc0) == 0x80)) return "private";
+            return "public";
+        }
+        int first = address[0] & 0xff;
+        int second = address[1] & 0xff;
+        if (first == 127) return "loopback";
+        if (first == 0) return "any";
+        if (first == 10 || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168)
+            || (first == 169 && second == 254) || (first == 100 && second >= 64 && second <= 127)) return "private";
+        return "public";
+    }
+
     /** One line: class and message of an exception and of each cause, with queries removed from any address. */
     static String brief(Throwable error) {
         if (error == null) return "null";
@@ -144,8 +362,31 @@ final class LogDetail {
         String message = error.getMessage();
         if (message == null || message.isEmpty()) return null;
         if (error.getCause() != null && message.equals(error.getCause().toString())) return null;
-        message = withoutQueries(message);
+        message = withoutAddresses(withoutQueries(message));
         return message.length() > MESSAGE_LIMIT ? message.substring(0, MESSAGE_LIMIT) + "...(" + message.length() + " chars)" : message;
+    }
+
+    /**
+     * {@code text} with each IP address literal replaced by its kind, as {@link #address} names it: a connect error's
+     * "failed to connect to /127.0.0.1 (port 18084) from /192.168.1.5 (port 40000)" keeps neither address.
+     */
+    static String withoutAddresses(String text) {
+        if (text == null) return null;
+        java.util.regex.Matcher v4 = IPV4_LITERAL.matcher(text);
+        StringBuffer out = new StringBuffer();
+        while (v4.find()) {
+            String kind = hostKind(v4.group(1));
+            v4.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(kind.startsWith("(") ? v4.group() : kind));
+        }
+        v4.appendTail(out);
+        java.util.regex.Matcher v6 = IPV6_LITERAL.matcher(out.toString());
+        StringBuffer done = new StringBuffer();
+        while (v6.find()) {
+            String kind = hostKind(v6.group());
+            v6.appendReplacement(done, java.util.regex.Matcher.quoteReplacement(kind.startsWith("(") ? v6.group() : kind));
+        }
+        v6.appendTail(done);
+        return done.toString();
     }
 
     /** {@code text} with the query and fragment of every address in it replaced by a marker. */

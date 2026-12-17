@@ -47,6 +47,19 @@ final class Retry {
 
     /** As {@link #run(int, long, Attempt)}; {@code label} names the operation in the launcher log (an address without its query). */
     static <T> T run(int attempts, long delayMillis, String label, Attempt<T> attempt) throws IOException {
+        return run(attempts, delayMillis, false, label, attempt);
+    }
+
+    /**
+     * The wait before attempt {@code number + 1}: {@code delayMillis} times the attempt number, or with {@code doubling}
+     * {@code delayMillis} doubled after each attempt (2, 4, 8 s for 2 s), which outlasts a longer drop of the connection.
+     */
+    static long waitBefore(long delayMillis, int number, boolean doubling) {
+        return doubling ? delayMillis << Math.min(Math.max(number - 1, 0), 16) : delayMillis * number;
+    }
+
+    /** As {@link #run(int, long, String, Attempt)}; {@code doubling} picks the wait of {@link #waitBefore}. */
+    static <T> T run(int attempts, long delayMillis, boolean doubling, String label, Attempt<T> attempt) throws IOException {
         long started = LogDetail.now();
         for (int number = 1; ; number++) {
             try {
@@ -65,10 +78,10 @@ final class Retry {
                     throw failure;
                 }
                 LogDetail.event("net", "retry: " + label + " attempt " + number + "/" + attempts + " failed (transient): "
-                    + LogDetail.brief(failure) + "; next attempt in " + delayMillis * number + " ms");
+                    + LogDetail.brief(failure) + "; next attempt in " + waitBefore(delayMillis, number, doubling) + " ms");
             }
             try {
-                Thread.sleep(delayMillis * number);
+                Thread.sleep(waitBefore(delayMillis, number, doubling));
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 LogDetail.event("net", "retry: " + label + " interrupted while waiting for attempt " + (number + 1));

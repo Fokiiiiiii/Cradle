@@ -143,9 +143,11 @@ final class AppUpdater {
             String sumsUrl = UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS);
             FutureTask<byte[]> sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
             new Thread(sums, "update-checksums").start();
+            boolean transferred = false;
             try {
                 String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
                 String actual = downloadTo(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress);
+                transferred = true;
                 String expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), UpdateChecker.APK);
                 LogDetail.event("net", "app update checksum: " + UpdateChecker.APK + " size " + LogDetail.bytes(apk.length())
                     + ", expected " + (expected == null ? "none listed" : LogDetail.prefix(expected)) + ", actual " + LogDetail.prefix(actual)
@@ -158,9 +160,11 @@ final class AppUpdater {
                 return apk;
             } catch (IOException | RuntimeException exception) {
                 sums.cancel(true);
-                boolean deleted = apk.delete();
+                // A cut-off transfer keeps its bytes for the next tap; a file that failed its checks starts over.
+                boolean kept = DownloadResume.keepPartial(transferred, exception) && apk.exists();
+                boolean deleted = !kept && DownloadResume.discard(apk);
                 LogDetail.event("net", "app update download failed after " + (LogDetail.now() - started) + " ms (partial file "
-                    + (deleted ? "deleted" : "not deleted") + "): " + LogDetail.throwable(exception));
+                    + DownloadResume.describe(kept, deleted) + "): " + LogDetail.throwable(exception));
                 throw exception;
             }
         } finally {
@@ -239,8 +243,10 @@ final class AppUpdater {
         try {
             String actual;
             String expected = null;
+            boolean transferred = false;
             try {
                 actual = downloadTo(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress);
+                transferred = true;
                 if (sums != null) {
                     expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), asset.name);
                     if (expected == null) {
@@ -250,9 +256,10 @@ final class AppUpdater {
                 }
             } catch (IOException | RuntimeException exception) {
                 if (sums != null) sums.cancel(true);
-                boolean deleted = apk.delete();
+                boolean kept = DownloadResume.keepPartial(transferred, exception) && apk.exists();
+                boolean deleted = !kept && DownloadResume.discard(apk);
                 LogDetail.event("net", "dependency download of " + kind.title + " failed after " + (LogDetail.now() - started)
-                    + " ms (partial file " + (deleted ? "deleted" : "not deleted") + "): " + LogDetail.throwable(exception));
+                    + " ms (partial file " + DownloadResume.describe(kept, deleted) + "): " + LogDetail.throwable(exception));
                 throw exception;
             }
             LogDetail.event("net", "dependency checksum: " + asset.name + " size " + LogDetail.bytes(apk.length()) + ", expected "
@@ -418,26 +425,39 @@ final class AppUpdater {
     }
 
     /**
-     * Downloads {@code url} into {@code target} and returns the SHA-256 of the whole file. The first attempt starts from
-     * nothing; a retry after a dropped connection asks for the rest of the file and hashes the bytes already written, so
-     * the returned hash always covers every byte of {@code target}, and the caller still compares it with the release's.
+     * Downloads {@code url} into {@code target} and returns the SHA-256 of the whole file. A partial file an earlier tap
+     * left (see {@link DownloadResume}) is continued with {@code Range} and {@code If-Range} when it is of the same address
+     * and the server gave a validator; otherwise it is deleted and the download starts from nothing. A retry after a dropped
+     * connection asks for the rest of the file too. The bytes already on disk are hashed, so the returned hash always covers
+     * every byte of {@code target}, and the caller still compares it with the release's.
      */
     private static String downloadTo(String url, File target, long limit, String tooLarge, int step, Progress progress) throws IOException {
-        if (target.exists()) {
-            long left = target.length();
-            if (!target.delete()) {
-                LogDetail.event("net", "download: cannot delete leftover " + target + " (" + LogDetail.bytes(left) + ")");
-                throw new IOException("Cannot replace " + target.getName());
+        long onDisk = target.exists() ? target.length() : 0;
+        DownloadResume.Plan plan = DownloadResume.plan(DownloadResume.load(target), url, onDisk);
+        if (plan.from > 0 && plan.from < limit) {
+            LogDetail.event("net", "download: " + target.getName() + " has " + LogDetail.bytes(onDisk) + " from an earlier try: " + plan.reason);
+        } else {
+            if (target.exists()) {
+                if (!target.delete()) {
+                    LogDetail.event("net", "download: cannot delete leftover " + target + " (" + LogDetail.bytes(onDisk) + ")");
+                    throw new IOException("Cannot replace " + target.getName());
+                }
+                LogDetail.event("net", "download: deleted leftover " + target.getName() + " (" + LogDetail.bytes(onDisk) + ") before starting: "
+                    + plan.reason);
             }
-            LogDetail.event("net", "download: deleted leftover " + target.getName() + " (" + LogDetail.bytes(left) + ") before starting");
+            DownloadResume.clear(target);
         }
-        boolean[] started = {false};
-        return Retry.run(3, 2_000, "download " + LogDetail.url(url), () -> {
+        String[] validator = {plan.from > 0 && plan.from < limit ? plan.validator : null};
+        boolean[] started = {validator[0] != null};
+        String hash = Retry.run(4, 2_000, true, "download " + LogDetail.url(url), () -> {
             long resumeFrom = started[0] ? target.length() : 0;
-            if (started[0]) LogDetail.event("net", "download: retrying " + target.getName() + " with " + LogDetail.bytes(resumeFrom) + " already on disk");
+            if (started[0]) LogDetail.event("net", "download: continuing " + target.getName() + " with " + LogDetail.bytes(resumeFrom) + " already on disk"
+                + (validator[0] == null ? "" : " (If-Range)"));
             started[0] = true;
-            return fetch(url, target, resumeFrom, limit, tooLarge, step, progress);
+            return fetch(url, target, resumeFrom, validator, limit, tooLarge, step, progress);
         });
+        DownloadResume.clear(target);
+        return hash;
     }
 
     /** Claims {@code file} for one download in this process; a second claim fails before anything touches the file. */
@@ -449,8 +469,9 @@ final class AppUpdater {
         writing.remove(file.getAbsolutePath());
     }
 
-    private static String fetch(String url, File target, long resumeFrom, long limit, String tooLarge, int step, Progress progress)
-            throws IOException {
+    /** {@code validator[0]}: the If-Range value for a resumed request, updated from each response for the next try. */
+    private static String fetch(String url, File target, long resumeFrom, String[] validator, long limit, String tooLarge, int step,
+                                Progress progress) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -461,8 +482,13 @@ final class AppUpdater {
         HttpURLConnection connection = null;
         String where = LogDetail.url(url);
         if (resumeFrom > 0 && resumeFrom < limit) {
-            connection = open(url, resumeFrom);
-            int code = connection.getResponseCode();
+            try {
+                connection = open(url, resumeFrom, validator[0]);
+            } catch (Retry.HttpStatus status) {
+                if (status.code != 416) throw status;
+                LogDetail.event("net", "download: restarting " + target.getName() + " from 0: the server cannot serve byte " + resumeFrom + " (416)");
+            }
+            int code = connection == null ? -1 : connection.getResponseCode();
             if (code == HttpURLConnection.HTTP_PARTIAL) {
                 String range = connection.getHeaderField("Content-Range");
                 if (partialStart(range) == resumeFrom) {
@@ -475,15 +501,16 @@ final class AppUpdater {
                     connection.disconnect();
                     connection = null;
                 }
-            } else {
+            } else if (connection != null) {
                 LogDetail.event("net", "download: restarting " + target.getName() + " from 0: range request answered " + code
-                    + " instead of 206 (the server ignores ranges)");
+                    + " instead of 206 (" + (validator[0] == null ? "the server ignores ranges" : "the file changed on the server or it ignores ranges")
+                    + "); the full body follows");
             }
         } else if (resumeFrom > 0) {
             LogDetail.event("net", "download: restarting " + target.getName() + " from 0: " + LogDetail.bytes(resumeFrom)
                 + " on disk is not below the limit " + LogDetail.bytes(limit));
         }
-        if (connection == null) connection = open(url, 0);
+        if (connection == null) connection = open(url, 0, null);
         if (offset > 0) {
             long hashStarted = LogDetail.now();
             hashPrefix(target, offset, digest);
@@ -497,6 +524,7 @@ final class AppUpdater {
             long reported = offset;
             long body = connection.getContentLengthLong();
             length = body < 0 ? -1 : offset + body;
+            remember(url, target, connection, length, validator);
             File folder = target.getAbsoluteFile().getParentFile();
             LogDetail.event("net", "download: " + target.getName() + " body " + LogDetail.bytes(body) + " from offset " + offset
                 + ", total " + LogDetail.bytes(length) + ", limit " + LogDetail.bytes(limit) + ", free-space check on " + folder);
@@ -505,7 +533,7 @@ final class AppUpdater {
             for (int count; (count = in.read(buffer)) > 0; ) {
                 if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Interrupted");
                 total += count;
-                if (total > limit) throw new IOException(tooLarge);
+                if (total > limit) throw new DownloadResume.Unusable(tooLarge);
                 digest.update(buffer, 0, count);
                 out.write(buffer, 0, count);
                 if (total - reported >= step) {
@@ -534,6 +562,20 @@ final class AppUpdater {
         LogDetail.event("net", "download: " + where + " complete, " + LogDetail.bytes(total) + " (" + LogDetail.bytes(total - offset)
             + " this attempt) in " + elapsed + " ms (" + LogDetail.rate(total - offset, elapsed) + "), sha256 " + LogDetail.prefix(hash));
         return hash;
+    }
+
+    /** Notes the server's validator beside {@code target}, so a later tap can continue this file if the transfer drops. */
+    private static void remember(String url, File target, HttpURLConnection connection, long length, String[] validator) {
+        String fresh = DownloadResume.validator(connection.getHeaderField("ETag"), connection.getHeaderField("Last-Modified"));
+        // A 206 may leave the validator out; the one the request was made with still names this file.
+        if (fresh != null || connection.getHeaderField("Content-Range") == null) validator[0] = fresh;
+        try {
+            DownloadResume.save(target, url, validator[0], length);
+            LogDetail.event("net", "download: " + target.getName() + (validator[0] == null
+                ? " cannot be continued on a later tap (no ETag or Last-Modified)" : " can be continued on a later tap if it drops"));
+        } catch (IOException | RuntimeException error) {
+            LogDetail.event("net", "download: resume note for " + target.getName() + " not saved: " + LogDetail.brief(error));
+        }
     }
 
     /** The first byte of a {@code bytes first-last/total} range, or -1 when the header is missing or malformed. */
@@ -593,11 +635,14 @@ final class AppUpdater {
 
     /** GET with redirects followed by hand, so every hop is checked against the trusted GitHub hosts. */
     private static HttpURLConnection open(String url) throws IOException {
-        return open(url, 0);
+        return open(url, 0, null);
     }
 
-    /** As {@link #open(String)}; with {@code rangeStart > 0} it asks for the file from that byte and also accepts 206. */
-    private static HttpURLConnection open(String url, long rangeStart) throws IOException {
+    /**
+     * As {@link #open(String)}; with {@code rangeStart > 0} it asks for the file from that byte and also accepts 206. With
+     * {@code ifRange} the server sends only the rest while the file is unchanged, and the whole file (200) otherwise.
+     */
+    private static HttpURLConnection open(String url, long rangeStart, String ifRange) throws IOException {
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!UpdateChecker.isTrustedUrl(url)) {
                 LogDetail.event("net", "GET refused: " + LogDetail.url(url) + " is not a trusted update host (hop " + hop + ")");
@@ -612,9 +657,10 @@ final class AppUpdater {
             if (rangeStart > 0) {
                 connection.setRequestProperty("Range", "bytes=" + rangeStart + "-");
                 connection.setRequestProperty("Accept-Encoding", "identity");
+                if (ifRange != null) connection.setRequestProperty("If-Range", ifRange);
             }
             String request = "GET " + LogDetail.url(url) + (hop > 0 ? " (redirect hop " + hop + ")" : "")
-                + (rangeStart > 0 ? " Range: bytes=" + rangeStart + "-" : "");
+                + (rangeStart > 0 ? " Range: bytes=" + rangeStart + "-" + (ifRange == null ? "" : " If-Range") : "");
             long started = LogDetail.now();
             int code;
             try {

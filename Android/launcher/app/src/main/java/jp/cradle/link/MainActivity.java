@@ -116,7 +116,6 @@ public final class MainActivity extends Activity {
     private static final long ACCOUNT_CREATE_TIMEOUT_MS = 60_000;
     private static final ExecutorService ACCOUNT_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final int[] SERVICE_PORTS = {27017, 8080, 2335, 18084};
-    private static final String[] CHAIN_NAMES = {"MongoDB", "AscNet", "Relay"};
     private static final String[] LANGUAGE_TAGS = {"", "ja", "en", "ko", "zh-CN", "zh-TW"};
     private static final String[] LANGUAGE_NAMES = {null, "日本語", "English", "한국어", "简体中文", "繁體中文"};
     private static final RegionProfile[] REGIONS = {
@@ -598,7 +597,7 @@ public final class MainActivity extends Activity {
 
     private int[] chainStates() {
         boolean starting = startDeadline != 0 && !stopping;
-        int[] states = new int[CHAIN_NAMES.length];
+        int[] states = new int[DiagnosticsSummary.PART_NAMES.length];
         for (int group = 0; group < states.length; group++) {
             if (groupUp(group)) states[group] = UiKit.STATE_UP;
             else if (starting) states[group] = UiKit.STATE_BOOT;
@@ -606,6 +605,13 @@ public final class MainActivity extends Activity {
             else states[group] = UiKit.STATE_OFF;
         }
         return states;
+    }
+
+    /** The server parts in plain words, in the device's language: data, game server, connection. */
+    private String[] chainNames() {
+        String[] names = new String[DiagnosticsSummary.PART_NAMES.length];
+        for (int part = 0; part < names.length; part++) names[part] = getString(DiagnosticsSummary.PART_NAMES[part]);
+        return names;
     }
 
     private int headlineRes() {
@@ -663,7 +669,7 @@ public final class MainActivity extends Activity {
             chain.set(new String[] {getString(R.string.upd_seg_prepare), getString(R.string.upd_seg_download),
                 getString(R.string.upd_seg_unpack), getString(R.string.upd_seg_install)}, stageStates, stageFills);
         } else {
-            chain.set(CHAIN_NAMES, chainStates());
+            chain.set(chainNames(), chainStates());
         }
         band.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 18, 0));
         String detail = null;
@@ -2155,7 +2161,7 @@ public final class MainActivity extends Activity {
             render();
         }));
         content.addView(w.divider());
-        content.addView(w.row(getString(R.string.open_lua_folder), "Download/InfiniteLoop/mod-staging", pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
+        content.addView(w.row(getString(R.string.open_lua_folder), getString(R.string.mod_folder_where), pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
             () -> openFolder("Download/InfiniteLoop/mod-staging")));
         content.addView(w.divider());
         LinearLayout body = padded(18);
@@ -2241,20 +2247,19 @@ public final class MainActivity extends Activity {
 
     private void renderDiagnostics() {
         addSubScreenBar(getString(R.string.diagnostics));
-        String[] ports = {"27017", "8080 / 2335", "18084"};
-        for (int group = 0; group < CHAIN_NAMES.length; group++) {
+        String[] names = chainNames();
+        for (int group = 0; group < names.length; group++) {
             content.addView(w.divider());
             boolean up = groupUp(group);
-            TextView port = w.mono(ports[group], 12, pal.sub);
             TextView status = w.text(onlineServices < 0 ? "…" : getString(up ? R.string.svc_up : R.string.svc_down), 13, up ? pal.up : pal.sub);
             status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            content.addView(w.row(CHAIN_NAMES[group], null, pal.sub, w.trailingGroup(port, status), null));
+            content.addView(w.row(names[group], null, pal.sub, status, null));
         }
         content.addView(w.divider());
         LinearLayout body = padded(18);
         body.addView(w.wide(UiKit.OUTLINE, getString(R.string.run_diag), () -> {
             checkServices();
-            showDialog(getString(R.string.diagnostics), diagnosticsText(), getString(R.string.ok), null, false);
+            showDiagnosticsSummary();
         }));
         if (runtimeState.canStop(startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || accountChanging || maintenanceRequested,
                 playStep != 0, onlineServices)) {
@@ -2265,6 +2270,52 @@ public final class MainActivity extends Activity {
         content.addView(w.row(getString(R.string.set_uninstall), null, pal.sub, w.chevronBox(),
             () -> go(Screen.UNINSTALL)));
         content.addView(w.divider());
+    }
+
+    /** What works, what does not and the one next step, in plain words; the English details go to the exported logs. */
+    private void showDiagnosticsSummary() {
+        DiagnosticsSummary.State state = new DiagnosticsSummary.State();
+        state.termuxInstalled = installed(TERMUX_PACKAGE);
+        state.termuxDisabled = state.termuxInstalled && packageDisabled(TERMUX_PACKAGE);
+        state.termuxPermission = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+        state.termuxReady = termuxStatusReady;
+        state.runtimeInstalled = termuxStatusReady && runtimeStatusInstalled;
+        state.clientInstalled = installed(clientPackage(selectedRegion()));
+        state.customServer = customServer();
+        state.servicesKnown = onlineServices >= 0;
+        for (int part = 0; part < state.partsUp.length; part++) state.partsUp[part] = groupUp(part);
+        state.updating = updatePhase != Phase.IDLE;
+        state.starting = startDeadline != 0;
+        state.stopping = stopping;
+        state.ready = servicesReady();
+        state.partial = onlineServices > 0 && !state.ready && !remoteStopped();
+        state.timedOut = lastTimedOut;
+        DiagnosticsSummary summary = DiagnosticsSummary.of(state);
+        StringBuilder text = new StringBuilder();
+        for (DiagnosticsSummary.Line line : summary.lines) {
+            text.append(line.mark == DiagnosticsSummary.Mark.OK ? "✓ " : line.mark == DiagnosticsSummary.Mark.PROBLEM ? "✕ " : "• ");
+            text.append(line.part == 0 ? getString(line.text) : getString(line.text, getString(line.part))).append('\n');
+        }
+        DiagnosticsSummary.Next next = summary.next;
+        String step = next.arg == 0 ? getString(next.text) : getString(next.text, getString(next.arg));
+        text.append('\n').append(getString(R.string.diag_next, step));
+        record("Diagnostics: next " + next + "\n" + diagnosticsText());
+        TextView message = w.paragraph(text.toString(), pal.sub);
+        message.setPadding(0, w.dp(12), w.dp(8), w.dp(8));
+        if (next.action == 0) {
+            showDialog(getString(R.string.diagnostics), message, getString(R.string.ok), () -> true, false, pal.ink);
+            return;
+        }
+        ErrorHints.Fix fix = next.fix;
+        showDialog(getString(R.string.diagnostics), message, getString(next.action), () -> {
+            if (fix != ErrorHints.Fix.NONE) runFix(fix);
+            else {
+                backStack.clear();
+                screen = Screen.MAIN;
+                render();
+            }
+            return true;
+        }, true, pal.ink);
     }
 
     private void openExport() {
@@ -4435,6 +4486,14 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException ignored) { }
         text.append("\nLog folder: ").append(savedLogFolder() == null ? "not selected" : "selected");
         text.append("\nServices online: ").append(onlineServices < 0 ? "unknown" : onlineServices + "/" + SERVICE_PORTS.length);
+        if (onlineServices >= 0) {
+            text.append(" (");
+            for (int index = 0; index < SERVICE_PORTS.length; index++) {
+                if (index > 0) text.append(", ");
+                text.append(SERVICE_PORTS[index]).append(serviceUp[index] ? " up" : " down");
+            }
+            text.append(customServer() ? "; custom server" : "").append(")");
+        }
         return text.toString();
     }
 

@@ -1016,6 +1016,16 @@ public final class MainActivity extends Activity {
         return OutboundProxy.normalize(getSharedPreferences("outbound-proxy", MODE_PRIVATE).getString("url", ""));
     }
 
+    /**
+     * Whether the running stack was started with the proxy now saved. A changed proxy then counts as not ready, so the
+     * next PLAY restarts the server with it instead of the user having to remember a restart.
+     */
+    private boolean outboundProxyApplied() {
+        SharedPreferences saved = getSharedPreferences("outbound-proxy", MODE_PRIVATE);
+        if (!saved.contains("applied")) return true;
+        return saved.getString("applied", "").equals(outboundProxy());
+    }
+
     private void showOutboundProxyDialog() {
         LinearLayout body = w.column();
         TextView note = w.paragraph(getString(R.string.outbound_proxy_note), pal.sub);
@@ -2099,7 +2109,7 @@ public final class MainActivity extends Activity {
 
     // Counts the server as ready when the services this mode needs are up.
     private boolean servicesReady() {
-        if (!runtimeState.matches(customServer(), customAddress())) return false;
+        if (!runtimeState.matches(customServer(), customAddress()) || !outboundProxyApplied()) return false;
         if (customServer()) return serviceUp[SERVICE_PORTS.length - 1];
         return onlineServices == SERVICE_PORTS.length;
     }
@@ -3336,6 +3346,7 @@ public final class MainActivity extends Activity {
             reportError("TERMUX_SERVICE", "Termux service not found");
             return;
         }
+        if (!stopRequested) getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("applied", proxy).apply();
         restartStackAfterStop = restart;
         startDeadline = SystemClock.elapsedRealtime() + START_TIMEOUT_MS;
         stopping = stopRequested;

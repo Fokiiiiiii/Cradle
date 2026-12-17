@@ -389,3 +389,64 @@ jobs:
           for f in Infinite-Loop.apk SHA256SUMS Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Setup.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id; do
             jq -e --arg f "$f" '[.assets[] | select(.name == $f)] | length == 1' release.json
           done
+
+  # What the app does on a phone, end to end, in a real Termux (an ARM64 Linux kernel, not Android) with no network: the
+  # release candidate is unpacked as update-runtime.sh unpacks it, installed with setup.sh, started until the server is
+  # online, and stopped. Only for prepare_only runs, the ones that keep the candidate.
+  termux-smoke:
+    needs: release
+    if: inputs.prepare_only
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-candidate
+          path: dist
+
+      - name: Install, start and stop the server offline in Termux
+        run: |
+          set -euo pipefail
+          mkdir pkg
+          unzip -q dist/Infinite-Loop-Server.zip -d pkg
+          unzip -q -o dist/Infinite-Loop-Runtime.zip -d pkg
+          chmod -R a+rX pkg
+          docker run --rm --network none --privileged -v "$PWD/pkg:/pkg:ro" termux/termux-docker:aarch64 bash -ec '
+            cp -a /pkg "$HOME/pkg"
+            read -r version < "$HOME/pkg/runtime-version.txt"
+            logs=$HOME/.cache/infinite-loop-logs
+            show_logs() {
+              for f in "$HOME"/install.log "$HOME"/start.log "$logs"/*.log; do
+                [[ -f $f ]] || continue
+                echo "::group::$f"; tail -n 200 "$f"; echo "::endgroup::"
+              done
+            }
+            trap show_logs EXIT
+            begin=$SECONDS
+            if ! timeout 3000 bash "$HOME/pkg/setup.sh" install "$HOME/pkg/server-arm64.tar.gz" "$version" > "$HOME/install.log" 2>&1; then
+              echo "install failed"; exit 1
+            fi
+            echo "install seconds: $((SECONDS - begin))"
+            il=$HOME/.local/share/infinite-loop/setup.sh
+            bash "$il" status --json | tee "$HOME/status.json"
+            grep -q "\"installed\":true" "$HOME/status.json"
+            begin=$SECONDS
+            bash "$il" start > "$HOME/start.log" 2>&1 &
+            runner=$!
+            state=
+            for _ in $(seq 1 600); do
+              state=$(bash "$il" runtime-state | head -n 1)
+              [[ $state == local ]] && break
+              kill -0 "$runner" 2>/dev/null || { echo "start ended before the server was online"; exit 1; }
+              sleep 1
+            done
+            [[ $state == local ]] || { echo "server not online after 10 minutes: $state"; exit 1; }
+            echo "start seconds: $((SECONDS - begin))"
+            bash "$il" status
+            bash "$il" stop
+            for _ in $(seq 1 120); do kill -0 "$runner" 2>/dev/null || break; sleep 1; done
+            ! kill -0 "$runner" 2>/dev/null || { echo "server still running 2 minutes after stop"; exit 1; }
+            [[ $(bash "$il" runtime-state | head -n 1) == stopped ]]
+            ! bash "$il" status >/dev/null || { echo "a service is still listening after stop"; exit 1; }
+            du -sm "$PREFIX" "$HOME" | sed "s/^/storage MB: /"
+          '

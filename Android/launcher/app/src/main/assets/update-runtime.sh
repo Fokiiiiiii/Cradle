@@ -289,7 +289,8 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
     if [[ -n $revision && -n $(listed "$setup_archive") ]]; then files=("$setup_archive"); fi
     if [[ -f $runtime_cache/complete && $(cat "$runtime_cache/id" 2>/dev/null) == "$runtime_id" \
         && -s $runtime_cache/runtime/debs/Packages && -s $runtime_cache/runtime/requirements.lock && -d $runtime_cache/runtime/wheels \
-        && -s $runtime_cache/digest ]]; then
+        && -s $runtime_cache/digest ]] \
+        && { [[ -s $runtime_cache/runtime/termux/Packages ]] || [[ -f $runtime_cache/no-termux ]]; }; then
         # Checked while the server downloads: it only decides whether the runtime archive is needed too.
         ( runtime_digest "$runtime_cache/runtime" > "$work/.runtime-digest" ) 5>&- 8>&- 2>/dev/null &
         runtime_check=$!
@@ -441,6 +442,9 @@ elif (( split )); then
     keep=$(mktemp -d "$cache/infinite-loop-runtime-cache.XXXXXXXX")
     mkdir "$keep/runtime"
     for part in debs wheels requirements.lock; do link_or_copy "$work/package/runtime/$part" "$keep/runtime/"; done
+    # The Termux packages and the Ubuntu image are kept too: a reinstall from the kept runtime (after the server data was
+    # deleted, say) still needs no network. A runtime that has none says so; an older cache that says neither is not reused.
+    if [[ -d $work/package/runtime/termux ]]; then link_or_copy "$work/package/runtime/termux" "$keep/runtime/"; else : > "$keep/no-termux"; fi
     # The kept copy is hashed while the server installs; nothing in the install waits for it.
     (
         if cached_digest=$(runtime_digest "$keep/runtime" 2>/dev/null); then

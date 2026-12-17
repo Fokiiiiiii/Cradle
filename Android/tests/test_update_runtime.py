@@ -356,20 +356,24 @@ ln -s releases/test "$root/current"
         self.assertIn("incomplete", result.stderr)
         self.assertFalse(self.marker.exists())
 
-    def publish_split(self, runtime_id="a" * 64, lock="lock-1", runtime_hash=None):
+    def publish_split(self, runtime_id="a" * 64, lock="lock-1", runtime_hash=None, termux=True):
         """The release as pack.ps1 writes it: the full zip is not what this script installs from when the split files are listed."""
         self.publish()
         record = self.root.joinpath("seen-runtime").as_posix()
         with zipfile.ZipFile(self.release / SERVER_ARCHIVE, "w") as bundle:
             bundle.writestr("setup.sh", f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" > "{self.marker.as_posix()}"\n'
                             f'dir=$(cd "$(dirname "$0")" && pwd)\n'
-                            f'{{ cat "$dir/runtime/requirements.lock"; ls "$dir/runtime/debs" "$dir/runtime/wheels"; }} > "{record}"\n')
+                            f'{{ cat "$dir/runtime/requirements.lock"; ls "$dir/runtime/debs" "$dir/runtime/wheels"; '
+                            f'ls "$dir/runtime/termux" 2>/dev/null | sed "s/^/termux-/"; }} > "{record}"\n')
             bundle.writestr("server-arm64.tar.gz", "archive")
             bundle.writestr("runtime/modctl.py", "# modctl")
         with zipfile.ZipFile(self.release / RUNTIME_ARCHIVE, "w") as bundle:
             bundle.writestr("runtime/debs/Packages", "packages")
             bundle.writestr("runtime/wheels/one.whl", "wheel")
             bundle.writestr("runtime/requirements.lock", lock + "\n")
+            if termux:
+                bundle.writestr("runtime/termux/Packages", "termux packages")
+                bundle.writestr("runtime/termux/rootfs/ubuntu-24.04.oci.tar.gz", "image")
         (self.release / RUNTIME_ID).write_text(runtime_id + "\n", encoding="utf-8")
         rows = [f"{'f' * 64}  Infinite-Loop.apk"]
         for name in (ARCHIVE, SERVER_ARCHIVE, RUNTIME_ARCHIVE, RUNTIME_ID):
@@ -396,6 +400,9 @@ ln -s releases/test "$root/current"
         self.assertEqual("lock-1", seen[0])
         self.assertIn("Packages", seen)
         self.assertIn("one.whl", seen)
+        # The Termux packages and the Ubuntu image come from the kept runtime as well.
+        self.assertIn("termux-Packages", seen)
+        self.assertIn("termux-rootfs", seen)
         self.assertTrue(self.marker.exists())
         self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
         # A new runtime id replaces the kept runtime.
@@ -406,6 +413,30 @@ ln -s releases/test "$root/current"
         self.assertEqual(sorted([f"{base}/SHA256SUMS", f"{base}/{RUNTIME_ID}", f"{base}/{SERVER_ARCHIVE}", f"{base}/{RUNTIME_ARCHIVE}"]), sorted(self.urls()))
         self.assertEqual("lock-2", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual("b" * 64, (self.home / ".cache/infinite-loop-runtime-cache/id").read_text(encoding="utf-8").strip())
+
+    def test_a_kept_runtime_without_the_termux_bundle_is_downloaded_once_more(self):
+        base = f"https://github.com/{REPO}/releases/download/{TAG}"
+        self.publish_split()
+        self.assertEqual(0, self.run_script().returncode)
+        # A cache kept before the Termux packages were: neither the packages nor the marker that the runtime had none.
+        kept = self.home / ".cache/infinite-loop-runtime-cache"
+        shutil.rmtree(kept / "runtime/termux")
+        (self.root / "curl.log").unlink()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(f"{base}/{RUNTIME_ARCHIVE}", self.urls())
+        self.assertIn("termux-Packages", (self.root / "seen-runtime").read_text(encoding="utf-8").split())
+        self.assertTrue((kept / "runtime/termux/Packages").exists())
+
+    def test_a_runtime_without_termux_packages_is_still_reused(self):
+        base = f"https://github.com/{REPO}/releases/download/{TAG}"
+        self.publish_split(termux=False)
+        self.assertEqual(0, self.run_script().returncode)
+        self.assertTrue((self.home / ".cache/infinite-loop-runtime-cache/no-termux").exists())
+        (self.root / "curl.log").unlink()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn(f"{base}/{RUNTIME_ARCHIVE}", self.urls())
 
     def pack_server(self, commit, notice=b"notice", code=b"code"):
         """A server build packed as server_parts.py packs it: the archive, its parts and their list, all in the release."""

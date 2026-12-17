@@ -454,6 +454,17 @@ jobs:
             }
             start_server first
             bash "$il" status
+            # Android 12 and later stop an app's child processes beyond 32 (the phantom process limit); count ours.
+            echo "::group::processes while the server runs"
+            count=0
+            for entry in /proc/[0-9]*; do
+              command=$(tr "\0" " " < "$entry/cmdline" 2>/dev/null) || continue
+              [[ -n $command ]] || continue
+              count=$((count + 1))
+              echo "${command:0:160}"
+            done
+            echo "::endgroup::"
+            echo "processes while the server runs (this test's own shells included): $count"
             # The relay is restarted when it dies while the server runs.
             relay=
             for entry in /proc/[0-9]*; do

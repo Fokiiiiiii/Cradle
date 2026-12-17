@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launcher smoke test on an emulator: first start, rotation, and the process being killed in the background. There is no
 # Termux here, so the launcher stays on its first setup screen; what this checks is that it never crashes or loses its state.
+# Then a player who skips setup: Start Server must explain itself and lead back to setup, and Export Logs must open.
 set -euo pipefail
 apk=$1 out=$2 termux=${3:-}
 package=jp.cradle.link
@@ -98,6 +99,143 @@ wait_for_text() {
     shot "$name"
     return 1
 }
+# How many elements a player can tap (or that sit inside something tappable) read exactly one of the given texts.
+count_buttons() {
+    python3 - "$out/$1.xml" "${@:2}" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+dump, wanted = sys.argv[1], set(sys.argv[2:])
+try:
+    tree = ET.parse(dump)
+except (OSError, ET.ParseError):
+    print(-1)
+    raise SystemExit(0)
+parent = {child: node for node in tree.iter() for child in node}
+def clickable(node):
+    while node is not None:
+        if node.get("clickable") == "true":
+            return True
+        node = parent.get(node)
+    return False
+print(sum(1 for node in tree.iter("node") if node.get("text", "") in wanted and clickable(node)))
+PY
+}
+# True when the element that mentions $1 also starts with it: the plain words come first, not an error code.
+text_starts_with() {
+    python3 - "$1" "$out/$2.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+want, dump = sys.argv[1], sys.argv[2]
+try:
+    texts = [node.get("text", "") for node in ET.parse(dump).iter("node")]
+except (OSError, ET.ParseError):
+    raise SystemExit(1)
+found = [text for text in texts if want in text]
+raise SystemExit(0 if found and all(text.startswith(want) for text in found) else 1)
+PY
+}
+# The window that has the focus belongs to the launcher (not a picker, a share sheet or another app).
+focused_window() { adb shell dumpsys window 2>/dev/null | grep -m1 'mCurrentFocus=' || true; }
+launcher_in_front() { [[ $(focused_window) == *"$package/"* ]]; }
+# Another app's window (a picker, a share sheet) has the focus, not just nothing for a moment.
+other_app_in_front() {
+    local focus
+    focus=$(focused_window)
+    [[ $focus == *"/"* && $focus != *"$package/"* ]]
+}
+# Taps $1 on a fresh look at the screen, scrolling down once when it is below the fold.
+tap_on_screen() {
+    local text=$1 name=$2 width= height=
+    shot "$name" >/dev/null
+    tap_text "$text" "$out/$name.xml" && return 0
+    read -r width height < <(adb shell wm size | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1) || true
+    [[ -n $width && -n $height ]] || return 1
+    adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 4)) 300
+    sleep 2
+    shot "$name" >/dev/null
+    tap_text "$text" "$out/$name.xml"
+}
+
+# A player who taps "Skip setup" lands on the main screen and taps Start Server. Without Termux that cannot work, so they
+# must read what is wrong in plain words, get exactly one button that fixes it, and that button must bring them back to
+# the step that is missing. This runs before Termux is installed and ends back on the first setup step.
+fix_labels=("Set up" "Allow" "Open Termux" "Open Termux settings" "Fix in Termux" "Open Shizuku" "Free up space" "VPN settings" "Let Termux run" "Try again")
+tap_on_screen "Skip setup" 5a-first-step || { echo "the first setup step offers no Skip setup"; exit 1; }
+wait_for_text "Start Server" 5b-setup-skipped 15 || { echo "Skip setup did not lead to the main screen"; exit 1; }
+tap_on_screen "Start Server" 5b-setup-skipped || { echo "the main screen has no Start Server button"; exit 1; }
+if ! wait_for_text "Termux is not installed" 5c-start-without-termux 15; then
+    # The first tap can land while the screen is still being laid out.
+    tap_on_screen "Start Server" 5c-start-without-termux || true
+    wait_for_text "Termux is not installed" 5c-start-without-termux 15 || { echo "Start Server without Termux showed no error"; exit 1; }
+fi
+text_starts_with "Termux is not installed" 5c-start-without-termux || { echo "the error does not start with plain words"; exit 1; }
+[[ $(count_buttons 5c-start-without-termux "Set up") == 1 ]] || { echo "the error has no single Set up button"; exit 1; }
+fixes=$(count_buttons 5c-start-without-termux "${fix_labels[@]}")
+[[ $fixes == 1 ]] || { echo "the error offers $fixes fix buttons instead of one"; exit 1; }
+# Turning the phone with the error on screen keeps the error and its button.
+adb shell settings put system user_rotation 1
+sleep 3
+adb shell settings put system user_rotation 0
+sleep 3
+shot 5d-error-rotated
+alive || { echo "the launcher died when turned with an error on screen"; exit 1; }
+screen_has "Termux is not installed" 5d-error-rotated && [[ $(count_buttons 5d-error-rotated "Set up") == 1 ]] \
+    || { echo "turning the phone lost the error or its Set up button"; exit 1; }
+
+# Export Logs on the same screen must open something: the folder picker, or a share sheet once a zip is written. A
+# different export screen is only noted here; the launcher staying in front with nothing opened is a failure.
+if tap_on_screen "Export Logs" 5e-export; then
+    if wait_for_text "Write to zip" 5e-export 10; then
+        tap_text "Write to zip" "$out/5e-export.xml"
+        opened=
+        until=$((SECONDS + 20))
+        while ((SECONDS < until)); do
+            sleep 2
+            other_app_in_front && { opened=1; break; }
+            shot 5f-export-written >/dev/null
+            if screen_has "Share" 5f-export-written; then
+                tap_text "Share" "$out/5f-export-written.xml" || true
+            fi
+        done
+        [[ -n $opened ]] || { shot 5f-export-written; echo "Write to zip opened neither a folder picker nor a share sheet"; exit 1; }
+        shot 5f-export-opened
+        # Back closes it, as a player would; a Back is only sent while the other app still has the screen.
+        for _ in 1 2 3; do
+            other_app_in_front || break
+            adb shell input keyevent KEYCODE_BACK
+            sleep 3
+        done
+        until=$((SECONDS + 10))
+        until launcher_in_front || ((SECONDS >= until)); do sleep 1; done
+        launcher_in_front || { echo "Back did not return to the launcher from the export"; exit 1; }
+    else
+        echo "note: the export screen has no Write to zip button; the export was not opened"
+    fi
+    # Back from the export screen (and only from there: Back on the main screen would leave the launcher).
+    for _ in 1 2 3; do
+        shot 5g-back-from-export >/dev/null
+        screen_has "Start Server" 5g-back-from-export && break
+        launcher_in_front || break
+        adb shell input keyevent KEYCODE_BACK
+        sleep 3
+    done
+    wait_for_text "Start Server" 5g-back-from-export 10 || { echo "Back did not return to the main screen after the export"; exit 1; }
+else
+    echo "note: no Export Logs entry on the main screen"
+fi
+alive || { echo "the launcher died during the log export"; exit 1; }
+
+# The fix button takes the player back to the guided setup, on the step that is missing.
+shot 5h-main >/dev/null
+if [[ $(count_buttons 5h-main "Set up") != 1 ]]; then
+    tap_on_screen "Start Server" 5h-main || true
+    wait_for_text "Termux is not installed" 5h-main 15 || { echo "the error and its Set up button did not come back"; exit 1; }
+fi
+tap_on_screen "Set up" 5h-main || { echo "the Set up button could not be tapped"; exit 1; }
+wait_for_text "Install Termux" 5i-back-to-setup 15 || { echo "Set up did not lead back to the Install Termux step"; exit 1; }
+! screen_has "Start Server" 5i-back-to-setup || { echo "Set up left the player on the main screen"; exit 1; }
+screen_has "Skip setup" 5i-back-to-setup || { echo "Set up did not open the guided setup"; exit 1; }
+
 if [[ -n $termux ]]; then
     adb install -r "$termux"
     # Termux asks for storage itself in the pasted command; granting it here keeps the test to the launcher's steps.

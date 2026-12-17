@@ -14,7 +14,7 @@ Install `Infinite-Loop.apk` and open it. The big button at the top always shows 
 4. **I pasted it — continue** (later **Install server**) downloads the server from this app's release, checks it and installs it. This takes a few minutes.
 5. **PLAY** starts the server and the relay and opens the game. The relay redirects the game's traffic through Android's VPN service, so Android asks you once to allow a VPN connection. Tap it again while it is working to cancel.
 
-When something fails, the message under the button says what happened and, when you can fix it yourself, shows one button that does it (Allow, Open Termux settings, Fix in Termux, Open Shizuku, VPN settings, Free up space, Set up); otherwise it offers Export Logs. Long-press the message to copy its details for a support request. On Android 13 and later the app asks once to show notifications, so a pending install and a running relay stay visible.
+When something fails, the message under the button says what happened and, when you can fix it yourself, shows one button that does it (Allow, Open Termux settings, Fix in Termux, Open Shizuku, VPN settings, Free up space, Set up, Restart Server, Open MOD settings); otherwise it offers Export Logs. The message shows no error codes: long-press it to copy the code and details for a support request, and Export Logs includes them too. On Android 13 and later the app asks once to show notifications, so a pending install and a running relay stay visible.
 
 The region is chosen from the game build installed on the phone. The list below the big button changes it.
 

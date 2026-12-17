@@ -66,8 +66,8 @@
     <string name="step_busy_hint">잠시 기다려 주세요.</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 마지막 사용</string>
-    <string name="err_server_start">서버가 시작하는 중에 멈췄습니다. 플레이를 탭해 다시 시도하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
-    <string name="err_port_busy">이전 실행에서 남은 항목이 아직 서버 연결을 사용하고 있습니다. 휴대전화를 다시 시작한 뒤 플레이를 다시 탭하세요.</string>
+    <string name="err_server_start">서버가 시작하는 중에 멈췄습니다. 다시 시도를 탭하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
+    <string name="err_port_busy">이전 실행에서 남은 항목이 아직 서버 연결을 사용하고 있습니다. 휴대전화를 다시 시작한 뒤 이 앱을 열고 서버 시작을 탭하세요.</string>
     <string name="err_server_timeout">서버가 제한 시간 내에 응답하지 않았습니다. 다시 시도를 탭하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
     <string name="err_termux_missing">Termux가 설치되어 있지 않습니다. 설치하기를 탭하세요.</string>
     <string name="err_termux_permission">이 앱에 아직 Termux 제어 권한이 없습니다. 허용을 탭하세요.</string>
@@ -78,7 +78,10 @@
     <string name="err_download">다운로드에 실패했습니다. 연결을 확인하고 다시 시도해 주세요.</string>
     <string name="err_device_abi">이 휴대폰에서는 서버를 실행할 수 없습니다. 64비트 ARM 프로세서(arm64-v8a)가 필요합니다. 다른 휴대폰을 사용하세요.</string>
     <string name="err_download_corrupt">다운로드한 파일이 손상되었습니다. 버튼을 다시 탭해 다시 다운로드하세요.</string>
-    <string name="err_relay">릴레이를 시작할 수 없습니다. 서버를 중지했다가 다시 시작해 주세요.</string>
+    <string name="err_relay">게임 연결을 시작할 수 없습니다. 서버 다시 시작을 탭하고, 서버가 실행되면 플레이를 탭하세요.</string>
+    <string name="err_generic">문제가 발생했습니다. 다시 시도하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
+    <string name="fix_restart_server">서버 다시 시작</string>
+    <string name="fix_open_mods">모드 설정 열기</string>
     <string name="err_vpn_denied">Android가 게임 연결을 허용하지 않았습니다. 플레이를 탭하고 확인을 선택하세요. 대화상자가 나오지 않으면 다른 앱의 상시 VPN이 막고 있습니다. VPN 설정을 탭해 끄세요.</string>
     <string name="err_vpn_revoked">다른 VPN 앱이 연결을 가져갔습니다. VPN 설정에서 그 VPN을 끈 뒤 플레이를 탭하세요.</string>
     <string name="err_server_dropped">플레이 중에 게임 서버가 멈췄습니다. Android가 배터리를 아끼려고 Termux를 닫았을 수 있습니다. Termux가 백그라운드에서 실행되도록 허용한 뒤 서버 시작을 탭하세요.</string>

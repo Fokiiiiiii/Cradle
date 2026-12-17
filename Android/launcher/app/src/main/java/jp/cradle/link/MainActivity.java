@@ -1375,8 +1375,8 @@ public final class MainActivity extends Activity {
                     record((localPatch ? "Local APK preparation failed: " : "Official APK preparation failed: ") + detail);
                     int reason = ErrorHints.officialApk(detail);
                     if (reason == R.string.official_apk_prepare_failed && localPatch) reason = R.string.local_apk_prepare_failed;
-                    // A dialog, not a toast: the reason is two sentences and the detail is what support needs.
-                    showDialog(getString(R.string.official_apk_failed_title), getString(reason) + "\n\n" + detail,
+                    // A dialog, not a toast: the reason is two sentences. The exception is in the log above, for support.
+                    showDialog(getString(R.string.official_apk_failed_title), getString(reason),
                         getString(R.string.ok), null, false);
                     render();
                 });
@@ -2174,7 +2174,7 @@ public final class MainActivity extends Activity {
             primaryAction = () -> {
                 String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
                 String origin = mode.equals("local") ? "http://127.0.0.1:8080" : mode.equals("remote") ? customAddress() : "";
-                if (origin == null) { reportError("MOD_GATE", getString(R.string.public_address_invalid)); return; }
+                if (origin == null) { reportError("PUBLIC_ADDRESS", "Custom server address is invalid"); return; }
                 runTermuxMods(new ModSelection(prefs.getBoolean("gm", false), prefs.getBoolean("lua", false), mode, origin));
             };
         }
@@ -2991,7 +2991,7 @@ public final class MainActivity extends Activity {
             if (!installed.isEmpty() && choice == null) {
                 postIfActive(() -> {
                     runtimeMetadataChecking = false;
-                    reportError("UPDATE_FAILED", getString(R.string.server_update_unavailable));
+                    reportError("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE);
                 });
                 return;
             }
@@ -3398,9 +3398,9 @@ public final class MainActivity extends Activity {
         if (resourcesUnavailable(gamePackage)) return false;
         android.content.pm.PackageInfo info;
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
-        catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", getString(R.string.gate_mod_reapply)); return false; }
+        catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", "Game package not found: " + gamePackage); return false; }
         if (!gateReady(gamePackage, info)) {
-            reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
+            reportError("MOD_GATE", "Applied MOD state does not match the installed game");
             return false;
         }
         return openInstalledGame(gamePackage);
@@ -3473,6 +3473,17 @@ public final class MainActivity extends Activity {
         }
         boolean replace = !stopRequested && onlineServices > 0 && !servicesReady() && !remoteStopped();
         dispatchStack(stopRequested || replace, replace);
+    }
+
+    /** Stops the server stack and starts it again, the one step that brings back a relay that would not start. */
+    private void restartServer() {
+        if (startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || maintenanceRequested || accountChanging) return;
+        lastTimedOut = false;
+        errorText = null;
+        notice = null;
+        playStep = 0;
+        dispatchStack(true, true);
+        render();
     }
 
     private void dispatchStack(boolean stopRequested, boolean restart) {
@@ -3583,7 +3594,7 @@ public final class MainActivity extends Activity {
             if (!setup.getBoolean("termuxReady", false)) setup.edit().putBoolean("bootstrapOpened", false).apply();
             setupFailed = wasWizard;
         }
-        if (!success) reportError("UPDATE_FAILED", detail + " · Export Logs");
+        if (!success) reportError("UPDATE_FAILED", detail);
         checkTermuxStatus();
         refreshServerButton();
         if (ModSelection.restartAfterRuntimeUpdate(success)) runTermuxStack(false);
@@ -3619,7 +3630,7 @@ public final class MainActivity extends Activity {
                 .putExtra("modCommandGateState", selection.gateState()).putExtra("modCommandVersion", info.getLongVersionCode())
                 .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring);
             if (!getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit().putString(gamePackage, "pending").commit()) {
-                reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
+                reportError("MOD_GATE", "Could not save the pending MOD state");
                 return;
             }
             command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
@@ -3684,7 +3695,9 @@ public final class MainActivity extends Activity {
      * with a short shake and the button rises in; re-renders of the same error stay still.
      */
     private void addErrorFix(LinearLayout parent, TextView message) {
-        ErrorHints.Fix fix = errorText != null && errorText == errorFixText ? errorFix : ErrorHints.Fix.NONE;
+        // On the MOD screen the button that applies them is already there.
+        ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
+            ? ErrorHints.Fix.NONE : errorFix;
         View button = null;
         if (errorText != null && errorText == errorFixText && errorReport != null) {
             String report = errorReport;
@@ -3703,6 +3716,8 @@ public final class MainActivity extends Activity {
                 : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage
                 : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings
                 : fix == ErrorHints.Fix.TERMUX_BATTERY ? R.string.fix_termux_battery
+                : fix == ErrorHints.Fix.RESTART_SERVER ? R.string.fix_restart_server
+                : fix == ErrorHints.Fix.MODS ? R.string.fix_open_mods
                 : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
@@ -3777,6 +3792,11 @@ public final class MainActivity extends Activity {
                     }
                     break;
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
+                case RESTART_SERVER: restartServer(); break;
+                case MODS:
+                    errorText = null;
+                    go(Screen.MOD);
+                    break;
                 case SETUP:
                     // Back to the guided setup, even after "Skip setup": it shows the one step that is missing.
                     getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", false).apply();
@@ -4236,7 +4256,7 @@ public final class MainActivity extends Activity {
             }
             if (!committed) {
                 modLabelRes = R.string.apply_mods;
-                reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
+                reportError("MOD_GATE", "Could not save the applied MOD state");
                 intent.removeExtra("result");
                 return;
             }
@@ -4391,13 +4411,13 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Shows the localized explanation of an error and nothing else: the code and the raw detail go to the launcher log
+     * (exported with Export Logs) and to the report a long press on the message copies.
+     */
     private void reportError(String code, String detail) {
-        String shown = ErrorHints.display(code, detail);
-        String shortDetail = shown != null && shown.length() > 400 ? "…" + shown.substring(shown.length() - 400) : shown;
-        String message = code + " · " + shortDetail;
-        record("ERROR " + code + " · " + shown);
-        int hint = ErrorHints.messageFor(code, detail);
-        errorText = hint == 0 ? message : getString(hint, ErrorHints.phase(detail)) + "\n(" + message + ")";
+        record("ERROR " + code + " · " + ErrorHints.display(code, detail));
+        errorText = getString(ErrorHints.messageFor(code, detail), ErrorHints.phase(detail));
         errorFix = ErrorHints.fixFor(code, detail);
         errorFixText = errorText;
         errorReport = ErrorHints.report(code, detail, currentVersion(), android.os.Build.VERSION.SDK_INT);

@@ -76,8 +76,35 @@ public class ErrorHintsTest {
     }
 
     @Test
-    public void unknownCodesFallBackToNoMessage() {
-        assertEquals(0, ErrorHints.messageFor("SOMETHING_NEW", "x"));
+    public void unknownCodesGetTheGenericMessageAndTheLogExport() {
+        assertEquals(R.string.err_generic, ErrorHints.messageFor("SOMETHING_NEW", "x"));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SOMETHING_NEW", "x"));
+    }
+
+    @Test
+    public void everyCodeTheLauncherReportsHasItsOwnMessageOrTheGenericOne() {
+        String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
+            "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
+            "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS"};
+        for (String code : codes) {
+            assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
+            assertEquals(code, true, ErrorHints.messageFor(code, null) != R.string.err_generic);
+        }
+    }
+
+    @Test
+    public void aGameThatNeedsItsModsAppliedAgainOffersTheModSettings() {
+        assertEquals(R.string.gate_mod_reapply, ErrorHints.messageFor("MOD_GATE", "Applied MOD state does not match the installed game"));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the applied MOD state"));
+        assertEquals(R.string.err_mod_client, ErrorHints.messageFor("MOD_CLIENT", "Game package not found: com.example"));
+        assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
+    }
+
+    @Test
+    public void anUpdateWithNoPublishedBuildInformationSaysSo() {
+        assertEquals(R.string.server_update_unavailable, ErrorHints.messageFor("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE));
     }
 
     @Test
@@ -111,7 +138,6 @@ public class ErrorHintsTest {
     public void errorsTheUserCannotFixThemselvesOfferNoButton() {
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_APPLY", "Close PGR before changing MODs."));
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("UPDATE_FAILED", "curl: (6) Could not resolve host"));
-        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("SOMETHING_NEW", "x"));
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor(null, null));
     }
 
@@ -122,7 +148,9 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_relay, ErrorHints.messageFor("RELAY", "RELAY_START_TIMEOUT"));
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("VPN_DENIED", ""));
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_REVOKED"));
-        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("RELAY", "RELAY_START_TIMEOUT"));
+        // A relay that would not start, even after the quiet retry, is brought back by restarting the server.
+        assertEquals(ErrorHints.Fix.RESTART_SERVER, ErrorHints.fixFor("RELAY", "RELAY_START_TIMEOUT"));
+        assertEquals(ErrorHints.Fix.RESTART_SERVER, ErrorHints.fixFor("RELAY_DISPATCH", "IllegalStateException: VPN service unavailable"));
         assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
         assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
     }

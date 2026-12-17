@@ -159,7 +159,7 @@ tap_on_screen() {
 # A player who taps "Skip setup" lands on the main screen and taps Start Server. Without Termux that cannot work, so they
 # must read what is wrong in plain words, get exactly one button that fixes it, and that button must bring them back to
 # the step that is missing. This runs before Termux is installed and ends back on the first setup step.
-fix_labels=("Set up" "Allow" "Open Termux" "Open Termux settings" "Fix in Termux" "Open Shizuku" "Free up space" "VPN settings" "Let Termux run" "Try again")
+fix_labels=("Set up" "Allow" "Open Termux" "Open Termux settings" "Fix in Termux" "Open Shizuku" "Free up space" "VPN settings" "Let Termux run" "Restart Server" "Open MOD settings" "Try again")
 tap_on_screen "Skip setup" 5a-first-step || { echo "the first setup step offers no Skip setup"; exit 1; }
 wait_for_text "Start Server" 5b-setup-skipped 15 || { echo "Skip setup did not lead to the main screen"; exit 1; }
 tap_on_screen "Start Server" 5b-setup-skipped || { echo "the main screen has no Start Server button"; exit 1; }

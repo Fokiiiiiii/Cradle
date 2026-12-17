@@ -4,7 +4,10 @@ package jp.cradle.link;
 final class ErrorHints {
     private ErrorHints() { }
 
-    /** The resource id of the explanation, or 0 when the error is only shown as code and detail. */
+    /**
+     * The resource id of what the user reads for an error. The code and detail themselves never reach the screen: they
+     * go to the launcher log and the copied report. A code with no hint of its own gets the generic message.
+     */
     static int messageFor(String code, String detail) {
         String text = detail == null ? "" : detail;
         switch (code) {
@@ -31,12 +34,15 @@ final class ErrorHints {
             case "LAUNCH": return R.string.err_launch;
             case "MOD_APPLY": return modApply(text);
             case "SERVER_DROPPED": return R.string.err_server_dropped;
-            default: return 0;
+            case "MOD_GATE": return R.string.gate_mod_reapply;
+            case "PUBLIC_ADDRESS": return R.string.public_address_invalid;
+            default: return R.string.err_generic;
         }
     }
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
-    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY }
+    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY,
+        RESTART_SERVER, MODS }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
@@ -50,8 +56,10 @@ final class ErrorHints {
         if (hint == R.string.err_no_space) return Fix.STORAGE;
         if (hint == R.string.err_termux_missing || hint == R.string.err_run_install) return Fix.SETUP;
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
+        if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
+        if (hint == R.string.gate_mod_reapply) return Fix.MODS;
         if (hint == R.string.err_server_timeout || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
-            || hint == R.string.err_update_packages || hint == R.string.err_update_failed) return Fix.EXPORT_LOGS;
+            || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
         return Fix.NONE;
     }
 
@@ -124,8 +132,12 @@ final class ErrorHints {
         return R.string.err_server_start;
     }
 
+    /** The detail of an update that cannot start because the published server build could not be looked up. */
+    static final String UPDATE_INFO_UNAVAILABLE = "Server update information unavailable";
+
     private static int updateFailed(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains(UPDATE_INFO_UNAVAILABLE.toLowerCase(java.util.Locale.ROOT))) return R.string.server_update_unavailable;
         if (lower.contains("requires an arm64")) return R.string.err_device_abi;
         if (lower.contains("cannot link executable") || lower.contains("curl does not work")) return R.string.err_termux_packages;
         if (lower.contains("error: 404")) return R.string.err_update_missing;

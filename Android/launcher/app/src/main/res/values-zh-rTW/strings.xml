@@ -66,8 +66,8 @@
     <string name="step_busy_hint">請稍候。</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 上次使用</string>
-    <string name="err_server_start">伺服器在啟動時停止了。請點按「開始遊戲」重試。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
-    <string name="err_port_busy">上次執行殘留的程序仍在佔用伺服器的連線。請重新啟動手機，然後再次點按「開始遊戲」。</string>
+    <string name="err_server_start">伺服器在啟動時停止了。請點按「重試」。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
+    <string name="err_port_busy">上次執行殘留的程序仍在佔用伺服器的連線。請重新啟動手機，然後開啟本應用程式並點按「啟動伺服器」。</string>
     <string name="err_server_timeout">伺服器未在時限內回應。請點按「重試」。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
     <string name="err_termux_missing">未安裝 Termux。請點按「開始安裝」。</string>
     <string name="err_termux_permission">本應用程式尚未獲准控制 Termux。請點按「允許」。</string>
@@ -78,7 +78,10 @@
     <string name="err_download">下載失敗。請檢查網路連線後再試一次。</string>
     <string name="err_device_abi">此手機無法執行伺服器：需要 64 位元 ARM 處理器（arm64-v8a）。請改用其他手機。</string>
     <string name="err_download_corrupt">下載的檔案已損壞。請再次點按按鈕重新下載。</string>
-    <string name="err_relay">無法啟動中繼。請停止伺服器後再重新啟動。</string>
+    <string name="err_relay">無法建立遊戲連線。請點按「重新啟動伺服器」，等伺服器執行後再點按「開始遊戲」。</string>
+    <string name="err_generic">發生了問題。請再試一次。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
+    <string name="fix_restart_server">重新啟動伺服器</string>
+    <string name="fix_open_mods">開啟模組設定</string>
     <string name="err_vpn_denied">Android 未允許遊戲連線。請點按「開始遊戲」並選擇「確定」。如果沒有出現對話框，表示其他應用程式的永久連線 VPN 正在阻擋：請點按「VPN 設定」將其關閉。</string>
     <string name="err_vpn_revoked">另一個 VPN 應用程式接管了連線。請在「VPN 設定」中關閉該 VPN，然後點按「開始遊戲」。</string>
     <string name="err_server_dropped">遊戲時遊戲伺服器停止了。Android 可能為了省電關閉了 Termux。請允許 Termux 在背景執行，然後點按「啟動伺服器」。</string>

@@ -77,6 +77,12 @@ note() {
     journal running
     { mkdir -p "${progress%/*}" && printf '%s\n' "$1" > "$progress"; } 2>/dev/null || true
 }
+# An install cut off earlier (Termux swiped away, the phone restarted) leaves dpkg half done, and every `pkg install` below
+# would then fail until `dpkg --configure -a` has been run by hand: finish it first, keeping configuration files.
+if [[ -n $(dpkg --audit 2>/dev/null) ]]; then
+    note 'Repairing Termux packages'
+    DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
+fi
 # A half-upgraded Termux can leave curl unable to start ("CANNOT LINK EXECUTABLE ... libcurl.so"): upgrade its packages once.
 if ! curl --version >/dev/null 2>&1; then
     note 'Repairing Termux packages'

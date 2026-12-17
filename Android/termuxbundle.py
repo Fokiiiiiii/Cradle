@@ -171,7 +171,9 @@ def build(out, image_source):
     stanzas = []
     for name in sorted(packages):
         package = packages[name]
-        file = download(package, out)
+        # An epoch puts ":" in Termux's file names, which shared storage, Windows and upload tools refuse; apt goes by
+        # the Filename in the index, so the local name only has to be safe.
+        file = download(package, out, Path(package.get("Filename")).name.replace(":", "_"))
         files[file] = {"package": name, "version": package.version, "sha256": package.get("SHA256")}
         raw = re.sub(r"(?m)^Filename:.*$", f"Filename: ./{file}", package.raw.strip())
         stanzas.append(raw)
@@ -214,6 +216,8 @@ def check(out):
     sidecar = out / (manifest["rootfs"]["file"] + ".sha256")
     if not sidecar.is_file() or sidecar.read_text(encoding="utf-8").split()[0] != manifest["rootfs"]["sha256"]:
         raise BundleError("Termux bundle image checksum file is missing or wrong")
+    if any(":" in file for file in manifest["packages"]):
+        raise BundleError("Termux bundle file names must not contain ':'")
     listed = set(re.findall(r"(?m)^Filename: \./(\S+)$", (out / "Packages").read_text(encoding="utf-8")))
     if listed != set(manifest["packages"]):
         raise BundleError("Termux bundle index does not match its packages")

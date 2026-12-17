@@ -465,6 +465,26 @@ jobs:
             done
             echo "::endgroup::"
             echo "processes while the server runs (the shells of this test included): $count"
+            # What the idle server costs: the CPU time of proot (which traces every guest process) and of the guest
+            # supervisor with the processes it started and reaped, over one idle minute, in clock ticks of 10 ms.
+            proot_pid= guest_pid=
+            for entry in /proc/[0-9]*; do
+              command=$(tr "\0" " " < "$entry/cmdline" 2>/dev/null) || continue
+              case $command in
+                *"/usr/bin/proot "*) proot_pid=${entry#/proc/} ;;
+                "/bin/bash -s -- --guest start"*) guest_pid=${entry#/proc/} ;;
+              esac
+            done
+            cpu_ticks() {
+              local stat
+              stat=$(< "/proc/$1/stat")
+              set -- ${stat##*) }
+              echo $(( ${12} + ${13} + ${14} + ${15} ))
+            }
+            before=$(( $(cpu_ticks "$proot_pid") + $(cpu_ticks "$guest_pid") ))
+            sleep 60
+            after=$(( $(cpu_ticks "$proot_pid") + $(cpu_ticks "$guest_pid") ))
+            echo "idle CPU ticks in one minute (proot and the guest supervisor): $((after - before))"
             # The relay is restarted when it dies while the server runs.
             relay=
             for entry in /proc/[0-9]*; do

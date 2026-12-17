@@ -104,6 +104,8 @@ public final class MainActivity extends Activity {
     private static final String STATUS_ACTION = "jp.cradle.link.TERMUX_STATUS";
     private static final long SHIZUKU_CHECK_TIMEOUT_MS = 30_000;
     private static final long START_TIMEOUT_MS = 120_000;
+    /** How long "I pasted it" waits for Termux to answer before saying the command has not run. */
+    private static final long BOOTSTRAP_CHECK_MS = 10_000;
     private static final long PROBE_INTERVAL_MS = 2_000;
     /** Local port checks are cheap, so a start or stop in progress is noticed within half a second. */
     private static final long ACTIVE_PROBE_INTERVAL_MS = 500;
@@ -188,6 +190,14 @@ public final class MainActivity extends Activity {
     private boolean setupFailed;
     private boolean setupFinished;
     private boolean noClientDismissed;
+    /** "I pasted it" was tapped: install once Termux answers the status check, or say the command did not run. */
+    private boolean installAfterStatus;
+    private final Runnable bootstrapCheckTimeout = () -> {
+        if (!installAfterStatus) return;
+        installAfterStatus = false;
+        errorText = getString(R.string.err_bootstrap_not_run);
+        refreshWizard();
+    };
     private int playStep;
     private record PreloadCompatibility(String region, String version, String build, String matrixHash) { }
     private PreloadCompatibility preloadCompatibility;
@@ -3073,6 +3083,15 @@ public final class MainActivity extends Activity {
                 copyBootstrap();
                 break;
             case TERMUX_CONFIRM:
+                // Termux only answers once the pasted command has run: ask it first instead of starting an install that
+                // Termux would refuse without a word.
+                errorText = null;
+                installAfterStatus = true;
+                ui.removeCallbacks(bootstrapCheckTimeout);
+                ui.postDelayed(bootstrapCheckTimeout, BOOTSTRAP_CHECK_MS);
+                checkTermuxStatus();
+                refreshWizard();
+                break;
             case RUNTIME:
                 setupFailed = false;
                 errorText = null;
@@ -3843,6 +3862,16 @@ public final class MainActivity extends Activity {
                 else setup.remove("serverRevision");
                 setup.apply();
             } catch (org.json.JSONException ignored) { }
+            if (installAfterStatus) {
+                installAfterStatus = false;
+                ui.removeCallbacks(bootstrapCheckTimeout);
+                if (!termuxStatusReady) errorText = getString(R.string.err_bootstrap_not_run);
+                else if (!runtimeStatusInstalled) {
+                    setupFailed = false;
+                    errorText = null;
+                    requestRuntimeUpdate();
+                }
+            }
             refreshWizard();
             return;
         }

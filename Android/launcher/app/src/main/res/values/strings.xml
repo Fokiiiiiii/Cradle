@@ -94,6 +94,7 @@
     <string name="err_mod_running">PGR is running. Close the game completely, then change MODs.</string>
     <string name="err_update_corrupt">The downloaded update is damaged or incomplete. Try again; if it happens again, tap Export Logs and send the file.</string>
     <string name="err_update_network">Could not download the update. Check your internet connection and try again.</string>
+    <string name="err_bootstrap_not_run">Termux has not accepted the command yet. Tap Copy again, paste it in Termux, press Enter, then come back.</string>
     <string name="err_no_space">Not enough storage space. Tap Free up space, delete something, then try again.</string>
     <string name="fix_open_failed">That screen could not be opened on this phone. Open it from Android Settings instead.</string>
     <string name="termux_permission_settings">Tap Permissions, then allow Run commands in Termux environment.</string>

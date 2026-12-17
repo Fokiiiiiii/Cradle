@@ -86,6 +86,7 @@
     <string name="err_mod_running">PGR이 실행 중입니다. 게임을 완전히 종료한 뒤 MOD를 변경해 주세요.</string>
     <string name="err_update_corrupt">다운로드한 업데이트 파일이 손상되었거나 불완전합니다. 다시 시도해 주세요. 반복되면 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_update_network">업데이트를 다운로드할 수 없습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.</string>
+    <string name="err_bootstrap_not_run">Termux가 아직 명령을 받아들이지 않았습니다. 다시 복사를 탭하고 Termux에 붙여 넣은 뒤 Enter를 누르고 돌아오세요.</string>
     <string name="err_no_space">저장 공간이 부족합니다. 공간 확보를 탭해 필요 없는 항목을 삭제한 뒤 다시 시도하세요.</string>
     <string name="fix_open_failed">이 휴대폰에서는 해당 화면을 열 수 없습니다. Android 설정에서 직접 여세요.</string>
     <string name="termux_permission_settings">권한을 탭한 뒤 Run commands in Termux environment를 허용하세요.</string>

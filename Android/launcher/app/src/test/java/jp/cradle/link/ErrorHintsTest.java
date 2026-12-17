@@ -34,6 +34,29 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void modChecksBeforeTheGameStopsHaveTheirOwnHints() {
+        String trailer = "\nphase=initializing status=failed exit=1 line=1790 command=die";
+        String space = "No space left on device: 120 MB free in /sdcard/Download/InfiniteLoop/mod-staging, 256 MB needed to change MODs." + trailer;
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("MOD_APPLY", space));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("MOD_APPLY", space));
+        // A copy that still runs out of room half-way, as modctl reports it.
+        String copy = "{\"ok\": false, \"error\": \"[Errno 28] No space left on device\"}\nphase=Installing selected MODs status=failed exit=1 line=1900 command=python3";
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("MOD_APPLY", copy));
+        String incomplete = "Server runtime is incomplete." + trailer;
+        assertEquals(R.string.err_server_files, ErrorHints.messageFor("MOD_APPLY", incomplete));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("MOD_APPLY", incomplete));
+        String deleted = "bash: /data/data/com.termux/files/home/.local/share/infinite-loop/setup.sh: No such file or directory";
+        assertEquals(R.string.err_run_install, ErrorHints.messageFor("MOD_APPLY", deleted));
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("MOD_APPLY", deleted));
+        // A run stopped by a signal names the step it stopped at.
+        String interrupted = "The MOD change was interrupted (exit 143 (killed by SIGTERM)).\n"
+            + "phase=Building selected MODs status=failed exit=143 line=0 command=interrupted";
+        assertEquals(R.string.err_mod_phase, ErrorHints.messageFor("MOD_APPLY", interrupted));
+        assertEquals("The MOD change was interrupted (exit 143 (killed by SIGTERM)). (Building selected MODs)",
+            ErrorHints.display("MOD_APPLY", interrupted));
+    }
+
+    @Test
     public void accountFailuresHaveTheirOwnHints() {
         assertEquals(R.string.err_account, ErrorHints.messageFor("ACCOUNT_SELECT", "timed out"));
         assertEquals(R.string.err_account_add, ErrorHints.messageFor("ACCOUNT_ADD", "timed out"));
@@ -109,6 +132,7 @@ public class ErrorHintsTest {
             {"SERVER_INSTALL_FAILED", "Another runtime operation is active."},
             {"UPDATE_FAILED", "The server is running or being installed.\nphase=Installing status=failed exit=1"},
             {"MOD_APPLY", "Another MOD operation is active."},
+            {"MOD_APPLY", "Another runtime update is still active.\nphase=initializing status=failed exit=1 line=1700 command=die"},
             {"MOD_APPLY", "Another runtime operation is active."},
             {"MOD_APPLY", "Another operation is using the runtime files."},
             {"SERVER_START_FAILED", "Stopping the server left running by a closed Termux session.\nAlready running."},

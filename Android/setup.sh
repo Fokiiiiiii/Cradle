@@ -7,6 +7,7 @@ failure() {
     # A program run through timed fails the call to timed, whose last command is its return.
     [[ $command != 'return "$code"' || -z ${timed_failed:-} ]] || command=$timed_failed
     crash_report "$1" "$2" "$command"
+    failure_reported=1
     printf 'phase=%s status=failed exit=%s line=%s command=%s\n' \
         "$current_phase" "$1" "$2" "$command" >&2
 }
@@ -1573,12 +1574,82 @@ bind_system() {
         system_bind+=(--bind "$directory/$name:/$name")
     done
 }
+# Sets mod_lock_holder_gone when the lock file names, as "PID START", a run that has ended: its PID is gone or now belongs to
+# a process with another start time (field 22 of /proc/PID/stat). An empty or unreadable file says nothing (the client-files
+# job and the uninstall steps take this lock without recording themselves), so it never counts as ended.
+mod_lock_record() {
+    local holder= started= stat=
+    local -a fields
+    mod_lock_holder_gone=0
+    { read -r holder started < "$1"; } 2>/dev/null || true
+    [[ $holder =~ ^[0-9]+$ && $started =~ ^[0-9]+$ ]] || return 0
+    if { read -r stat < "/proc/$holder/stat"; } 2>/dev/null; then
+        read -r -a fields <<< "${stat##*) }"
+        [[ ${fields[19]:-} != "$started" ]] || return 0
+    fi
+    mod_lock_holder_gone=1
+}
+# Sets lock_holders to the processes other than this one that hold the lock on $1: those whose open file shows the lock in
+# its fdinfo. A process that only waits for the lock (another MOD command, a client-files job) has it open too, but holds
+# nothing, and is left alone.
+mod_lock_holders() {
+    local link pid key
+    lock_holders=()
+    for link in /proc/[0-9]*/fd/*; do
+        [[ $link -ef $1 ]] || continue
+        pid=${link#/proc/}
+        pid=${pid%%/*}
+        [[ $pid != "$$" && $pid != "$BASHPID" && " ${lock_holders[*]} " != *" $pid "* ]] || continue
+        while read -r key _; do
+            [[ $key != lock: ]] || { lock_holders+=("$pid"); break; }
+        done 2>/dev/null < "/proc/$pid/fdinfo/${link##*/}" || true
+    done
+}
+# One MOD, game-files or uninstall operation at a time. A second one while the first still runs (a double tap, the launcher
+# asking again after it was restarted) is refused at once. The kernel lets go of the lock when the run that took it ends; only
+# programs that run started and that outlived it (its Termux session closed under it) can still hold it, and their results
+# reach no one: they are stopped and the lock is taken over, so a killed run never blocks the next one.
 mod_operation_lock() {
-    local mod_lock=$1
+    local mod_lock=$1 signal stat=
+    local -a fields
     command -v flock >/dev/null || die 'MOD operation lock is unavailable.'
     mkdir -p -- "${mod_lock%/*}"
-    if [[ ! /proc/$$/fd/6 -ef $mod_lock ]]; then exec 6>"$mod_lock"; fi
-    flock -n 6 || die 'Another MOD operation is active.'
+    # Passed on by the command that took it (the logged wrapper): the same open lock, which that command records.
+    if [[ /proc/$$/fd/6 -ef $mod_lock ]]; then
+        flock -n 6 || die 'Another MOD operation is active.'
+        return 0
+    fi
+    exec 6>>"$mod_lock"
+    if ! flock -n 6; then
+        mod_lock_record "$mod_lock"
+        (( mod_lock_holder_gone )) || die 'Another MOD operation is active.'
+        # The run that took it has ended: what it started may be about to end too.
+        if ! flock -w "${INFINITE_LOOP_MOD_LOCK_GRACE:-2}" 6; then
+            mod_lock_record "$mod_lock"
+            (( mod_lock_holder_gone )) || die 'Another MOD operation is active.'
+            printf 'Stopping the MOD change left behind by a closed Termux session.\n' >&2
+            for signal in TERM KILL; do
+                # Whatever took the lock once those programs let go (a client-files job, another MOD command) is no leftover.
+                mod_lock_record "$mod_lock"
+                (( mod_lock_holder_gone )) || die 'Another MOD operation is active.'
+                mod_lock_holders "$mod_lock"
+                trace mod "the MOD lock is held by what an ended run left behind (pids: ${lock_holders[*]:-none}): sending SIG$signal"
+                (( ${#lock_holders[@]} == 0 )) || kill "-$signal" "${lock_holders[@]}" 2>/dev/null || true
+                if flock -w "${INFINITE_LOOP_MOD_TAKEOVER_SECONDS:-5}" 6; then break; fi
+            done
+            flock -n 6 || die 'Another MOD operation is active.'
+        fi
+    fi
+    { read -r stat < "/proc/$$/stat"; } 2>/dev/null || true
+    read -r -a fields <<< "${stat##*) }"
+    printf '%s %s\n' "$$" "${fields[19]:-}" > "$mod_lock" || true
+}
+# A MOD change uses the installed runtime files, which an update replaces: it does not start while an update runs, and an
+# update started meanwhile waits for it (update-runtime.sh holds this lock exclusively from its start to its end).
+mod_update_guard() {
+    local update_lock=$1
+    if [[ ! /proc/$$/fd/5 -ef $update_lock ]]; then exec 5>>"$update_lock"; fi
+    flock -s -n 5 || die 'Another runtime update is still active.'
 }
 lock_waits=
 case ${1:-} in
@@ -1601,6 +1672,9 @@ esac
 case ${1:-} in
     mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply)
         mod_operation_lock "$HOME/.cache/infinite-loop-mod.lock"
+        case $1 in
+            mod-install|mod-remove|mod-apply) mod_update_guard "$HOME/.cache/infinite-loop-update-serial.lock" ;;
+        esac
         ;;
 esac
 
@@ -1664,7 +1738,7 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             publish() { cap_command_log; cp -f -- "$work_log" "$share/$1" 2>/dev/null || true; }
             rm -f -- "$share/$log_name.log.tmp" 2>/dev/null || true
             # An idle server writes nothing: copying an unchanged log to shared storage every 15 seconds only wears the flash.
-            ( while sleep 15; do [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
+            ( while sleep 15; do [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 5>&- 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
             syncer=$!
             # The inner run reports its own failure. Without this, the ERR trap would report the pipeline's last command
             # (tee) as the one that failed, whichever side of the pipe really did.
@@ -1672,7 +1746,7 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             set +e
             # tee appends, so a log cut down by cap_command_log carries on at its new end. The launcher reads this output too,
             # without the diagnostic lines: they stay in the log.
-            INFINITE_LOOP_LOGGED=1 INFINITE_LOOP_TRACE=${trace_requested:-1} bash "$0" "$@" 2>&1 | tee -a "$work_log" | trace_filter 6>&- 7>&- 8>&-
+            INFINITE_LOOP_LOGGED=1 INFINITE_LOOP_TRACE=${trace_requested:-1} bash "$0" "$@" 2>&1 | tee -a "$work_log" | trace_filter 6>&- 7>&- 8>&- 5>&-
             code=${PIPESTATUS[0]}
             set -e
             describe_exit "$code"
@@ -1695,8 +1769,67 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
     esac
 fi
 
+mod_staging=/sdcard/Download/InfiniteLoop/mod-staging
+# Room for a MOD change: $1 MB in the shared MOD working folder (the original bundle, the built one, and the copies made in
+# the game's folder, on the same storage), and some in Termux's own home. Running out half-way ends in an I/O error from deep
+# inside a copy: say how much is missing instead, before it starts.
+mod_free_space() {
+    local place need free
+    for place in "$mod_staging" "$HOME"; do
+        need=64
+        [[ $place != "$mod_staging" ]] || need=$1
+        free=$(df -Pk "$place" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }') || free=
+        trace space "free space in ${place/#"$HOME"/~}: ${free:-unknown} MB (at least $need MB needed for the MOD change)"
+        [[ $free =~ ^[0-9]+$ ]] || continue
+        (( free >= need )) || die "No space left on device: ${free} MB free in ${place/#"$HOME"/Termux}, ${need} MB needed to change MODs."
+    done
+}
+# What applying ($1 = apply) or restoring ($1 = restore) MODs needs, checked before the game is stopped or a file changes:
+# an installed runtime with its MOD tools, a shared folder Termux can write to, and room.
+mod_preflight() {
+    local kind=$1 probe
+    [[ -d $release/server || -f $active/runtime/modctl.py ]] || die 'Run install first.'
+    [[ -f $active/runtime/modctl.py && -f $active/rish/rish && -f $active/runtime/moddetect-aarch64 ]] \
+        || die 'Server runtime is incomplete.'
+    if [[ $kind == apply ]]; then
+        [[ -f $active/builder/pgr_gm_bundle.py && -f $active/builder/pgr_bundles.py ]] || die 'Server runtime is incomplete.'
+        # The builder runs in the server's Python environment, made when the server was installed.
+        if [[ $active != "$termux_dir" ]]; then
+            [[ -s $active/server/.runtime-verified && ( -L $active/server/.venv || -d $active/server/.venv ) ]] \
+                || die 'Server runtime is incomplete.'
+        fi
+    fi
+    command -v proot-distro >/dev/null || [[ $kind == restore ]] || die 'Run install first.'
+    if ! mkdir -p -- "$mod_staging" 2>/dev/null || ! probe=$(mktemp "$mod_staging/.write.XXXXXXXX" 2>/dev/null); then
+        die "Cannot write to ${mod_staging%/*}. Allow Termux to use storage, then try again."
+    fi
+    rm -f -- "$probe"
+    if [[ $kind == apply ]]; then
+        mod_free_space "${INFINITE_LOOP_MOD_FREE_MB:-256}"
+    else
+        mod_free_space "${INFINITE_LOOP_MOD_FREE_MB:-64}"
+    fi
+}
+# On the way out of a MOD change that got as far as clearing the working folder: the copy of the original bundle always goes,
+# and on a failure the built bundle too, so nothing partial stays behind (a request refused before that leaves the last
+# good bundle where the MOD screen's folder shows it). A run stopped by a signal says so, on its last line, like any failure.
+mod_finish() {
+    local code=$?
+    if [[ -n ${mod_staging_cleared:-} ]]; then
+        rm -rf -- "$mod_staging/source" 2>/dev/null || true
+        (( code == 0 )) || rm -rf -- "$mod_staging/bundles" 2>/dev/null || true
+    fi
+    if (( code != 0 )) && [[ -z ${failure_reported:-} ]]; then
+        describe_exit "$code"
+        printf 'The MOD change was interrupted (%s).\n' "$exit_text" >&2
+        printf 'phase=%s status=failed exit=%s line=0 command=interrupted\n' "$current_phase" "$code" >&2
+    fi
+    exit "$code"
+}
+
 apply_mods() {
     local package=$1 gm=$2 lua=$3 gate_mode=${4:-off} gate_origin=${5:-} bundle detect_output gate_region=
+    local staging=${mod_staging:-/sdcard/Download/InfiniteLoop/mod-staging} source_kb build_code=0
     gate_origin=${gate_origin%/}
     case "$package" in
         com.kurogame.haru.hero|com.kurogame.haru.kuro) gate_region=cn ;;
@@ -1705,20 +1838,10 @@ apply_mods() {
         com.herogame.gplay.punishing.grayraven.jp|com.kurogame.punishing.grayraven.jp) gate_region=jp ;;
         com.kurogame.gplay.punishing.grayraven.en|com.kurogame.punishing.grayraven.en) gate_region=en ;;
     esac
-    mkdir -p /sdcard/Download/InfiniteLoop/mod-staging/{source,bundles}
-    phase 'Detecting client Lua bundle' running
-    local stop_output
-    if ! stop_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
-        stop --package "$package"); then
-        printf '%s\n' "$stop_output" >&2
-        return 1
-    fi
-    if ! detect_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-        discover --plain --package "$package"); then
-        printf '%s\n' "$detect_output" >&2
-        return 1
-    fi
-    bundle=$detect_output
+    # Every argument is checked before anything changes: the game is not stopped for a request that cannot run.
+    [[ $package =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || die 'Invalid game package name.'
+    [[ $gm =~ ^[01]$ && $lua =~ ^[01]$ && ( $gate_mode == off || $gate_mode == local || $gate_mode == remote ) ]] \
+        || die 'Invalid gate mode.'
     if [[ $gate_mode != off ]]; then
         [[ -n $gate_region ]] || die 'Unsupported client package.'
         [[ $gate_mode == local && $gate_origin == http://127.0.0.1:8080 || $gate_mode == remote ]] || die 'Invalid gate mode.'
@@ -1741,6 +1864,25 @@ except (AssertionError, ValueError):
     raise SystemExit("Invalid gate address")
 GATE_URL_CHECK
     fi
+    if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then mod_preflight restore; else mod_preflight apply; fi
+    # Scratch space for this run alone: what an interrupted run or an older game version left there is never built or installed.
+    rm -rf -- "$staging/source" "$staging/bundles" || die 'Could not clear the MOD working folder.'
+    mod_staging_cleared=1
+    mkdir -p "$staging"/{source,bundles}
+    phase 'Detecting client Lua bundle' running
+    local stop_output
+    if ! stop_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
+        stop --package "$package"); then
+        printf '%s\n' "$stop_output" >&2
+        return 1
+    fi
+    if ! detect_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
+        discover --plain --package "$package"); then
+        printf '%s\n' "$detect_output" >&2
+        return 1
+    fi
+    bundle=$detect_output
+    [[ $bundle =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die 'Could not identify the client Lua bundle.'
     if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then
         python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             remove --package "$package" --bundle "$bundle"
@@ -1756,6 +1898,11 @@ GATE_URL_CHECK
     fi
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle"
+    [[ -s $staging/source/$bundle ]] || die 'The original Lua bundle was not staged.'
+    # The build writes a new bundle beside the original, and installing it keeps a temporary copy and a rollback copy in the
+    # game's folder: about three times the bundle more, checked now that its size is known and before any game file changes.
+    source_kb=$(du -k -- "$staging/source/$bundle" 2>/dev/null | cut -f1) || source_kb=
+    [[ ! $source_kb =~ ^[0-9]+$ ]] || mod_free_space $(( source_kb * 3 / 1024 + 64 ))
     phase 'Building selected MODs' running
     local managed=()
     if [[ $active != "$termux_dir" ]]; then
@@ -1769,8 +1916,9 @@ GATE_URL_CHECK
     proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" \
         --bind "$active/builder:/mnt/mod-builder" \
         --bind "$termux_dir/Mods:/mnt/mods" "${managed[@]}" \
-        --bind "/sdcard/Download/InfiniteLoop/mod-staging:/mnt/mod-staging" \
+        --bind "$staging:/mnt/mod-staging" \
         -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_BUNDLE="$bundle" ASCNET_GATE_REGION="$gate_region" ASCNET_GATE_MODE="$gate_mode" ASCNET_GATE_ORIGIN="$gate_origin" ASCNET_CLASSIC="$classic" /bin/bash -lc '
+            set -euo pipefail
             python=$INFINITE_LOOP_APP/.venv/bin/python
             [[ -x $python ]] || { echo "Start the server once before applying MODs." >&2; exit 1; }
             "$python" -c "import UnityPy, Crypto"
@@ -1781,7 +1929,14 @@ GATE_URL_CHECK
                 "/mnt/mod-staging/source/$ASCNET_MOD_BUNDLE" \
                 "/mnt/mod-staging/bundles/$ASCNET_MOD_BUNDLE" \
                 --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" "${options[@]}"
-        '
+        ' || build_code=$?
+    if (( build_code != 0 )); then
+        # A build that failed or was killed half-way leaves a partial bundle: it goes, and nothing is installed.
+        rm -f -- "$staging/bundles/$bundle" || true
+        describe_exit "$build_code"
+        die "Building the selected MODs failed ($exit_text)."
+    fi
+    [[ -s $staging/bundles/$bundle ]] || die 'Building the selected MODs produced no bundle.'
     phase 'Installing selected MODs' running
     local classic_install=()
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)
@@ -2034,7 +2189,7 @@ case ${1:-} in
         ;;
     mod-install|mod-remove)
         [[ $# == 2 || $# == 3 ]] || die "Usage: bash setup.sh ${1} <package> [bundle-name]"
-        mkdir -p /sdcard/Download/InfiniteLoop
+        mod_preflight restore
         action=${1#mod-}
         bundle_args=()
         [[ $# == 3 ]] && bundle_args=(--bundle "$3")
@@ -2044,6 +2199,10 @@ case ${1:-} in
     mod-apply)
         [[ ( $# == 4 || $# == 6 ) && $3 =~ ^[01]$ && $4 =~ ^[01]$ && ( $# == 4 || $5 == local || $5 == remote ) ]] \
             || die 'Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>'
+        trap mod_finish EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        trap 'exit 129' HUP
         apply_mods "$2" "$3" "$4" "${5:-off}" "${6:-}"
         ;;
     cdn-audit)

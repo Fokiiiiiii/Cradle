@@ -102,6 +102,9 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         helpers = match.group()
         if name == "wait_listening":
             helpers += "\n" + re.search(r"(?ms)^nap\(\) \{\n.*?^\}", setup).group()
+        if name == "mod_operation_lock":
+            for helper in ("mod_lock_record", "mod_lock_holders"):
+                helpers += "\n" + re.search(r"(?ms)^" + helper + r"\(\) \{\n.*?^\}", setup).group()
         if name in ("guest_install", "runtime_control"):
             helpers += "\n" + re.search(r"(?ms)^take_over_run_lock\(\) \{\n.*?^\}", setup).group()
             helpers = helpers.replace("/mnt/", "$root/mnt/")

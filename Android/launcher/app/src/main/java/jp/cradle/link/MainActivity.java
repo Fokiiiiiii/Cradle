@@ -5827,6 +5827,10 @@ public final class MainActivity extends Activity {
         String script = "command -v flock >/dev/null || pkg install -y util-linux || exit $?; "
             + "mkdir -p -- \"$HOME/.cache\" && exec 8>\"$HOME/.cache/infinite-loop-runtime.lock\" || exit $?; "
             + "flock -n 8 || { echo 'Another runtime operation is active.' >&2; exit 1; }; "
+            // A MOD change uses these files: it holds this lock for as long as it runs (setup.sh mod_operation_lock). Emptied
+            // once held: this step does not record itself, so no MOD command takes it for an ended run's.
+            + "exec 6>>\"$HOME/.cache/infinite-loop-mod.lock\" || exit $?; "
+            + "flock -n 6 || { echo 'Another MOD operation is active.' >&2; exit 1; }; : > \"$HOME/.cache/infinite-loop-mod.lock\"; "
             + "root=\"${TERMUX__PREFIX:-${PREFIX:?}}/var/lib/proot-distro\"; "
             + "legacy=\"$root/installed-rootfs/infinite-loop\"; container=\"$root/containers/infinite-loop\"; "
             + "data=\"$HOME/.local/share/infinite-loop\"; logs=\"$HOME/.cache/infinite-loop-logs\"; "
@@ -5849,7 +5853,13 @@ public final class MainActivity extends Activity {
         // MOD staging lives in this folder: never delete it under a MOD operation.
         if (unBusy != 0 || modBusy) return;
         errorText = null;
-        if (termuxScript("rm -rf /sdcard/Download/InfiniteLoop", 4)) {
+        // The lock a MOD change holds while it runs (setup.sh mod_operation_lock), also one started before the launcher restarted.
+        // Emptied once held: this step does not record itself, so no MOD command takes it for an ended run's.
+        String script = "if command -v flock >/dev/null; then mkdir -p -- \"$HOME/.cache\" "
+            + "&& exec 6>>\"$HOME/.cache/infinite-loop-mod.lock\" || exit $?; "
+            + "flock -n 6 || { echo 'Another MOD operation is active.' >&2; exit 1; }; : > \"$HOME/.cache/infinite-loop-mod.lock\"; fi; "
+            + "rm -rf /sdcard/Download/InfiniteLoop";
+        if (termuxScript(script, 4)) {
             unBusy = 4;
             getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putInt(BUSY_UNINSTALL + ".step", 4).apply();
             armBusyDeadline(BUSY_UNINSTALL, BusyDeadline.UNINSTALL_MS);

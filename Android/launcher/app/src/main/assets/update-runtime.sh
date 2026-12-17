@@ -140,12 +140,13 @@ previous=$(readlink "$current" 2>/dev/null || true)
 trace start "installed release now: ${previous:-none}"
 exec 5>"$cache/infinite-loop-update-serial.lock"
 if ! flock -n 5; then
-    trace lock "another update holds the update lock: waiting for it (up to 2400 s)"
+    # A MOD change holds it shared while it uses the installed runtime files (setup.sh mod_update_guard).
+    trace lock "another update or a MOD change holds the update lock: waiting for it (up to 2400 s)"
     trace_clock; lock_began=$trace_us
     flock -w 2400 5 || die 'Another runtime update is still active.'
     elapsed_since "$lock_began"
     installed=$(readlink "$current" 2>/dev/null || true)
-    trace lock "the other update let go after ${elapsed_ms} ms; installed release now ${installed:-none}"
+    trace lock "the update lock was let go after ${elapsed_ms} ms; installed release now ${installed:-none}"
     if [[ -n $installed && $installed != "$previous" && -s $current/server/.runtime-verified && -r $receipt ]] \
         && [[ $(<"$receipt") == "$target $installed" ]]; then
         trace lock "the other update installed this same build: nothing to do"

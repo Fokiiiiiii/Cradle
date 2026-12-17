@@ -281,7 +281,13 @@ final class ErrorHints {
     private static int modApply(String detail) {
         if (detail.contains("game resource index is missing")) return R.string.err_mod_resources_missing;
         if (detail.contains("Close PGR")) return R.string.err_mod_running;
-        if (detail.contains("Run install first")) return R.string.err_run_install;
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        // setup.sh checks the room it needs before it stops the game; a copy that still runs out says ENOSPC.
+        if (lower.contains("no space left") || lower.contains("disk quota")) return R.string.err_no_space;
+        // Termux could not even find setup.sh: the server files were deleted.
+        if (detail.contains("Run install first") || detail.contains("setup.sh: No such file or directory")) return R.string.err_run_install;
+        // The runtime is there but its MOD tools or Python environment are not: installing the server again restores them.
+        if (lower.contains("server runtime is incomplete")) return R.string.err_server_files;
         if (detail.contains("Termux is not allowed in Shizuku")) return R.string.err_mod_shizuku_auth;
         if (detail.contains("Server is not running") || detail.contains("Shizuku")) return R.string.err_mod_shizuku;
         if (detail.contains("Start Infinite Loop Server and VPN") || detail.contains("Start the server once")) return R.string.err_mod_server;

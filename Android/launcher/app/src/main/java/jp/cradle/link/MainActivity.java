@@ -205,6 +205,8 @@ public final class MainActivity extends Activity {
     /** Play was tapped while the service state was stale: the probe it started carries the tap through when it ends. */
     private boolean playWaitingForProbe;
     private long vpnStartDeadline;
+    /** The relay already got its one automatic retry since it last connected. */
+    private boolean relayRetried;
     private boolean playSawStart;
     private RuntimeUpdate runtimeUpdate;
     private boolean runtimeMetadataChecking;
@@ -2467,6 +2469,12 @@ public final class MainActivity extends Activity {
         if (timedOut) {
             lastTimedOut = true;
             reportError(stopping ? "SERVER_STOP_TIMEOUT" : "SERVER_START_TIMEOUT", details);
+            // A start that never became ready may still hold the ports and the runtime lock, and the next PLAY would then
+            // fail with "port in use": ask it to stop now, so Try again starts from a clean state.
+            if (!stopping && runSetupCommand(new String[] {"stop"}, null)) {
+                stopRelayVpn();
+                record("Server start timed out; stop requested");
+            }
         }
         if (finished) lastTimedOut = false;
         if (finished || timedOut) startDeadline = 0;
@@ -2767,13 +2775,25 @@ public final class MainActivity extends Activity {
         } else if (failure == null && vpnStartDeadline != 0 && SystemClock.elapsedRealtime() >= vpnStartDeadline) {
             failure = "RELAY_START_TIMEOUT";
         }
+        if (failure != null && playStep == 2 && !relayRetried) {
+            // One quiet retry first: a relay that failed to come up usually starts on a second try, and asking the user to
+            // stop and start the server for it is the one thing they should not have to work out.
+            relayRetried = true;
+            record("Relay failed (" + failure + "), retrying once");
+            vpnStartDeadline = 0;
+            stopRelayVpn();
+            ui.postDelayed(() -> { if (playStep == 2 && !destroyed) startRelayVpn(); }, 1_000);
+            failure = null;
+        }
         if (failure != null) {
             vpnStartDeadline = 0;
+            relayRetried = false;
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
             reportError("RELAY", failure);
             refreshWizard();
         }
         boolean connected = GameProxyVpnService.isConnected();
+        if (connected) relayRetried = false;
         if (vpnConnected != connected) record(connected ? "Relay connected" : "Relay stopped");
         vpnConnected = connected;
         advancePlay();

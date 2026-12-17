@@ -392,7 +392,8 @@ grep -q dpkg "$root/called"
         self.assertIn("line=%s", setup)
         self.assertIn("command=%s", setup)
         self.assertIn('MongoDB:$db_pid:27017', setup)
-        self.assertIn('Relay:$relay_pid:18084', setup)
+        self.assertIn('relay_check "$tick"', setup)
+        self.assertIn('did not stay up after 3 restarts', setup)
         self.assertIn('AscNet:$game_pid:8080', setup)
         self.assertIn('$name exited unexpectedly (exit $code)', setup)
         self.assertIn('install|start|relay-only|maintenance|client-log|mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply)', setup)
@@ -424,7 +425,12 @@ grep -q dpkg "$root/called"
         self.assertIn("--connect-timeout 5 --max-time 10", setup)
         self.assertIn("Network check failed: could not resolve host", setup)
         self.assertIn("need_network 'Ubuntu image'", setup)
-        self.assertIn('if (( ${#packages[@]} )); then pkg install -y "${packages[@]}"; fi', setup)
+        # Termux packages and the Ubuntu image come from the release first; pkg and the download are only the fallback.
+        self.assertIn('if (( ${#packages[@]} )); then termux_install "${packages[@]}"; fi', setup)
+        self.assertIn("printf 'deb [trusted=yes] file:%s ./\\n' \"$repo\" > \"$state/sources.list\"", setup)
+        self.assertIn('pkg install -y "$@" || status=$?', setup)
+        self.assertIn("seed_ubuntu_image || true", setup)
+        self.assertIn("command -v flock >/dev/null || termux_install util-linux", setup)
         self.assertNotIn('> "$sources"', setup)
         self.assertIn('debs=(--bind "$script_dir/runtime/debs:/mnt/guest-debs")', setup)
         self.assertIn('install -m 0600 "$script_dir"/runtime/wheels/*.whl', setup)
@@ -441,7 +447,8 @@ grep -q dpkg "$root/called"
 
     def test_one_database_folder_is_never_created_or_removed_by_install(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
-        self.assertEqual(3, setup.count('"$base/db"'), "only mkdir and both mongod modes name the database folder")
+        self.assertEqual(4, setup.count('"$base/db"'),
+                         "only mkdir, both mongod modes and the leftover-process match name the database folder")
         self.assertNotIn('"$base/db"', setup[setup.index("guest_install()"):setup.index("enable_client_debug()")])
         self.assertNotRegex(setup, r"rm[^\n]*\bdb\b")
         self.assertNotRegex(setup, r"mv[^\n]*/db\b")

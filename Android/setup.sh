@@ -468,8 +468,37 @@ relay_spawn() {
         process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
         mode="upstream:http://127.0.0.1:$outbound_port"
     fi
-    CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode "$mode" --listen-host 127.0.0.1 --listen-port 18084         --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
+    relay_args=("$1" "$2" "$mode")
+    relay_launch
+}
+
+relay_launch() {
+    CRADLE_PUBLIC_SERVER=${relay_args[0]} CRADLE_RELAY_MODE=${relay_args[1]} "$app/.venv/bin/mitmdump" --quiet \
+        --mode "${relay_args[2]}" --listen-host 127.0.0.1 --listen-port 18084 --ignore-hosts '.*' --scripts "$app/relay.py" \
+        3>&- 8>&- 9>&- >> "$logs/relay.log" 2>&1 &
     relay_pid=$!
+}
+
+# The relay is only a forwarder with no state, so when it exits or stops listening it is started again (three times at most,
+# counted afresh after ten quiet minutes) instead of taking the database and the game server down with it.
+relay_check() {
+    local tick=$1 code=0
+    if kill -0 "$relay_pid" 2>/dev/null && { (( tick % 10 )) || process_alive "$relay_pid"; } \
+        && { (( tick % 20 )) || listening 18084; }; then
+        return 0
+    fi
+    if process_alive "$relay_pid"; then
+        stop_child Relay "$relay_pid"
+    else
+        wait "$relay_pid" 2>/dev/null || code=$?
+    fi
+    (( SECONDS - relay_restarted_at < 600 )) || relay_restarts=0
+    (( relay_restarts < 3 )) || die "Relay exited unexpectedly (exit $code) and did not stay up after 3 restarts. See $logs/relay.log."
+    relay_restarts=$((relay_restarts + 1))
+    relay_restarted_at=$SECONDS
+    printf 'Relay stopped (exit %s); starting it again (%s of 3).\n' "$code" "$relay_restarts" >&2
+    relay_launch
+    relay_wait
 }
 
 relay_wait() {
@@ -511,14 +540,51 @@ cleanup_services() {
 }
 
 supervise_services() {
-    db_pid= game_pid= relay_pid= outbound_pid= fifo=
+    db_pid= game_pid= relay_pid= outbound_pid= fifo= relay_restarts=0 relay_restarted_at=0
+    relay_args=()
     trap cleanup_services EXIT
     trap 'exit 0' INT TERM HUP
+}
+
+# A supervisor that was killed (Termux swiped away or stopped by Android) can leave its services running and holding the
+# ports, and every later start would stop at "port in use" until the phone restarts. run.lock is held now, and the services
+# never inherit it, so any process still running this runtime's database, game server, relay or proxy is such an orphan:
+# it is stopped the way the supervisor would have stopped it. Nothing else is touched.
+reclaim_orphans() {
+    local entry pid command environment stat found=()
+    for entry in /proc/[0-9]*; do
+        pid=${entry#/proc/}
+        [[ $pid != "$$" && $pid != "$BASHPID" ]] || continue
+        command=$(tr '\0' '\n' 2>/dev/null < "$entry/cmdline") || continue
+        command=$'\n'$command$'\n'
+        case $command in
+            *$'\n--dbpath\n'"$base/db"$'\n'*) ;;
+            *$'\n--listen-port\n18084\n'*relay.py*) ;;
+            *outbound_proxy.py$'\n'*$'\n18087'*) ;;
+            *$'\n./AscNet.dll\n--urls\nhttp://127.0.0.1:8080'*)
+                environment=$(tr '\0' '\n' 2>/dev/null < "$entry/environ") || continue
+                [[ $'\n'$environment$'\n' == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue ;;
+            *) continue ;;
+        esac
+        found+=("$pid")
+    done
+    (( ${#found[@]} )) || return 0
+    printf 'Stopping %s service process(es) left from an earlier run.\n' "${#found[@]}" >&2
+    kill -TERM "${found[@]}" 2>/dev/null || true
+    local deadline=$((SECONDS + 10))
+    for pid in "${found[@]}"; do
+        # A process that has exited but not been reaped yet (state Z) no longer holds anything.
+        while (( SECONDS < deadline )) && stat=$(cat 2>/dev/null < "/proc/$pid/stat") && [[ ${stat##*) } != Z* ]]; do
+            sleep .2
+        done
+        kill -KILL "$pid" 2>/dev/null || true
+    done
 }
 
 guest_start() {
     runtime_control
     [[ ! -e $control/stop ]] || return 0
+    reclaim_orphans
     for port in 27017 8080 2335 18084; do
         if listening "$port"; then die "Port $port is already in use."; fi
     done
@@ -526,6 +592,7 @@ guest_start() {
     fifo=$(mktemp -d "$base/.run.XXXXXXXX")
     mkfifo -m 600 "$fifo/commands"
     exec 3<> "$fifo/commands"
+    : > "$logs/relay.log"
     relay_spawn "" local
     start_database
     export DOTNET_ROLL_FORWARD=Major ASCNET_GAME_BIND_ADDRESS=127.0.0.1 ASCNET_MANAGED_STDIN=1
@@ -562,7 +629,8 @@ guest_start() {
     publish_runtime local
     local tick=0
     while [[ ! -e $control/stop ]]; do
-        for service in "MongoDB:$db_pid:27017" "Relay:$relay_pid:18084" "AscNet:$game_pid:8080"; do
+        relay_check "$tick"
+        for service in "MongoDB:$db_pid:27017" "AscNet:$game_pid:8080"; do
             IFS=: read -r name pid port <<< "$service"
             # The server idles here for hours. kill -0 is a builtin; process_alive also runs ps (a process of its own, and
             # a slow one under proot) to rule out a zombie, so that stricter check only runs every 5 seconds.
@@ -605,14 +673,15 @@ try:
 except (AssertionError, ValueError):
     raise SystemExit("Invalid public server address")
 URL_CHECK
+    reclaim_orphans
     listening 18084 && die 'Port 18084 is already in use.'
     supervise_services
+    : > "$logs/relay.log"
     relay_start "$target" remote
     publish_runtime remote "$target"
     local tick=0
     while [[ ! -e $control/stop ]]; do
-        kill -0 "$relay_pid" 2>/dev/null || service_exited Relay "$relay_pid"
-        (( tick % 10 )) || process_alive "$relay_pid" || service_exited Relay "$relay_pid"
+        relay_check "$tick"
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
@@ -625,6 +694,7 @@ URL_CHECK
 
 guest_maintenance() (
     runtime_control
+    reclaim_orphans
     for port in 27017 8080 2335 18084; do
         if listening "$port"; then die "Port $port is already in use."; fi
     done

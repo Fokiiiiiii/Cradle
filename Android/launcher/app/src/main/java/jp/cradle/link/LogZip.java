@@ -23,6 +23,9 @@ final class LogZip {
     static final int GROUP_INSTALL = 1;
     static final int GROUP_APP = 2;
     static final int MAX_TOTAL = 160 << 20;
+    static final String DIGEST = "digest.txt";
+    static final int DIGEST_RUNTIME_BYTES = 512 << 10;
+    static final int DIGEST_RUNTIME_TOTAL = 3 << 20;
 
     interface Progress {
         void done(int group);
@@ -118,6 +121,7 @@ final class LogZip {
             manifest.append("folder: not selected\n");
             failures++;
         }
+        total += writeDigest(zip, resolver, folder, documents, appText, manifest);
         for (int group = GROUP_SERVER; group <= GROUP_INSTALL; group++) {
             for (Map.Entry<String, LogExport.Document> entry : documents.entrySet()) {
                 String name = entry.getKey();
@@ -190,6 +194,58 @@ final class LogZip {
             + failures + " problem(s), " + documents.size() + " file(s) in the folder, in " + (LogDetail.now() - started) + " ms:\n"
             + manifest.toString().trim());
         return failures;
+    }
+
+    /**
+     * Writes digest.txt, the first entry of the zip: {@link LogDigest} of the launcher log and of the end of each runtime
+     * log ({@link #DIGEST_RUNTIME_BYTES} each, {@link #DIGEST_RUNTIME_TOTAL} in all). Returns the bytes written.
+     */
+    static int writeDigest(ZipOutputStream zip, ContentResolver resolver, Uri folder, Map<String, LogExport.Document> documents,
+        String appText, StringBuilder manifest) throws IOException {
+        long started = LogDetail.now();
+        Map<String, String> runtime = new java.util.LinkedHashMap<>();
+        int budget = DIGEST_RUNTIME_TOTAL;
+        int unread = 0;
+        java.util.List<Map.Entry<String, LogExport.Document>> candidates = new java.util.ArrayList<>(documents.entrySet());
+        // The server, install and update logs first: the budget must not go to MOD or CDN logs before them.
+        candidates.sort(java.util.Comparator.comparingInt((Map.Entry<String, LogExport.Document> entry) -> digestPriority(entry.getKey()))
+            .thenComparing(Map.Entry::getKey));
+        for (Map.Entry<String, LogExport.Document> entry : candidates) {
+            String name = entry.getKey();
+            if (entry.getValue().directory || !isLogFile(name) || !LogDigest.isRuntimeLog(name) || budget <= 0) continue;
+            try {
+                byte[] data = LogExport.read(resolver, folder, entry.getValue(), Math.min(DIGEST_RUNTIME_BYTES, budget), name);
+                budget -= data.length;
+                runtime.put(name, new String(data, StandardCharsets.UTF_8));
+            } catch (Exception error) {
+                unread++;
+                LogDetail.event("export", "zip export: digest could not read " + name + ": " + LogDetail.brief(error));
+            }
+        }
+        String digest;
+        try {
+            digest = LogDigest.build(appText, runtime);
+        } catch (RuntimeException | StackOverflowError error) {
+            digest = "Digest unavailable: " + error.getClass().getName() + "\n";
+        }
+        byte[] data = digest.getBytes(StandardCharsets.UTF_8);
+        zip.putNextEntry(new ZipEntry(DIGEST));
+        zip.write(data);
+        zip.closeEntry();
+        long took = LogDetail.now() - started;
+        manifest.append(DIGEST).append(": collected ").append(data.length).append(" bytes (launcher log and ").append(runtime.size())
+            .append(" runtime log(s)").append(unread > 0 ? ", " + unread + " unreadable" : "").append(", ").append(took).append(" ms)\n");
+        LogDetail.event("export", "zip export: digest " + LogDetail.bytes(data.length) + " from " + runtime.size() + " runtime log(s) in "
+            + took + " ms");
+        return data.length;
+    }
+
+    static int digestPriority(String name) {
+        if (name.startsWith("start-cradle")) return 0;
+        if (name.startsWith("install")) return 1;
+        if (name.startsWith("update-")) return 2;
+        if (name.startsWith("maintenance") || name.startsWith("relay-only")) return 3;
+        return 4;
     }
 
     static Result save(ContentResolver resolver, Uri folder, String appText, byte[] clientLog, boolean freshClientLog, String captureName, Progress progress, Date now) throws IOException {

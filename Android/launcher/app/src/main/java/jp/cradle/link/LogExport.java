@@ -39,10 +39,17 @@ final class LogExport {
         final String title;
         /** Null when the log does not exist. */
         final byte[] body;
+        /** The file it was read from, or null; runtime logs among them go into the digest. */
+        final String name;
 
         Section(String title, byte[] body) {
+            this(title, body, null);
+        }
+
+        Section(String title, byte[] body, String name) {
             this.title = title;
             this.body = body;
+            this.name = name;
         }
     }
 
@@ -152,7 +159,7 @@ final class LogExport {
             LogDetail.event("export", "text export: " + source[0] + " -> " + (chosen == null && body == null ? "not found"
                 : (body == null ? "unreadable" : LogDetail.bytes(body.length)) + (chosen == null ? "" : " of " + LogDetail.bytes(chosen.size)
                     + (chosen.size > MAX_BYTES ? " (tail kept)" : ""))));
-            sections.add(new Section(source[0], body));
+            sections.add(new Section(source[0], body, chosen == null ? null : source[chosenIndex(source, chosen, documents)]));
         }
 
         try (OutputStream out = resolver.openOutputStream(destination, "wt")) {
@@ -172,6 +179,11 @@ final class LogExport {
         }
     }
 
+    private static int chosenIndex(String[] source, Document chosen, Map<String, Document> documents) {
+        for (int index = 1; index < source.length; index++) if (documents.get(source[index]) == chosen) return index;
+        return 0;
+    }
+
     private static boolean hasAny(Map<String, Document> documents) {
         for (String name : documents.keySet()) if (name.matches("client-[0-9a-f]{32}\\.log")) return true;
         for (String[] source : SOURCES) {
@@ -180,9 +192,19 @@ final class LogExport {
         return false;
     }
 
+    /** The text export: the {@link LogDigest} first, then the app events and each log section. */
     static byte[] compose(String appEvents, List<Section> sections) {
+        Map<String, String> runtime = new java.util.LinkedHashMap<>();
+        for (Section section : sections) {
+            if (section.body != null && LogDigest.isRuntimeLog(section.name)) {
+                // The digest reads the end of each log, as the zip export does.
+                int from = Math.max(0, section.body.length - LogZip.DIGEST_RUNTIME_BYTES);
+                runtime.put(section.name, new String(section.body, from, section.body.length - from, StandardCharsets.UTF_8));
+            }
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        write(out, "Infinite Loop diagnostics\n\nApp events\n" + LogRedaction.appText(appEvents) + "\n");
+        write(out, "Infinite Loop diagnostics\n\nDigest\n" + LogDigest.build(appEvents, runtime) + "\nApp events\n"
+            + LogRedaction.appText(appEvents) + "\n");
         for (Section section : sections) {
             write(out, "\n" + section.title + "\n");
             if (section.body == null) {

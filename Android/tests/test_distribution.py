@@ -167,6 +167,86 @@ rm -f "$flag".*
         self.assertEqual(0, hung.returncode, hung.stderr)
         self.assertIn("gave-up", hung.stdout)
 
+    def test_the_supervisor_checks_all_its_ports_in_one_program_start(self):
+        # Under proot every program start is slow and costs the phone CPU time; the loops check their ports for hours.
+        import socket
+        import time
+
+        def listener(backlog=8):
+            server = socket.socket()
+            server.bind(("127.0.0.1", 0))
+            server.listen(backlog)
+            return server
+
+        def free_port():
+            probe = socket.socket()
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            return port
+
+        def silent_port(*ports):
+            started = time.monotonic()
+            result = self.run_setup_helper("find_silent_port", "set -u\nfind_silent_port " + " ".join(map(str, ports))
+                                           + "\nprintf 'silent=%s\\n' \"$silent_port\"\n")
+            self.assertEqual(0, result.returncode, result.stderr)
+            return result.stdout.strip(), time.monotonic() - started
+
+        servers = [listener(), listener()]
+        clients = []
+        try:
+            first, second = (server.getsockname()[1] for server in servers)
+            closed = free_port()
+            self.assertEqual("silent=", silent_port(first, second)[0])
+            self.assertEqual(f"silent={closed}", silent_port(first, closed, second)[0])
+            self.assertEqual(f"silent={closed}", silent_port(closed, first)[0])
+            # A listener whose backlog is full and that never accepts: Linux drops the new handshake, so the connect hangs.
+            full = listener(0)
+            servers.append(full)
+            for _ in range(4):
+                client = socket.socket()
+                client.setblocking(False)
+                client.connect_ex(full.getsockname())
+                clients.append(client)
+            time.sleep(0.2)
+            hung_port = full.getsockname()[1]
+            output, elapsed = silent_port(first, hung_port, second)
+            self.assertEqual(f"silent={hung_port}", output)
+            self.assertLess(elapsed, 2.5)
+        finally:
+            for item in clients + servers:
+                item.close()
+
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        for name in ("guest_start", "guest_relay_only"):
+            function = re.search(r"(?ms)^" + name + r"\(\) [({]\n.*?^[)}]", setup).group()
+            loop = function[function.rindex("while [[ ! -e $control/stop ]]"):]
+            self.assertEqual(1, loop.count("find_silent_port"), name)
+            self.assertNotRegex(loop, r"\blistening [\"$\d]|\btimeout \d", name)
+        relay_check = re.search(r"(?ms)^relay_check\(\) \{\n.*?^\}", setup).group()
+        self.assertNotRegex(relay_check, r"\blistening [\"$\d]")
+        for message in ('"$name port $port stopped listening."', "'AscNet port 2335 stopped listening.'",
+                        "'Outbound proxy stopped listening.'"):
+            self.assertIn(message, setup)
+
+    def test_a_silent_relay_port_restarts_the_relay(self):
+        stubs = """
+die() { echo "$*" >&2; exit 1; }
+process_alive() { kill -0 "$1" 2>/dev/null; }
+stop_child() { kill "$2"; wait "$2" 2>/dev/null || true; echo "stopped:$1"; }
+relay_launch() { sleep 30 & relay_pid=$!; echo launched; }
+relay_wait() { echo waited; }
+sleep 30 &
+relay_pid=$! relay_restarts=0 relay_restarted_at=0 logs=/tmp
+"""
+        quiet = self.run_setup_helper("relay_check", stubs + "silent_port=27017\nrelay_check 0\nsilent_port=\nrelay_check 0\nkill $relay_pid\n")
+        self.assertEqual(0, quiet.returncode, quiet.stderr)
+        self.assertNotIn("launched", quiet.stdout)
+        silent = self.run_setup_helper("relay_check", stubs + "silent_port=18084\nrelay_check 0\nkill $relay_pid\n")
+        self.assertEqual(0, silent.returncode, silent.stderr)
+        self.assertEqual(["stopped:Relay", "launched", "waited"], silent.stdout.split())
+        self.assertIn("starting it again (1 of 3)", silent.stderr)
+
     def test_a_start_takes_over_from_a_server_whose_termux_session_was_closed(self):
         with tempfile.TemporaryDirectory() as root:
             body = f"""

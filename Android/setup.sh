@@ -8,6 +8,17 @@ failure() {
 }
 die() { printf '%s\n' "$*" >&2; failure 1 "${BASH_LINENO[0]}" die; exit 1; }
 listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
+# Sets silent_port to the first of the given ports that does not accept a connection, or to nothing when all of them do. The
+# supervisor checks its ports every 10 seconds for hours, and under proot each program start is slow and costs the phone CPU
+# time, so all the ports share one start instead of two programs each. The one second covers them all, so a connect that hangs
+# (a full backlog) still cannot hold the supervisor up for longer. Each port that answers prints a dot, so the port that
+# refused, or was still connecting when the second ran out, is the one after those dots.
+find_silent_port() {
+    local answered
+    answered=$(timeout 1 bash -c 'for p; do : </dev/tcp/127.0.0.1/$p || exit; printf .; done' _ "$@" 2>/dev/null) || true
+    silent_port=
+    (( ${#answered} == $# )) || silent_port=${@:${#answered}+1:1}
+}
 # A child that died stays a zombie until bash reaps it, and kill -0 still succeeds on it. The Ubuntu guest has no ps (procps is
 # not installed), so the state comes from /proc: without it a crashed service looked alive until its wait ran out.
 process_alive() {
@@ -528,11 +539,12 @@ relay_launch() {
 }
 
 # The relay is only a forwarder with no state, so when it exits or stops listening it is started again (three times at most,
-# counted afresh after ten quiet minutes) instead of taking the database and the game server down with it.
+# counted afresh after ten quiet minutes) instead of taking the database and the game server down with it. Its port is checked
+# by the loop's find_silent_port, together with the others.
 relay_check() {
     local tick=$1 code=0
     if kill -0 "$relay_pid" 2>/dev/null && { (( tick % 10 )) || process_alive "$relay_pid"; } \
-        && { (( tick % 20 )) || listening 18084; }; then
+        && [[ ${silent_port:-} != 18084 ]]; then
         return 0
     fi
     if process_alive "$relay_pid"; then
@@ -679,6 +691,10 @@ guest_start() {
     publish_runtime local
     local tick=0
     while [[ ! -e $control/stop ]]; do
+        # Each port check is a connection the server logs, so check them every 10 seconds, not every half second. The relay
+        # comes last: it is restarted rather than fatal, so when it is the silent one every other port has answered.
+        silent_port=
+        (( tick % 20 )) || find_silent_port 27017 8080 2335 ${outbound_pid:+"$outbound_port"} 18084
         relay_check "$tick"
         for service in "MongoDB:$db_pid:27017" "AscNet:$game_pid:8080"; do
             IFS=: read -r name pid port <<< "$service"
@@ -686,15 +702,14 @@ guest_start() {
             # so that stricter check only runs every 5 seconds.
             kill -0 "$pid" 2>/dev/null || service_exited "$name" "$pid"
             (( tick % 10 )) || process_alive "$pid" || service_exited "$name" "$pid"
-            # Each port check is a connection the server logs, so check them every 10 seconds, not every half second.
-            (( tick % 20 )) || listening "$port" || die "$name port $port stopped listening."
+            [[ $silent_port != "$port" ]] || die "$name port $port stopped listening."
         done
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
+            [[ $silent_port != "$outbound_port" ]] || die 'Outbound proxy stopped listening.'
         fi
-        (( tick % 20 )) || listening 2335 || die 'AscNet port 2335 stopped listening.'
+        [[ $silent_port != 2335 ]] || die 'AscNet port 2335 stopped listening.'
         tick=$((tick + 1))
         nap .5
     done
@@ -731,11 +746,13 @@ URL_CHECK
     publish_runtime remote "$target"
     local tick=0
     while [[ ! -e $control/stop ]]; do
+        silent_port=
+        (( tick % 20 )) || find_silent_port ${outbound_pid:+"$outbound_port"} 18084
         relay_check "$tick"
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
+            [[ $silent_port != "$outbound_port" ]] || die 'Outbound proxy stopped listening.'
         fi
         tick=$((tick + 1))
         nap .5

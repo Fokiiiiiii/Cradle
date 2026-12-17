@@ -40,7 +40,45 @@ internal partial class Program
         ValidateVersion47GeneralSkillPreFightCompatibility();
         ValidateSkillPlusAndLiberationBallPreFight();
         ValidateVersion47ObserverPreFightCompatibility();
+        ValidateCharacterElementTransformMagicIds();
+        ValidateStageFightEventIds();
         ValidateVersion47QualityGatedSkillReconciliation();
+    }
+
+    private static void ValidateStageFightEventIds()
+    {
+        AssertIntegerList([110004, 33101], FightModule.BuildStageFightEventIds(30162001).Select(id => (long)id).ToArray(),
+            "StageFightEvent 30162001 returns its 2 authored FightEventIds");
+        AssertIntegerList([110004, 32131, 110006], FightModule.BuildStageFightEventIds(30162005).Select(id => (long)id).ToArray(),
+            "StageFightEvent 30162005 returns its 3 authored FightEventIds");
+        AssertEqual(0, FightModule.BuildStageFightEventIds(10010101).Count,
+            "Unlisted stage returns no StageFightEvent IDs");
+    }
+
+    private static void ValidateCharacterElementTransformMagicIds()
+    {
+        CharacterData chaos = new() { Id = 1441003 };     // Nihil (6), TriggerCharacterId
+        CharacterData aeternion = new() { Id = 1061004 }; // Fire (2), Tank (8) — eligible
+        CharacterData ishmael = new() { Id = 1321003 };   // Nihil (6) — same element as trigger
+        CharacterData lucia = new() { Id = 1021007 };     // Ice (3), Attacker (1) — second off-element
+
+        // Chaos + Kamui: Aeternion (+ Nihil teammate): Aeternion receives all 5 Nihil transform magics; Chaos does not.
+        List<CharacterData> validTeam = [chaos, aeternion, ishmael];
+        Dictionary<int, int> aeternionMagics = FightModule.BuildElementTransformMagicIds(validTeam, aeternion);
+        AssertIntegerList([112052, 112057, 112059, 112063, 112075], aeternionMagics.Keys.Order().Select(id => (long)id).ToArray(),
+            "Chaos + Aeternion grants Nihil transform BuffIds");
+        AssertEqual(true, aeternionMagics.Values.All(level => level == 1),
+            "Chaos + Aeternion transform BuffIds at level 1");
+        AssertEqual(0, FightModule.BuildElementTransformMagicIds(validTeam, chaos).Count,
+            "Trigger character Chaos does not receive transform BuffIds");
+
+        // Two off-element teammates (Aeternion + Lucia) violate DifferentElementCount = 1: no transform.
+        AssertEqual(0, FightModule.BuildElementTransformMagicIds([chaos, aeternion, lucia], aeternion).Count,
+            "Two off-element teammates disable element transform");
+
+        // Without Chaos: no transform.
+        AssertEqual(0, FightModule.BuildElementTransformMagicIds([aeternion, ishmael], aeternion).Count,
+            "Missing trigger character disables element transform");
     }
 
     private static void ValidateVersion47QualityGatedSkillReconciliation()
@@ -729,6 +767,42 @@ internal partial class Program
             AssertEqual(9090020L, timeout.CurrHeadFrameId, "ReconcileHeadTimeouts repaired CurrHeadFrameId");
             AssertEqual(9090020L, player.PlayerData.CurrHeadFrameId, "ReconcileHeadTimeouts repaired persisted CurrHeadFrameId");
             AssertEqual(1, expiredSaves.ReplaceOneCalls, "ReconcileHeadTimeouts expired persists player once");
+
+            // Ungrouped timeout (9100001 has GroupId 0) requires no group restore push.
+            NotifyHeadPortraitInfos? noGroupRestore = PlayerModule.BuildRestoredGroupHeadInfos(
+                harness.Session, timeout, DateTimeOffset.FromUnixTimeSeconds(now));
+            AssertEqual(true, noGroupRestore is null, "BuildRestoredGroupHeadInfos skips ungrouped timeouts");
+        }
+
+        // Grouped Autopoiesis Maze frames (GroupId 1000): expired higher-tier timed frames must restore
+        // the highest-priority still-valid member (9090008 Ephemeris permanent, or 9090009 if still live).
+        {
+            const long groupPlayerId = 48_105;
+            Player player = CreateDrawCompatibilityPlayer(groupPlayerId);
+            player.HeadPortraits.AddRange(
+            [
+                new HeadPortraitList { Id = 9090008, LeftCount = 1, BeginTime = now - 700_000 }, // permanent
+                new HeadPortraitList { Id = 9090009, LeftCount = 1, BeginTime = now - 700_000 }, // expired (604800s)
+                new HeadPortraitList { Id = 9090013, LeftCount = 1, BeginTime = now - 700_000 }  // expired (604800s)
+            ]);
+            using MongoCollectionOverride mongo = MongoCollectionOverride.InstallForDailySignInCompatibility(
+                out _, out _, out _);
+            using LoopbackSessionHarness harness = new(CreateDrawCompatibilityCharacter(groupPlayerId), player,
+                CreateDrawCompatibilityInventory(groupPlayerId, []), "v47-head-reconcile-group-restore");
+            NotifyHeadTimeout? timeout = PlayerModule.ReconcileHeadTimeouts(harness.Session, DateTimeOffset.FromUnixTimeSeconds(now));
+            AssertEqual(true, timeout is not null, "Grouped timeout produces NotifyHeadTimeout");
+            NotifyHeadPortraitInfos? restored = PlayerModule.BuildRestoredGroupHeadInfos(
+                harness.Session, timeout!, DateTimeOffset.FromUnixTimeSeconds(now));
+            AssertEqual(true, restored is not null && restored.Heads.Count == 1 && restored.Heads[0].Id == 9090008,
+                "Grouped timeout restores permanent Ephemeris 9090008");
+
+            // Distinct state: when 9090009 is still valid while 9090013 expired, higher-priority 9090009 wins.
+            player.HeadPortraits.Single(head => head.Id == 9090009).BeginTime = now - 100;
+            NotifyHeadTimeout? partialTimeout = PlayerModule.ReconcileHeadTimeouts(harness.Session, DateTimeOffset.FromUnixTimeSeconds(now));
+            NotifyHeadPortraitInfos? partialRestored = PlayerModule.BuildRestoredGroupHeadInfos(
+                harness.Session, partialTimeout!, DateTimeOffset.FromUnixTimeSeconds(now));
+            AssertEqual(true, partialRestored is not null && partialRestored.Heads.Count == 1 && partialRestored.Heads[0].Id == 9090009,
+                "Grouped timeout restores highest-priority still-valid member 9090009");
         }
     }
 
@@ -871,6 +945,37 @@ internal partial class Program
         // Relogin reflects the persisted head selection (type 2 fashion).
         AssertLoginHead(harness, selectableFashionId, 2);
         AssertEqual(3, characterSaves.ReplaceOneCalls, "CharacterSetHeadInfo successful selections save once each");
+
+        // Type 3 (EvolutionDynamic): rejected when character has no evolution link or quality < 6; accepted at SSS+.
+        AssertHeadSelectionRejected(harness, packetId++, defaultFashionId, 3, "evolution dynamic without link");
+        CharacterTable chaosRow = TableReaderV2.Parse<CharacterTable>().Single(row => row.Id == 1441003);
+        uint chaosDefaultFashionId = (uint)chaosRow.DefaultNpcFashtionId;
+        CharacterData chaos = new() { Id = 1441003, Level = 80, Quality = 5, FashionId = chaosDefaultFashionId };
+        character.Characters.Add(chaos);
+        InvokeRegisteredRequestHandler(nameof(CharacterSetHeadInfoRequest), harness.Session, packetId,
+            new CharacterSetHeadInfoRequest
+            {
+                TemplateId = 1441003,
+                CharacterHeadInfo = new CharacterData.CharacterHead { HeadFashionId = chaosDefaultFashionId, HeadFashionType = 3 }
+            });
+        AssertEqual(20012001, ReadResponsePayload<CharacterSetHeadInfoResponse>(harness, packetId++,
+            nameof(CharacterSetHeadInfoResponse), "evolution dynamic below SSS+").Code,
+            "CharacterSetHeadInfo evolution dynamic below SSS+ rejected");
+
+        chaos.Quality = 6;
+        InvokeRegisteredRequestHandler(nameof(CharacterSetHeadInfoRequest), harness.Session, packetId,
+            new CharacterSetHeadInfoRequest
+            {
+                TemplateId = 1441003,
+                CharacterHeadInfo = new CharacterData.CharacterHead { HeadFashionId = chaosDefaultFashionId, HeadFashionType = 3 }
+            });
+        NotifyCharacterDataList evoPush = ReadPushPayload<NotifyCharacterDataList>(harness, nameof(NotifyCharacterDataList),
+            "CharacterSetHeadInfo evolution dynamic push");
+        AssertEqual(3, evoPush.CharacterDataList.Single().CharacterHeadInfo.HeadFashionType,
+            "CharacterSetHeadInfo evolution dynamic pushed type");
+        AssertEqual(0, ReadResponsePayload<CharacterSetHeadInfoResponse>(harness, packetId++,
+            nameof(CharacterSetHeadInfoResponse), "evolution dynamic SSS+ response").Code,
+            "CharacterSetHeadInfo evolution dynamic SSS+ succeeds");
     }
 
     private static void AssertHeadSelectionSucceeds(

@@ -168,7 +168,8 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", detail));
         assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", detail));
         assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the MOD state"));
-        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_CLIENT", "EN client not installed"));
+        assertEquals(ErrorHints.Fix.GET_GAME, ErrorHints.fixFor("MOD_CLIENT", "EN client not installed"));
+        assertEquals(ErrorHints.Fix.GET_GAME, ErrorHints.fixFor("MOD_CLIENT", "Game package not found: com.example"));
     }
 
     @Test

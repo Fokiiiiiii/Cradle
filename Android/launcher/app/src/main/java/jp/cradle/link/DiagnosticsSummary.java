@@ -19,13 +19,13 @@ final class DiagnosticsSummary {
         WAIT_UPDATE(R.string.diag_next_update, 0, 0, ErrorHints.Fix.NONE),
         SETUP(R.string.diag_next_setup, 0, R.string.fix_setup, ErrorHints.Fix.SETUP),
         TERMUX_SETTINGS(R.string.diag_next_termux_settings, 0, R.string.fix_termux_settings, ErrorHints.Fix.TERMUX_SETTINGS),
-        INSTALL_GAME(R.string.diag_next_game, 0, 0, ErrorHints.Fix.NONE),
+        INSTALL_GAME(R.string.diag_next_game, 0, R.string.home_get_game, ErrorHints.Fix.GET_GAME),
         WAIT_CHECK(R.string.diag_next_wait_check, 0, 0, ErrorHints.Fix.NONE),
         WAIT_START(R.string.diag_next_wait_start, 0, 0, ErrorHints.Fix.NONE),
         WAIT_STOP(R.string.diag_next_wait_stop, 0, 0, ErrorHints.Fix.NONE),
         PLAY(R.string.diag_next_tap, R.string.step_play, R.string.diag_open_main, ErrorHints.Fix.NONE),
         RETRY(R.string.diag_next_tap, R.string.ex_retry, R.string.diag_open_main, ErrorHints.Fix.NONE),
-        START(R.string.diag_next_tap, R.string.start_server, R.string.diag_open_main, ErrorHints.Fix.NONE);
+        START(R.string.diag_next_tap, R.string.step_play, R.string.diag_open_main, ErrorHints.Fix.NONE);
 
         final int text;
         /** The main screen's button label passed to {@link #text} as %1$s, or 0. */

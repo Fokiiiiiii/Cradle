@@ -68,6 +68,9 @@ public final class DiagnosticsSummaryTest {
         assertEquals(DiagnosticsSummary.Next.SETUP, DiagnosticsSummary.of(state).next);
         state.runtimeInstalled = true;
         assertEquals(DiagnosticsSummary.Next.INSTALL_GAME, DiagnosticsSummary.of(state).next);
+        // A missing game is not a dead end: the dialog's button gets it.
+        assertEquals(ErrorHints.Fix.GET_GAME, DiagnosticsSummary.Next.INSTALL_GAME.fix);
+        assertEquals(R.string.home_get_game, DiagnosticsSummary.Next.INSTALL_GAME.action);
     }
 
     @Test
@@ -75,6 +78,8 @@ public final class DiagnosticsSummaryTest {
         DiagnosticsSummary.State state = installed();
         DiagnosticsSummary summary = DiagnosticsSummary.of(state);
         assertEquals(DiagnosticsSummary.Next.START, summary.next);
+        // The home screen's button for a stopped server is PLAY, which starts it: the advice names that button.
+        assertEquals(R.string.step_play, DiagnosticsSummary.Next.START.arg);
         assertEquals(DiagnosticsSummary.PART_NAMES.length, texts(summary, DiagnosticsSummary.Mark.PROBLEM).size());
         state.partsUp[0] = true;
         state.partial = true;

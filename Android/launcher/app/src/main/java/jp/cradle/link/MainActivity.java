@@ -196,6 +196,8 @@ public final class MainActivity extends Activity {
     private boolean setupFailed;
     private boolean setupFinished;
     private boolean noClientDismissed;
+    /** The selected region's game was installed at the last wizard refresh; true until the first one has looked. */
+    private boolean clientInstalled = true;
     /** "I pasted it" was tapped: install once Termux answers the status check, or say the command did not run. */
     private boolean installAfterStatus;
     /** Back from Termux with the command copied and Termux not yet ready: a status answer then starts the install. */
@@ -258,6 +260,8 @@ public final class MainActivity extends Activity {
     private String maintenanceDelete;
     private long maintenanceDeadline;
     private boolean restartStackAfterStop;
+    /** A restart from the relay error's fix: once the server is up again, PLAY continues without another tap. */
+    private boolean playAfterRestart;
     private RuntimeState runtimeState = RuntimeState.read("");
     private long runtimeProbeAt = -1;
     private boolean visible;
@@ -441,6 +445,7 @@ public final class MainActivity extends Activity {
             stopping = savedInstanceState.getBoolean("stopping");
             stoppingRemote = savedInstanceState.getBoolean("stoppingRemote");
             restartStackAfterStop = savedInstanceState.getBoolean("restartStackAfterStop");
+            playAfterRestart = savedInstanceState.getBoolean("playAfterRestart");
             maintenanceRequested = savedInstanceState.getBoolean("maintenanceRequested");
             maintenanceDelete = savedInstanceState.getString("maintenanceDelete");
             maintenanceDeadline = savedInstanceState.getLong("maintenanceDeadline");
@@ -754,25 +759,9 @@ public final class MainActivity extends Activity {
 
         LinearLayout actions = padded(14);
         boolean busy = startDeadline != 0 || updatePhase != Phase.IDLE;
-        boolean partial = onlineServices > 0 && !allUp && !remoteStopped();
-        String primaryLabel;
-        boolean primaryEnabled = !busy;
-        if (playStep != 0) {
-            primaryLabel = getString(R.string.step_cancel);
-            primaryEnabled = true;
-        } else if (busy) {
-            primaryLabel = getString(startDeadline != 0 ? (stopping ? R.string.stopping : R.string.starting) : R.string.st_updating);
-        } else if (allUp) {
-            boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT;
-            primaryLabel = getString(noClient ? R.string.step_no_client : R.string.step_play);
-            primaryEnabled = !noClient;
-        } else if (lastTimedOut || partial) {
-            primaryLabel = getString(R.string.ex_retry);
-        } else {
-            primaryLabel = getString(R.string.start_server);
-        }
-        Button primary = w.wide(UiKit.PRIMARY, primaryLabel, this::onPrimary);
-        primary.setEnabled(primaryEnabled);
+        HomeAction home = homeAction();
+        Button primary = w.wide(UiKit.PRIMARY, getString(home.labelRes()), this::onPrimary);
+        primary.setEnabled(home.enabled);
         actions.addView(primary);
         if (runtimeState.canStop(busy || accountDeleting || accountChanging || maintenanceRequested, playStep != 0, onlineServices)) {
             actions.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), () -> runTermuxStack(true)));
@@ -924,10 +913,12 @@ public final class MainActivity extends Activity {
                 body.addView(command, w.params(Widgets.MATCH, Widgets.WRAP, 0, 14));
             }
             String label = dependencyBusy ? dependencyStatus
-                : wizardBase == SetupFlow.Step.NO_CLIENT ? getString(R.string.wiz_recheck) : stripNumber(getString(wizardStep.labelRes));
+                : wizardBase == SetupFlow.Step.NO_CLIENT ? getString(distributionLoading ? R.string.progress_check : R.string.wiz_download_game)
+                : stripNumber(getString(wizardStep.labelRes));
             Button primary = w.wide(UiKit.PRIMARY, label, this::onWizard);
             if (dependencyBusy) dependencyButton = primary;
-            primary.setEnabled(!dependencyBusy && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate()));
+            primary.setEnabled(!dependencyBusy && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate())
+                && !(wizardBase == SetupFlow.Step.NO_CLIENT && distributionLoading));
             body.addView(primary);
             if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
             else if (errorText != null) {
@@ -2011,7 +2002,8 @@ public final class MainActivity extends Activity {
         addSubScreenBar(getString(R.string.set_account));
         content.addView(w.section(getString(R.string.player)));
         boolean databaseUp = runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null;
-        boolean canDelete = runtimeStatusInstalled && !accountChanging && !maintenanceRequested;
+        AccountGuard.Delete deletion = accountDeletion();
+        boolean canDelete = deletion == AccountGuard.Delete.ALLOWED;
         SwipeRow.Group group = new SwipeRow.Group();
         content.addView(w.divider());
         for (int index = 0; index < playerNames.size(); index++) {
@@ -2026,6 +2018,13 @@ public final class MainActivity extends Activity {
                 : new SwipeRow(this, pal, w, row, getString(R.string.un_delete), group, () -> confirmDeleteAccount(name, label)));
             content.addView(w.divider());
         }
+        // Rows that would slide to delete stay still while the game is connected; this line says why.
+        if (deletion == AccountGuard.Delete.IN_GAME && playerNames.size() > 1) {
+            LinearLayout why = padded(10);
+            why.addView(w.paragraph(getString(R.string.account_delete_in_game), pal.sub));
+            content.addView(why);
+            content.addView(w.divider());
+        }
         int selected = playerNames.indexOf(playerCurrent);
         if (databaseUp && selected >= 0) {
             content.addView(w.row(getString(R.string.account_edit), playerCurrent, pal.sub, w.chevronBox(), () -> {
@@ -2037,10 +2036,17 @@ public final class MainActivity extends Activity {
         }
         // With the local server stopped, adding an account starts it: the database comes up with it.
         boolean startable = !databaseUp && !customServer() && !servicesReady();
-        content.addView(w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null, () -> {
-            if (databaseUp) showAddAccountDialog();
-            else if (startable) startServerForAccounts();
-        }));
+        if (customServer()) {
+            // Another server keeps its own accounts: nothing here can add one, so no row pretends it can.
+            LinearLayout remote = padded(10);
+            remote.addView(w.paragraph(getString(R.string.account_remote_managed), pal.sub));
+            content.addView(remote);
+        } else {
+            content.addView(w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null, () -> {
+                if (databaseUp) showAddAccountDialog();
+                else if (startable) startServerForAccounts();
+            }));
+        }
         content.addView(w.divider());
         LinearLayout body = padded(14);
         if (errorText != null) {
@@ -2564,23 +2570,60 @@ public final class MainActivity extends Activity {
         host.requestApplyInsets();
     }
 
+    /** The home screen's main button for the current state; the same answer decides its label and what a press does. */
+    private HomeAction homeAction() {
+        HomeAction.State state = new HomeAction.State();
+        state.playing = playStep != 0;
+        state.playAfterRestart = playAfterRestart && startDeadline != 0;
+        state.updating = updatePhase != Phase.IDLE;
+        state.starting = startDeadline != 0;
+        state.stopping = stopping;
+        state.accountWork = maintenanceRequested || accountChanging || accountDeleting;
+        state.gameInstalled = clientInstalled;
+        state.ready = servicesReady();
+        state.partial = onlineServices > 0 && !state.ready && !remoteStopped();
+        state.timedOut = lastTimedOut;
+        return HomeAction.decide(state);
+    }
+
     private void onPrimary() {
-        if (playStep != 0) {
-            togglePlay();
-            return;
+        HomeAction home = homeAction();
+        switch (home.action) {
+            case CANCEL_PLAY:
+                if (playStep == 0 && playAfterRestart) {
+                    // The restart itself goes on; only the game it would have opened is called off.
+                    playAfterRestart = false;
+                    LauncherLog.event("play", "Play after restart cancelled by the user" + busyFlags());
+                    render();
+                } else {
+                    playAfterRestart = false;
+                    togglePlay();
+                }
+                break;
+            case PLAY:
+                LauncherLog.event("play", "Main button: " + home + " (services " + onlineServices + ", timedOut=" + lastTimedOut + ")");
+                playAfterRestart = false;
+                lastTimedOut = false;
+                errorText = null;
+                notice = null;
+                togglePlay();
+                break;
+            case GET_GAME:
+                openGameDownload();
+                break;
+            default:
+                LauncherLog.event("play", "Main button ignored: " + home + busyFlags());
+                break;
         }
-        if (startDeadline != 0 || updatePhase != Phase.IDLE || maintenanceRequested || accountChanging) {
-            LauncherLog.event("play", "Main button ignored: busy" + busyFlags());
-            return;
-        }
-        if (servicesReady()) {
-            togglePlay();
-        } else {
-            lastTimedOut = false;
-            errorText = null;
-            notice = null;
-            runTermuxStack(false);
-        }
+    }
+
+    /** The game is missing: the game files screen, with the official download page of the selected region opened. */
+    private void openGameDownload() {
+        RegionProfile region = selectedRegion();
+        LauncherLog.event("client", "Get the game: opening the " + region.name + " download page from " + screen);
+        errorText = null;
+        if (screen != Screen.CLIENT_CHECK && screen != Screen.CLIENT_CDN) go(Screen.CLIENT_CHECK);
+        openClientDistribution(region);
     }
 
     private void checkServices() {
@@ -2701,6 +2744,13 @@ public final class MainActivity extends Activity {
             lastTimedOut = false;
         }
         if (finished || timedOut) startDeadline = 0;
+        // The start half of a restart from the relay error ended: open the game now, or forget it if the start failed.
+        boolean playNow = false;
+        if (playAfterRestart && (timedOut || finished && !stopping)) {
+            playAfterRestart = false;
+            playNow = finished && ready && playStep == 0;
+            LauncherLog.event("play", "Restart " + (timedOut ? "timed out: the game is not opened" : "finished: opening the game"));
+        }
         if (finished && stopping) {
             stopRelayVpn();
             if (maintenanceRequested) {
@@ -2725,7 +2775,7 @@ public final class MainActivity extends Activity {
         }
         refreshServerButton();
         if (preloadWaitingForProbe) startPreparedPreloadPlay();
-        else if (playAsked && playStep == 0) beginPlay();
+        else if ((playAsked || playNow) && playStep == 0) beginPlay();
         else advancePlay();
     }
 
@@ -2942,7 +2992,20 @@ public final class MainActivity extends Activity {
 
     private boolean accountMaintenanceAttempted;
 
+    /** Whether an account may be deleted now; while the game is connected, deleting would stop its server. */
+    private AccountGuard.Delete accountDeletion() {
+        return AccountGuard.delete(runtimeStatusInstalled, accountChanging || accountDeleting || maintenanceRequested,
+            GameProxyVpnService.isConnected(), playStep != 0);
+    }
+
     private void deleteAccount(String username) {
+        // The dialog may have stayed open while the game was started: check again before anything is stopped.
+        if (accountDeletion() == AccountGuard.Delete.IN_GAME) {
+            LauncherLog.event("accounts", "Deletion refused: the game is connected (play step " + playStep + ")");
+            errorText = getString(R.string.account_delete_in_game);
+            render();
+            return;
+        }
         if (requestMaintenance(username)) return;
         // The row could be swiped while something else ran; say why nothing happened and what to do.
         errorText = getString(R.string.account_delete_busy);
@@ -3350,7 +3413,10 @@ public final class MainActivity extends Activity {
         current.termuxReady = termuxStatusReady;
         current.bootstrapOpened = setup.getBoolean("bootstrapOpened", false);
         current.runtimeInstalled = termuxStatusReady && runtimeStatusInstalled;
-        current.clientInstalled = installed(clientPackage(selectedRegion()));
+        List<String> clients = installedClients();
+        reconcileRegion(clients);
+        current.clientInstalled = installed(ClientPackages.choose(selectedRegion().name, clients, selectedRegion().packageName));
+        clientInstalled = current.clientInstalled;
         SetupFlow.State base = new SetupFlow.State();
         base.termuxInstalled = current.termuxInstalled;
         base.termuxPermission = current.termuxPermission;
@@ -3380,6 +3446,33 @@ public final class MainActivity extends Activity {
         // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
         // keyboard; taps on that screen still render themselves.
         if (!typingAddress()) render();
+    }
+
+    /**
+     * When a game appears that was not installed before and the selected region has none, switch to the region of the
+     * game that is there: otherwise "Game not found" would stay up after the user installed another region's game.
+     * Only a newly seen install does this, so a region picked on purpose before its game is downloaded stays picked.
+     */
+    private void reconcileRegion(List<String> installedNow) {
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        java.util.Set<String> known = setup.getStringSet("knownClients", java.util.Collections.emptySet());
+        java.util.Set<String> now = new java.util.TreeSet<>(installedNow);
+        if (known.containsAll(now)) {
+            if (!known.equals(now)) setup.edit().putStringSet("knownClients", now).apply();
+            return;
+        }
+        setup.edit().putStringSet("knownClients", now).apply();
+        if (playStep != 0) return;
+        String[] names = new String[REGIONS.length];
+        for (int index = 0; index < REGIONS.length; index++) names[index] = REGIONS[index].name;
+        int region = ClientPackages.reconcileRegion(names, installedNow, selectedRegionIndex);
+        if (region < 0 || region == selectedRegionIndex) return;
+        LauncherLog.event("region", "Region " + selectedRegion().name + " has no game installed; switched to " + REGIONS[region].name
+            + " (installed clients " + now + ")");
+        stopRelayVpn();
+        selectedRegionIndex = region;
+        getPreferences(MODE_PRIVATE).edit().putString("regionPackage", REGIONS[region].packageName).apply();
+        notice = getString(R.string.region_switched, REGIONS[region].name);
     }
 
     private boolean typingAddress() {
@@ -3516,7 +3609,7 @@ public final class MainActivity extends Activity {
                 requestRuntimeUpdate();
                 break;
             case NO_CLIENT:
-                refreshWizard();
+                openGameDownload();
                 break;
             case PLAY:
             case CANCEL:
@@ -3831,13 +3924,20 @@ public final class MainActivity extends Activity {
     }
 
     /** Stops the server stack and starts it again, the one step that brings back a relay that would not start. */
-    private void restartServer() {
-        if (startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || maintenanceRequested || accountChanging) return;
+    private void restartServer(boolean thenPlay) {
+        if (startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || maintenanceRequested || accountChanging) {
+            LauncherLog.event("server", "Restart not requested: busy" + busyFlags());
+            return;
+        }
         lastTimedOut = false;
         errorText = null;
         notice = null;
         playStep = 0;
         dispatchStack(true, true);
+        // Only a restart that was actually sent carries the play on; a refused one leaves its own error.
+        playAfterRestart = thenPlay && startDeadline != 0;
+        LauncherLog.event("play", "Restart " + (startDeadline != 0 ? "requested" : "not sent")
+            + (playAfterRestart ? "; the game opens once the server is up again" : ""));
         render();
     }
 
@@ -4095,6 +4195,7 @@ public final class MainActivity extends Activity {
                 : fix == ErrorHints.Fix.RESTART_SERVER ? R.string.fix_restart_server
                 : fix == ErrorHints.Fix.MODS ? R.string.fix_open_mods
                 : fix == ErrorHints.Fix.SERVER_ADDRESS ? R.string.fix_server_address
+                : fix == ErrorHints.Fix.GET_GAME ? R.string.home_get_game
                 : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
@@ -4169,7 +4270,8 @@ public final class MainActivity extends Activity {
                     }
                     break;
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
-                case RESTART_SERVER: restartServer(); break;
+                case RESTART_SERVER: restartServer(true); break;
+                case GET_GAME: openGameDownload(); break;
                 case MODS:
                     errorText = null;
                     go(Screen.MOD);
@@ -5136,6 +5238,7 @@ public final class MainActivity extends Activity {
         track(changes, "stopping", stopping, null);
         track(changes, "stoppingRemote", stoppingRemote, null);
         track(changes, "restartAfterStop", restartStackAfterStop, null);
+        track(changes, "playAfterRestart", playAfterRestart, null);
         track(changes, "lastTimedOut", lastTimedOut, null);
         track(changes, "maintenance", maintenanceRequested, null);
         track(changes, "maintenanceDeadline", maintenanceDeadline, deadline(maintenanceDeadline, now));
@@ -5156,6 +5259,7 @@ public final class MainActivity extends Activity {
         track(changes, "setupFailed", setupFailed, null);
         track(changes, "setupFinished", setupFinished, null);
         track(changes, "noClientDismissed", noClientDismissed, null);
+        track(changes, "clientInstalled", clientInstalled, null);
         track(changes, "region", selectedRegion().name, null);
         track(changes, "vpnConnected", vpnConnected, null);
         track(changes, "vpnStartDeadline", vpnStartDeadline, deadline(vpnStartDeadline, now));
@@ -5438,6 +5542,11 @@ public final class MainActivity extends Activity {
      */
     private void reportError(String code, String detail) {
         lastErrorCode = code;
+        if (playAfterRestart) {
+            // A failure during a restart-then-play ends the promise: the game is not opened later by surprise.
+            playAfterRestart = false;
+            LauncherLog.event("play", "Play after restart dropped: error " + code);
+        }
         for (String flow : new String[] {playFlow, serverFlow, runtimeFlow, apkFlow, appUpdateFlow, dependencyFlow, accountFlow,
                 maintenanceFlow, exportFlow}) {
             LogFlow.step(flow, "error " + code + " shown");
@@ -5779,6 +5888,7 @@ public final class MainActivity extends Activity {
         outState.putBoolean("stopping", stopping);
         outState.putBoolean("stoppingRemote", stoppingRemote);
         outState.putBoolean("restartStackAfterStop", restartStackAfterStop);
+        outState.putBoolean("playAfterRestart", playAfterRestart);
         outState.putBoolean("maintenanceRequested", maintenanceRequested);
         outState.putString("maintenanceDelete", maintenanceDelete);
         outState.putLong("maintenanceDeadline", maintenanceDeadline);

@@ -67,6 +67,8 @@
     <string name="step_no_client_hint">No game client was found on this phone.</string>
     <string name="step_play">PLAY</string>
     <string name="step_play_hint">Starts the server and relay, then opens the game.</string>
+    <string name="home_get_game">Get the game</string>
+    <string name="home_accounts_busy">Loading accounts…</string>
     <string name="step_cancel">Cancel</string>
     <string name="step_cancel_hint">Starting… tap to cancel.</string>
     <string name="step_busy">Working…</string>
@@ -86,7 +88,7 @@
     <string name="err_download">Download failed. Check your connection and try again.</string>
     <string name="err_device_abi">This phone cannot run the server: it needs a 64-bit ARM processor (arm64-v8a). Use another phone.</string>
     <string name="err_download_corrupt">The download was damaged. Tap the button again to download it again.</string>
-    <string name="err_relay">The game connection could not be started. Tap Restart Server, wait until it is running, then tap PLAY.</string>
+    <string name="err_relay">The game connection could not be started. Tap Restart Server; the game opens once it is running.</string>
     <string name="err_generic">Something went wrong. Try again. If it happens again, tap Export Logs and send the file.</string>
     <string name="fix_restart_server">Restart Server</string>
     <string name="fix_open_mods">Open MOD settings</string>
@@ -165,7 +167,7 @@
     <string name="diag_next_update">Wait for the update to finish.</string>
     <string name="diag_next_setup">Tap Set up and follow the steps.</string>
     <string name="diag_next_termux_settings">Tap Open Termux settings, then tap Enable.</string>
-    <string name="diag_next_game">Install the game from the store, then check again.</string>
+    <string name="diag_next_game">Install the game: tap Get the game to download it.</string>
     <string name="diag_next_wait_check">Wait a few seconds, then check again.</string>
     <string name="diag_next_wait_start">Wait for the server to finish starting.</string>
     <string name="diag_next_wait_stop">Wait for the server to stop.</string>
@@ -200,6 +202,8 @@
     <string name="err_account_sync">The account list could not be read. Make sure the database is running.</string>
     <string name="account_delete_pending">This account started a guild operation that has not finished. Wait for it to finish, then delete the account.</string>
     <string name="account_delete_busy">Another server task is still running. Wait until it finishes, then delete the account again.</string>
+    <string name="account_delete_in_game">Accounts can\'t be deleted while the game is connected. Stop the server first.</string>
+    <string name="account_remote_managed">Accounts are managed on the server you connect to.</string>
     <string name="theme">Theme</string>
     <string name="theme_system">Follow device</string>
     <string name="theme_dark">Dark</string>
@@ -267,6 +271,8 @@
     <string name="wiz_t_ready">Ready</string>
     <string name="wiz_recopy">Copy again</string>
     <string name="wiz_recheck">Check again</string>
+    <string name="wiz_download_game">Download the game</string>
+    <string name="region_switched">Switched to %1$s to match the installed game.</string>
     <string name="wiz_start">Get started</string>
     <string name="wiz_ph_prepare">Prepare Termux</string>
     <string name="wiz_ph_ubuntu">Install Ubuntu</string>

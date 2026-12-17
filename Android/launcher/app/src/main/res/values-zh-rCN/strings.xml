@@ -59,6 +59,8 @@
     <string name="step_no_client_hint">这部手机上未找到游戏客户端。</string>
     <string name="step_play">开始游戏</string>
     <string name="step_play_hint">启动服务器和中继,然后打开游戏。</string>
+    <string name="home_get_game">获取游戏</string>
+    <string name="home_accounts_busy">正在加载账号…</string>
     <string name="step_cancel">取消</string>
     <string name="step_cancel_hint">启动中… 点击可取消。</string>
     <string name="step_busy">处理中…</string>
@@ -78,7 +80,7 @@
     <string name="err_download">下载失败。请检查网络连接后再试一次。</string>
     <string name="err_device_abi">此手机无法运行服务器：需要 64 位 ARM 处理器（arm64-v8a）。请换一部手机。</string>
     <string name="err_download_corrupt">下载的文件已损坏。请再次点按按钮重新下载。</string>
-    <string name="err_relay">无法建立游戏连接。请点按“重新启动服务器”，等服务器运行后再点按“开始游戏”。</string>
+    <string name="err_relay">无法建立游戏连接。请点按“重新启动服务器”，服务器运行后会自动打开游戏。</string>
     <string name="err_generic">出现了问题。请再试一次。如果再次发生，请点按“导出日志”并发送文件。</string>
     <string name="fix_restart_server">重新启动服务器</string>
     <string name="fix_open_mods">打开模组设置</string>
@@ -157,7 +159,7 @@
     <string name="diag_next_update">请等待更新完成。</string>
     <string name="diag_next_setup">请点按“开始安装”，然后按提示操作。</string>
     <string name="diag_next_termux_settings">请点按“打开 Termux 设置”，再点按“启用”。</string>
-    <string name="diag_next_game">请从应用商店安装游戏，然后再检查一次。</string>
+    <string name="diag_next_game">请安装游戏。点按“获取游戏”即可下载。</string>
     <string name="diag_next_wait_check">请稍等几秒，然后再检查一次。</string>
     <string name="diag_next_wait_start">请等待服务器启动完成。</string>
     <string name="diag_next_wait_stop">请等待服务器停止。</string>
@@ -192,6 +194,8 @@
     <string name="err_account_sync">无法读取账号列表。请确认数据库正在运行。</string>
     <string name="account_delete_pending">此账号发起的公会操作尚未完成。请等待操作完成后再删除账号。</string>
     <string name="account_delete_busy">服务器正在执行其他操作。请等待完成后再删除账号。</string>
+    <string name="account_delete_in_game">游戏连接期间无法删除账号。请先停止服务器。</string>
+    <string name="account_remote_managed">账号由你连接的服务器管理。</string>
     <string name="theme">主题</string>
     <string name="theme_system">跟随设备</string>
     <string name="theme_dark">深色</string>
@@ -259,6 +263,8 @@
     <string name="wiz_t_ready">准备就绪</string>
     <string name="wiz_recopy">再次复制</string>
     <string name="wiz_recheck">重新检查</string>
+    <string name="wiz_download_game">下载游戏</string>
+    <string name="region_switched">已切换到 %1$s，与已安装的游戏一致。</string>
     <string name="wiz_start">开始</string>
     <string name="wiz_ph_prepare">准备 Termux</string>
     <string name="wiz_ph_ubuntu">安装 Ubuntu</string>

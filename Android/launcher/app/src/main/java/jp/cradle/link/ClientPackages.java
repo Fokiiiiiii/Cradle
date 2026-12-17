@@ -71,6 +71,21 @@ final class ClientPackages {
         return -1;
     }
 
+    /**
+     * The region to use once the installed games are known: the selected one while any build of it is installed (or
+     * when no game is installed at all), else the first region that has a game. A game of another region installed
+     * after the choice would otherwise never satisfy "game installed".
+     */
+    static int reconcileRegion(String[] regions, Collection<String> installed, int selected) {
+        if (selected >= 0 && selected < regions.length) {
+            for (String candidate : installed) {
+                if (regions[selected].equals(region(candidate))) return selected;
+            }
+        }
+        int detected = detect(regions, installed);
+        return detected >= 0 ? detected : selected;
+    }
+
     static int startupRegion(String[] regions, Collection<String> installed, int saved) {
         int region = saved >= 0 && saved < regions.length ? saved : detect(regions, installed);
         LogDetail.event("region", "startup region: " + (region >= 0 ? regions[region] : "none") + " ("

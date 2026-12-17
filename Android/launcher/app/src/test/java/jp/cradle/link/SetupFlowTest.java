@@ -68,6 +68,32 @@ public final class SetupFlowTest {
     }
 
     @Test
+    public void aRunningCheckShowsCheckingAndTakesNoSecondTap() {
+        SetupFlow.State state = new SetupFlow.State();
+        state.termuxInstalled = true;
+        state.termuxPermission = true;
+        state.bootstrapOpened = true;
+        assertEquals(SetupFlow.Step.TERMUX_CONFIRM, SetupFlow.next(state));
+        // "I pasted it" waits for Termux's answer; then the server's release information loads.
+        state.checking = true;
+        assertEquals(SetupFlow.Step.CHECKING, SetupFlow.next(state));
+        assertFalse(SetupFlow.Step.CHECKING.enabled);
+        assertEquals(R.string.step_checking, SetupFlow.Step.CHECKING.labelRes);
+        state.termuxReady = true;
+        assertEquals(SetupFlow.Step.CHECKING, SetupFlow.next(state));
+        state.checking = false;
+        assertEquals(SetupFlow.Step.RUNTIME, SetupFlow.next(state));
+        // The install itself and a running play show their own steps.
+        state.checking = true;
+        state.busy = true;
+        assertEquals(SetupFlow.Step.BUSY, SetupFlow.next(state));
+        state.playing = true;
+        assertEquals(SetupFlow.Step.CANCEL, SetupFlow.next(state));
+        // The server is not installed yet: the full-screen wizard stays.
+        assertTrue(SetupFlow.setupPending(state));
+    }
+
+    @Test
     public void aTermuxThatStoppedWorkingSendsTheUserBackToTheCommand() {
         SetupFlow.State state = ready();
         state.termuxReady = false;

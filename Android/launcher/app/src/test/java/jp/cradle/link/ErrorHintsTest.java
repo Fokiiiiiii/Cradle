@@ -87,7 +87,7 @@ public class ErrorHintsTest {
         String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
             "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
             "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
-            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS"};
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "TERMUX_NO_ANSWER"};
         for (String code : codes) {
             assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
             assertEquals(code, true, ErrorHints.messageFor(code, null) != R.string.err_generic);
@@ -100,6 +100,18 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the applied MOD state"));
         assertEquals(R.string.err_mod_client, ErrorHints.messageFor("MOD_CLIENT", "Game package not found: com.example"));
         assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
+    }
+
+    @Test
+    public void anUnfinishedModCommandAsksToApplyOrRestoreFromTheModSettings() {
+        assertEquals(R.string.err_mod_gate_unfinished, ErrorHints.messageFor("MOD_GATE_UNFINISHED", "The last MOD apply or restore failed"));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE_UNFINISHED", null));
+    }
+
+    @Test
+    public void aTermuxThatStoppedAnsweringOffersTheLogExport() {
+        assertEquals(R.string.err_termux_no_answer, ErrorHints.messageFor("TERMUX_NO_ANSWER", "MOD command got no answer"));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("TERMUX_NO_ANSWER", null));
     }
 
     @Test

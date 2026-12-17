@@ -37,14 +37,23 @@ final class Dependencies {
             this.asset = asset;
             this.checksum = checksum;
         }
-
-        /** The page to fall back to when an automatic download is not possible. */
-        String releasesPage() {
-            return "https://github.com/" + repository + "/releases/latest";
-        }
     }
 
     private Dependencies() { }
+
+    /**
+     * After a repeated download failure, the direct link to the one APK the launcher would have installed, offered for the
+     * browser beside the retry; null otherwise. Never the release page: it lists builds for every kind of phone. Null too
+     * when the phone is full (the browser would fail the same way) or no APK was ever picked (the release list never
+     * loaded, so there is no link to give).
+     */
+    static String manualDownload(Kind kind, int failures, boolean noSpace, String pickedUrl) {
+        if (failures < 2 || noSpace || pickedUrl == null) return null;
+        String prefix = "https://github.com/" + kind.repository + "/releases/download/";
+        if (!pickedUrl.startsWith(prefix) || !UpdateChecker.isTrustedUrl(pickedUrl)) return null;
+        String name = pickedUrl.substring(pickedUrl.lastIndexOf('/') + 1);
+        return kind.asset.matcher(name).matches() ? pickedUrl : null;
+    }
 
     static String deviceIssue(String[] supportedAbis, long availableBytes, Kind kind) {
         String issue = null;

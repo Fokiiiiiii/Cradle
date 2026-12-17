@@ -73,6 +73,15 @@ final class RuntimeState {
         return step == 2 ? 0 : step;
     }
 
+    /**
+     * Play step 1 waits for the server start it asked for. When that request never reached Termux (Termux missing,
+     * disabled or refusing, or its permission denied) nothing will move it on, so it ends instead of showing "Cancel"
+     * for good. A permission dialog still open is not a failure: its answer decides.
+     */
+    static int playStepAfterStartRequest(int step, boolean sent, boolean awaitingPermission) {
+        return step == 1 && !sent && !awaitingPermission ? 0 : step;
+    }
+
     static String origin(String text) {
         try {
             URI uri = new URI(text).parseServerAuthority();

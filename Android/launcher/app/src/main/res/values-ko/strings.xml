@@ -27,7 +27,7 @@
     <string name="downloading">다운로드 중…</string>
     <string name="downloading_dep">%1$s 다운로드 중…</string>
     <string name="downloading_dep_mb">%1$s 다운로드 중 · %2$d MB</string>
-    <string name="download_failed">다운로드에 실패했습니다. %1$s 다운로드 페이지를 엽니다</string>
+    <string name="download_in_browser">대신 브라우저에서 %1$s 다운로드</string>
     <string name="allow_install">Infinite Loop에서 앱 설치를 허용한 뒤 다시 누르세요</string>
     <string name="allow_install_return">Infinite Loop에서 앱 설치를 허용한 뒤 이 화면으로 돌아오세요. 나머지는 자동으로 진행됩니다.</string>
     <string name="copied_paste">복사했습니다. Termux에 붙여넣고 Enter를 누르세요</string>
@@ -35,6 +35,7 @@
     <string name="client_not_found">%1$s 클라이언트를 찾을 수 없습니다</string>
     <string name="collecting_log">클라이언트 로그 수집 중…</string>
     <string name="select_log_folder">서버 로그를 읽으려면 이 폴더 사용, 허용 순서로 탭하세요.</string>
+    <string name="log_folder_wrong">이 폴더는 사용할 수 없습니다. Download, InfiniteLoop 순서로 연 다음 이 폴더 사용을 탭하세요.</string>
     <string name="select_progress_folder">업데이트 진행 상황을 표시하려면 Download / InfiniteLoop를 선택하세요</string>
     <string name="install_failed">설치 실패</string>
     <string name="notify_channel_relay">게임 연결</string>
@@ -65,16 +66,19 @@
     <string name="step_cancel_hint">시작 중… 눌러서 취소.</string>
     <string name="step_busy">처리 중…</string>
     <string name="step_busy_hint">잠시 기다려 주세요.</string>
+    <string name="step_checking">확인 중…</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 마지막 사용</string>
     <string name="err_server_start">서버가 시작하는 중에 멈췄습니다. 다시 시도를 탭하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
     <string name="err_port_busy">이전 실행에서 남은 항목이 아직 서버 연결을 사용하고 있습니다. 휴대전화를 다시 시작한 뒤 이 앱을 열고 서버 시작을 탭하세요.</string>
     <string name="err_server_timeout">서버가 제한 시간 내에 응답하지 않았습니다. 다시 시도를 탭하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
+    <string name="err_termux_no_answer">Termux가 응답하지 않아 끝나지 않았습니다. 다시 시도하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
     <string name="err_termux_missing">Termux가 설치되어 있지 않습니다. 설치하기를 탭하세요.</string>
     <string name="err_termux_permission">이 앱에 아직 Termux 제어 권한이 없습니다. 허용을 탭하세요.</string>
     <string name="err_termux_blocked">Termux를 시작하지 못했습니다. Termux 열기를 탭하고, 열리면 돌아와 다시 시도하세요.</string>
     <string name="err_mod_server">먼저 서버와 릴레이를 시작한 뒤 MOD를 적용해 주세요.</string>
     <string name="err_mod_gate">모드를 적용한 뒤 게임 또는 서버 설정이 바뀌었습니다. 모드를 다시 적용한 다음 플레이하세요.</string>
+    <string name="err_mod_gate_unfinished">지난 모드 변경이 끝나지 않았습니다. 모드를 다시 적용하거나 되돌린 다음 플레이하세요.</string>
     <string name="err_mod_client">이 휴대폰에 게임 클라이언트가 설치되어 있지 않습니다.</string>
     <string name="err_update_failed">서버 업데이트에 실패했습니다. 연결을 확인하고 다시 시도하거나, 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_download">다운로드에 실패했습니다. 연결을 확인하고 다시 시도해 주세요.</string>
@@ -240,6 +244,7 @@
     <string name="un_done">완료</string>
     <string name="un_run">실행</string>
     <string name="un_delete">삭제</string>
+    <string name="un_deleting">삭제 중…</string>
     <string name="un_open">열기</string>
     <string name="un_note">Termux와 Shizuku는 별도의 앱입니다. 필요 없으면 Android 설정에서 삭제하세요.</string>
     <string name="un_confirm_title">서버 데이터 삭제</string>

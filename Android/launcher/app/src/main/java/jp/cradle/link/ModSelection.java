@@ -21,6 +21,27 @@ final class ModSelection {
 
     String gateState() { return gateMode + "|" + gateOrigin; }
 
+    /** Saved as the gate state while a MOD command runs; it stays only when that command failed or never answered. */
+    static final String GATE_PENDING = "pending";
+
+    /** Whether PLAY may open the game: the applied gate matches, something changed since, or the last MOD command did not finish. */
+    enum Gate { READY, CHANGED, UNFINISHED }
+
+    /**
+     * The applied gate against what PLAY needs. An apply or restore that failed or never answered leaves the state pending:
+     * the client files may be half changed, so the user applies or restores again, whatever the gate switch says now.
+     */
+    static Gate gate(String applied, boolean enabled, boolean remote, String origin, long savedVersion, long currentVersion,
+                     long savedInstall, long currentInstall) {
+        if (GATE_PENDING.equals(applied)) {
+            LogDetail.changed("state", "gate-match", GATE_PENDING,
+                "server gate unfinished: the last MOD apply or restore failed or never answered");
+            return Gate.UNFINISHED;
+        }
+        return gateMatches(applied, enabled, remote, origin, savedVersion, currentVersion, savedInstall, currentInstall)
+            ? Gate.READY : Gate.CHANGED;
+    }
+
     static boolean gateMatches(String applied, boolean enabled, boolean remote, String origin) {
         String mode = enabled ? (remote ? "remote" : "local") : "off";
         String target = mode.equals("local") ? "http://127.0.0.1:8080" : mode.equals("remote") ? RuntimeState.origin(origin == null ? "" : origin) : "";

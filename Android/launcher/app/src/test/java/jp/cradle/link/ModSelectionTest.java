@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -73,5 +74,17 @@ public final class ModSelectionTest {
         assertFalse(ModSelection.gateMatches(applied, true, false, null, -1, 491, -1, 1000));
         assertFalse(ModSelection.gateMatches("pending", true, false, null, 491, 491, 1000, 1000));
         assertTrue(ModSelection.gateMatches("off|", false, false, null, -1, 492, -1, 2000));
+    }
+
+    @Test
+    public void anUnfinishedModCommandIsToldApartFromAChangedGame() {
+        String applied = "local|http://127.0.0.1:8080";
+        assertEquals(ModSelection.Gate.READY, ModSelection.gate(applied, true, false, null, 491, 491, 1000, 1000));
+        assertEquals(ModSelection.Gate.READY, ModSelection.gate("off|", false, false, null, -1, 491, -1, 1000));
+        assertEquals(ModSelection.Gate.CHANGED, ModSelection.gate(applied, true, false, null, 491, 492, 1000, 1000));
+        assertEquals(ModSelection.Gate.CHANGED, ModSelection.gate(applied, false, false, null, 491, 491, 1000, 1000));
+        // A failed or unanswered apply leaves "pending": with the gate switch off too, it is not "the game changed".
+        assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModSelection.GATE_PENDING, false, false, null, -1, 491, -1, 1000));
+        assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModSelection.GATE_PENDING, true, true, "https://example.com", 491, 491, 1000, 1000));
     }
 }

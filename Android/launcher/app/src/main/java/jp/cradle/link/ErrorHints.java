@@ -20,6 +20,8 @@ final class ErrorHints {
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
             case "MOD_GATE": return R.string.err_mod_gate;
+            case "MOD_GATE_UNFINISHED": return R.string.err_mod_gate_unfinished;
+            case "TERMUX_NO_ANSWER": return R.string.err_termux_no_answer;
             case "UPDATE_FAILED": return updateFailed(text);
             case "APP_UPDATE": case "DEPENDENCY": return download(text);
             case "RELAY": case "RELAY_DISPATCH":
@@ -48,7 +50,7 @@ final class ErrorHints {
         if (code == null) return Fix.NONE;
         int hint = messageFor(code, detail);
         if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
-        if (hint == R.string.err_mod_gate) return Fix.MODS;
+        if (hint == R.string.err_mod_gate || hint == R.string.err_mod_gate_unfinished) return Fix.MODS;
         if (hint == R.string.public_address_invalid) return Fix.SERVER_ADDRESS;
         if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
@@ -60,7 +62,7 @@ final class ErrorHints {
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
         if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
         if (hint == R.string.err_mod_client) return Fix.GET_GAME;
-        if (hint == R.string.err_server_timeout || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
+        if (hint == R.string.err_server_timeout || hint == R.string.err_termux_no_answer || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
         return Fix.NONE;
     }

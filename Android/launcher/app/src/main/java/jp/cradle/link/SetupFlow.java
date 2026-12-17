@@ -14,7 +14,9 @@ final class SetupFlow {
         NO_CLIENT("Install Punishing: Gray Raven first", "No game client was found on this phone.", false, R.string.step_no_client, R.string.step_no_client_hint),
         PLAY("PLAY", "Starts the server and relay, then opens the game.", true, R.string.step_play, R.string.step_play_hint),
         CANCEL("Cancel", "Starting… tap to cancel.", true, R.string.step_cancel, R.string.step_cancel_hint),
-        BUSY("Working…", "Please wait.", false, R.string.step_busy, R.string.step_busy_hint);
+        BUSY("Working…", "Please wait.", false, R.string.step_busy, R.string.step_busy_hint),
+        /** Waiting on a short check (Termux's status, the server's release information): shown, and not tappable again. */
+        CHECKING("Checking…", "Please wait.", false, R.string.step_checking, R.string.step_busy_hint);
 
         final String label;
         final String hint;
@@ -42,6 +44,8 @@ final class SetupFlow {
         boolean clientInstalled;
         boolean busy;
         boolean playing;
+        /** A tap started a check whose answer decides what comes next ("I pasted it" asked Termux, or the update info loads). */
+        boolean checking;
     }
 
     /**
@@ -65,7 +69,8 @@ final class SetupFlow {
         Step step = decide(state);
         String inputs = "termux " + (state.termuxInstalled ? "installed" : "missing") + ", permission " + state.termuxPermission
             + ", ready " + state.termuxReady + ", bootstrap opened " + state.bootstrapOpened + ", server installed " + state.runtimeInstalled
-            + ", client installed " + state.clientInstalled + ", busy " + state.busy + ", playing " + state.playing;
+            + ", client installed " + state.clientInstalled + ", busy " + state.busy + ", playing " + state.playing
+            + ", checking " + state.checking;
         // The screen asks twice per refresh (with and without busy/playing); each kind is logged only when it changes.
         LogDetail.changed("state", "setup-step:" + (state.busy || state.playing), step + "|" + inputs, "setup step " + step + " (" + inputs + ")");
         return step;
@@ -74,6 +79,7 @@ final class SetupFlow {
     private static Step decide(State state) {
         if (state.playing) return Step.CANCEL;
         if (state.busy) return Step.BUSY;
+        if (state.checking) return Step.CHECKING;
         if (!state.termuxInstalled) return Step.TERMUX_MISSING;
         if (!state.termuxPermission) return Step.TERMUX_PERMISSION;
         if (!state.termuxReady) return state.bootstrapOpened ? Step.TERMUX_CONFIRM : Step.TERMUX_BOOTSTRAP;

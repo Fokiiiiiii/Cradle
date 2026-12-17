@@ -94,6 +94,12 @@ public final class MainActivity extends Activity {
     private static final String TERMUX_RUN_PERMISSION = TermuxCommands.PERMISSION;
     private static final String SETUP_PATH = "/data/data/com.termux/files/home/.local/share/infinite-loop/setup.sh";
     private static final String UNINSTALL_ACTION = "jp.cradle.link.UNINSTALL_RESULT";
+    private static final String MOD_RESULT_ACTION = "jp.cradle.link.MOD_RESULT";
+    /** Deadlines (elapsedRealtime) of the Termux commands that hold a button busy; see {@link BusyDeadline}. */
+    private static final String BUSY_DEADLINES = "busy-deadlines";
+    private static final String BUSY_MOD = "mod";
+    private static final String BUSY_CLIENT_FILES = "clientFiles";
+    private static final String BUSY_UNINSTALL = "uninstall";
     private static final String SHIZUKU_ACTION = "jp.cradle.link.SHIZUKU_RESULT";
     private static final String RUNTIME_STATE_ACTION = "jp.cradle.link.RUNTIME_STATE";
     private static final String STACK_START_ACTION = "jp.cradle.link.STACK_START_RESULT";
@@ -277,8 +283,11 @@ public final class MainActivity extends Activity {
     private long runningSince;
     private boolean vpnConnected;
     private String errorText;
-    /** Downloads of Termux or Shizuku that failed in a row; the second one also opens the release page. */
+    /** Downloads of Termux or Shizuku that failed in a row; from the second one a direct APK link is offered too. */
     private int dependencyFailures;
+    /** After a repeated dependency download failure: the direct APK link offered under the error, and whose APK it is. */
+    private String dependencyManualUrl;
+    private String dependencyManualTitle;
     /** The errorText that {@link #errorFix} belongs to; any other errorText (or none) shows no fix button. */
     private String errorFixText;
     private ErrorHints.Fix errorFix = ErrorHints.Fix.NONE;
@@ -312,6 +321,10 @@ public final class MainActivity extends Activity {
     private boolean restoringExportCapture;
     private boolean exportAfterRestore;
     private Uri logFolder;
+    /** A wrong folder was picked once in this export: a second one exports without the server logs instead of asking again. */
+    private boolean logFolderAskedAgain;
+    /** Whether the last read of the update progress from the log folder worked; written off the UI thread. */
+    private volatile boolean logFolderReadable;
     private int exportPhase;
     private int exportStep;
     private LogZip.Result exportResult;
@@ -320,6 +333,9 @@ public final class MainActivity extends Activity {
     private boolean unDataDone;
     private boolean unFilesDone;
     private int unBusy;
+    /** Client files went quiet past their deadline: one more progress check was asked before the button is freed. */
+    private boolean clientFilesLastCheck;
+    private final Runnable busyDeadlineCheck = this::checkBusyDeadlines;
 
     private final Runnable updateProgressPoll = new Runnable() {
         @Override
@@ -338,11 +354,16 @@ public final class MainActivity extends Activity {
                 updateStatusProbeAt = now;
                 queryUpdateStatus();
             }
-            // With a granted folder the progress is read from it every two seconds; without one, Termux's status answer
-            // (every five seconds above) carries it, so the update never has to ask for a folder first.
+            // With a granted folder the progress is read from it every two seconds; without one, or while it has nothing to
+            // read, Termux's status answer (every five seconds above) carries it, so the update never has to ask for a folder.
             Uri folder = savedLogFolder();
             if (folder != null) executeIfActive(executor, () -> {
                 String step = LogExport.lastLine(getContentResolver(), folder, "update-progress.txt", "");
+                boolean readable = step != null;
+                if (readable != logFolderReadable) LauncherLog.event("update", "Update progress now comes from "
+                    + (readable ? "the log folder" : "Termux's status answer: the log folder has no progress to read"));
+                logFolderReadable = readable;
+                if (!readable) return;
                 // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
                 List<String> phases = "Installing".equals(step)
                     ? LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144) : new ArrayList<>();
@@ -912,12 +933,15 @@ public final class MainActivity extends Activity {
                 command.setBackground(UiKit.rect(pal.tonal, w.dp(pal.asc ? 2 : 6), 0, 0));
                 body.addView(command, w.params(Widgets.MATCH, Widgets.WRAP, 0, 14));
             }
+            boolean checking = wizardStep == SetupFlow.Step.CHECKING;
             String label = dependencyBusy ? dependencyStatus
+                : checking ? getString(wizardStep.labelRes)
                 : wizardBase == SetupFlow.Step.NO_CLIENT ? getString(distributionLoading ? R.string.progress_check : R.string.wiz_download_game)
                 : stripNumber(getString(wizardStep.labelRes));
             Button primary = w.wide(UiKit.PRIMARY, label, this::onWizard);
             if (dependencyBusy) dependencyButton = primary;
-            primary.setEnabled(!dependencyBusy && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate())
+            // While a check runs the button says so and takes no second tap; its answer moves the wizard on.
+            primary.setEnabled(!dependencyBusy && !checking && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate())
                 && !(wizardBase == SetupFlow.Step.NO_CLIENT && distributionLoading));
             body.addView(primary);
             if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
@@ -1669,6 +1693,11 @@ public final class MainActivity extends Activity {
             scheduleClientCdnProgress();
             return;
         }
+        askClientCdnProgress(now);
+        scheduleClientCdnProgress();
+    }
+
+    private void askClientCdnProgress(long now) {
         Intent callback = new Intent(CLIENT_CDN_PROGRESS_RESULT).putExtra("cdnJob", clientCdnJob);
         if (ClientCdnCommand.progress(this, clientCdnJob, callback)) {
             clientCdnProgressRequested = now;
@@ -1677,7 +1706,6 @@ public final class MainActivity extends Activity {
             logDispatch(CLIENT_CDN_PROGRESS_RESULT, new String[] {"clientcdn-progress", clientCdnJob}, false, termuxRefusal());
             TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
         }
-        scheduleClientCdnProgress();
     }
 
     private void handleClientCdnProgress(Intent intent) {
@@ -1714,6 +1742,10 @@ public final class MainActivity extends Activity {
             clientCdnProgress = progress;
             clientCdnProgressUpdated = now;
             clientCdnRateStale = false;
+            // Progress that moves proves the job alive: its deadline counts from here.
+            clientFilesLastCheck = false;
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit()
+                .putLong(BUSY_CLIENT_FILES, now + BusyDeadline.CLIENT_FILES_MS).apply();
             if (!report.group(1).equals(cdnPhaseSeen)) {
                 LauncherLog.event("client", "Client files " + clientCdnOperation + " now " + report.group(1) + " "
                     + progress.done() + "/" + total + (bytes > 0 ? ", " + received + "/" + bytes + " bytes" : ""));
@@ -1848,6 +1880,8 @@ public final class MainActivity extends Activity {
             clientCdnApplying = region.name;
             clientCdnOperation = operation;
             clientCdnJob = job;
+            clientFilesLastCheck = false;
+            armBusyDeadline(BUSY_CLIENT_FILES, BusyDeadline.CLIENT_FILES_MS);
             clientCdnProgressRequested = 0;
             clientCdnProgress = null;
             cdnPhaseSeen = null;
@@ -2442,9 +2476,12 @@ public final class MainActivity extends Activity {
         lead.setPadding(w.dp(20), w.dp(8), w.dp(20), w.dp(14));
         content.addView(lead);
         if (errorText != null) {
+            LinearLayout errorBox = w.column();
+            errorBox.setPadding(w.dp(20), 0, w.dp(20), w.dp(12));
             TextView error = w.paragraph(errorText, pal.bad);
-            error.setPadding(w.dp(20), 0, w.dp(20), w.dp(12));
-            content.addView(error);
+            errorBox.addView(error);
+            addErrorFix(errorBox, error);
+            content.addView(errorBox);
         }
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_stop), null, onlineServices == 0, getString(R.string.un_run), onlineServices > 0 && startDeadline == 0, () -> runTermuxStack(true)));
@@ -2453,10 +2490,11 @@ public final class MainActivity extends Activity {
         content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run),
             !modBusy && updatePhase == Phase.IDLE && !unDataDone && unBusy == 0, () -> runTermuxMods(new ModSelection(false, false))));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(R.string.un_delete), serverDataDeletable(), () ->
+        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(unBusy == 3 ? R.string.un_deleting : R.string.un_delete), serverDataDeletable(), () ->
             showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true)));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(R.string.un_delete), unBusy == 0 && !modBusy, () ->
+        content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(unBusy == 4 ? R.string.un_deleting : R.string.un_delete),
+            unBusy == 0 && !modBusy, () ->
             showDialog(getString(R.string.un_files), getString(R.string.un_confirm_files), getString(R.string.un_delete), this::deleteSharedFiles, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_app), getString(R.string.un_app_hint), false, getString(R.string.un_open), true, () ->
@@ -2759,7 +2797,9 @@ public final class MainActivity extends Activity {
             }
             if (restartStackAfterStop) {
                 restartStackAfterStop = false;
-                dispatchStack(false, false);
+                StackRequest request = dispatchStack(false, false);
+                endPlayIfNotStarted(request == StackRequest.SENT, request == StackRequest.ASKED,
+                    "the server start after the stop did not reach Termux");
                 return;
             }
         }
@@ -2983,6 +3023,124 @@ public final class MainActivity extends Activity {
         accountChanging = true;
         ui.postDelayed(accountCreateTimeout, Math.min(ACCOUNT_CREATE_TIMEOUT_MS,
             Math.max(0, expires - SystemClock.elapsedRealtime())));
+    }
+
+    /** Starts the wait for a busy flag set just before: its deadline is kept in preferences, so a new screen keeps it. */
+    private void armBusyDeadline(String key, long timeout) {
+        getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putLong(key, SystemClock.elapsedRealtime() + timeout).apply();
+        checkBusyDeadlines();
+    }
+
+    private void clearBusyDeadline(String key) {
+        getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().remove(key).apply();
+    }
+
+    /**
+     * A MOD command or uninstall step still awaited when the process was gone (no saved screen): busy again until its
+     * answer or its deadline, so that a second command cannot start over the first.
+     */
+    private void restoreBusyOperations() {
+        SharedPreferences deadlines = getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE);
+        SharedPreferences operations = getSharedPreferences("termux-operations", MODE_PRIVATE);
+        long now = SystemClock.elapsedRealtime();
+        long mod = deadlines.getLong(BUSY_MOD, 0);
+        if (!modBusy && operations.contains(MOD_RESULT_ACTION)
+                && BusyDeadline.state(true, mod, now, BusyDeadline.MOD_MS) == BusyDeadline.State.WAITING) {
+            modBusy = true;
+            modRestoring = deadlines.getBoolean(BUSY_MOD + ".restoring", false);
+            modLabelRes = modRestoring ? R.string.restoring : R.string.building;
+            LauncherLog.event("mod", "MOD " + (modRestoring ? "restore" : "apply") + " still awaited from an earlier screen: "
+                + seconds(mod - now) + " left");
+        }
+        long uninstall = deadlines.getLong(BUSY_UNINSTALL, 0);
+        int step = deadlines.getInt(BUSY_UNINSTALL + ".step", 0);
+        if (unBusy == 0 && (step == 3 || step == 4) && operations.contains(UNINSTALL_ACTION)
+                && BusyDeadline.state(true, uninstall, now, BusyDeadline.UNINSTALL_MS) == BusyDeadline.State.WAITING) {
+            unBusy = step;
+            LauncherLog.event("uninstall", "Uninstall step " + step + " still awaited from an earlier screen: "
+                + seconds(uninstall - now) + " left");
+        }
+        checkBusyDeadlines();
+    }
+
+    /**
+     * Frees a button held busy by a Termux command whose answer is overdue: a Termux that was killed or force-stopped
+     * never sends it. The user then gets the button back ("Try again") and Export Logs, instead of a button that stays
+     * disabled for good. Runs only while the screen shows: a result stored meanwhile is delivered first in onStart.
+     */
+    private void checkBusyDeadlines() {
+        ui.removeCallbacks(busyDeadlineCheck);
+        if (destroyed || !visible) return;
+        SharedPreferences deadlines = getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE);
+        long now = SystemClock.elapsedRealtime();
+        switch (BusyDeadline.state(modBusy, deadlines.getLong(BUSY_MOD, 0), now, BusyDeadline.MOD_MS)) {
+            case IDLE: if (deadlines.contains(BUSY_MOD)) clearBusyDeadline(BUSY_MOD); break;
+            case UNARMED: deadlines.edit().putLong(BUSY_MOD, now + BusyDeadline.MOD_MS).apply(); break;
+            case EXPIRED: expireModCommand(); break;
+            default: break;
+        }
+        switch (BusyDeadline.state(clientCdnApplying != null, deadlines.getLong(BUSY_CLIENT_FILES, 0), now, BusyDeadline.CLIENT_FILES_MS)) {
+            case IDLE: if (deadlines.contains(BUSY_CLIENT_FILES)) clearBusyDeadline(BUSY_CLIENT_FILES); break;
+            case UNARMED: deadlines.edit().putLong(BUSY_CLIENT_FILES, now + BusyDeadline.CLIENT_FILES_MS).apply(); break;
+            case EXPIRED: expireClientFiles(now); break;
+            default: break;
+        }
+        switch (BusyDeadline.state(unBusy != 0, deadlines.getLong(BUSY_UNINSTALL, 0), now, BusyDeadline.UNINSTALL_MS)) {
+            case IDLE: if (deadlines.contains(BUSY_UNINSTALL)) clearBusyDeadline(BUSY_UNINSTALL); break;
+            case UNARMED: deadlines.edit().putLong(BUSY_UNINSTALL, now + BusyDeadline.UNINSTALL_MS).apply(); break;
+            case EXPIRED: expireUninstallStep(); break;
+            default: break;
+        }
+        long next = BusyDeadline.untilNext(now, deadlines.getLong(BUSY_MOD, 0), deadlines.getLong(BUSY_CLIENT_FILES, 0),
+            deadlines.getLong(BUSY_UNINSTALL, 0));
+        if (next >= 0) ui.postDelayed(busyDeadlineCheck, Math.min(next, BusyDeadline.MOD_MS) + 1_000);
+    }
+
+    private void expireModCommand() {
+        boolean restoring = modRestoring;
+        LauncherLog.event("timer", "MOD " + (restoring ? "restore" : "apply") + " got no answer from Termux before its deadline; "
+            + "the button is free again (the gate state stays pending)");
+        modBusy = false;
+        clearBusyDeadline(BUSY_MOD);
+        TermuxResultReceiver.clear(this, MOD_RESULT_ACTION);
+        modLabelRes = restoring ? R.string.apply_mods : R.string.ex_retry;
+        reportError("TERMUX_NO_ANSWER", "MOD " + (restoring ? "restore" : "apply") + " result timed out");
+    }
+
+    private void expireClientFiles(long now) {
+        String region = clientCdnApplying;
+        String operation = clientCdnOperation;
+        String kind = operation == null ? "update" : operation;
+        if (!clientFilesLastCheck && clientCdnJob != null) {
+            // Its screen may have been closed, so nothing asked for progress: ask once more before giving up.
+            clientFilesLastCheck = true;
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit()
+                .putLong(BUSY_CLIENT_FILES, now + BusyDeadline.CLIENT_FILES_LAST_CHECK_MS).apply();
+            LauncherLog.event("timer", "Client files " + kind + ": no progress before the deadline; one last progress check");
+            askClientCdnProgress(now);
+            return;
+        }
+        LauncherLog.event("timer", "Client files " + kind + " for " + region + " got no answer from Termux before its deadline; "
+            + "the button is free again");
+        clientCdnJob = null;
+        clientCdnProgress = null;
+        ui.removeCallbacks(clientCdnProgressPoll);
+        TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
+        TermuxResultReceiver.clear(this, CLIENT_CDN_APPLY_RESULT);
+        clientCdnApplying = null;
+        clientCdnOperation = null;
+        clientFilesLastCheck = false;
+        clearBusyDeadline(BUSY_CLIENT_FILES);
+        if (region != null) setClientNotice(region, getString(R.string.err_termux_no_answer), true, operation != null);
+    }
+
+    private void expireUninstallStep() {
+        int step = unBusy;
+        LauncherLog.event("timer", "Uninstall step " + step + " got no answer from Termux before its deadline; the buttons are free again");
+        unBusy = 0;
+        clearBusyDeadline(BUSY_UNINSTALL);
+        TermuxResultReceiver.clear(this, UNINSTALL_ACTION);
+        reportError("TERMUX_NO_ANSWER", "Uninstall step " + step + " result timed out");
     }
 
     private void confirmDeleteAccount(String username, String label) {
@@ -3258,7 +3416,7 @@ public final class MainActivity extends Activity {
         runtimeMetadataChecking = true;
         runtimeFlow = LogFlow.restart(runtimeFlow, runtimeStatusInstalled ? "runtime-update" : "runtime-install",
             "app " + currentVersion() + ", wizard " + fullScreenWizard);
-        render();
+        refreshWizard();
         String repository = getString(R.string.update_repository);
         String installed = getSharedPreferences("setup", MODE_PRIVATE).getString("serverRevision", "");
         UpdateChecker.ServerBuild cached = cachedServerBuild();
@@ -3278,6 +3436,7 @@ public final class MainActivity extends Activity {
                 postIfActive(() -> {
                     runtimeMetadataChecking = false;
                     reportError("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE);
+                    refreshWizard();
                 });
                 return;
             }
@@ -3286,6 +3445,7 @@ public final class MainActivity extends Activity {
                 runtimeMetadataChecking = false;
                 if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging) {
                     runtimeFlow = LogFlow.end(runtimeFlow, "not started: busy" + busyFlags());
+                    refreshWizard();
                     return;
                 }
                 LogFlow.step(runtimeFlow, "server build " + (selected == null ? "none" : LogDetail.prefix(selected.commit))
@@ -3384,21 +3544,30 @@ public final class MainActivity extends Activity {
         if (error == null) {
             record(kind.title + " handed to the installer");
             dependencyFailures = 0;
+            dependencyManualUrl = null;
             errorText = null;
             return;
         }
         String detail = kind.title + ": " + ErrorHints.describe(error);
+        // The same button retries. After a repeat, a small link under the error offers the one APK this phone needs in
+        // the browser; nothing opens by itself, since offline the browser would only fail too.
+        dependencyFailures++;
+        dependencyManualUrl = Dependencies.manualDownload(kind, dependencyFailures,
+            ErrorHints.messageFor("DEPENDENCY", detail) == R.string.err_no_space,
+            getSharedPreferences(AppUpdater.DEPENDENCY_PICKS, MODE_PRIVATE).getString(kind.name(), null));
+        dependencyManualTitle = kind.title;
+        LauncherLog.event("dependency", kind.title + " download failed " + dependencyFailures + " time(s); browser link "
+            + (dependencyManualUrl == null ? "not offered" : "offered"));
         reportError("DEPENDENCY", detail);
-        // The first failure is retried with the same button. Only a repeat (and not a full phone) opens the
-        // release page as the manual way out.
-        if (++dependencyFailures >= 2 && ErrorHints.messageFor("DEPENDENCY", detail) != R.string.err_no_space) {
-            Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
-            } catch (ActivityNotFoundException ignored) {
-                // No browser: the error above still says what to do.
-                logThrowable("ui", "No browser for the " + kind.title + " release page", ignored);
-            }
+    }
+
+    private void openDependencyInBrowser(String url) {
+        LauncherLog.event("dependency", "Opening the " + dependencyManualTitle + " APK link in the browser");
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // No browser: the retry button above still works.
+            logThrowable("ui", "No browser for the " + dependencyManualTitle + " APK link", ignored);
         }
     }
 
@@ -3427,6 +3596,7 @@ public final class MainActivity extends Activity {
         wizardBase = SetupFlow.next(base);
         current.busy = updatePhase != Phase.IDLE || startDeadline != 0;
         current.playing = playStep != 0;
+        current.checking = installAfterStatus || runtimeMetadataChecking;
         wizardStep = SetupFlow.next(current);
         boolean pending = SetupFlow.setupPending(current) && !setup.getBoolean("setupSkipped", false);
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
@@ -3438,7 +3608,7 @@ public final class MainActivity extends Activity {
                 + " permission=" + current.termuxPermission + " termuxReady=" + current.termuxReady
                 + (termuxStatusAssumed ? "(assumed)" : "") + " bootstrapOpened=" + current.bootstrapOpened
                 + " runtimeInstalled=" + current.runtimeInstalled + " clientInstalled=" + current.clientInstalled
-                + " busy=" + current.busy + " playing=" + current.playing + " pending=" + pending
+                + " busy=" + current.busy + " playing=" + current.playing + " checking=" + current.checking + " pending=" + pending
                 + " skipped=" + setup.getBoolean("setupSkipped", false) + " noClient=" + noClient
                 + " setupFinished=" + setupFinished + " setupFailed=" + setupFailed + " dependencyBusy=" + dependencyBusy
                 + " region=" + selectedRegion().name);
@@ -3515,6 +3685,7 @@ public final class MainActivity extends Activity {
             return;
         }
         Context app = getApplicationContext();
+        dependencyManualUrl = null;
         String flow = LogFlow.start("dependency", kind.name());
         BackgroundJobs.Job started = BackgroundJobs.start(DEPENDENCY_JOB, kind.name(), job -> {
             long[] shownStep = {-2};
@@ -3610,6 +3781,10 @@ public final class MainActivity extends Activity {
                 break;
             case NO_CLIENT:
                 openGameDownload();
+                break;
+            case CHECKING:
+                LauncherLog.event("wizard", "Tap ignored: a check is still running (installAfterStatus=" + installAfterStatus
+                    + " runtimeMetadataChecking=" + runtimeMetadataChecking + ")");
                 break;
             case PLAY:
             case CANCEL:
@@ -3803,14 +3978,12 @@ public final class MainActivity extends Activity {
         android.content.pm.PackageInfo info;
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
         catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", "Game package not found: " + gamePackage); return false; }
-        if (!gateReady(gamePackage, info)) {
-            reportError("MOD_GATE", GATE_STALE);
-            return false;
-        }
+        if (!gateReady(gamePackage, info)) return false;
         return openInstalledGame(gamePackage);
     }
 
     private static final String GATE_STALE = "The applied game server connection does not match this game or server setting";
+    private static final String GATE_UNFINISHED = "The last MOD apply or restore failed or never answered";
 
     /** True, with the error shown, when the selected game is installed but its applied MOD gate no longer matches. */
     private boolean gateBlocksPlay() {
@@ -3818,17 +3991,19 @@ public final class MainActivity extends Activity {
         android.content.pm.PackageInfo info;
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
         catch (PackageManager.NameNotFoundException missing) { return false; }
-        if (gateReady(gamePackage, info)) return false;
-        reportError("MOD_GATE", GATE_STALE);
-        return true;
+        return !gateReady(gamePackage, info);
     }
 
+    /** True when the applied MOD gate lets the game open; otherwise shows why and what to do. */
     private boolean gateReady(String gamePackage, android.content.pm.PackageInfo info) {
         boolean enabled = getSharedPreferences("client-mods", MODE_PRIVATE).getBoolean("gate", false);
         SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
-        return ModSelection.gateMatches(state.getString(gamePackage, "off|"), enabled, customServer(), customAddress(),
+        ModSelection.Gate gate = ModSelection.gate(state.getString(gamePackage, "off|"), enabled, customServer(), customAddress(),
             state.getLong(gamePackage + ".version", -1), info.getLongVersionCode(),
             state.getLong(gamePackage + ".installed", -1), info.firstInstallTime);
+        if (gate == ModSelection.Gate.UNFINISHED) reportError("MOD_GATE_UNFINISHED", GATE_UNFINISHED);
+        else if (gate == ModSelection.Gate.CHANGED) reportError("MOD_GATE", GATE_STALE);
+        return gate == ModSelection.Gate.READY;
     }
 
     private boolean openInstalledGame(String gamePackage) {
@@ -3915,12 +4090,35 @@ public final class MainActivity extends Activity {
         }
         if (!stopRequested && customServer() && customAddress() == null) {
             reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
+            endPlayIfNotStarted(false, false, "the custom server address is invalid");
             return;
         }
         boolean replace = !stopRequested && onlineServices > 0 && !servicesReady() && !remoteStopped();
         LauncherLog.event("server", (stopRequested ? "Stop" : replace ? "Restart (partly up: " + onlineServices + " services)" : "Start")
             + " requested; customServer=" + customServer() + " runtime=" + runtimeState.mode);
-        dispatchStack(stopRequested || replace, replace);
+        StackRequest request = dispatchStack(stopRequested || replace, replace);
+        if (!stopRequested) endPlayIfNotStarted(request == StackRequest.SENT, request == StackRequest.ASKED,
+            "the server start request did not reach Termux");
+    }
+
+    /** Whether a start/stop request reached Termux, waits for the Termux permission dialog, or was not sent at all. */
+    private enum StackRequest { SENT, ASKED, NOT_SENT }
+
+    /**
+     * Ends play step 1 when the server start it waits for was never requested: without this the button stays on
+     * "Cancel" beside the error for good. Once the cause is fixed (the "Allow" fix, say), the next PLAY starts afresh.
+     */
+    private void endPlayIfNotStarted(boolean sent, boolean awaitingPermission, String reason) {
+        int next = RuntimeState.playStepAfterStartRequest(playStep, sent, awaitingPermission);
+        if (next == playStep) return;
+        LauncherLog.event("play", "Play stopped at step " + playStep + ": " + reason);
+        playFlow = LogFlow.end(playFlow, "stopped: " + reason);
+        playStep = next;
+        playBegun = false;
+        String preload = preloadPlayRegion;
+        preloadPlayRegion = null;
+        if (preload != null) setClientCdnNotice(preload, getString(R.string.client_manage_preload_relay_pending), true);
+        refreshWizard();
     }
 
     /** Stops the server stack and starts it again, the one step that brings back a relay that would not start. */
@@ -3941,25 +4139,25 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private void dispatchStack(boolean stopRequested, boolean restart) {
-        if (!termuxReadyForCommand()) return;
+    private StackRequest dispatchStack(boolean stopRequested, boolean restart) {
+        if (!termuxReadyForCommand()) return StackRequest.NOT_SENT;
         if (checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION},
                 stopRequested && !restart ? TERMUX_STOP_PERMISSION_REQUEST : TERMUX_PERMISSION_REQUEST);
-            return;
+            return StackRequest.ASKED;
         }
         String target = customAddress();
         if (!stopRequested && customServer() && target == null) {
             playStep = 0;
             reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
-            return;
+            return StackRequest.NOT_SENT;
         }
         String proxy = outboundProxy();
         if (!stopRequested && proxy == null) {
             errorText = getString(R.string.outbound_proxy_invalid);
             playStep = 0;
             render();
-            return;
+            return StackRequest.NOT_SENT;
         }
         String[] args = stopRequested ? new String[] {"stop"}
             : OutboundProxy.arguments(customServer(), target, proxy);
@@ -3968,7 +4166,7 @@ public final class MainActivity extends Activity {
         if (!runSetupCommand(args, stopRequested ? null : new Intent(STACK_START_ACTION))) {
             serverFlow = LogFlow.end(flow, "not sent: Termux service not found");
             reportError("TERMUX_SERVICE", "Termux service not found");
-            return;
+            return StackRequest.NOT_SENT;
         }
         serverFlow = flow;
         if (!stopRequested) getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("applied", proxy).apply();
@@ -3983,6 +4181,7 @@ public final class MainActivity extends Activity {
         record(stopping ? "Server stop requested" : "Server start requested");
         refreshServerButton();
         checkServices();
+        return StackRequest.SENT;
     }
 
     private void requestRuntimeUpdate() {
@@ -4021,6 +4220,7 @@ public final class MainActivity extends Activity {
         LogFlow.step(runtimeFlow, "update-runtime.sh prepared (" + arguments.length + " arguments); dispatching");
         updateDetail = getString(R.string.updating_runtime_to, currentVersion());
         updateStartedAt = SystemClock.elapsedRealtime();
+        logFolderReadable = false;
         updateStatusProbeAt = 0;
         ui.removeCallbacks(updateProgressPoll);
         ui.postDelayed(updateProgressPoll, 2000);
@@ -4092,39 +4292,61 @@ public final class MainActivity extends Activity {
         command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
         command.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Infinite Loop MODs");
         command.putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Builds and applies the selected client MODs.");
+        // The gate state before this command: put back when the command never reaches Termux, since nothing changed.
+        SharedPreferences gateState = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
+        String previousGate = gateState.getString(gamePackage, null);
+        boolean markedPending = false;
         try {
             android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(gamePackage, 0);
             Intent result = new Intent("jp.cradle.link.MOD_RESULT").putExtra("modCommandPackage", gamePackage)
                 .putExtra("modCommandGateState", selection.gateState()).putExtra("modCommandVersion", info.getLongVersionCode())
                 .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring);
-            if (!getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit().putString(gamePackage, "pending").commit()) {
+            if (!gateState.edit().putString(gamePackage, ModSelection.GATE_PENDING).commit()) {
                 reportError("MOD_GATE", "Could not save the pending MOD state");
                 return;
             }
+            markedPending = true;
             command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
             String[] modArguments = command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS");
             if (startForegroundService(command) == null) {
                 logDispatch("jp.cradle.link.MOD_RESULT", modArguments, false, "startForegroundService returned null");
+                restoreGateState(gamePackage, previousGate);
                 reportError("TERMUX_SERVICE", "Termux service not found");
                 return;
             }
             logDispatch("jp.cradle.link.MOD_RESULT", modArguments, true, null);
             modBusy = true;
             modRestoring = restoring;
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putBoolean(BUSY_MOD + ".restoring", restoring).apply();
+            armBusyDeadline(BUSY_MOD, BusyDeadline.MOD_MS);
             errorText = null;
             modLabelRes = restoring ? R.string.restoring : R.string.building;
             record("Client MOD command requested");
             render();
         } catch (SecurityException exception) {
             logThrowable("termux", "MOD command not sent", exception);
+            if (markedPending) restoreGateState(gamePackage, previousGate);
             reportError("TERMUX_PERMISSION", ErrorHints.describe(exception));
         } catch (IllegalStateException exception) {
             logThrowable("termux", "MOD command not sent", exception);
+            if (markedPending) restoreGateState(gamePackage, previousGate);
             reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
         } catch (PackageManager.NameNotFoundException exception) {
             logThrowable("termux", "MOD command not sent", exception);
+            if (markedPending) restoreGateState(gamePackage, previousGate);
             reportError("MOD_CLIENT", exception.getClass().getSimpleName());
         }
+    }
+
+    /** Puts back the gate state saved before a MOD command that never reached Termux (none saved: removes it). */
+    private void restoreGateState(String gamePackage, String previous) {
+        SharedPreferences.Editor edit = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit();
+        if (previous == null) edit.remove(gamePackage);
+        else edit.putString(gamePackage, previous);
+        boolean saved = edit.commit();
+        TermuxResultReceiver.clear(this, MOD_RESULT_ACTION);
+        LauncherLog.event("mod", "MOD command not sent; gate state put back to " + (previous == null ? "none"
+            : ModSelection.GATE_PENDING.equals(previous) ? "pending" : "the applied one") + (saved ? "" : " (SAVE FAILED)"));
     }
 
     private void openAppSettings(String packageName) {
@@ -4200,6 +4422,12 @@ public final class MainActivity extends Activity {
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
             parent.addView(button, params);
+        }
+        if (errorText != null && errorText == errorFixText && "DEPENDENCY".equals(lastErrorCode) && dependencyManualUrl != null) {
+            String url = dependencyManualUrl;
+            Button browser = w.button(UiKit.LINK, getString(R.string.download_in_browser, dependencyManualTitle),
+                () -> openDependencyInBrowser(url));
+            parent.addView(browser, w.params(Widgets.WRAP, w.dp(48), 4, 0));
         }
         // By identity: the same failure reported again is a new string and shakes again, a re-render is not.
         if (errorText == null || errorText == errorAnimated) return;
@@ -4439,6 +4667,8 @@ public final class MainActivity extends Activity {
             + "printf '%s\\n' server-data-absent";
         if (termuxScript(script, 3)) {
             unBusy = 3;
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putInt(BUSY_UNINSTALL + ".step", 3).apply();
+            armBusyDeadline(BUSY_UNINSTALL, BusyDeadline.UNINSTALL_MS);
             record("Server data deletion requested");
             render();
         }
@@ -4450,6 +4680,8 @@ public final class MainActivity extends Activity {
         errorText = null;
         if (termuxScript("rm -rf /sdcard/Download/InfiniteLoop", 4)) {
             unBusy = 4;
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putInt(BUSY_UNINSTALL + ".step", 4).apply();
+            armBusyDeadline(BUSY_UNINSTALL, BusyDeadline.UNINSTALL_MS);
             record("Shared files deletion requested");
             render();
         }
@@ -4595,7 +4827,7 @@ public final class MainActivity extends Activity {
             if (status.result != null) {
                 finishRuntimeUpdate(status.result.equals("0"),
                     status.result.equals("interrupted") ? "Runtime update interrupted" : "Runtime update exit " + status.result);
-            } else if (status.step != null && savedLogFolder() == null) {
+            } else if (status.step != null && LogFolder.progressFromStatus(savedLogFolder() != null, logFolderReadable)) {
                 showUpdateProgress(status.step, status.phases);
             }
             return;
@@ -4670,6 +4902,7 @@ public final class MainActivity extends Activity {
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK
                 && (step != 3 || lastLines(result.getString("stdout", "").trim(), 1).equals("server-data-absent"));
             unBusy = 0;
+            clearBusyDeadline(BUSY_UNINSTALL);
             if (success) {
                 if (step == 3) {
                     unDataDone = true;
@@ -4714,6 +4947,8 @@ public final class MainActivity extends Activity {
             TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
             clientCdnApplying = null;
             clientCdnOperation = null;
+            clientFilesLastCheck = false;
+            clearBusyDeadline(BUSY_CLIENT_FILES);
             Bundle result = intent.getBundleExtra("result");
             String region = intent.getStringExtra("cdnRegion");
             String operation = intent.getStringExtra("cdnOperation");
@@ -4757,6 +4992,7 @@ public final class MainActivity extends Activity {
         }
         intent.setAction(null);
         modBusy = false;
+        clearBusyDeadline(BUSY_MOD);
         Bundle result = intent.getBundleExtra("result");
         if (result == null) {
             modLabelRes = R.string.apply_mods;
@@ -4849,7 +5085,10 @@ public final class MainActivity extends Activity {
         }
         if (requestCode == TERMUX_PERMISSION_REQUEST || requestCode == TERMUX_STOP_PERMISSION_REQUEST) {
             if (granted) runTermuxStack(requestCode == TERMUX_STOP_PERMISSION_REQUEST);
-            else reportError("TERMUX_PERMISSION", "Permission not granted");
+            else {
+                reportError("TERMUX_PERMISSION", "Permission not granted");
+                if (requestCode == TERMUX_PERMISSION_REQUEST) endPlayIfNotStarted(false, false, "the Termux permission was not granted");
+            }
         } else if (requestCode == TERMUX_UPDATE_PERMISSION_REQUEST) {
             if (granted) requestRuntimeUpdate();
             else reportError("TERMUX_PERMISSION", "Permission not granted");
@@ -4900,7 +5139,20 @@ public final class MainActivity extends Activity {
             reportError("VPN_DENIED", "VPN consent not granted");
             refreshWizard();
         } else if (requestCode == LOG_FOLDER_REQUEST) {
-            logFolder = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (picked != null && !logFolderAccepted(picked)) {
+                LauncherLog.event("export", "Picked log folder rejected: not Download or Download/InfiniteLoop"
+                    + (logFolderAskedAgain ? "; exporting without the server logs" : "; asking again"));
+                LogFlow.step(exportFlow, "log folder rejected" + (logFolderAskedAgain ? " twice" : ""));
+                if (!logFolderAskedAgain) {
+                    logFolderAskedAgain = true;
+                    chooseLogFolder(R.string.log_folder_wrong);
+                    return;
+                }
+                // A second wrong folder: the zip still comes, with the app's own logs, as after a cancel.
+                picked = null;
+            }
+            logFolder = picked;
             if (logFolder != null) {
                 try {
                     getContentResolver().takePersistableUriPermission(logFolder, Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -4917,7 +5169,41 @@ public final class MainActivity extends Activity {
 
     private Uri savedLogFolder() {
         String saved = getPreferences(MODE_PRIVATE).getString("serverLogFolder", null);
-        return saved == null ? null : Uri.parse(saved);
+        if (saved == null) return null;
+        Uri folder = Uri.parse(saved);
+        if (logFolderAccepted(folder)) return folder;
+        // Kept before folders were checked: forgotten, so the next export asks for the right one.
+        forgetLogFolder(folder, "the saved log folder is not Download or Download/InfiniteLoop");
+        return null;
+    }
+
+    private static boolean logFolderAccepted(Uri tree) {
+        try {
+            return LogFolder.accepted(tree.getAuthority(), DocumentsContract.getTreeDocumentId(tree));
+        } catch (IllegalArgumentException notATree) {
+            return false;
+        }
+    }
+
+    /** A saved folder whose read grant was taken back (in Android's settings, or by a reinstall) is asked for again. */
+    private void forgetRevokedLogFolder() {
+        Uri folder = savedLogFolder();
+        if (folder == null) return;
+        for (android.content.UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+            if (permission.getUri().equals(folder) && permission.isReadPermission()) return;
+        }
+        forgetLogFolder(folder, "the read access to the log folder was withdrawn");
+    }
+
+    private void forgetLogFolder(Uri folder, String why) {
+        getPreferences(MODE_PRIVATE).edit().remove("serverLogFolder").apply();
+        logFolderReadable = false;
+        try {
+            getContentResolver().releasePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException notHeld) {
+            // Nothing held: nothing to give back.
+        }
+        LauncherLog.event("export", "Log folder forgotten: " + why + "; the next export asks for it again");
     }
 
     /** What the diagnostics text needs from the screen's state, taken on the UI thread; the text itself is built off it. */
@@ -5561,6 +5847,7 @@ public final class MainActivity extends Activity {
 
     private void startExport() {
         if (exportPhase == 1 || collectingClientLog) return;
+        logFolderAskedAgain = false;
         exportFlow = LogFlow.restart(exportFlow, "export", "log folder " + (savedLogFolder() == null ? "not chosen yet" : "chosen"));
         exportPhase = 1;
         exportStep = 0;
@@ -5700,6 +5987,10 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseLogFolder() {
+        chooseLogFolder(R.string.select_log_folder);
+    }
+
+    private void chooseLogFolder(int hint) {
         Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         choose.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
         // Android does not let the launcher read Termux's files without this one grant, but it can open the picker
@@ -5710,7 +6001,7 @@ public final class MainActivity extends Activity {
         LogFlow.step(exportFlow, "asking for the log folder");
         try {
             startActivityForResult(choose, LOG_FOLDER_REQUEST);
-            Toast.makeText(this, R.string.select_log_folder, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, hint, Toast.LENGTH_LONG).show();
         } catch (ActivityNotFoundException | SecurityException missing) {
             // A phone without the folder picker still gets a zip: the app's own logs and diagnostics, as after a cancel.
             record("Log folder picker unavailable: " + missing.getClass().getSimpleName());
@@ -5828,7 +6119,9 @@ public final class MainActivity extends Activity {
             modBusy = false;
             modLabelRes = R.string.apply_mods;
         }
+        restoreBusyOperations();
         restoreAccountCreation();
+        forgetRevokedLogFolder();
         resumeInstallAfterAllow();
         SharedPreferences setupState = getSharedPreferences("setup", MODE_PRIVATE);
         // Coming back from Termux after pasting the command: if Termux now answers, the server install starts at once,

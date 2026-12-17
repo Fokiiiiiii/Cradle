@@ -27,7 +27,7 @@
     <string name="downloading">ダウンロード中…</string>
     <string name="downloading_dep">%1$s をダウンロード中…</string>
     <string name="downloading_dep_mb">%1$s をダウンロード中 · %2$d MB</string>
-    <string name="download_failed">ダウンロードに失敗しました。%1$s のダウンロードページを開きます</string>
+    <string name="download_in_browser">代わりにブラウザで %1$s をダウンロード</string>
     <string name="allow_install">Infinite Loop からのアプリのインストールを許可してから、もう一度タップしてください</string>
     <string name="allow_install_return">Infinite Loop からのアプリのインストールを許可して、この画面に戻ってください。続きは自動で進みます。</string>
     <string name="copied_paste">コピーしました。Termuxに貼り付けて Enter を押してください</string>
@@ -35,6 +35,7 @@
     <string name="client_not_found">%1$s のクライアントが見つかりません</string>
     <string name="collecting_log">クライアントのログを収集中…</string>
     <string name="select_log_folder">サーバーのログを読むため、「このフォルダを使用」、「許可」の順にタップしてください。</string>
+    <string name="log_folder_wrong">このフォルダは使えません。「Download」、「InfiniteLoop」の順に開き、「このフォルダを使用」をタップしてください。</string>
     <string name="select_progress_folder">更新の進行状況を表示するため Download / InfiniteLoop を選んでください</string>
     <string name="install_failed">インストールに失敗しました</string>
     <string name="notify_channel_relay">ゲーム接続</string>
@@ -65,16 +66,19 @@
     <string name="step_cancel_hint">起動中… タップでキャンセル。</string>
     <string name="step_busy">処理中…</string>
     <string name="step_busy_hint">お待ちください。</string>
+    <string name="step_checking">確認中…</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 最後に使用</string>
     <string name="err_server_start">サーバーが起動中に止まりました。「もう一度試す」をタップしてください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
     <string name="err_port_busy">前回の実行の残りがサーバーの接続をまだ使っています。スマートフォンを再起動してから、このアプリを開いて「サーバーを起動」をタップしてください。</string>
     <string name="err_server_timeout">サーバーが時間内に応答しませんでした。「もう一度試す」をタップしてください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
+    <string name="err_termux_no_answer">Termuxが応答しなくなったため、完了しませんでした。もう一度お試しください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
     <string name="err_termux_missing">Termuxがインストールされていません。「セットアップ」をタップしてインストールしてください。</string>
     <string name="err_termux_permission">このアプリにはまだTermuxを操作する許可がありません。「許可」をタップしてください。</string>
     <string name="err_termux_blocked">Termuxを起動できませんでした。「Termuxを開く」をタップし、開いたら戻ってもう一度試してください。</string>
     <string name="err_mod_server">先にサーバーとリレーを起動してから、MODを適用してください。</string>
     <string name="err_mod_gate">MODを適用した後に、ゲームまたはサーバー設定が変わりました。MODをもう一度適用してから遊んでください。</string>
+    <string name="err_mod_gate_unfinished">前回のMODの変更が最後まで終わっていません。MODをもう一度適用するか元に戻してから遊んでください。</string>
     <string name="err_mod_client">この端末にゲームのクライアントがインストールされていません。</string>
     <string name="err_update_failed">サーバーの更新に失敗しました。通信状況を確認してもう一度お試しいただくか、ログを書き出してファイルを送ってください。</string>
     <string name="err_download">ダウンロードに失敗しました。通信状況を確認してもう一度お試しください。</string>
@@ -240,6 +244,7 @@
     <string name="un_done">完了</string>
     <string name="un_run">実行</string>
     <string name="un_delete">削除</string>
+    <string name="un_deleting">削除中…</string>
     <string name="un_open">開く</string>
     <string name="un_note">Termux と Shizuku は別のアプリです。不要な場合は Android の設定から削除してください。</string>
     <string name="un_confirm_title">サーバーのデータを削除</string>

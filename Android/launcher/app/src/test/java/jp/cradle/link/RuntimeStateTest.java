@@ -87,6 +87,17 @@ public class RuntimeStateTest {
     }
 
     @Test
+    public void aStartRequestThatNeverLeftEndsThePlayWait() {
+        assertEquals(0, RuntimeState.playStepAfterStartRequest(1, false, false));
+        // The permission dialog is still up: its answer decides, the wait stays.
+        assertEquals(1, RuntimeState.playStepAfterStartRequest(1, false, true));
+        assertEquals(1, RuntimeState.playStepAfterStartRequest(1, true, false));
+        // Step 2 (relay) and no play at all are not this request's to end.
+        assertEquals(2, RuntimeState.playStepAfterStartRequest(2, false, false));
+        assertEquals(0, RuntimeState.playStepAfterStartRequest(0, false, false));
+    }
+
+    @Test
     public void logsMaskCredentialsAndAccountIdentifiers() {
         String raw = "Authorization: Bearer hidden\n12-07 03:22:00.000 7 7 I Unity: URL: https://alice:secret@example.org/?token=hidden&region=jp\n"
             + "{\"player_id\": 101, \"username\": \"Player One\"}\nUID 900\nAccount added: Player Two\n"

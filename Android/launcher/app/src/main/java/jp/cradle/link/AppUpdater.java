@@ -187,6 +187,9 @@ final class AppUpdater {
      * Guards: fixed repository and asset name, trusted hosts only, the release's published SHA-256 when it has one
      * (Termux does, Shizuku does not), the APK's package id, and the system installer's confirmation.
      */
+    /** Preferences holding, per dependency kind, the URL of the APK last picked from its releases. */
+    static final String DEPENDENCY_PICKS = "dependency-picks";
+
     static File downloadDependency(Context context, Dependencies.Kind kind, Progress progress) throws IOException {
         long started = LogDetail.now();
         LogDetail.event("net", "dependency download: " + kind.title + " (" + kind.packageName + ") from " + kind.repository);
@@ -212,6 +215,8 @@ final class AppUpdater {
                 + (choice.checksum == null ? "none published" : choice.checksum.name)));
         if (choice == null) throw new IOException("No download found for " + kind.title);
         UpdateChecker.Asset asset = choice.apk;
+        // Kept for the browser link a repeated failure offers (Dependencies.manualDownload).
+        context.getSharedPreferences(DEPENDENCY_PICKS, Context.MODE_PRIVATE).edit().putString(kind.name(), asset.url).apply();
         // A published checksum list downloads beside the APK and is compared before the APK is used.
         FutureTask<byte[]> sums = null;
         if (choice.checksum != null) {

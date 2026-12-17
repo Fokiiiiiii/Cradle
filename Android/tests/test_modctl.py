@@ -543,7 +543,8 @@ system_bind=()
             executable = root / "detector"
             executable.write_bytes(Path("/bin/sleep").read_bytes())
             executable.chmod(0o755)
-            process = subprocess.Popen([str(executable), "5"])
+            # argv[0] stays "sleep" so multi-call coreutils (uutils) still runs sleep from the copy.
+            process = subprocess.Popen(["sleep", "5"], executable=str(executable))
             try:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:

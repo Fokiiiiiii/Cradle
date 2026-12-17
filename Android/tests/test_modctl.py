@@ -531,7 +531,7 @@ system_bind=()
         with self.assertRaises(ValueError):
             detected_bundle("../bad.uab\n")
 
-    @unittest.skipUnless(os.name == "posix" and Path("/bin/sleep").is_file(), "Requires a POSIX executable")
+    @unittest.skipUnless(os.name == "posix" and Path("/bin/sleep").is_file() and Path("/proc/self/exe").exists(), "Requires Linux process inspection")
     def test_detector_replaces_a_running_binary_without_truncating_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -543,7 +543,7 @@ system_bind=()
             executable = root / "detector"
             executable.write_bytes(Path("/bin/sleep").read_bytes())
             executable.chmod(0o755)
-            process = subprocess.Popen([str(executable), "5"])
+            process = subprocess.Popen(["sleep", "30"], executable=str(executable))
             try:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:

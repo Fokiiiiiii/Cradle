@@ -531,6 +531,184 @@ system_bind=()
         with self.assertRaises(ValueError):
             detected_bundle("../bad.uab\n")
 
+    @unittest.skipUnless(os.name == "posix" and Path("/bin/sleep").is_file(), "Requires a POSIX executable")
+    def test_detector_replaces_a_running_binary_without_truncating_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "index").write_bytes(b"index")
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\nprintf 'e6b53fac297abd1a.uab\\n'\n")
+            executable = root / "detector"
+            executable.write_bytes(Path("/bin/sleep").read_bytes())
+            executable.chmod(0o755)
+            process = subprocess.Popen([str(executable), "5"])
+            try:
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    try:
+                        if os.path.samefile(f"/proc/{process.pid}/exe", executable):
+                            break
+                    except OSError:
+                        pass
+                    time.sleep(0.01)
+                else:
+                    self.fail("Detector process did not start")
+                package = "com.herogame.gplay.punishing.grayraven.jp"
+                with patch.object(modctl, "DETECTOR_SHARED", str(shared)), \
+                        patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable)):
+                    script = detector_script(package, hashlib.sha256(shared.read_bytes()).hexdigest())
+                script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", str(matrix))
+                result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
+                self.assertEqual(0, result.returncode)
+                self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
+                self.assertIsNone(process.poll())
+            finally:
+                process.terminate()
+                process.wait()
+
+    def test_detector_failure_reports_stderr_and_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "index").write_bytes(b"index")
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\nprintf 'index scan denied\\n' >&2\nexit 42\n")
+            executable = root / "detector"
+            package = "com.herogame.gplay.punishing.grayraven.jp"
+            with patch.object(modctl, "DETECTOR_SHARED", str(shared)), \
+                    patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable)):
+                script = detector_script(package, hashlib.sha256(shared.read_bytes()).hexdigest())
+            script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", str(matrix))
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
+            self.assertEqual(0, result.returncode)
+            with self.assertRaisesRegex(RuntimeError, r"exit 42[\s\S]*index scan denied"):
+                detected_bundle(result.stdout)
+            self.assertEqual([], list(root.glob("detector.*")))
+
+    def test_detector_failure_survives_verified_rish_transport(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "index").write_bytes(b"index")
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\nprintf 'bad index\\n' >&2\nexit 42\n")
+            executable = root / "detector"
+            rish = root / "rish"
+            rish.write_text("#!/bin/sh\nexec sh -c \"$2\"\n")
+            rish.chmod(0o755)
+            package = "com.herogame.gplay.punishing.grayraven.jp"
+            with patch.object(modctl, "DETECTOR_SHARED", str(shared)), \
+                    patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable)):
+                script = detector_script(package, hashlib.sha256(shared.read_bytes()).hexdigest())
+            script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", str(matrix))
+            with self.assertRaisesRegex(RuntimeError, r"exit 42[\s\S]*bad index"):
+                modctl.discover_bundle(RishClient(str(rish)), script)
+
+    def test_detector_reports_missing_game_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = "com.herogame.gplay.punishing.grayraven.jp"
+            script = detector_script(package, "a" * 64)
+            script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", directory)
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
+            self.assertEqual(0, result.returncode)
+            with self.assertRaisesRegex(RuntimeError, "game resource index is missing"):
+                detected_bundle(result.stdout)
+
+    def test_detector_accepts_in_package_index_without_downloaded_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "InPkgIndex").write_bytes(b"index")
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\nprintf 'e6b53fac297abd1a.uab\\n'\n")
+            executable = root / "detector"
+            package = "com.herogame.gplay.punishing.grayraven.jp"
+            with (patch.object(modctl, "DETECTOR_SHARED", str(shared)),
+                  patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable))):
+                script = detector_script(package, hashlib.sha256(shared.read_bytes()).hexdigest())
+            script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", str(matrix))
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
+            self.assertEqual(0, result.returncode)
+            self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
+
+    def test_detector_retries_completed_empty_output_once(self):
+        name = "e6b53fac297abd1a.uab"
+        client = Mock()
+        client.run.side_effect = ["", name]
+        self.assertEqual(name, modctl.discover_bundle(client, "detect"))
+        client.connect.assert_called_once_with()
+        self.assertEqual(2, client.run.call_count)
+        self.assertTrue(all(call.kwargs["verify_exit"] for call in client.run.call_args_list))
+
+    def test_detector_does_not_repeat_an_unverified_command(self):
+        client = Mock()
+        client.run.side_effect = RuntimeError("rish command completion could not be verified")
+        with self.assertRaisesRegex(RuntimeError, "completion could not be verified"):
+            modctl.discover_bundle(client, "detect")
+        self.assertEqual(1, client.run.call_count)
+        client.connect.assert_not_called()
+
+    def test_detector_fails_clearly_after_two_empty_replies(self):
+        client = Mock()
+        client.run.return_value = ""
+        with self.assertRaisesRegex(RuntimeError, "MOD detector returned no result"):
+            modctl.discover_bundle(client, "detect")
+        self.assertEqual(2, client.run.call_count)
+        client.connect.assert_called_once_with()
+
+    def test_discover_checks_shizuku_before_publishing_detector(self):
+        args = ["modctl.py", "discover", "--plain", "--package", "com.herogame.gplay.punishing.grayraven.jp"]
+        with patch.object(sys, "argv", args), patch.object(Path, "is_file", return_value=True), \
+                patch.object(modctl, "connected_client", side_effect=ShizukuUnavailable("unavailable")), \
+                patch.object(modctl, "publish_detector") as publish, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(1, modctl.main())
+        publish.assert_not_called()
+
+    def test_detector_publishes_complete_binary_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            destination = root / "shared" / "detector"
+            destination.parent.mkdir()
+            source.write_bytes(b"new binary")
+            destination.write_bytes(b"old binary")
+            self.assertEqual(hashlib.sha256(b"new binary").hexdigest(), modctl.publish_detector(source, destination))
+            self.assertEqual(b"new binary", destination.read_bytes())
+            self.assertEqual(["detector"], [p.name for p in destination.parent.iterdir()])
+
+    @unittest.skipUnless(os.name == "posix", "Requires symbolic links")
+    def test_detector_refuses_a_symbolic_link_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            protected = root / "protected"
+            destination = root / "detector"
+            source.write_bytes(b"new")
+            protected.write_bytes(b"keep")
+            destination.symlink_to(protected)
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                modctl.publish_detector(source, destination)
+            self.assertEqual(b"keep", protected.read_bytes())
+
+    def test_detector_publication_failure_keeps_existing_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            destination = root / "shared" / "detector"
+            destination.parent.mkdir()
+            source.write_bytes(b"new binary")
+            destination.write_bytes(b"old binary")
+            with patch.object(modctl.os, "replace", side_effect=PermissionError("denied")):
+                with self.assertRaises(PermissionError):
+                    modctl.publish_detector(source, destination)
+            self.assertEqual(b"old binary", destination.read_bytes())
+            self.assertEqual(["detector"], [p.name for p in destination.parent.iterdir()])
+
     def test_stop_package_script_checks_pidof_and_force_stops(self):
         package_name = "com.herogame.gplay.punishing.grayraven.jp"
         script = stop_package_script(package_name)
@@ -563,7 +741,7 @@ system_bind=()
     def test_detector_hash_failure_is_reported_and_invalid_hash_rejected(self):
         package = "com.kurogame.punishing.grayraven.en"
         script = detector_script(package, "a" * 64)
-        self.assertLess(script.index("sha256sum '"), script.index("chmod 0755"))
+        self.assertLess(script.index("sha256sum \"$tmp\""), script.index("chmod 0755"))
         self.assertIn("DETECTOR_ERROR: detector SHA-256 mismatch", script)
         self.assertIn("DETECTOR_ERROR: sha256sum unavailable", script)
         with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):

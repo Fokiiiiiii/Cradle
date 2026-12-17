@@ -96,6 +96,7 @@
     <string name="err_mod_phase">套用模組時在以下階段失敗:%1$s。請匯出記錄並傳送檔案。</string>
     <string name="err_mod_generic">套用模組失敗。請匯出記錄並傳送檔案。</string>
     <string name="err_mod_running">PGR 正在執行。請完全關閉遊戲後,再變更模組。</string>
+    <string name="err_mod_resources_missing">請啟動遊戲並完成資料下載，然後重試。</string>
     <string name="err_update_corrupt">下載的更新檔已損毀或不完整。請再試一次;若再次發生,請匯出記錄並傳送檔案。</string>
     <string name="err_update_network">無法下載更新。請檢查網路連線後再試一次。</string>
     <string name="err_bootstrap_not_run">Termux 尚未接受該指令。請點按「再次複製」，貼到 Termux 中並按 Enter，然後返回。</string>

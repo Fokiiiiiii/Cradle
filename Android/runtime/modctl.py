@@ -109,25 +109,32 @@ def detector_script(package_name: str, expected_hash: str) -> str:
         raise ValueError("invalid detector SHA-256")
     root = f"/sdcard/Android/data/{package_name}/files/document/matrix"
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
-    # rish does not reliably pass the exit code or stderr back, so the running game is reported on stdout.
     return (
-        "set -eu; "
+        "set -u; "
         + f"if pidof '{package_name}' >/dev/null 2>&1; then echo '{PGR_RUNNING}'; exit 0; fi; "
-        + f"test -f '{DETECTOR_SHARED}'; "
-        + f"cp -f '{DETECTOR_SHARED}' '{DETECTOR_EXECUTABLE}'; "
-        + "if ! command -v sha256sum >/dev/null 2>&1; then echo 'DETECTOR_ERROR: sha256sum unavailable'; exit 1; fi; "
-        + f"actual=$(sha256sum '{DETECTOR_EXECUTABLE}') || {{ echo 'DETECTOR_ERROR: sha256sum failed'; exit 1; }}; "
-        + f"if [ \"${{actual%% *}}\" != '{expected_hash}' ]; then echo 'DETECTOR_ERROR: detector SHA-256 mismatch'; exit 1; fi; "
-        + f"chmod 0755 '{DETECTOR_EXECUTABLE}'; "
-        + f"'{DETECTOR_EXECUTABLE}' '{root}' '{cache}'"
+        + f"if [ ! -s '{root}/index' ] && [ ! -s '{root}/InPkgIndex' ]; then echo 'DETECTOR_ERROR: game resource index is missing; finish the game download'; exit 0; fi; "
+        + f"if [ ! -f '{DETECTOR_SHARED}' ]; then echo 'DETECTOR_ERROR: detector file is missing'; exit 0; fi; "
+        + "if ! command -v sha256sum >/dev/null 2>&1; then echo 'DETECTOR_ERROR: sha256sum unavailable'; exit 0; fi; "
+        + f"tmp=$(mktemp '{DETECTOR_EXECUTABLE}.XXXXXXXX') || {{ echo 'DETECTOR_ERROR: cannot create detector file'; exit 0; }}; "
+        + "trap 'rm -f \"$tmp\"' EXIT; "
+        + f"if ! cp -f '{DETECTOR_SHARED}' \"$tmp\" 2>/dev/null; then echo 'DETECTOR_ERROR: cannot copy detector'; exit 0; fi; "
+        + "actual=$(sha256sum \"$tmp\" 2>/dev/null) || { echo 'DETECTOR_ERROR: sha256sum failed'; exit 0; }; "
+        + f"if [ \"${{actual%% *}}\" != '{expected_hash}' ]; then echo 'DETECTOR_ERROR: detector SHA-256 mismatch'; exit 0; fi; "
+        + "if ! chmod 0755 \"$tmp\" 2>/dev/null; then echo 'DETECTOR_ERROR: cannot make detector executable'; exit 0; fi; "
+        + f"if ! mv -f \"$tmp\" '{DETECTOR_EXECUTABLE}' 2>/dev/null; then echo 'DETECTOR_ERROR: cannot install detector'; exit 0; fi; "
+        + "trap - EXIT; status=0; "
+        + f"output=$('{DETECTOR_EXECUTABLE}' '{root}' '{cache}' 2>&1) || status=$?; "
+        + "if [ \"$status\" -ne 0 ]; then printf 'DETECTOR_ERROR: detector failed (exit %s)\\n%s\\n' \"$status\" \"$output\"; exit 0; fi; "
+        + "printf '%s\\n' \"$output\""
     )
 
 
 def detected_bundle(output: str) -> str:
-    for line in output.splitlines():
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
         if line.startswith("DETECTOR_ERROR: "):
-            raise RuntimeError(line)
-    if PGR_RUNNING in output.splitlines():
+            raise RuntimeError("\n".join(lines[index:])[:4096])
+    if PGR_RUNNING in lines:
         raise RuntimeError("Close PGR before changing MODs.")
     matches = [
         line.strip()
@@ -137,6 +144,42 @@ def detected_bundle(output: str) -> str:
     if len(matches) != 1:
         raise ValueError(f"invalid detector output: {output.strip()!r}")
     return matches[0]
+
+
+def publish_detector(source: Path, destination: Path) -> str:
+    data = source.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink():
+        raise ValueError("MOD detector path is a symbolic link")
+    try:
+        if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest() == digest:
+            return digest
+    except OSError:
+        pass
+    descriptor, temporary = tempfile.mkstemp(prefix=".moddetect-", dir=destination.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(data)
+        os.replace(temporary, destination)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+    return digest
+
+
+def discover_bundle(client: RishClient, script: str) -> str:
+    for attempt in range(2):
+        output = client.run(script, verify_exit=True)
+        if output.strip():
+            return detected_bundle(output)
+        if attempt == 0:
+            client.connect()
+            continue
+        raise RuntimeError("MOD detector returned no result; check Shizuku and game data")
+    raise RuntimeError("MOD detector returned no result; check Shizuku and game data")
 
 
 def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) -> str:
@@ -675,10 +718,9 @@ def main() -> int:
             detector = Path(__file__).with_name("moddetect-aarch64")
             if not detector.is_file():
                 raise ValueError(f"MOD detector missing: {detector}")
-            expected_hash = hashlib.sha256(detector.read_bytes()).hexdigest()
-            Path(DETECTOR_SHARED).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(detector, DETECTOR_SHARED)
-            bundle_name = detected_bundle(connected_client(args.rish, args.verified).run(detector_script(args.package, expected_hash)))
+            client = connected_client(args.rish, args.verified)
+            expected_hash = publish_detector(detector, Path(DETECTOR_SHARED))
+            bundle_name = discover_bundle(client, detector_script(args.package, expected_hash))
             if args.plain:
                 print(bundle_name)
             else:

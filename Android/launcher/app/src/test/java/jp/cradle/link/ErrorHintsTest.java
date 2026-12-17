@@ -30,6 +30,7 @@ public class ErrorHintsTest {
     @Test
     public void aRunningGameIsToldToClose() {
         assertEquals(R.string.err_mod_running, ErrorHints.messageFor("MOD_APPLY", "Close PGR before changing MODs."));
+        assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", "DETECTOR_ERROR: game resource index is missing; finish the game download"));
     }
 
     @Test

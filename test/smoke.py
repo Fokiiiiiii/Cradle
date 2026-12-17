@@ -22,12 +22,32 @@ class Ingest(http.server.BaseHTTPRequestHandler):
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ingest)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-environment = dict(os.environ, SENTRY_DSN_SERVER=f"http://key@127.0.0.1:{server.server_port}/1")
+environment = dict(os.environ, SENTRY_DSN_SERVER=f"http://key@127.0.0.1:{server.server_port}/1",
+                   SENTRY_RELEASE="smoke-release", SENTRY_ENVIRONMENT="smoke-env")
 run = subprocess.run(["dotnet", "run", "--project", str(pathlib.Path(__file__).parent)],
                      env=environment, capture_output=True, text=True, timeout=600)
 sent = b"".join(received)
-assert "smoke-error-line" in run.stdout, run.stdout + run.stderr
-assert b"smoke-error-line" in sent, "the logged error was not sent"
-assert b"smoke-crash" in sent, "the unhandled exception was not sent"
-assert b"smoke-info-line" not in sent, "an INFO line was sent"
+assert run.returncode == 0, run.stdout + run.stderr
+assert b"InvalidOperationException" in sent and b"ArgumentOutOfRangeException" in sent, sent
+assert b"LoginRequest" in sent and b"payload_length" in sent, sent
+assert b"Smoke.cs" in sent and b'"lineno":29' in sent and b'"lineno":33' in sent, sent
+assert sent.count(b"Server logged an error") == 1, sent
+assert b"private-password-payload" not in sent and b"private-inner-payload" not in sent and b"secret-log-payload" not in sent, sent
+for secret in (b"private-user-scope", b"private-extra-scope", b"private-tag-scope", b"private-breadcrumb-scope", b"private-packet-scope", b"private-request-scope"):
+    assert secret not in sent, sent
+received.clear()
+deep = subprocess.run(["dotnet", "run", "--project", str(pathlib.Path(__file__).parent), "--no-build"],
+                      env=dict(environment, SMOKE_DEEP="1"), capture_output=True, text=True, timeout=600)
+deep_sent = b"".join(received)
+assert deep.returncode == 0, deep.stdout + deep.stderr
+assert deep_sent.count(b'"type":"System.Exception"') == 8, deep_sent
+assert b"private-deep-payload" not in deep_sent, deep_sent
+received.clear()
+crash = subprocess.run(["dotnet", "run", "--project", str(pathlib.Path(__file__).parent), "--no-build"],
+                       env=dict(environment, SMOKE_CRASH="1"), capture_output=True, text=True, timeout=600)
+crash_sent = b"".join(received)
+assert crash.returncode != 0, crash.stdout + crash.stderr
+assert b"ArgumentException" in crash_sent and b"Smoke.cs" in crash_sent, crash_sent
+assert b"private-crash-payload" not in crash_sent, crash_sent
+assert b"smoke-release" in crash_sent and b"smoke-env" in crash_sent, crash_sent
 print("ok")

@@ -10,5 +10,6 @@
   <ItemGroup>
     <Compile Include="../server/SentryOverlay.cs" />
     <Compile Include="Smoke.cs" />
+    <Compile Include="../server/SentryDispatchHook.cs" />
   </ItemGroup>
 </Project>

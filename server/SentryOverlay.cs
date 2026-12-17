@@ -1,9 +1,10 @@
-// Copied into AscNet/ at release build time by the sentry-overlay branch; not part of main.
-using System.Reflection;
-using System.Runtime.CompilerServices;
+using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Sentry;
+using Sentry.Protocol;
 
 internal static class SentryOverlay
 {
@@ -12,33 +13,102 @@ internal static class SentryOverlay
     {
         string? dsn = typeof(SentryOverlay).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(attribute => attribute.Key == "SentryDsn")?.Value;
-        if (string.IsNullOrEmpty(dsn))
-            return;
+        if (string.IsNullOrEmpty(dsn)) return;
         SentrySdk.Init(options =>
         {
             options.Dsn = dsn;
             options.IsGlobalModeEnabled = true;
+            options.SetBeforeSend((evt, _) =>
+            {
+                if (evt.Tags.ContainsKey("safe_dispatch"))
+                {
+                    var clean = new SentryEvent { Level = evt.Level, SentryExceptions = evt.SentryExceptions };
+                    if (evt.SentryExceptions is null || !evt.SentryExceptions.Any()) clean.Message = "Server logged an error";
+                    foreach (string key in evt.SentryExceptions is not null && evt.SentryExceptions.Any() ? new[] { "packet_name", "packet_id", "payload_length" } : Array.Empty<string>())
+                    {
+                        if (evt.Extra.TryGetValue(key, out var value)) clean.SetExtra(key, value);
+                    }
+                    CopyRelease(evt, clean);
+                    return clean;
+                }
+                if (evt.Exception is not { } exception) return null;
+                var safe = SafeEvent(exception);
+                CopyRelease(evt, safe);
+                return safe;
+            });
         });
-        Console.SetOut(new LoggedErrors(Console.Out));
+        AscNet.GameServer.SentryDispatchHook.Capture = Capture;
+        Console.SetOut(new SafeErrors(Console.Out));
     }
 
-    // The server catches most failures and only logs them, so crash capture alone would miss them.
-    // shortcut: matches the logger's "[time][ERROR]..." console line; if that format changes, only crashes are reported.
-    private sealed class LoggedErrors(TextWriter inner) : TextWriter
+    private static void CopyRelease(SentryEvent source, SentryEvent target)
     {
-        private static readonly Regex Line = new(@"^\[[\d:.]+\](\[(ERROR|FATAL)\].*)", RegexOptions.Singleline);
+        if (source.Release is { } release && Regex.IsMatch(release, @"\A[A-Za-z0-9._-]{1,128}\z")) target.Release = release;
+        if (source.Environment is { } environment && Regex.IsMatch(environment, @"\A[A-Za-z0-9._-]{1,64}\z")) target.Environment = environment;
+    }
 
+    internal static void Capture(Exception exception, string name, int id, int length)
+    {
+        try
+        {
+            var evt = SafeEvent(exception);
+            evt.SetExtra("packet_name", name);
+            evt.SetExtra("packet_id", id);
+            evt.SetExtra("payload_length", length);
+            SentrySdk.CaptureEvent(evt);
+        }
+        catch { }
+    }
+
+    private static SentryEvent SafeEvent(Exception exception)
+    {
+            var exceptions = new List<SentryException>();
+            for (Exception? current = exception; current is not null && exceptions.Count < 8; current = current.InnerException)
+            {
+                var frames = new StackTrace(current, true).GetFrames().Take(128).Reverse().Select(frame =>
+                {
+                    var method = frame.GetMethod();
+                    return new SentryStackFrame
+                    {
+                        FileName = Path.GetFileName(frame.GetFileName()),
+                        Function = method?.Name,
+                        Module = method?.DeclaringType?.FullName,
+                        LineNumber = frame.GetFileLineNumber() is var line && line > 0 ? line : null
+                    };
+                }).ToArray();
+                exceptions.Add(new SentryException { Type = current.GetType().FullName, Stacktrace = new SentryStackTrace { Frames = frames } });
+            }
+            exceptions.Reverse();
+            var evt = new SentryEvent
+            {
+                Level = SentryLevel.Error,
+                SentryExceptions = exceptions
+            };
+            evt.SetTag("safe_dispatch", "1");
+            return evt;
+    }
+    private sealed class SafeErrors(TextWriter inner) : TextWriter
+    {
+        private static readonly Regex Line = new(@"^\[[\d:.]+\]\[(ERROR|FATAL)\]", RegexOptions.CultureInvariant);
         public override Encoding Encoding => inner.Encoding;
         public override void Write(char value) => inner.Write(value);
         public override void Write(string? value) => inner.Write(value);
         public override void Flush() => inner.Flush();
-
         public override void WriteLine(string? value)
         {
             inner.WriteLine(value);
-            if (value != null && Line.Match(value) is { Success: true } match)
-                SentrySdk.CaptureMessage(match.Groups[1].Value,
-                    match.Groups[2].Value == "FATAL" ? SentryLevel.Fatal : SentryLevel.Error);
+            if (value is null) return;
+            var match = Line.Match(value);
+            if (!match.Success || Regex.IsMatch(value, @"^\[[\d:.]+\]\[ERROR\](?:\[[A-Za-z0-9_.]+\]){1,2}: Failed to invoke handler: name=")) return;
+            try
+            {
+                var evt = new SentryEvent { Level = match.Groups[1].Value == "FATAL" ? SentryLevel.Fatal : SentryLevel.Error,
+                    Message = "Server logged an error" };
+                evt.SetTag("safe_dispatch", "1");
+                SentrySdk.CaptureEvent(evt);
+            }
+            catch { }
         }
     }
+
 }

@@ -37,6 +37,7 @@ jobs:
         run: |
           dotnet publish AscNet/AscNet.csproj -c Release -r linux-arm64 --self-contained false -o "$RUNNER_TEMP/server" --nologo
           test -f "$RUNNER_TEMP/server/Sentry.dll"
+          test -s "$RUNNER_TEMP/server/AscNet.GameServer.pdb"
 
       - uses: actions/setup-java@v5
         with:

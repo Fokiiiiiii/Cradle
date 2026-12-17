@@ -18,6 +18,18 @@ android=$(printf %s "${SENTRY_DSN_ANDROID:-}" | tr -d '[:space:]')
 if [[ -n $server ]]; then
   take server/Directory.Build.props AscNet/Directory.Build.props
   take server/SentryOverlay.cs AscNet/SentryOverlay.cs
+  take server/SentryDispatchHook.cs AscNet.GameServer/SentryDispatchHook.cs
+  if [[ ${RUNNER_OS:-} == Windows ]]; then python_cmd=python; else python_cmd=python3; fi
+  "$python_cmd" - <<'PYCODE'
+from pathlib import Path
+path = Path("AscNet.GameServer/Session.cs")
+text = path.read_text(encoding="utf-8-sig")
+needle = '                                    string safeName = IsSafeRpcIdentifier(dispatchRequestName) ? dispatchRequestName! : "<invalid>";'
+if text.count(needle) != 1:
+    raise SystemExit("sentry-overlay: dispatcher hook target not unique")
+text = text.replace(needle, needle + '\n                                    SentryDispatchHook.Capture?.Invoke(ex, IsSafeRpcIdentifier(dispatchRequestName) && PacketFactory.GetRequestPacketHandler(dispatchRequestName!) is not null ? dispatchRequestName! : "<unknown>", dispatchRequestId, packet.Content?.Length ?? 0);')
+path.write_text(text, encoding="utf-8")
+PYCODE
   echo "Sentry added to the server"
 fi
 if [[ -n $android ]]; then

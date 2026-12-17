@@ -569,6 +569,54 @@ grep -q dpkg "$root/called"
         self.assertIn("state=unknown", body)
         self.assertIn("state=running", body)
 
+    def test_shizuku_status_finishes_when_a_rish_child_keeps_the_output_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rish = root / ".local/share/infinite-loop/rish/rish"
+            rish.parent.mkdir(parents=True)
+            rish.write_text("#!/bin/sh\n"
+                            "[ \"$RISH_APPLICATION_ID\" = com.termux ] && [ \"$1 $2\" = '-c id' ] || exit 1\n"
+                            "sleep 10 &\necho $! > \"$HOME/child\"\n"
+                            "echo 'uid=2000(shell)' >&2\nexit 0\n")
+            rish.chmod(0o700)
+            tmp = root / "tmp"
+            tmp.mkdir()
+            try:
+                result = subprocess.run(["bash", str(ANDROID / "setup.sh"), "shizuku-status"],
+                                        env=dict(os.environ, HOME=directory, TMPDIR=str(tmp)),
+                                        capture_output=True, text=True, timeout=3)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("running", result.stdout.strip())
+                self.assertEqual([], list(tmp.iterdir()))
+            finally:
+                if (root / "child").is_file():
+                    try:
+                        os.kill(int((root / "child").read_text()), 15)
+                    except ProcessLookupError:
+                        pass
+
+    def test_shizuku_status_uses_the_last_retry_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rish = root / ".local/share/infinite-loop/rish/rish"
+            rish.parent.mkdir(parents=True)
+            rish.write_text("#!/bin/sh\nsed -n '1p' \"$HOME/replies\" >&2\nsed -i '1d' \"$HOME/replies\"\nexit \"$PROBE_EXIT\"\n")
+            rish.chmod(0o700)
+            sleep = root / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            sleep.chmod(0o700)
+            for last, code, expected in (("uid=0(root)", 0, "running"), ("uid=0(root)", 1, "unknown"),
+                                         ("Server is not running", 1, "stopped"), ("permission denied", 1, "unknown")):
+                with self.subTest(expected=expected):
+                    replies = root / "replies"
+                    replies.write_text("Server is not running\npermission denied\n" + last + "\n")
+                    result = subprocess.run(["bash", str(ANDROID / "setup.sh"), "shizuku-status"], check=True,
+                                            env=dict(os.environ, HOME=directory, PROBE_EXIT=str(code),
+                                                     PATH=directory + os.pathsep + os.environ["PATH"]),
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(expected, result.stdout.strip())
+                    self.assertEqual("", replies.read_text())
+
     def test_mod_application_does_not_need_running_services(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         body = setup[setup.index("apply_mods() {"):setup.index("\nprune_releases() {")]

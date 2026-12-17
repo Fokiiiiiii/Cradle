@@ -2069,15 +2069,20 @@ case ${1:-} in
         # service can need a moment right after Shizuku starts. Always exits 0.
         if [[ ! -x $active/rish/rish ]]; then
             echo stopped
-        else
+        elif probe_dir=$(mktemp -d); then
+            trap 'rm -rf -- "$probe_dir"' EXIT
             state=unknown
             for attempt in 1 2 3; do
-                output=$(RISH_APPLICATION_ID=com.termux timeout 8 "$active/rish/rish" -c id 2>&1) || true
-                if [[ $output == *"uid=2000("* || $output == *"uid=0("* ]]; then state=running; break; fi
+                probe_code=0
+                RISH_APPLICATION_ID=com.termux timeout -k 2 8 "$active/rish/rish" -c id 7>&- > "$probe_dir/$attempt" 2>&1 || probe_code=$?
+                output=$(<"$probe_dir/$attempt") || output=
+                if (( probe_code == 0 )) && [[ $output == *"uid=2000("* || $output == *"uid=0("* ]]; then state=running; break; fi
                 if [[ $output == *"Server is not running"* ]]; then state=stopped; else state=unknown; fi
                 (( attempt == 3 )) || sleep 1.5
             done
             echo "$state"
+        else
+            echo unknown
         fi
         ;;
     *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-apply <package> <gm:0|1> <lua:0|1>|shizuku-status}' ;;

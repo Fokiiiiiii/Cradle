@@ -35,6 +35,27 @@ from modctl import (
 
 
 class ModControlTests(unittest.TestCase):
+    def test_rish_returns_when_descendant_keeps_output_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rish = Path(directory) / "rish"
+            rish.write_text('#!/bin/sh\n(sleep 8) &\nif [ "$2" = id ]; then echo "uid=2000(shell)"; else echo done; fi\n')
+            rish.chmod(0o755)
+            client = RishClient(str(rish))
+            start = time.monotonic()
+            client.connect(attempts=1)
+            self.assertEqual("done", client.run("test", timeout=4))
+            self.assertLess(time.monotonic() - start, 5)
+
+    def test_rish_timeout_preserves_partial_file_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rish = Path(directory) / "rish"
+            rish.write_text('#!/bin/sh\nprintf before; printf problem >&2; exec sleep 3\n')
+            rish.chmod(0o755)
+            with self.assertRaises(RuntimeError) as failure:
+                RishClient(str(rish)).run("test", timeout=0.2)
+            self.assertIn("before", str(failure.exception))
+            self.assertIn("problem", str(failure.exception))
+
     def test_classic_selection_keeps_regular_mods_available(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text()
         apply = setup[setup.index("apply_mods() {"):setup.index("\nprune_releases() {")]

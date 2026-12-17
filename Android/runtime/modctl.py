@@ -475,6 +475,22 @@ class RishClient:
     def __init__(self, executable: str):
         self.executable = executable
 
+    def _invoke(self, script: str, env: dict, timeout: int):
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            def read_output(file):
+                file.seek(0)
+                return file.read().decode("utf-8", errors="replace")
+            try:
+                result = subprocess.run([self.executable, "-c", script], check=False,
+                                        stdout=stdout, stderr=stderr, env=env, timeout=timeout)
+            except subprocess.TimeoutExpired as error:
+                raise subprocess.TimeoutExpired(error.cmd, error.timeout,
+                                                output=read_output(stdout) or error.stdout,
+                                                stderr=read_output(stderr) or error.stderr) from None
+            return subprocess.CompletedProcess(result.args, result.returncode,
+                                               read_output(stdout) or result.stdout or "",
+                                               read_output(stderr) or result.stderr or "")
+
     def connect(self, attempts: int = 3, delay: float = 1.5) -> None:
         """Checks that rish reaches Shizuku (`id` must report the shell user) before any real command is sent.
 
@@ -485,7 +501,7 @@ class RishClient:
         reason = "Shizuku did not answer"
         for attempt in range(attempts):
             try:
-                result = subprocess.run([self.executable, "-c", "id"], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=20)
+                result = self._invoke("id", env, 20)
             except subprocess.TimeoutExpired:
                 reason = "Shizuku did not answer in time"
             except OSError as error:
@@ -509,16 +525,7 @@ class RishClient:
             value = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
             return redact_client_log(value) if redact else value
         try:
-            result = subprocess.run(
-                [self.executable, "-c", script],
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                timeout=timeout,
-            )
+            result = self._invoke(script, env, timeout)
         except subprocess.TimeoutExpired as error:
             raise RuntimeError(f"rish timed out after {error.timeout}s; stdout: {safe(error.stdout)!r}; stderr: {safe(error.stderr)!r}") from None
         stdout, stderr = result.stdout or "", result.stderr or ""

@@ -454,7 +454,7 @@ jobs:
             }
             start_server first
             bash "$il" status
-            # Android 12 and later stop an app's child processes beyond 32 (the phantom process limit); count ours.
+            # Android 12 and later stop the child processes of an app beyond 32 (the phantom process limit); count ours.
             echo "::group::processes while the server runs"
             count=0
             for entry in /proc/[0-9]*; do

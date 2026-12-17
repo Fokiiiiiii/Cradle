@@ -79,6 +79,11 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         curl = self.bin / "curl"
         curl.write_text(FAKE_CURL, encoding="utf-8")
         curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
+        # The tests run on any machine; the script is told it runs on a 64-bit ARM phone unless a test says otherwise.
+        uname = self.bin / "uname"
+        uname.write_text('#!/usr/bin/env bash\nif [[ $1 == -m ]]; then echo "${FAKE_MACHINE:-aarch64}"; else exec %s "$@"; fi\n'
+                         % shutil.which("uname"), encoding="utf-8")
+        uname.chmod(uname.stat().st_mode | stat.S_IEXEC)
         flock = self.bin / "flock"
         flock.write_text('#!/usr/bin/env bash\n[[ ${!#} != 8 || -z ${FAKE_LOCK_BUSY:-} ]]\n', encoding="utf-8")
         flock.chmod(flock.stat().st_mode | stat.S_IEXEC)
@@ -326,6 +331,15 @@ ln -s releases/test "$root/current"
         self.assertEqual([], self.urls())
         self.assertFalse(self.marker.exists())
         self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
+
+    def test_a_phone_that_cannot_run_the_server_downloads_nothing(self):
+        self.publish()
+        result = self.run_script(FAKE_MACHINE="x86_64")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Install requires an ARM64 device", result.stderr)
+        self.assertIn("x86_64", result.stderr)
+        self.assertEqual([], self.urls())
+        self.assertFalse(self.marker.exists())
 
     def test_a_windows_made_manifest_with_crlf_line_ends_is_read(self):
         # pack.ps1 writes SHA256SUMS with the platform newline, which is CRLF when the release is built on Windows.

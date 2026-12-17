@@ -9,6 +9,10 @@ revision=${4:-} digest=${5:-}
 if (( $# > 3 )); then
     [[ $# == 5 && $revision =~ ^[0-9a-f]{40}$ && $digest =~ ^[0-9a-f]{64}$ ]] || die 'Invalid server build.'
 fi
+# The server runs only on 64-bit ARM. The phone's own list of ABIs can name arm64-v8a where only a translation layer
+# runs it, so what counts is the machine this Termux runs on, known here before anything is downloaded.
+machine=$(uname -m)
+[[ $machine == aarch64 ]] || die "Install requires an ARM64 device. This Termux runs on $machine."
 command -v curl >/dev/null || die 'curl is required.'
 command -v flock >/dev/null || pkg install -y util-linux
 command -v timeout >/dev/null || pkg install -y coreutils

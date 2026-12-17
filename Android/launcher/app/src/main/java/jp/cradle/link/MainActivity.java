@@ -1030,7 +1030,7 @@ public final class MainActivity extends Activity {
                 body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
                     setupFailed = false;
                     errorText = null;
-                    requestRuntimeUpdate();
+                    requestRuntimeUpdateByUser();
                 }));
             }
             body.addView(w.wide(UiKit.OUTLINE, getString(R.string.export_logs), () -> go(Screen.EXPORT)));
@@ -1221,7 +1221,7 @@ public final class MainActivity extends Activity {
         }
         if (appUpdating) content.addView(thinBar("app", appFraction));
         if (runtimeOutdated() && updatePhase == Phase.IDLE) {
-            Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdate);
+            Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdateByUser);
             action.setEnabled(startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging);
             UpdateChecker.ServerBuild build = cachedServerBuild();
             String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
@@ -2989,6 +2989,17 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    /** Whether any network is up now (no answer counts as up: the update then fails on its own, as before). */
+    private boolean networkConnected() {
+        try {
+            android.net.ConnectivityManager connectivity = getSystemService(android.net.ConnectivityManager.class);
+            return connectivity == null || connectivity.getActiveNetwork() != null;
+        } catch (RuntimeException error) {
+            LauncherLog.event("net", "Network check unavailable: " + LogDetail.brief(error));
+            return true;
+        }
+    }
+
     /** Whether this app's traffic goes over a metered connection now. No connection counts as unmetered: the download fails on its own. */
     private boolean activeNetworkMetered() {
         try {
@@ -3158,11 +3169,20 @@ public final class MainActivity extends Activity {
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         String runtime = setup.getString("runtimeVersion", "");
         String app = currentVersion();
-        if (!ServerUpdateFlow.updateBeforePlay(customServer(), setup.getBoolean("runtimeInstalled", false), runtime, app,
-                playUpdateTriedFor)) {
+        // The try is remembered across launcher runs: a failing update (an unpublished build, say) costs PLAY once per
+        // launcher version, not once per start of the launcher.
+        String tried = playUpdateTriedFor != null ? playUpdateTriedFor : setup.getString("playUpdateTriedFor", null);
+        if (!ServerUpdateFlow.updateBeforePlay(customServer(), setup.getBoolean("runtimeInstalled", false), runtime, app, tried)) {
+            return false;
+        }
+        if (!networkConnected()) {
+            // Offline the update can only fail after stopping the server: play with what is installed, try next time.
+            LauncherLog.event("play", "Server made for " + (runtime.isEmpty() ? "an unknown version" : runtime) + ", launcher " + app
+                + ": no network, so PLAY uses the installed server and the update waits");
             return false;
         }
         playUpdateTriedFor = app;
+        setup.edit().putString("playUpdateTriedFor", app).apply();
         playUpdateAskedAt = SystemClock.elapsedRealtime();
         LauncherLog.event("play", "PLAY updates the server first: installed for " + (runtime.isEmpty() ? "an unknown version" : runtime)
             + ", launcher " + app + "; the game opens once the updated server is up");
@@ -4797,6 +4817,13 @@ public final class MainActivity extends Activity {
         return StackRequest.SENT;
     }
 
+    /** An update the user started by hand: a PLAY that asked for one earlier (and was cancelled) must not open the game after it. */
+    private void requestRuntimeUpdateByUser() {
+        if (playUpdateAskedAt != 0) LauncherLog.event("play", "Server update started by hand: the earlier PLAY no longer opens the game after it");
+        playUpdateAskedAt = 0;
+        requestRuntimeUpdate();
+    }
+
     private void requestRuntimeUpdate() {
         if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging) {
             LauncherLog.event("update", "Runtime update not started: busy" + busyFlags());
@@ -4807,11 +4834,14 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_UPDATE_PERMISSION_REQUEST);
             return;
         }
+        // A phone that cannot run the server gets its answer straight away (dispatchRuntimeUpdate), not questions about a
+        // download that never happens.
+        boolean deviceFits = Dependencies.serverIssue(android.os.Build.SUPPORTED_ABIS) == null;
         // Asked before the close-the-game question, so "Continue" there carries on without asking this again.
         String meteredJob = "server files for " + currentVersion();
-        if (askBeforeMeteredDownload(meteredJob, -1, this::requestRuntimeUpdate)) return;
+        if (deviceFits && askBeforeMeteredDownload(meteredJob, -1, this::requestRuntimeUpdate)) return;
         // The update stops the server first.
-        if (askBeforeClosingGame(GameGuard.Action.SERVER_UPDATE, this::requestRuntimeUpdate)) return;
+        if (deviceFits && askBeforeClosingGame(GameGuard.Action.SERVER_UPDATE, this::requestRuntimeUpdate)) return;
         meteredDownload.finished(meteredJob);
         selectRuntimeUpdate();
     }

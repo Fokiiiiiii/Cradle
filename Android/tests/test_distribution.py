@@ -12,6 +12,8 @@ import shlex
 from pathlib import Path
 from unittest import mock
 
+from setup_snippets import diagnostics
+
 
 ANDROID = Path(__file__).parents[1]
 
@@ -99,7 +101,7 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
             helpers = helpers.replace("/mnt/", "$root/mnt/")
         if name == "install_guest_packages":
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
-        return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+        return subprocess.run([bash, "-c", "set -e\n" + diagnostics(setup) + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
 
     def test_a_dead_child_is_not_alive_without_ps(self):
         result = self.run_setup_helper("process_alive", """
@@ -640,7 +642,7 @@ grep -q dpkg "$root/called"
         self.assertIn('$name exited unexpectedly (exit $code)', setup)
         self.assertIn('install|start|relay-only|maintenance|client-log|mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply)', setup)
         self.assertIn('rm -f -- "$work_log" "$share/$log_name.log"', setup)
-        self.assertIn('| tee "$work_log"', setup)
+        self.assertIn('| tee -a "$work_log" | trace_filter', setup)
         self.assertIn('cp -f -- "$work_log" "$share/$1" 2>/dev/null || true', setup)
         self.assertIn('[[ $log_name != start-cradle && $log_name != cdn-audit && $log_name != cdn-apply ]]', setup)
         self.assertIn('--bind "$log_dir:/mnt/infinite-loop-logs"', setup)
@@ -689,7 +691,7 @@ grep -q dpkg "$root/called"
 
     def test_the_bundled_ubuntu_image_is_installed_only_when_its_checksum_matches(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
-        function = re.search(r"(?ms)^install_ubuntu\(\) \{\n.*?^\}\n", setup).group(0)
+        function = diagnostics(setup) + re.search(r"(?ms)^install_ubuntu\(\) \{\n.*?^\}\n", setup).group(0)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rootfs = root / "runtime/termux/rootfs"
@@ -715,7 +717,7 @@ install_ubuntu
 
     def test_an_interrupted_package_install_is_finished_before_apt_runs(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
-        function = re.search(r"(?ms)^dpkg_finish\(\) \{\n.*?^\}\n", setup).group(0)
+        function = diagnostics(setup) + re.search(r"(?ms)^dpkg_finish\(\) \{\n.*?^\}\n", setup).group(0)
         for audit, expected in (("", []), ("The following packages are only half configured", ["--force-confdef --force-confold --configure -a"])):
             with self.subTest(audit=audit):
                 script = function + f"""

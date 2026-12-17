@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from setup_snippets import diagnostics
+
 
 class RelayRuntimeTests(unittest.TestCase):
     def test_an_unrelated_listener_does_not_hide_an_exited_relay(self):
@@ -28,7 +30,7 @@ class RelayRuntimeTests(unittest.TestCase):
             executable.parent.mkdir(parents=True)
             executable.write_text("#!/bin/sh\nexit 9\n", encoding="utf-8")
             executable.chmod(0o755)
-            script = "set -e\n" + relay + "\n" + alive + '''
+            script = "set -e\n" + diagnostics(setup) + relay + "\n" + alive + '''
 listening() { sleep .1; timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1"; }
 service_exited() { wait "$2" || exit "$?"; exit 1; }
 die() { exit 1; }
@@ -57,7 +59,7 @@ relay_start "" local
             mitm = tools / "mitmdump"
             mitm.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$logs/arguments\"\n")
             mitm.chmod(0o755)
-            script = functions + '''
+            script = diagnostics(setup) + functions + '''
 set -eu
 listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
 die() { echo "$1" >&2; exit 1; }
@@ -128,7 +130,7 @@ listening "$target"
             control.mkdir()
             (control / "stop").touch()
             function = function.replace("/mnt/infinite-loop-control", str(control)).replace("/mnt/infinite-loop-logs", str(root / "logs"))
-            script = "set -e\n" + function + '''
+            script = "set -e\n" + diagnostics(setup) + function + '''
 flock() { :; }
 verify_runtime() { :; }
 base="$1/base"; app="$1/app"
@@ -151,7 +153,7 @@ test -f "$1/control/stop"
             python = root / ".venv" / "bin" / "python"
             python.parent.mkdir(parents=True)
             python.symlink_to(sys.executable)
-            script = "set -e\n" + function + '''
+            script = "set -e\n" + diagnostics(setup) + function + '''
 die() { echo "$*" >&2; exit 1; }
 runtime_control() { :; }
 reclaim_orphans() { :; }

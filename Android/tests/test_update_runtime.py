@@ -316,6 +316,47 @@ ln -s releases/test "$root/current"
                             process.kill()
                         process.communicate(timeout=10)
 
+    def test_every_step_is_logged_to_its_own_file_and_nothing_more_reaches_the_launcher(self):
+        import re
+        line = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d{4} \[update/[a-z0-9]+\] ")
+        self.publish()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
+        self.assertEqual("", result.stderr)
+        log = (self.home / ".cache/infinite-loop-logs/update-runtime.log").read_text(encoding="utf-8")
+        self.assertTrue(all(line.match(entry) for entry in log.splitlines()), log)
+        for expected in ("[update/start] update-runtime.sh: repository owner/repo, release android-v0.3.0",
+                         "[update/space] free space before the update:", "[update/lock] runtime lock taken in",
+                         f"[update/fetch] {ARCHIVE}: starting from https://github.com/{REPO}/releases/download/{TAG}/{ARCHIVE}",
+                         f"[update/fetch] {ARCHIVE}: exit 0 (ok) in", f"[update/sha256] {ARCHIVE}: ",
+                         f"[update/verify] {ARCHIVE}: sha256 matches", f"[update/unpack] {ARCHIVE}: unzip exit 0 in",
+                         "[update/install] setup.sh install exit 0 in", "[update/end] the update ended with exit 0 after",
+                         "[update/space] free space at the end:"):
+            self.assertIn(expected, log)
+        self.assertNotIn("[update/fail]", log)
+        self.assertNotIn("?", "".join(re.findall(r"https://\S+", log)))
+        # Copied beside the progress file, where the launcher's log export reads it.
+        self.assertEqual(log, (self.root / "update-runtime.log").read_text(encoding="utf-8"))
+        # A failed update says why in the log; the launcher still sees only the message.
+        self.publish(sums_hash="0" * 64)
+        failed = self.run_script()
+        self.assertNotEqual(0, failed.returncode)
+        self.assertEqual("Checksum mismatch; the update was not installed.\n", failed.stderr)
+        log = (self.home / ".cache/infinite-loop-logs/update-runtime.log").read_text(encoding="utf-8")
+        self.assertIn(f"[update/verify] {ARCHIVE}: sha256 mismatch: expected {'0' * 64}", log)
+        self.assertIn("[update/fail] stopped: Checksum mismatch; the update was not installed. (line", log)
+        self.assertIn("[update/end] the update ended with exit 1 after", log)
+
+    def test_the_update_log_moves_to_one_older_copy_past_2_mib(self):
+        logs = self.home / ".cache/infinite-loop-logs"
+        logs.mkdir(parents=True)
+        (logs / "update-runtime.log").write_bytes(b"x" * (2 * 1024 * 1024 + 1))
+        self.publish()
+        self.assertEqual(0, self.run_script().returncode)
+        self.assertEqual(2 * 1024 * 1024 + 1, (logs / "update-runtime.log.1").stat().st_size)
+        self.assertLess((logs / "update-runtime.log").stat().st_size, 64 * 1024)
+
     def test_every_download_resumes_the_file_it_has_when_it_retries(self):
         script = SCRIPT.read_text(encoding="utf-8")
         fetch = script[script.index("fetch() {"):script.index("}", script.index("fetch() {"))]

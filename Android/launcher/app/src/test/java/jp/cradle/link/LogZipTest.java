@@ -37,6 +37,7 @@ public class LogZipTest {
         assertTrue(LogZip.isLogFile("update-progress.txt"));
         assertTrue(LogZip.isLogFile("relay-only.log"));
         assertTrue(LogZip.isLogFile("maintenance.log.tmp"));
+        assertTrue(LogZip.isLogFile("update-runtime.log"));
         assertFalse(LogZip.isLogFile("mod-staging"));
         assertFalse(LogZip.isLogFile("bundle.bin"));
         assertFalse(LogZip.isLogFile("personal.txt"));
@@ -49,7 +50,8 @@ public class LogZipTest {
             "client.log", "client-log.log", "client-log.log.tmp", "install.log", "install.log.tmp", "update-progress.txt",
             "mod-apply.log", "mod-apply.log.tmp", "mod-install.log", "cdn-apply.log", "cdn-apply.log.tmp",
             "cdn-audit.log", "cdn-audit.log.tmp", "mod-remove.log", "mod-remove.log.tmp", "mod-install.log.tmp",
-            "mod-probe.log", "mod-probe.log.tmp", "relay-only.log", "relay-only.log.tmp", "maintenance.log", "maintenance.log.tmp"};
+            "mod-probe.log", "mod-probe.log.tmp", "relay-only.log", "relay-only.log.tmp", "maintenance.log", "maintenance.log.tmp",
+            "update-runtime.log"};
         assertTrue(names.length > 24);
         for (String name : names) assertTrue(name, LogZip.isLogFile(name));
         assertTrue((long) (names.length + 1) * LogExport.MAX_BYTES < LogZip.MAX_TOTAL);

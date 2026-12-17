@@ -54,7 +54,8 @@ final class LogZip {
             "update-progress.txt", "mod-apply.log", "mod-apply.log.tmp", "mod-install.log", "cdn-apply.log", "cdn-apply.log.tmp",
             "cdn-audit.log", "cdn-audit.log.tmp",
             "mod-remove.log", "mod-remove.log.tmp", "mod-install.log.tmp", "mod-probe.log", "mod-probe.log.tmp",
-            "relay-only.log", "relay-only.log.tmp", "maintenance.log", "maintenance.log.tmp").contains(name);
+            "relay-only.log", "relay-only.log.tmp", "maintenance.log", "maintenance.log.tmp",
+            "update-runtime.log").contains(name);
     }
 
     static boolean isCaptureFile(String name, String captureName, boolean fresh) {

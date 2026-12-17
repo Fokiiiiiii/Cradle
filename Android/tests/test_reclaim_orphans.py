@@ -7,6 +7,8 @@ import time
 import unittest
 from pathlib import Path
 
+from setup_snippets import diagnostics
+
 ANDROID = Path(__file__).resolve().parents[1]
 
 
@@ -33,7 +35,7 @@ class ReclaimOrphansTests(unittest.TestCase):
             ]
             try:
                 time.sleep(0.3)
-                result = subprocess.run(["bash", "-c", function + "reclaim_orphans"], env=dict(os.environ, base=base),
+                result = subprocess.run(["bash", "-c", diagnostics(setup) + function + "reclaim_orphans"], env=dict(os.environ, base=base),
                                         capture_output=True, text=True, timeout=30)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn("Stopping 4 service process(es)", result.stderr)

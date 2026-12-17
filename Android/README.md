@@ -91,7 +91,10 @@ bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> <gm:0|1> <lua:0|1
 
 - the server log (`start-cradle.log`), kept after a normal stop too
 - the relay log (`relay.log`) and the MongoDB log (`mongodb.log`)
+- the server update log (`update-runtime.log`): every download with its HTTP status, size, time and retries, each checksum, unpack and install step, and the free space before and after
 - the game's logcat (`client.log`), collected through Shizuku when you tap Export Logs. Export right after the problem, because Android keeps only recent lines.
+
+The command logs (`start-cradle.log`, `install.log` and the others) begin with the phone's details (Android version, model, Termux and package versions, CPU, memory, free space, limits) and add timestamped diagnostic lines such as `2026-01-31T12:34:56.789+0900 [termux/step] ...`: how long each step took, how every important program ended, each service's memory and open files every 10 minutes, every restart and stop, and on a failure where it happened with the end of each service log. These lines never hold passwords, tokens or URL queries, and the app's own messages do not show them. Sizes stay bounded: a command log is cut back to its first 64 KiB past 3 MiB (the rest goes to `NAME.log.1` in Termux's cache); the service logs move to `NAME.log.1` past 5 MiB at the next start, or past 16 MiB while the server runs; `update-runtime.log` moves to `update-runtime.log.1` past 2 MiB.
 
 The first time, the app asks you to pick `Download/InfiniteLoop`, where the server writes its logs. By hand, find the same files in that folder, or run `bash ~/.local/share/infinite-loop/setup.sh client-log <package>` to write `client.log`.
 

@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from setup_snippets import diagnostics
+
 
 class MongoCredentialRecoveryTests(unittest.TestCase):
     def run_database(self, root, fail_bootstrap=False, crash_bootstrap=False):
@@ -18,6 +20,7 @@ app={str(root / 'app')!r}
 base={str(root / 'base')!r}
 control={str(root / 'control')!r}
 logs={str(root / 'logs')!r}
+{diagnostics(setup)}
 phase() {{ :; }}
 die() {{ exit 44; }}
 listening() {{ return 0; }}

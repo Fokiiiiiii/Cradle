@@ -131,16 +131,23 @@ final class ErrorHints {
     }
 
     /** Something the launcher observed that proves an earlier failure is over. */
-    enum Recovery { ACCOUNTS_LISTED, SERVICES_READY }
+    enum Recovery { ACCOUNTS_LISTED, SERVICES_READY, SHIZUKU_RUNNING }
 
     /**
      * Whether the error shown for {@code code} no longer applies once {@code recovery} has happened, so it is taken
      * off the screen instead of staying until the next tap. Only failures the observation actually disproves.
      */
-    /** Like {@link #clearedBy(String, Recovery)}, also for a MOD apply that failed only because the server never ran. */
+    /**
+     * Like {@link #clearedBy(String, Recovery)}, also for a MOD apply that failed only because the server never ran or
+     * because Shizuku was stopped or did not allow Termux.
+     */
     static boolean clearedBy(String code, String detail, Recovery recovery) {
         if (clearedBy(code, recovery)) return true;
-        return recovery == Recovery.SERVICES_READY && code != null && messageFor(code, detail) == R.string.err_mod_server;
+        if (code == null) return false;
+        int hint = messageFor(code, detail);
+        // Shizuku answered "running" (to Termux, so Termux is allowed in it too): the MOD step it stopped is free again.
+        if (recovery == Recovery.SHIZUKU_RUNNING) return hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth;
+        return recovery == Recovery.SERVICES_READY && hint == R.string.err_mod_server;
     }
 
     static boolean clearedBy(String code, Recovery recovery) {
@@ -279,18 +286,25 @@ final class ErrorHints {
     }
 
     private static int modApply(String detail) {
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
         if (detail.contains("game resource index is missing")) return R.string.err_mod_resources_missing;
         if (detail.contains("Close PGR")) return R.string.err_mod_running;
-        String lower = detail.toLowerCase(java.util.Locale.ROOT);
-        // setup.sh checks the room it needs before it stops the game; a copy that still runs out says ENOSPC.
-        if (lower.contains("no space left") || lower.contains("disk quota")) return R.string.err_no_space;
-        // Termux could not even find setup.sh: the server files were deleted.
         if (detail.contains("Run install first") || detail.contains("setup.sh: No such file or directory")) return R.string.err_run_install;
-        // The runtime is there but its MOD tools or Python environment are not: installing the server again restores them.
-        if (lower.contains("server runtime is incomplete")) return R.string.err_server_files;
+        // The phone is full: staging, building or installing could not write. Freeing space fixes it, a retry does not.
+        if (lower.contains("no space left") || lower.contains("enospc") || lower.contains("disk quota")) return R.string.err_no_space;
+        // The server's own files are incomplete: its Python environment (made when the server is installed, so starting
+        // the server cannot bring it back), the MOD detector or rish. Installing the server again puts them back.
+        if (lower.contains("start the server once before applying mods") || lower.contains("server runtime is incomplete")
+            || lower.contains("mod detector missing") || lower.contains("rish cannot run") || lower.contains("no module named")
+            || lower.contains("modulenotfounderror")) return R.string.err_server_files;
+        if (lower.contains("cannot link executable")) return R.string.err_termux_packages;
+        // The custom server address saved for the gate MOD is not one the game can use.
+        if (lower.contains("invalid gate address")) return R.string.public_address_invalid;
         if (detail.contains("Termux is not allowed in Shizuku")) return R.string.err_mod_shizuku_auth;
-        if (detail.contains("Server is not running") || detail.contains("Shizuku")) return R.string.err_mod_shizuku;
-        if (detail.contains("Start Infinite Loop Server and VPN") || detail.contains("Start the server once")) return R.string.err_mod_server;
+        // rish stops answering when Shizuku stops or hangs under it.
+        if (detail.contains("Server is not running") || detail.contains("Shizuku") || lower.contains("rish timed out"))
+            return R.string.err_mod_shizuku;
+        if (detail.contains("Start Infinite Loop Server and VPN")) return R.string.err_mod_server;
         if (modPhase(phase(detail)) != 0) return R.string.err_mod_phase;
         return R.string.err_mod_generic;
     }

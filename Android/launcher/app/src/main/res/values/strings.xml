@@ -20,6 +20,12 @@
     <string name="restoring">Restoring…</string>
     <string name="applied_restart">Applied · restart the game</string>
     <string name="mods_not_applied">Not applied yet</string>
+    <string name="mod_wait_server_update">The server is being updated. You can apply MODs when it finishes.</string>
+    <string name="mod_wait_uninstall">Files are being deleted. You can apply MODs when that finishes.</string>
+    <string name="mod_wait_game_files">The game\'s files are being checked or updated. You can apply MODs when that finishes.</string>
+    <string name="mod_wait_game_install">The game is being installed. You can apply MODs when that finishes.</string>
+    <string name="mod_wait_other">Another task is running. You can apply MODs when it finishes.</string>
+    <string name="mod_wait_region">MODs are being changed. Change the region when that finishes.</string>
     <string name="install_shizuku">Install Shizuku (needed for MODs)</string>
     <string name="export_logs">Export Logs</string>
     <string name="diagnostics">Diagnostics</string>

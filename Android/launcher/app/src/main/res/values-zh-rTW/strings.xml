@@ -20,6 +20,12 @@
     <string name="restoring">還原中…</string>
     <string name="applied_restart">已套用 · 請重新啟動遊戲</string>
     <string name="mods_not_applied">尚未套用</string>
+    <string name="mod_wait_server_update">正在更新伺服器。完成後即可套用模組。</string>
+    <string name="mod_wait_uninstall">正在刪除檔案。完成後即可套用模組。</string>
+    <string name="mod_wait_game_files">正在檢查或更新遊戲檔案。完成後即可套用模組。</string>
+    <string name="mod_wait_game_install">正在安裝遊戲。完成後即可套用模組。</string>
+    <string name="mod_wait_other">正在執行其他操作。完成後即可套用模組。</string>
+    <string name="mod_wait_region">正在變更模組。完成後再變更地區。</string>
     <string name="install_shizuku">安裝 Shizuku（模組需要）</string>
     <string name="export_logs">匯出記錄</string>
     <string name="diagnostics">診斷</string>

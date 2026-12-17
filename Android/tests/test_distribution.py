@@ -113,6 +113,7 @@ script_dir=$(mktemp -d)
 {re.search(r"(?ms)^install_ubuntu\(\) \{\n.*?^\}\n", (ANDROID / "setup.sh").read_text(encoding="utf-8")).group(0)}
 phase() {{ :; }}
 need_network() {{ :; }}
+termux_install() {{ echo "UPGRADE:$*"; }}
 proot-distro() {{
   case "$1" in
     login) [[ {scenario} == usable ]] || {{ echo original-login-error >&2; return 1; }} ;;
@@ -129,6 +130,8 @@ ensure_distro
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual("INSTALL:ubuntu:24.04:infinite-loop" in result.stdout, scenario == "missing")
+                    # A proot-distro that is not the Python one (version 4) is upgraded before a first install only.
+                    self.assertEqual("UPGRADE:proot-distro" in result.stdout, scenario == "missing")
 
     def test_runtime_replacement_and_failed_build(self):
         self.require_real_symlinks()

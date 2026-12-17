@@ -97,6 +97,9 @@ ensure_distro() {
         return 1
     fi
     phase 'Installing Ubuntu' running
+    # proot-distro 4 (a shell script, on phones that installed it long ago) has neither image installs nor --name: bring
+    # it up to the bundled version 5 first, which also takes over containers it installed.
+    head -n 1 "$(command -v proot-distro)" 2>/dev/null | grep -q python || termux_install proot-distro
     install_ubuntu
 }
 

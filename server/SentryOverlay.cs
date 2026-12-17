@@ -41,9 +41,34 @@ internal static class SentryOverlay
         Console.SetOut(new SafeErrors(Console.Out));
     }
 
+    private static string? ServerRevision()
+    {
+        try
+        {
+            using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "server-revision"));
+            Span<byte> buffer = stackalloc byte[43];
+            int count = 0;
+            while (count < buffer.Length)
+            {
+                int read = file.Read(buffer[count..]);
+                if (read == 0) break;
+                count += read;
+            }
+            if (count == 41 && buffer[40] == (byte)'\n') count = 40;
+            else if (count == 42 && buffer[40] == (byte)'\r' && buffer[41] == (byte)'\n') count = 40;
+            if (count != 40) return null;
+            for (int i = 0; i < 40; i++)
+                if (!(buffer[i] >= (byte)'0' && buffer[i] <= (byte)'9') && !(buffer[i] >= (byte)'a' && buffer[i] <= (byte)'f')) return null;
+            return Encoding.ASCII.GetString(buffer[..40]);
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     private static void CopyRelease(SentryEvent source, SentryEvent target)
     {
-        if (source.Release is { } release && Regex.IsMatch(release, @"\A[A-Za-z0-9._-]{1,128}\z")) target.Release = release;
+        if (ServerRevision() is { } revision) target.Release = revision;
+        else if (source.Release is { } release && Regex.IsMatch(release, @"\A[A-Za-z0-9._-]{1,128}\z")) target.Release = release;
         if (source.Environment is { } environment && Regex.IsMatch(environment, @"\A[A-Za-z0-9._-]{1,64}\z")) target.Environment = environment;
     }
 

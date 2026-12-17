@@ -24,10 +24,17 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ingest)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 environment = dict(os.environ, SENTRY_DSN_SERVER=f"http://key@127.0.0.1:{server.server_port}/1",
                    SENTRY_RELEASE="smoke-release", SENTRY_ENVIRONMENT="smoke-env")
-run = subprocess.run(["dotnet", "run", "--project", str(pathlib.Path(__file__).parent)],
+project = pathlib.Path(__file__).parent
+build = subprocess.run(["dotnet", "build", str(project)], env=environment, capture_output=True, text=True, timeout=600)
+assert build.returncode == 0, build.stdout + build.stderr
+revision_file = project / "bin/Debug/net8.0/server-revision"
+revision = "a1" * 20
+revision_file.write_text(revision + "\n", encoding="ascii")
+run = subprocess.run(["dotnet", "run", "--project", str(project), "--no-build"],
                      env=environment, capture_output=True, text=True, timeout=600)
 sent = b"".join(received)
 assert run.returncode == 0, run.stdout + run.stderr
+assert revision.encode() in sent and b"smoke-release" not in sent, sent
 assert b"InvalidOperationException" in sent and b"ArgumentOutOfRangeException" in sent, sent
 assert b"LoginRequest" in sent and b"payload_length" in sent, sent
 assert b"Smoke.cs" in sent and b'"lineno":29' in sent and b'"lineno":33' in sent, sent
@@ -49,5 +56,13 @@ crash_sent = b"".join(received)
 assert crash.returncode != 0, crash.stdout + crash.stderr
 assert b"ArgumentException" in crash_sent and b"Smoke.cs" in crash_sent, crash_sent
 assert b"private-crash-payload" not in crash_sent, crash_sent
-assert b"smoke-release" in crash_sent and b"smoke-env" in crash_sent, crash_sent
+assert revision.encode() in crash_sent and b"smoke-env" in crash_sent, crash_sent
+revision_file.write_text("private-invalid-revision", encoding="ascii")
+received.clear()
+invalid = subprocess.run(["dotnet", "run", "--project", str(project), "--no-build"],
+                         env=environment, capture_output=True, text=True, timeout=600)
+invalid_sent = b"".join(received)
+assert invalid.returncode == 0, invalid.stdout + invalid.stderr
+assert b"private-invalid-revision" not in invalid_sent and b"smoke-release" in invalid_sent, invalid_sent
+revision_file.unlink()
 print("ok")

@@ -204,6 +204,7 @@ dpkg() { echo dpkg >> "$root/called"; [[ -e $root/healthy ]] || echo '??5.... /u
 apt-get() { echo apt-get >> "$root/called"; [[ " $* " == *" install "* ]] && touch "$root/healthy"; return 0; }
 phase() { printf '%s\n' "$1"; }
 die() { echo "$*" >&2; exit 1; }
+dpkg_finish() { :; }
 '''
         stamped = self.run_setup_helper("install_guest_packages", prelude + '''printf '%s\\n' "$manifest_id" > "$root/var/lib/infinite-loop-packages.id"
 set +e
@@ -477,6 +478,24 @@ install_ubuntu
                                             env=dict(os.environ, script_dir=str(root), distro="il", refuse=refuse))
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertEqual(expected, (root / "calls").read_text().splitlines())
+
+    def test_an_interrupted_package_install_is_finished_before_apt_runs(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        function = re.search(r"(?ms)^dpkg_finish\(\) \{\n.*?^\}\n", setup).group(0)
+        for audit, expected in (("", []), ("The following packages are only half configured", ["--force-confdef --force-confold --configure -a"])):
+            with self.subTest(audit=audit):
+                script = function + f"""
+calls=()
+dpkg() {{ if [[ $1 == --audit ]]; then printf '%s' '{audit}'; else calls+=("$*"); fi; }}
+dpkg_finish
+printf '%s\\n' "${{calls[@]}}"
+"""
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(expected, [line for line in result.stdout.splitlines() if line])
+        # In Termux before the bundled packages, and in the guest before each package install.
+        self.assertLess(setup.index("        dpkg_finish\n        if apt-get"), setup.index('pkg install -y "$@"'))
+        self.assertEqual(2, setup[setup.index("install_guest_packages() ("):setup.index("guest_install() (")].count("dpkg_finish"))
 
     def test_one_database_folder_is_never_created_or_removed_by_install(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")

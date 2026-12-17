@@ -50,6 +50,9 @@ termux_install() {
         mkdir -p "$state/lists/partial"
         local -a apt=(-o Dir::Etc::sourcelist="$state/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$state/lists"
             -o Acquire::Languages=none -o APT::Get::List-Cleanup=false)
+        # Termux closed during an earlier install leaves dpkg half done, and apt then refuses everything until
+        # `dpkg --configure -a` has run: finish that first (it does nothing when there is nothing to finish).
+        dpkg_finish
         if apt-get "${apt[@]}" update >/dev/null 2>&1 \
             && DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends \
                 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; then
@@ -61,6 +64,14 @@ termux_install() {
     fi
     pkg install -y "$@" || status=$?
     return "$status"
+}
+
+# Packages left unpacked but not configured by an install that was cut off (Termux swiped away, the phone restarted) are
+# configured now, with the configuration files kept as they are. Used in Termux and in the guest alike.
+dpkg_finish() {
+    [[ -n $(dpkg --audit 2>/dev/null) ]] || return 0
+    printf '%s\n' 'Finishing a package install that was interrupted.' >&2
+    DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a
 }
 
 # The release carries the Ubuntu 24.04 image (an OCI archive, the one the guest packages were resolved against), which
@@ -142,6 +153,7 @@ install_guest_packages() (
     if ! python3 -c 'import hashlib, json' 2>/dev/null; then
         (( ! check_only )) || return 42
         phase 'Installing system packages' running
+        dpkg_finish
         apt-get "${apt[@]}" update
         read -r -a roots < "$repo/install-roots.txt"
         DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --reinstall --no-install-recommends "${roots[@]}"
@@ -174,6 +186,7 @@ PY
     if (( ${#repairs[@]} )); then
         (( ! check_only )) || return 42
         phase 'Installing system packages' running
+        dpkg_finish
         apt-get "${apt[@]}" update
         DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --reinstall --allow-downgrades --no-install-recommends "${repairs[@]}"
         while IFS=$'\t' read -r name version file; do

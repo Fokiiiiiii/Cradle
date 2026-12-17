@@ -2232,13 +2232,14 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_stop), null, onlineServices == 0, getString(R.string.un_run), onlineServices > 0 && startDeadline == 0, () -> runTermuxStack(true)));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run), !modBusy && updatePhase == Phase.IDLE, () ->
-            runTermuxMods(new ModSelection(false, false))));
+        // Restoring MODs needs the server's files, so it cannot run once they are deleted.
+        content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run),
+            !modBusy && updatePhase == Phase.IDLE && !unDataDone && unBusy == 0, () -> runTermuxMods(new ModSelection(false, false))));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(R.string.un_delete), unBusy == 0, () ->
+        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(R.string.un_delete), serverDataDeletable(), () ->
             showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true)));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(R.string.un_delete), unBusy == 0, () ->
+        content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(R.string.un_delete), unBusy == 0 && !modBusy, () ->
             showDialog(getString(R.string.un_files), getString(R.string.un_confirm_files), getString(R.string.un_delete), this::deleteSharedFiles, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_app), getString(R.string.un_app_hint), false, getString(R.string.un_open), true, () ->
@@ -3716,8 +3717,17 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Deleting the server's files under a running server or a MOD operation would pull them from processes still using
+     * them, so the button waits until the row above it (Stop the server) is done and nothing else is running.
+     */
+    private boolean serverDataDeletable() {
+        return unBusy == 0 && updatePhase == Phase.IDLE && onlineServices == 0 && startDeadline == 0 && !modBusy
+            && !maintenanceRequested && !accountChanging && !accountDeleting;
+    }
+
     private void deleteServerData() {
-        if (updatePhase != Phase.IDLE || unBusy != 0) return;
+        if (!serverDataDeletable()) return;
         errorText = null;
         String script = "command -v flock >/dev/null || pkg install -y util-linux || exit $?; "
             + "mkdir -p -- \"$HOME/.cache\" && exec 8>\"$HOME/.cache/infinite-loop-runtime.lock\" || exit $?; "
@@ -3739,6 +3749,8 @@ public final class MainActivity extends Activity {
     }
 
     private void deleteSharedFiles() {
+        // MOD staging lives in this folder: never delete it under a MOD operation.
+        if (unBusy != 0 || modBusy) return;
         errorText = null;
         if (termuxScript("rm -rf /sdcard/Download/InfiniteLoop", 4)) {
             unBusy = 4;

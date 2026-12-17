@@ -12,7 +12,7 @@ from pathlib import Path
 class RelayRuntimeTests(unittest.TestCase):
     def test_an_unrelated_listener_does_not_hide_an_exited_relay(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")
-        relay = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group() for name in ("relay_spawn", "relay_launch", "relay_wait", "relay_start"))
+        relay = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group() for name in ("relay_spawn", "relay_launch", "relay_wait", "relay_start", "wait_listening"))
         alive = re.search(r"(?ms)^process_alive\(\) \{\n.*?^\}", setup).group()
         bash = shutil.which("bash")
         if bash is None:
@@ -43,7 +43,7 @@ relay_start "" local
         android = Path(__file__).parents[1]
         setup = (android / "setup.sh").read_text()
         functions = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group()
-                              for name in ("relay_spawn", "relay_launch", "process_alive"))
+                              for name in ("relay_spawn", "relay_launch", "process_alive", "wait_listening"))
         with socket.socket() as guard, tempfile.TemporaryDirectory() as directory:
             guard.bind(("127.0.0.1", 18085))
             guard.listen()

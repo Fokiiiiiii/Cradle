@@ -102,7 +102,9 @@ public final class MainActivity extends Activity {
     private static final String UPDATE_ACTION = "jp.cradle.link.UPDATE_RESULT";
     private static final String STATUS_ACTION = "jp.cradle.link.TERMUX_STATUS";
     private static final long SHIZUKU_CHECK_TIMEOUT_MS = 30_000;
-    private static final long START_TIMEOUT_MS = 120_000;
+    // The guest gives each service up to three minutes while its process lives and reports a failure at once; this window is
+    // the backstop for a start that stops making progress, and every service that comes online renews it.
+    private static final long START_TIMEOUT_MS = 200_000;
     /** How long "I pasted it" waits for Termux to answer before saying the command has not run. */
     private static final long BOOTSTRAP_CHECK_MS = 10_000;
     private static final long PROBE_INTERVAL_MS = 2_000;
@@ -240,6 +242,7 @@ public final class MainActivity extends Activity {
     private boolean probing;
     private long lastServiceCheckAt;
     private long startDeadline;
+    private int startProgress;
     private boolean stopping;
     private boolean stoppingRemote;
     private boolean lastTimedOut;
@@ -398,6 +401,7 @@ public final class MainActivity extends Activity {
             clientAuditPlan = savedInstanceState.getString("clientAuditPlan");
             clientAuditBytes = savedInstanceState.getLong("clientAuditBytes");
             startDeadline = savedInstanceState.getLong("startDeadline");
+            startProgress = savedInstanceState.getInt("startProgress");
             stopping = savedInstanceState.getBoolean("stopping");
             stoppingRemote = savedInstanceState.getBoolean("stoppingRemote");
             restartStackAfterStop = savedInstanceState.getBoolean("restartStackAfterStop");
@@ -2502,6 +2506,10 @@ public final class MainActivity extends Activity {
             if (startDeadline == 0) finishRuntimeUpdate(false, "Could not stop server");
             return;
         }
+        if (!stopping) {
+            startDeadline = RuntimeState.startDeadline(startDeadline, SystemClock.elapsedRealtime(), startProgress, online, START_TIMEOUT_MS);
+            startProgress = Math.max(startProgress, online);
+        }
         boolean ready = servicesReady();
         boolean finished = startDeadline != 0 && (stopping ? runtimeState.stopComplete(stoppingRemote, serviceUp[SERVICE_PORTS.length - 1], online) : ready);
         boolean timedOut = startDeadline != 0 && !finished && SystemClock.elapsedRealtime() >= startDeadline;
@@ -3493,6 +3501,7 @@ public final class MainActivity extends Activity {
         if (!stopRequested) getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("applied", proxy).apply();
         restartStackAfterStop = restart;
         startDeadline = SystemClock.elapsedRealtime() + START_TIMEOUT_MS;
+        startProgress = onlineServices;
         stopping = stopRequested;
         stoppingRemote = stopRequested && runtimeState.mode == RuntimeState.Mode.REMOTE;
         if (stopping) stopRelayVpn();
@@ -4636,6 +4645,7 @@ public final class MainActivity extends Activity {
         outState.putString("clientAuditPlan", clientAuditPlan);
         outState.putLong("clientAuditBytes", clientAuditBytes);
         outState.putLong("startDeadline", startDeadline);
+        outState.putInt("startProgress", startProgress);
         outState.putBoolean("stopping", stopping);
         outState.putBoolean("stoppingRemote", stoppingRemote);
         outState.putBoolean("restartStackAfterStop", restartStackAfterStop);

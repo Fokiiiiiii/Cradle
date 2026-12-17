@@ -99,6 +99,31 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
         return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
 
+    def test_a_slow_service_is_waited_for_while_it_lives(self):
+        prelude = """
+die() { echo "$*" >&2; exit 1; }
+process_alive() { kill -0 "$1" 2>/dev/null; }
+service_exited() { local code=0; wait "$2" || code=$?; die "$1 exited unexpectedly (exit $code)."; }
+flag=$(mktemp -u)
+listening() { [[ -e $flag.$1 ]]; }
+"""
+        # Up after 2 s, far past the old 20-poll budget per check in a slow phone's terms, and both ports are needed.
+        slow = self.run_setup_helper("wait_listening", prelude + """
+( sleep 1; : > "$flag.8080"; sleep 1; : > "$flag.2335"; exec sleep 30 ) >/dev/null 2>&1 &
+pid=$!
+wait_listening AscNet $pid 10 8080 2335 && echo online
+kill $pid
+rm -f "$flag".*
+""")
+        self.assertEqual(0, slow.returncode, slow.stderr)
+        self.assertIn("online", slow.stdout)
+        died = self.run_setup_helper("wait_listening", prelude + "( exit 3 ) &\nwait_listening Relay $! 10 18084 || echo gave-up\n")
+        self.assertNotEqual(0, died.returncode)
+        self.assertIn("Relay exited unexpectedly (exit 3).", died.stderr)
+        hung = self.run_setup_helper("wait_listening", prelude + "sleep 30 &\nwait_listening MongoDB $! 1 27017 || echo gave-up\nkill $!\n")
+        self.assertEqual(0, hung.returncode, hung.stderr)
+        self.assertIn("gave-up", hung.stdout)
+
     def test_a_start_takes_over_from_a_server_whose_termux_session_was_closed(self):
         with tempfile.TemporaryDirectory() as root:
             body = f"""

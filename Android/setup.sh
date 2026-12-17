@@ -19,6 +19,19 @@ service_exited() {
     wait "$pid" || code=$?
     die "$name exited unexpectedly (exit $code)."
 }
+# Waits while the service's process lives until all its ports answer, checking every 0.2 s. A service that dies is reported at
+# once, so the limit only catches one that hangs: a slow phone, or MongoDB recovering after Android killed it, is given time.
+wait_listening() {
+    local name=$1 pid=$2 deadline=$((SECONDS + $3)) port
+    shift 3
+    for port; do
+        until listening "$port"; do
+            process_alive "$pid" || service_exited "$name" "$pid"
+            (( SECONDS < deadline )) || return 1
+            sleep 0.2
+        done
+    done
+}
 phase() { current_phase=$1; printf 'phase=%s status=%s\n' "$1" "${2:-ok}"; }
 trap 'code=$?; failure "$code" "$LINENO" "$BASH_COMMAND"' ERR
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -459,12 +472,8 @@ MONGO_BOOTSTRAP
         --setParameter diagnosticDataCollectionEnabled=false \
         --dbpath "$base/db" --nounixsocket 3>&- 8>&- 9>&- > "$logs/mongodb.log" 2>&1 &
     db_pid=$!
-    for _ in {1..100}; do
-        if listening 27017; then break; fi
-        process_alive "$db_pid" || service_exited MongoDB "$db_pid"
-        sleep 0.2
-    done
-    listening 27017 || die "MongoDB did not start. See $logs/mongodb.log."
+    wait_listening MongoDB "$db_pid" 180 27017 \
+        || die "MongoDB did not start. See $logs/mongodb.log."
     phase 'MongoDB online'
 }
 
@@ -480,12 +489,7 @@ relay_spawn() {
         listening "$outbound_port" && die "Port $outbound_port is already in use."
         "$app/.venv/bin/python" "$helper" "$outbound_proxy" "$outbound_port" 3>&- 8>&- 9>&- > "$logs/outbound-proxy.log" 2>&1 &
         outbound_pid=$!
-        for _ in {1..100}; do
-            if listening "$outbound_port"; then break; fi
-            process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            sleep 0.2
-        done
-        listening "$outbound_port" || die 'Outbound proxy did not start.'
+        wait_listening 'Outbound proxy' "$outbound_pid" 60 "$outbound_port" || die 'Outbound proxy did not start.'
         process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
         mode="upstream:http://127.0.0.1:$outbound_port"
     fi
@@ -523,12 +527,8 @@ relay_check() {
 }
 
 relay_wait() {
-    for _ in {1..100}; do
-        if listening 18084; then break; fi
-        process_alive "$relay_pid" || service_exited Relay "$relay_pid"
-        sleep 0.2
-    done
-    listening 18084 || die "Relay did not start. See $logs/relay.log."
+    wait_listening Relay "$relay_pid" 60 18084 || die "Relay did not start. See $logs/relay.log."
+    # The port can belong to something else: the relay itself must still be running.
     process_alive "$relay_pid" || service_exited Relay "$relay_pid"
     phase 'Relay online'
 }
@@ -650,12 +650,7 @@ guest_start() {
     phase 'Starting AscNet' running
     dotnet ./AscNet.dll --urls http://127.0.0.1:8080 <&3 3>&- 8>&- 9>&- &
     game_pid=$!
-    for _ in {1..150}; do
-        if listening 8080 && listening 2335; then break; fi
-        process_alive "$game_pid" || service_exited AscNet "$game_pid"
-        sleep 0.2
-    done
-    listening 8080 && listening 2335 || die 'AscNet did not start. See start-cradle.log.'
+    wait_listening AscNet "$game_pid" 120 8080 2335 || die 'AscNet did not start. See start-cradle.log.'
     phase 'AscNet online'
     publish_runtime local
     local tick=0

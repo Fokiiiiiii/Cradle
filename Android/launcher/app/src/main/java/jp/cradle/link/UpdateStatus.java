@@ -37,6 +37,14 @@ final class UpdateStatus {
         return result != null && !"0".equals(result) && !"interrupted".equals(result);
     }
 
+    /**
+     * Whether an answer tagged with update operation {@code reported} belongs to the update now running ({@code current},
+     * empty when none): a late answer from an earlier update must not end the one started after it.
+     */
+    static boolean belongsTo(String current, String reported) {
+        return current != null && !current.isEmpty() && current.equals(reported);
+    }
+
     /** The failure detail for ErrorHints when only this status is known: the exit code and, if given, the reason. */
     String failureDetail() {
         if ("interrupted".equals(result)) return "Runtime update interrupted";

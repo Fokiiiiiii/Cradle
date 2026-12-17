@@ -5139,7 +5139,7 @@ public final class MainActivity extends Activity {
         ui.postDelayed(updateProgressPoll, 2000);
         refreshServerButton();
         // Nothing reached Termux: its own fix (install, enable, allow, open Termux), never "check your connection".
-        if (!runTermuxCommand(arguments, new Intent(UPDATE_ACTION)))
+        if (!runTermuxCommand(arguments, new Intent(UPDATE_ACTION).putExtra("operation", runtimeUpdate.operation())))
             finishRuntimeUpdate(false, termuxSendFailureCode(), "Runtime update could not be sent to Termux: " + termuxRefusal());
     }
 
@@ -5834,6 +5834,15 @@ public final class MainActivity extends Activity {
             } else if (status.step != null && LogFolder.progressFromStatus(savedLogFolder() != null, logFolderReadable)) {
                 showUpdateProgress(status.step, status.phases);
             }
+            return;
+        }
+        if (UPDATE_ACTION.equals(intent.getAction()) && updatePhase == Phase.INSTALLING
+                && !UpdateStatus.belongsTo(runtimeUpdate.operation(), intent.getStringExtra("operation"))) {
+            // A late result of an update that already ended (by the journal's grace timeout, say) before "Try again".
+            ignoredResult(UPDATE_ACTION, "it is from another update (operation " + LogDetail.prefix(intent.getStringExtra("operation"))
+                + ", running " + LogDetail.prefix(runtimeUpdate.operation()) + ")");
+            intent.setAction(null);
+            intent.removeExtra("result");
             return;
         }
         if (UPDATE_ACTION.equals(intent.getAction()) && updatePhase == Phase.INSTALLING) {

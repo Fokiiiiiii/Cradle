@@ -10,6 +10,18 @@ import org.junit.Test;
 
 public class UpdateStatusTest {
     @Test
+    public void onlyTheRunningUpdatesOwnAnswerCounts() {
+        assertTrue(UpdateStatus.belongsTo("b2c1-new", "b2c1-new"));
+        // A late answer of the update that ended before "Try again" started this one.
+        assertFalse(UpdateStatus.belongsTo("b2c1-new", "a9f0-old"));
+        // An answer without an operation (sent by an older launcher) or with no update running.
+        assertFalse(UpdateStatus.belongsTo("b2c1-new", null));
+        assertFalse(UpdateStatus.belongsTo("", ""));
+        assertFalse(UpdateStatus.belongsTo("", "a9f0-old"));
+        assertFalse(UpdateStatus.belongsTo(null, null));
+    }
+
+    @Test
     public void anEndedUpdateGivesItsResultAndNoProgress() {
         assertEquals("0", UpdateStatus.parse("0").result);
         assertEquals("3", UpdateStatus.parse("3").result);

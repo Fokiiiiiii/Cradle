@@ -45,6 +45,12 @@
     <string name="notify_server_stopped">Tap to open Infinite Loop and start it again.</string>
     <string name="notify_channel_installs">Installs</string>
     <string name="notify_install_confirm">Tap to finish installing</string>
+    <string name="notify_relay_stop">Stop</string>
+    <string name="notify_relay_revoked_title">Game connection turned off</string>
+    <string name="notify_relay_revoked">Tap to open Infinite Loop, then tap Play to connect again.</string>
+    <string name="game_close_title">Close the game?</string>
+    <string name="game_close_body">The game is running. This will close it.</string>
+    <string name="game_close_continue">Continue</string>
     <string name="install_conflict">A copy of this app from another source is already installed, so this one could not be installed. Remove the old copy, then try again.</string>
     <string name="install_incompatible">This app can\'t be installed on this phone.</string>
     <string name="install_failed_storage">Not enough storage to install. Tap Free up space, delete something, then try again.</string>

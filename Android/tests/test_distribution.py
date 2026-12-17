@@ -23,7 +23,12 @@ class DistributionTests(unittest.TestCase):
         activity = (ANDROID / 'launcher/app/src/main/java/jp/cradle/link/MainActivity.java').read_text(encoding='utf-8')
         home = activity[activity.index('    private void renderMain()'):activity.index('    private View thinBar(')]
         self.assertIn('runtimeState.canStop(', home)
-        self.assertIn('getString(R.string.stop_server), () -> runTermuxStack(true)', home)
+        self.assertIn('getString(R.string.stop_server), this::stopServerByUser)', home)
+        # The Stop button asks before it closes a running game, then stops the server.
+        stop = activity[activity.index('    private void stopServerByUser()'):]
+        stop = stop[:stop.index('\n    }\n')]
+        self.assertIn('askBeforeClosingGame(GameGuard.Action.STOP_SERVER', stop)
+        self.assertIn('runTermuxStack(true)', stop)
         callback = activity[activity.index('        if (RUNTIME_STATE_ACTION.equals(intent.getAction()))'):]
         callback = callback[:callback.index('        if (ACCOUNT_CREATE_ACTION.equals(intent.getAction()))')]
         self.assertIn('refreshServerButton()', callback)

@@ -45,6 +45,12 @@
     <string name="notify_server_stopped">タップして Infinite Loop を開き、もう一度起動してください。</string>
     <string name="notify_channel_installs">インストール</string>
     <string name="notify_install_confirm">タップしてインストールを完了</string>
+    <string name="notify_relay_stop">停止</string>
+    <string name="notify_relay_revoked_title">ゲーム接続がオフになりました</string>
+    <string name="notify_relay_revoked">タップして Infinite Loop を開き、「プレイ」をタップするともう一度接続できます。</string>
+    <string name="game_close_title">ゲームを終了しますか？</string>
+    <string name="game_close_body">ゲームが起動中です。この操作でゲームが終了します。</string>
+    <string name="game_close_continue">続ける</string>
     <string name="install_failed_detail">インストールに失敗しました: %1$s</string>
     <string name="step_termux_missing">1 · Termuxをインストール</string>
     <string name="step_termux_missing_hint">Termuxをダウンロードします。次の画面で「インストール」をタップしてください。</string>

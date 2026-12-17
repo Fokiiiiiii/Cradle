@@ -13,7 +13,7 @@ import android.widget.Toast;
 
 public final class InstallResultReceiver extends BroadcastReceiver {
     private static final String CHANNEL = "install";
-    private static final int NOTIFICATION_ID = 2;
+    private static final int NOTIFICATION_ID = NotificationIds.INSTALL_CONFIRM;
     /**
      * The last refused install ({@link InstallFailure#detail}), kept until the launcher shows it in its error area: a
      * toast vanishes, and the launcher may be closed when the installer answers. A new install session clears it.

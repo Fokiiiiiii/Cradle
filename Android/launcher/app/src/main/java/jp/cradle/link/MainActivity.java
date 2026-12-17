@@ -87,6 +87,8 @@ public final class MainActivity extends Activity {
     private static final int OFFICIAL_APK_REQUEST = 19;
     private static final int OFFICIAL_UNINSTALL_REQUEST = 20;
     private static final int NOTIFICATION_PERMISSION_REQUEST = 21;
+    /** The VPN consent asked at the PLAY tap (see {@link #askPlayQuestions}); {@link #VPN_REQUEST} is the later fallback. */
+    private static final int PLAY_VPN_REQUEST = 22;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
     private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
@@ -290,6 +292,13 @@ public final class MainActivity extends Activity {
     private final boolean[] serviceUp = new boolean[SERVICE_PORTS.length];
     private long runningSince;
     private boolean vpnConnected;
+    /** Asks before an action would close the running game (see {@link #askBeforeClosingGame}). */
+    private final GameGuard gameGuard = new GameGuard();
+    private Dialog gameGuardDialog;
+    /** The system question PLAY is waiting for (a request code), or 0; its answer carries the PLAY on. */
+    private int playQuestion;
+    /** One-shot: the VPN consent was just given at the PLAY tap, so the PLAY it carries on does not ask for it again. */
+    private boolean playVpnAnswered;
     private String errorText;
     /** Downloads of Termux or Shizuku that failed in a row; from the second one a direct APK link is offered too. */
     private int dependencyFailures;
@@ -535,7 +544,6 @@ public final class MainActivity extends Activity {
             int region = startupRegion(saved);
             if (region >= 0) selectedRegionIndex = region;
         }
-        if (savedInstanceState == null) requestNotificationsOnce();
         readJobs();
         long expires = runtimeUpdate.expires();
         if (expires > 0) {
@@ -576,6 +584,7 @@ public final class MainActivity extends Activity {
             + describeIntent(getIntent()) + " screen=" + screen + " stack=" + backStack + " region=" + selectedRegion().name
             + " theme=" + Palette.theme(this) + " lang=" + Palette.prefs(this).getString("lang", "") + " runtimeUpdateExpires="
             + (expires > 0 ? seconds(expires - System.currentTimeMillis()) : "none") + " taskRoot=" + isTaskRoot() + heapNow());
+        openMainIfFromAlert(getIntent(), "onCreate");
         showAvailableUpdate();
         refreshWizard();
     }
@@ -794,7 +803,7 @@ public final class MainActivity extends Activity {
         primary.setEnabled(home.enabled);
         actions.addView(primary);
         if (runtimeState.canStop(busy || accountDeleting || accountChanging || maintenanceRequested, playStep != 0, onlineServices)) {
-            actions.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), () -> runTermuxStack(true)));
+            actions.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), this::stopServerByUser));
         }
         content.addView(actions);
 
@@ -1120,7 +1129,7 @@ public final class MainActivity extends Activity {
         if (appUpdating) content.addView(thinBar("app", appFraction));
         if (runtimeOutdated() && updatePhase == Phase.IDLE) {
             Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdate);
-            action.setEnabled(startDeadline == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging);
+            action.setEnabled(startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging);
             UpdateChecker.ServerBuild build = cachedServerBuild();
             String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
             content.addView(w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null));
@@ -1992,20 +2001,23 @@ public final class MainActivity extends Activity {
         setClientNotice(region, getString(R.string.client_audit_failed), true, true, ErrorHints.Fix.EXPORT_LOGS);
     }
 
+    private void chooseRegion(int position) {
+        if (position == selectedRegionIndex) return;
+        if (askBeforeClosingGame(GameGuard.Action.REGION, () -> chooseRegion(position))) return;
+        stopRelayVpn();
+        selectedRegionIndex = position;
+        getPreferences(MODE_PRIVATE).edit().putString("regionPackage", REGIONS[position].packageName).apply();
+        refreshWizard();
+        if (typingAddress()) render();
+    }
+
     private void renderRegion() {
         addSubScreenBar(getString(R.string.settings_game_connection));
         content.addView(w.section(getString(R.string.region)));
         content.addView(w.divider());
         for (int index = 0; index < REGIONS.length; index++) {
             int position = index;
-            content.addView(w.radioRow(REGIONS[index].name, null, index == selectedRegionIndex, () -> {
-                if (position == selectedRegionIndex) return;
-                stopRelayVpn();
-                selectedRegionIndex = position;
-                getPreferences(MODE_PRIVATE).edit().putString("regionPackage", REGIONS[position].packageName).apply();
-                refreshWizard();
-                if (typingAddress()) render();
-            }));
+            content.addView(w.radioRow(REGIONS[index].name, null, index == selectedRegionIndex, () -> chooseRegion(position)));
             content.addView(w.divider());
         }
         SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
@@ -2034,25 +2046,7 @@ public final class MainActivity extends Activity {
             if (!focused && view == addressField) commitAddress();
         });
         addressField = address;
-        content.addView(w.toggleRow(getString(R.string.custom_server), getString(R.string.custom_server_note), enabled, checked -> {
-            commitAddress();
-            if (checked && RuntimeState.origin(typedAddress().trim()) == null) {
-                // Never on without a usable address: PLAY would only fail. The toggle stays off and the field asks.
-                addressInsist = true;
-                render();
-                EditText field = addressField;
-                if (field != null) {
-                    field.requestFocus();
-                    field.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
-                        .showSoftInput(field, 0));
-                }
-                return;
-            }
-            prefs.edit().putBoolean("enabled", checked).apply();
-            stopRelayVpn();
-            errorText = null;
-            render();
-        }));
+        content.addView(w.toggleRow(getString(R.string.custom_server), getString(R.string.custom_server_note), enabled, this::setCustomServer));
         content.addView(w.divider());
         body.addView(address);
         hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
@@ -2068,6 +2062,32 @@ public final class MainActivity extends Activity {
         content.addView(w.row(getString(R.string.outbound_proxy), status,
             proxy == null ? pal.bad : pal.sub, w.chevronBox(), this::showOutboundProxyDialog));
         content.addView(w.divider());
+    }
+
+    private void setCustomServer(boolean checked) {
+        // Turning it on without a usable address changes nothing (the field asks below); anything else restarts the relay.
+        boolean changes = !checked || RuntimeState.origin(typedAddress().trim()) != null;
+        if (changes && askBeforeClosingGame(GameGuard.Action.CUSTOM_SERVER, () -> setCustomServer(checked))) {
+            render(); // the switch already moved: show the saved state while the question is open
+            return;
+        }
+        commitAddress();
+        if (checked && RuntimeState.origin(typedAddress().trim()) == null) {
+            // Never on without a usable address: PLAY would only fail. The toggle stays off and the field asks.
+            addressInsist = true;
+            render();
+            EditText field = addressField;
+            if (field != null) {
+                field.requestFocus();
+                field.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .showSoftInput(field, 0));
+            }
+            return;
+        }
+        getSharedPreferences("public-server", MODE_PRIVATE).edit().putBoolean("enabled", checked).apply();
+        stopRelayVpn();
+        errorText = null;
+        render();
     }
 
     private void renderAccount() {
@@ -2334,16 +2354,40 @@ public final class MainActivity extends Activity {
      * usable, or empty while the custom server is off. A running relay stops only when the address it serves changed.
      */
     private void commitAddress() {
+        commitAddress(true);
+    }
+
+    /**
+     * {@code mayAsk}: false when the launcher is going to the background, where no question can be answered: a change
+     * that would close the running game then stays typed, unsaved, and is asked about when typing ends next time.
+     */
+    private void commitAddress(boolean mayAsk) {
         if (addressDraft == null) return;
         String text = addressDraft.trim();
         SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
         boolean enabled = prefs.getBoolean("enabled", false);
         if (RuntimeState.origin(text) == null && !(text.isEmpty() && !enabled)) return;
         if (text.equals(prefs.getString("address", "").trim())) return;
+        boolean relayChanges = enabled && !java.util.Objects.equals(customAddress(), RuntimeState.origin(text));
+        if (relayChanges && !mayAsk && GameProxyVpnService.isConnected()) {
+            LauncherLog.event("guard", "Custom server address left unsaved while the app goes to the background: it would close the running game");
+            return;
+        }
+        // "Cancel" puts the saved address back in the field: nothing changed.
+        if (relayChanges && askBeforeClosingGame(GameGuard.Action.ADDRESS, () -> saveAddress(text), () -> {
+            addressDraft = null;
+            if (screen == Screen.REGION) render();
+        })) return;
+        saveAddress(text);
+    }
+
+    private void saveAddress(String text) {
+        SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
+        if (text.equals(prefs.getString("address", "").trim())) return;
         String before = customAddress();
         prefs.edit().putString("address", text).apply();
         if (errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText) errorText = null;
-        if (enabled && !java.util.Objects.equals(before, customAddress())) {
+        if (prefs.getBoolean("enabled", false) && !java.util.Objects.equals(before, customAddress())) {
             record("Custom server address changed");
             stopRelayVpn();
         }
@@ -2383,7 +2427,7 @@ public final class MainActivity extends Activity {
         }));
         if (runtimeState.canStop(startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || accountChanging || maintenanceRequested,
                 playStep != 0, onlineServices)) {
-            body.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), () -> runTermuxStack(true)));
+            body.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), this::stopServerByUser));
         }
         content.addView(body);
         content.addView(w.divider());
@@ -2522,7 +2566,7 @@ public final class MainActivity extends Activity {
             content.addView(errorBox);
         }
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_stop), null, onlineServices == 0, getString(R.string.un_run), onlineServices > 0 && startDeadline == 0, () -> runTermuxStack(true)));
+        content.addView(unRow(getString(R.string.un_stop), null, onlineServices == 0, getString(R.string.un_run), onlineServices > 0 && startDeadline == 0, this::stopServerByUser));
         content.addView(w.divider());
         // Restoring MODs needs the server's files, so it cannot run once they are deleted.
         content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run),
@@ -2561,12 +2605,53 @@ public final class MainActivity extends Activity {
         showDialog(title, body, positive, yes, cancellable, false);
     }
 
+    /**
+     * While the game is connected, asks once before {@code action} closes it. True when the caller must stop here: the
+     * question is shown (or was already open from an earlier tap). On "Continue", {@code retry} runs the action again,
+     * this time without asking; "Cancel" changes nothing.
+     */
+    private boolean askBeforeClosingGame(GameGuard.Action action, Runnable retry) {
+        return askBeforeClosingGame(action, retry, null);
+    }
+
+    /** {@code cancelled}, if given, runs when the question is closed without "Continue". */
+    private boolean askBeforeClosingGame(GameGuard.Action action, Runnable retry, Runnable cancelled) {
+        boolean open = gameGuardDialog != null && gameGuardDialog.isShowing();
+        GameGuard.Decision decision = gameGuard.check(GameProxyVpnService.isConnected(), open);
+        if (decision == GameGuard.Decision.PROCEED) return false;
+        if (decision == GameGuard.Decision.WAIT) {
+            LauncherLog.event("guard", action + " waits: the close-the-game question is already open");
+            return true;
+        }
+        LauncherLog.event("guard", action + " would close the running game: asking first");
+        boolean[] confirmed = {false};
+        Dialog dialog = showDialog(getString(R.string.game_close_title), getString(R.string.game_close_body),
+            getString(R.string.game_close_continue), () -> {
+                confirmed[0] = true;
+                LauncherLog.event("guard", action + ": the user chose to close the game");
+                gameGuard.runConfirmed(retry);
+            }, true, true);
+        dialog.setOnDismissListener(ignored -> {
+            if (confirmed[0] || destroyed) return;
+            LauncherLog.event("guard", action + ": not done, the game keeps running");
+            if (cancelled != null) cancelled.run();
+        });
+        gameGuardDialog = dialog;
+        return true;
+    }
+
+    /** The "Stop" buttons: stopping the server also ends a running game, so that is asked first. */
+    private void stopServerByUser() {
+        if (askBeforeClosingGame(GameGuard.Action.STOP_SERVER, this::stopServerByUser)) return;
+        runTermuxStack(true);
+    }
+
     /** {@code destructive}: the confirm button deletes something and is red; any other confirm keeps the normal colour. */
-    private void showDialog(CharSequence title, CharSequence body, CharSequence positive, Runnable yes, boolean cancellable,
-                            boolean destructive) {
+    private Dialog showDialog(CharSequence title, CharSequence body, CharSequence positive, Runnable yes, boolean cancellable,
+                              boolean destructive) {
         TextView message = w.paragraph(body, pal.sub);
         message.setPadding(0, w.dp(12), w.dp(8), w.dp(8));
-        showDialog(title, message, positive, () -> {
+        return showDialog(title, message, positive, () -> {
             if (yes != null) yes.run();
             return true;
         }, cancellable, destructive ? pal.bad : pal.ink);
@@ -3532,6 +3617,8 @@ public final class MainActivity extends Activity {
             openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
+        // Installing replaces this app's process, and with it the game's connection.
+        if (askBeforeClosingGame(GameGuard.Action.APP_UPDATE, this::installAppUpdate)) return;
         String repository = getString(R.string.update_repository);
         Context app = getApplicationContext();
         String flow = LogFlow.start("app-update", "to " + tag);
@@ -3872,6 +3959,7 @@ public final class MainActivity extends Activity {
             refreshWizard();
             return;
         }
+        if (!askPlayQuestions()) return;
         if (serviceProbeStale()) {
             playBegun = false;
             playFlow = LogFlow.restart(playFlow, "play", "region " + selectedRegion().name + "; waiting for a fresh service check");
@@ -3882,6 +3970,53 @@ public final class MainActivity extends Activity {
             return;
         }
         beginPlay();
+    }
+
+    /**
+     * Asks, at the PLAY tap, the system questions PLAY needs: the notification permission once (never blocking PLAY),
+     * then the VPN consent, so that no dialog pops up minutes later once the server is ready. False while a question is
+     * on screen; its answer carries the PLAY on (see onRequestPermissionsResult and onActivityResult).
+     */
+    private boolean askPlayQuestions() {
+        boolean vpnAnswered = playVpnAnswered;
+        playVpnAnswered = false;
+        boolean notificationsNeeded = android.os.Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED;
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        Intent consent = vpnAnswered ? null : VpnService.prepare(this);
+        PlayGate.Step step = PlayGate.next(notificationsNeeded, setup.getBoolean("notificationsAsked", false),
+            installed(clientPackage(selectedRegion())), consent != null, playQuestion != 0);
+        switch (step) {
+            case WAIT:
+                LauncherLog.event("play", "PLAY tap ignored: still waiting for the answer to " + requestName(playQuestion));
+                return false;
+            case ASK_NOTIFICATIONS:
+                // Asked once, ever: a refusal is not asked again, and PLAY goes on either way.
+                setup.edit().putBoolean("notificationsAsked", true).apply();
+                playQuestion = NOTIFICATION_PERMISSION_REQUEST;
+                LauncherLog.event("play", "PLAY asks for the notification permission first (any answer goes on)");
+                requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, NOTIFICATION_PERMISSION_REQUEST);
+                return false;
+            case ASK_VPN:
+                try {
+                    startActivityForResult(consent, PLAY_VPN_REQUEST);
+                    playQuestion = PLAY_VPN_REQUEST;
+                    LauncherLog.event("play", "PLAY asks for the VPN consent before starting the server");
+                    return false;
+                } catch (RuntimeException unavailable) {
+                    // The consent screen could not open here: the start goes on and asks again once the server is up.
+                    logThrowable("vpn", "VPN consent screen could not open at the PLAY tap", unavailable);
+                    return true;
+                }
+            default:
+                return true;
+        }
+    }
+
+    /** The answer to a question {@link #askPlayQuestions} asked: PLAY goes on from where the tap left it. */
+    private void continuePlayAfterQuestion(String answer) {
+        LauncherLog.event("play", answer + "; " + (playStep == 0 ? "PLAY goes on" : "PLAY already running (step " + playStep + ")"));
+        if (playStep == 0) togglePlay();
     }
 
     private boolean serviceProbeStale() {
@@ -4263,6 +4398,8 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_UPDATE_PERMISSION_REQUEST);
             return;
         }
+        // The update stops the server first.
+        if (askBeforeClosingGame(GameGuard.Action.SERVER_UPDATE, this::requestRuntimeUpdate)) return;
         selectRuntimeUpdate();
     }
 
@@ -4354,6 +4491,8 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_MOD_PERMISSION_REQUEST);
             return;
         }
+        // Applying or restoring MODs stops the game (setup.sh: modctl stop).
+        if (askBeforeClosingGame(GameGuard.Action.MODS, () -> runTermuxMods(selection))) return;
         Intent command = new Intent("com.termux.RUN_COMMAND");
         command.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService");
         command.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
@@ -4630,19 +4769,6 @@ public final class MainActivity extends Activity {
             logThrowable("ui", "Fix " + fix + " could not open", error);
             Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
         }
-    }
-
-    /**
-     * Android 13+ drops the "tap to finish installing" and relay notifications until they are allowed. Ask once, on a
-     * fresh start; the answer never blocks anything, and a refusal is not asked again.
-     */
-    private void requestNotificationsOnce() {
-        if (android.os.Build.VERSION.SDK_INT < 33
-            || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) return;
-        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
-        if (setup.getBoolean("notificationsAsked", false)) return;
-        setup.edit().putBoolean("notificationsAsked", true).apply();
-        requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, NOTIFICATION_PERMISSION_REQUEST);
     }
 
     private void requestTermuxPermissionWithFallback() {
@@ -5173,6 +5299,27 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         LauncherLog.event("life", "onNewIntent " + describeIntent(intent) + " screen=" + screen);
         setIntent(intent);
+        if (openMainIfFromAlert(intent, "onNewIntent")) render();
+    }
+
+    /**
+     * Opened from an alert notification ("the game server stopped", "game connection turned off"): the main screen,
+     * where that problem and its fix are shown, instead of the sub-screen that happened to be open. True when it moved.
+     */
+    private boolean openMainIfFromAlert(Intent intent, String when) {
+        boolean fromAlert;
+        try {
+            fromAlert = intent != null && intent.getBooleanExtra(NotificationIds.EXTRA_FROM_ALERT, false);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        if (!fromAlert) return false;
+        intent.removeExtra(NotificationIds.EXTRA_FROM_ALERT);
+        LauncherLog.event("nav", "opened from an alert notification (" + when + "): main screen instead of " + screen
+            + " (depth " + backStack.size() + ")");
+        backStack.clear();
+        screen = Screen.MAIN;
+        return true;
     }
 
     @Override
@@ -5187,7 +5334,13 @@ public final class MainActivity extends Activity {
         }
         LauncherLog.event("perm", requestName(requestCode) + "(" + requestCode + ") answered: "
             + (answers.length() == 0 ? "cancelled, no answer" : answers) + " screen=" + screen);
-        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) return;
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+            // Granted or not, PLAY goes on: the notifications only tell about problems while the game runs.
+            // Only PLAY asks this question (askPlayQuestions).
+            playQuestion = 0;
+            continuePlayAfterQuestion("Notification question answered");
+            return;
+        }
         if (requestCode == WIZARD_PERMISSION_REQUEST) {
             boolean allowed = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
             // The "Allow" fix worked: its error no longer applies.
@@ -5263,6 +5416,16 @@ public final class MainActivity extends Activity {
             prepareOfficialApks(resultCode == RESULT_OK ? data : null);
         } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
             completeOfficialUninstall(resultCode);
+        } else if (requestCode == PLAY_VPN_REQUEST) {
+            playQuestion = 0;
+            if (resultCode == RESULT_OK) {
+                playVpnAnswered = true;
+                continuePlayAfterQuestion("VPN consent given at the PLAY tap");
+            } else {
+                LauncherLog.event("play", "VPN consent refused at the PLAY tap: nothing was started");
+                reportError("VPN_DENIED", "VPN consent not granted");
+                refreshWizard();
+            }
         } else if (requestCode == VPN_REQUEST && resultCode == RESULT_OK) {
             if (playStep == 2) startRelayVpn();
         } else if (requestCode == VPN_REQUEST) {
@@ -5786,6 +5949,7 @@ public final class MainActivity extends Activity {
             case WIZARD_PERMISSION_REQUEST: return "WIZARD_PERMISSION";
             case CLIENT_CDN_PERMISSION_REQUEST: return "CLIENT_CDN_PERMISSION";
             case NOTIFICATION_PERMISSION_REQUEST: return "NOTIFICATION_PERMISSION";
+            case PLAY_VPN_REQUEST: return "PLAY_VPN";
             default: return "request";
         }
     }
@@ -5920,6 +6084,12 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         LauncherLog.event("life", "onResume screen=" + screen + heapNow());
+        // Answers arrive before onResume: a question still marked open here lost its answer (the system screen was
+        // closed some other way), and must not leave PLAY ignoring taps for good. The next tap asks again if needed.
+        if (playQuestion != 0) {
+            LauncherLog.event("play", "No answer came for " + requestName(playQuestion) + "; PLAY can be tapped again");
+            playQuestion = 0;
+        }
     }
 
     @Override
@@ -6311,7 +6481,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         LauncherLog.event("life", "onStop screen=" + screen + " finishing=" + isFinishing()
             + " changingConfigurations=" + isChangingConfigurations() + busyFlags());
-        commitAddress();
+        commitAddress(false);
         getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
         visible = false;
         lastServiceCheckAt = 0;

@@ -45,6 +45,12 @@
     <string name="notify_server_stopped">點按開啟 Infinite Loop 並重新啟動。</string>
     <string name="notify_channel_installs">安裝</string>
     <string name="notify_install_confirm">點按以完成安裝</string>
+    <string name="notify_relay_stop">停止</string>
+    <string name="notify_relay_revoked_title">遊戲連線已關閉</string>
+    <string name="notify_relay_revoked">點按開啟 Infinite Loop，然後點按「開始遊戲」即可重新連線。</string>
+    <string name="game_close_title">要關閉遊戲嗎？</string>
+    <string name="game_close_body">遊戲正在執行。繼續操作會關閉遊戲。</string>
+    <string name="game_close_continue">繼續</string>
     <string name="install_failed_detail">安裝失敗:%1$s</string>
     <string name="step_termux_missing">1 · 安裝 Termux</string>
     <string name="step_termux_missing_hint">下載 Termux。請在下一個畫面點選「安裝」。</string>

@@ -23,7 +23,8 @@ public final class GameProxyVpnService extends VpnService {
     static final String DROPPED_KEY = "serverDropped";
     private static final String CHANNEL_ID = "cradle-link";
     private static final String ALERT_CHANNEL_ID = "cradle-link-alert";
-    private static final int ALERT_ID = 2;
+    /** Sent by the "Stop" action of the ongoing notification: closes the game connection cleanly. */
+    static final String ACTION_STOP = "jp.cradle.link.STOP_RELAY";
     private static volatile GameProxyVpnService active;
     private static final AtomicReference<String> lastError = new AtomicReference<>();
     private ParcelFileDescriptor tunnel;
@@ -88,6 +89,15 @@ public final class GameProxyVpnService extends VpnService {
         LogDetail.event("vpn", "service start: intent " + (intent == null ? "null (restarted by Android)" : "action " + intent.getAction()
             + ", game " + intent.getStringExtra("gamePackage")) + ", flags " + flags + ", startId " + startId + ", tunnel "
             + (tunnel == null ? "none" : "open for " + appliedPackage));
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            // The player is done (the game is closed, or they want the connection off): without this the VPN stayed
+            // up for hours and later reported the server as stopped.
+            LogDetail.event("vpn", "stop requested from the notification" + (tunnel == null ? " (no tunnel open)" : " for " + appliedPackage));
+            closeTunnel();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         try {
             String gamePackage = intent == null ? "" : intent.getStringExtra("gamePackage");
             if (gamePackage == null || gamePackage.isBlank()) throw new IllegalArgumentException("Game package missing");
@@ -96,7 +106,7 @@ public final class GameProxyVpnService extends VpnService {
                 closeTunnel();
             }
             if (tunnel == null) {
-                startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                startForeground(NotificationIds.RELAY_ACTIVE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
                 LogDetail.event("vpn", "foreground started (special use); building tunnel: session \"Infinite Loop\", "
                     + "address " + LogDetail.address(TUNNEL_ADDRESS) + "/32, no routes, no DNS, allowed application " + gamePackage
                     + ", HTTP proxy " + LogDetail.address(PROXY_HOST + ":" + PROXY_PORT));
@@ -108,6 +118,8 @@ public final class GameProxyVpnService extends VpnService {
                     .setHttpProxy(ProxyInfo.buildDirectProxy(PROXY_HOST, PROXY_PORT))
                     .establish();
                 if (tunnel != null) {
+                    // A new connection makes an earlier "connection turned off" notice untrue.
+                    getSystemService(NotificationManager.class).cancel(NotificationIds.RELAY_REVOKED);
                     appliedPackage = gamePackage;
                     active = this;
                     tunnelAt = LogDetail.now();
@@ -146,7 +158,44 @@ public final class GameProxyVpnService extends VpnService {
         // Tapping the notification brings the launcher back, where the relay can be stopped.
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (open != null) builder.setContentIntent(android.app.PendingIntent.getActivity(this, 0, open, android.app.PendingIntent.FLAG_IMMUTABLE));
+        Intent stop = new Intent(this, GameProxyVpnService.class).setAction(ACTION_STOP);
+        builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, getString(R.string.notify_relay_stop),
+            android.app.PendingIntent.getService(this, 0, stop, android.app.PendingIntent.FLAG_IMMUTABLE)).build());
         return builder.build();
+    }
+
+    /** The launcher, opened from an alert, on its main screen (where the alert's error is shown) even if it was elsewhere. */
+    private android.app.PendingIntent openFromAlert(int requestCode) {
+        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (open == null) return null;
+        open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(NotificationIds.EXTRA_FROM_ALERT, true);
+        return android.app.PendingIntent.getActivity(this, requestCode, open,
+            android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** A high-importance notice with one plain line; tapping it opens the launcher's main screen. */
+    private void postAlert(int id, int title, int text, int requestCode) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) {
+            LogDetail.event("vpn", "alert " + id + " not posted: no notification service");
+            return;
+        }
+        manager.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL_ID,
+            getString(R.string.notify_channel_alert), NotificationManager.IMPORTANCE_HIGH));
+        Notification.Builder builder = new Notification.Builder(this, ALERT_CHANNEL_ID)
+            .setContentTitle(getString(title))
+            .setContentText(getString(text))
+            .setStyle(new Notification.BigTextStyle().bigText(getString(text)))
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setAutoCancel(true);
+        android.app.PendingIntent open = openFromAlert(requestCode);
+        if (open != null) builder.setContentIntent(open);
+        try {
+            manager.notify(id, builder.build());
+        } catch (SecurityException ignored) {
+            LogDetail.event("vpn", "alert " + id + " refused: " + LogDetail.brief(ignored));
+        }
     }
 
     private static boolean relayAnswers(String[] failure) {
@@ -203,21 +252,7 @@ public final class GameProxyVpnService extends VpnService {
                     + " ms (last: " + lastProbeFailure + "); server-drop flag set, notification posted");
                 // The launcher, opened again, says why and offers the one setting that keeps Termux running.
                 getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().putBoolean(DROPPED_KEY, true).apply();
-                manager.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL_ID,
-                    getString(R.string.notify_channel_alert), NotificationManager.IMPORTANCE_HIGH));
-                Notification.Builder builder = new Notification.Builder(this, ALERT_CHANNEL_ID)
-                    .setContentTitle(getString(R.string.notify_server_stopped_title))
-                    .setContentText(getString(R.string.notify_server_stopped))
-                    .setStyle(new Notification.BigTextStyle().bigText(getString(R.string.notify_server_stopped)))
-                    .setSmallIcon(android.R.drawable.stat_sys_warning)
-                    .setAutoCancel(true);
-                Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
-                if (open != null) builder.setContentIntent(android.app.PendingIntent.getActivity(this, 1, open, android.app.PendingIntent.FLAG_IMMUTABLE));
-                try {
-                    manager.notify(ALERT_ID, builder.build());
-                } catch (SecurityException ignored) {
-                    LogDetail.event("relay", "server-stopped notification refused: " + LogDetail.brief(ignored));
-                }
+                postAlert(NotificationIds.SERVER_STOPPED, R.string.notify_server_stopped_title, R.string.notify_server_stopped, 1);
                 break;
             }
             case UP:
@@ -226,7 +261,7 @@ public final class GameProxyVpnService extends VpnService {
                 downAt = 0;
                 firstMissAt = 0;
                 getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().remove(DROPPED_KEY).apply();
-                manager.cancel(ALERT_ID);
+                manager.cancel(NotificationIds.SERVER_STOPPED);
                 break;
             default:
                 break;
@@ -238,6 +273,8 @@ public final class GameProxyVpnService extends VpnService {
         LogDetail.event("vpn", "VPN revoked by Android (the user turned it off or another VPN started) while "
             + (tunnel == null ? "no tunnel was open" : "the tunnel for " + appliedPackage + " was open for " + (LogDetail.now() - tunnelAt) / 1000 + " s"));
         lastError.set("RELAY_REVOKED");
+        // Said out loud: the game simply lost its connection, and nothing told the player why or what to do.
+        if (tunnel != null) postAlert(NotificationIds.RELAY_REVOKED, R.string.notify_relay_revoked_title, R.string.notify_relay_revoked, 2);
         closeTunnel();
         stopSelf();
         super.onRevoke();
@@ -248,7 +285,7 @@ public final class GameProxyVpnService extends VpnService {
         LogDetail.event("vpn", "service destroyed" + (tunnel == null ? "" : " with the tunnel for " + appliedPackage + " still open"));
         closeTunnel();
         checker.shutdownNow();
-        getSystemService(NotificationManager.class).cancel(ALERT_ID);
+        getSystemService(NotificationManager.class).cancel(NotificationIds.SERVER_STOPPED);
         super.onDestroy();
     }
 

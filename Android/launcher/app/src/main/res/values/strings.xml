@@ -228,6 +228,7 @@
     <string name="wiz_t_paste">Paste the command</string>
     <string name="wiz_t_confirm">Did you paste it?</string>
     <string name="wiz_t_install">Installing the server</string>
+    <string name="wiz_t_install_failed">The server could not be installed</string>
     <string name="wiz_t_server">Install the server</string>
     <string name="wiz_t_noclient">Game not found</string>
     <string name="wiz_t_ready">Ready</string>

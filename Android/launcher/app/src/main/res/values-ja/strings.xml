@@ -220,6 +220,7 @@
     <string name="wiz_t_paste">コマンドを貼り付け</string>
     <string name="wiz_t_confirm">貼り付けましたか</string>
     <string name="wiz_t_install">サーバーをインストール中</string>
+    <string name="wiz_t_install_failed">サーバーをインストールできませんでした</string>
     <string name="wiz_t_server">サーバーをインストール</string>
     <string name="wiz_t_noclient">ゲームが見つかりません</string>
     <string name="wiz_t_ready">準備ができました</string>

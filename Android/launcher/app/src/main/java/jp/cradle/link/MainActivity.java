@@ -797,7 +797,8 @@ public final class MainActivity extends Activity {
             currentState = UiKit.STATE_BOOT;
         } else if (setupFailed) {
             index = 3;
-            titleRes = R.string.update_failed;
+            // This is the first install: "update failed" would name something the player never started.
+            titleRes = R.string.wiz_t_install_failed;
             hint = errorText == null ? "" : errorText;
             currentState = UiKit.STATE_BAD;
             failedView = true;

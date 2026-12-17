@@ -220,6 +220,7 @@
     <string name="wiz_t_paste">粘贴命令</string>
     <string name="wiz_t_confirm">已经粘贴了吗？</string>
     <string name="wiz_t_install">正在安装服务器</string>
+    <string name="wiz_t_install_failed">无法安装服务器</string>
     <string name="wiz_t_server">安装服务器</string>
     <string name="wiz_t_noclient">未找到游戏</string>
     <string name="wiz_t_ready">准备就绪</string>

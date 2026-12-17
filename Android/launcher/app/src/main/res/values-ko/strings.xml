@@ -220,6 +220,7 @@
     <string name="wiz_t_paste">명령어 붙여넣기</string>
     <string name="wiz_t_confirm">붙여넣었나요?</string>
     <string name="wiz_t_install">서버 설치 중</string>
+    <string name="wiz_t_install_failed">서버를 설치하지 못했습니다</string>
     <string name="wiz_t_server">서버 설치</string>
     <string name="wiz_t_noclient">게임을 찾을 수 없음</string>
     <string name="wiz_t_ready">준비 완료</string>

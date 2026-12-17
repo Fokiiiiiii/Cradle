@@ -7,10 +7,10 @@ package jp.cradle.link;
  */
 final class HomeAction {
     /** What a press does. NONE is a button shown greyed out while other work runs. */
-    enum Action { PLAY, CANCEL_PLAY, GET_GAME, NONE }
+    enum Action { PLAY, CANCEL_PLAY, SET_UP, GET_GAME, NONE }
 
     /** The label shown, mapped to a string resource by {@link #labelRes()}. */
-    enum Label { PLAY, TRY_AGAIN, CANCEL, GET_GAME, STARTING, STOPPING, UPDATING, ACCOUNTS }
+    enum Label { PLAY, TRY_AGAIN, CANCEL, SET_UP, GET_GAME, STARTING, STOPPING, UPDATING, ACCOUNTS, MODS }
 
     static final class State {
         /** A PLAY is under way (server, accounts, relay, then the game). */
@@ -23,6 +23,10 @@ final class HomeAction {
         boolean stopping;
         /** Accounts are being listed, switched or deleted; the database is in use for it. */
         boolean accountWork;
+        /** Termux, which runs the server and the relay, is installed. */
+        boolean termuxInstalled = true;
+        /** MOD files are being applied or restored; the game must not open over a half-written bundle. */
+        boolean modWork;
         /** The game of the selected region is installed. */
         boolean gameInstalled = true;
         /** Every service the selected mode needs answers. */
@@ -49,6 +53,9 @@ final class HomeAction {
         // Account work can stop the server for the database first: say what it is for, not just "Stopping".
         if (state.accountWork) return busy(Label.ACCOUNTS);
         if (state.starting) return busy(state.stopping ? Label.STOPPING : Label.STARTING);
+        if (state.modWork) return busy(Label.MODS);
+        // Without Termux nothing can start: lead back to the guided setup instead of a PLAY that can only fail.
+        if (!state.termuxInstalled) return new HomeAction(Action.SET_UP, Label.SET_UP, true);
         // Without the game, PLAY would start the server for minutes and then stop: get the game first.
         if (!state.gameInstalled) return new HomeAction(Action.GET_GAME, Label.GET_GAME, true);
         if (!state.ready && (state.timedOut || state.partial)) return new HomeAction(Action.PLAY, Label.TRY_AGAIN, true);
@@ -63,6 +70,8 @@ final class HomeAction {
         switch (label) {
             case TRY_AGAIN: return R.string.ex_retry;
             case CANCEL: return R.string.step_cancel;
+            case SET_UP: return R.string.fix_setup;
+            case MODS: return R.string.building;
             case GET_GAME: return R.string.home_get_game;
             case STARTING: return R.string.starting;
             case STOPPING: return R.string.stopping;

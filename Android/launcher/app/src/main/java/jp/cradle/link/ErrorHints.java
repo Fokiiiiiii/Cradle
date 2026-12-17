@@ -127,6 +127,12 @@ final class ErrorHints {
      * Whether the error shown for {@code code} no longer applies once {@code recovery} has happened, so it is taken
      * off the screen instead of staying until the next tap. Only failures the observation actually disproves.
      */
+    /** Like {@link #clearedBy(String, Recovery)}, also for a MOD apply that failed only because the server never ran. */
+    static boolean clearedBy(String code, String detail, Recovery recovery) {
+        if (clearedBy(code, recovery)) return true;
+        return recovery == Recovery.SERVICES_READY && code != null && messageFor(code, detail) == R.string.err_mod_server;
+    }
+
     static boolean clearedBy(String code, Recovery recovery) {
         if (code == null || recovery == null) return false;
         switch (recovery) {

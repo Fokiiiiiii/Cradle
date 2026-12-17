@@ -322,6 +322,9 @@ public class ErrorHintsTest {
     @Test
     public void anErrorIsClearedOnlyByWhatProvesItIsOver() {
         assertEquals(true, ErrorHints.clearedBy("ACCOUNT_SYNC", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Start the server once", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Start the server once", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "something else", ErrorHints.Recovery.SERVICES_READY));
         assertEquals(false, ErrorHints.clearedBy("ACCOUNT_SELECT", ErrorHints.Recovery.ACCOUNTS_LISTED));
         assertEquals(false, ErrorHints.clearedBy("ACCOUNT_ADD", ErrorHints.Recovery.ACCOUNTS_LISTED));
         assertEquals(false, ErrorHints.clearedBy("ACCOUNT_SYNC", ErrorHints.Recovery.SERVICES_READY));

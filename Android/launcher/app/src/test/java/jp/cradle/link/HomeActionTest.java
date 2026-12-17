@@ -136,7 +136,7 @@ public final class HomeActionTest {
 
     @Test
     public void onlyTheWaitingStatesAreDisabled() {
-        for (int bits = 0; bits < 1 << 9; bits++) {
+        for (int bits = 0; bits < 1 << 11; bits++) {
             HomeAction.State state = new HomeAction.State();
             state.playing = (bits & 1) != 0;
             state.playAfterRestart = (bits & 2) != 0;
@@ -147,13 +147,38 @@ public final class HomeActionTest {
             state.gameInstalled = (bits & 64) != 0;
             state.ready = (bits & 128) != 0;
             state.timedOut = (bits & 256) != 0;
+            state.termuxInstalled = (bits & 512) != 0;
+            state.modWork = (bits & 1024) != 0;
             HomeAction home = HomeAction.decide(state);
-            boolean waiting = !state.playing && !state.playAfterRestart && (state.updating || state.starting || state.accountWork);
+            boolean waiting = !state.playing && !state.playAfterRestart
+                && (state.updating || state.starting || state.accountWork || state.modWork);
             assertEquals("state " + bits, !waiting, home.enabled);
             // A pressable button always does something; a disabled one never does.
             assertEquals("state " + bits, home.enabled, home.action != HomeAction.Action.NONE);
-            if (home.action == HomeAction.Action.PLAY) assertTrue(state.gameInstalled);
+            if (home.action == HomeAction.Action.PLAY) assertTrue(state.gameInstalled && state.termuxInstalled);
+            if (!state.termuxInstalled) assertFalse(home.action == HomeAction.Action.GET_GAME);
             if (!state.gameInstalled) assertFalse(home.action == HomeAction.Action.PLAY);
         }
+    }
+
+    @Test
+    public void withoutTermuxTheButtonLeadsBackToSetup() {
+        HomeAction.State state = stopped();
+        state.termuxInstalled = false;
+        assertAction(state, HomeAction.Action.SET_UP, HomeAction.Label.SET_UP, true);
+        assertEquals(R.string.fix_setup, HomeAction.decide(state).labelRes());
+        // Termux comes before the game: setup ends with the game step itself.
+        state.gameInstalled = false;
+        assertAction(state, HomeAction.Action.SET_UP, HomeAction.Label.SET_UP, true);
+    }
+
+    @Test
+    public void aMODApplyHoldsThePlayButton() {
+        HomeAction.State state = stopped();
+        state.modWork = true;
+        assertAction(state, HomeAction.Action.NONE, HomeAction.Label.MODS, false);
+        assertEquals(R.string.building, HomeAction.decide(state).labelRes());
+        state.playing = true;
+        assertAction(state, HomeAction.Action.CANCEL_PLAY, HomeAction.Label.CANCEL, true);
     }
 }

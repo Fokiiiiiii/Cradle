@@ -274,6 +274,8 @@ public final class MainActivity extends Activity {
     private boolean restartStackAfterStop;
     /** A restart from the relay error's fix: once the server is up again, PLAY continues without another tap. */
     private boolean playAfterRestart;
+    /** When the restart that should end in PLAY was asked for (elapsedRealtime); a much later finish opens nothing. */
+    private long playAfterRestartAt;
     private RuntimeState runtimeState = RuntimeState.read("");
     private long runtimeProbeAt = -1;
     private boolean visible;
@@ -473,6 +475,7 @@ public final class MainActivity extends Activity {
             stoppingRemote = savedInstanceState.getBoolean("stoppingRemote");
             restartStackAfterStop = savedInstanceState.getBoolean("restartStackAfterStop");
             playAfterRestart = savedInstanceState.getBoolean("playAfterRestart");
+            playAfterRestartAt = savedInstanceState.getLong("playAfterRestartAt");
             maintenanceRequested = savedInstanceState.getBoolean("maintenanceRequested");
             maintenanceDelete = savedInstanceState.getString("maintenanceDelete");
             maintenanceDeadline = savedInstanceState.getLong("maintenanceDeadline");
@@ -942,13 +945,14 @@ public final class MainActivity extends Activity {
             boolean checking = wizardStep == SetupFlow.Step.CHECKING;
             String label = dependencyBusy ? dependencyStatus
                 : checking ? getString(wizardStep.labelRes)
-                : wizardBase == SetupFlow.Step.NO_CLIENT ? getString(distributionLoading ? R.string.progress_check : R.string.wiz_download_game)
+                : wizardStep == SetupFlow.Step.NO_CLIENT ? getString(distributionLoading ? R.string.progress_check : R.string.wiz_download_game)
                 : stripNumber(getString(wizardStep.labelRes));
             Button primary = w.wide(UiKit.PRIMARY, label, this::onWizard);
             if (dependencyBusy) dependencyButton = primary;
             // While a check runs the button says so and takes no second tap; its answer moves the wizard on.
-            primary.setEnabled(!dependencyBusy && !checking && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate())
-                && !(wizardBase == SetupFlow.Step.NO_CLIENT && distributionLoading));
+            // BUSY (a start or an update runs) has nothing to press: greyed out, never a button that does nothing.
+            primary.setEnabled(!dependencyBusy && !checking && wizardStep != SetupFlow.Step.BUSY && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate())
+                && !(wizardStep == SetupFlow.Step.NO_CLIENT && distributionLoading));
             body.addView(primary);
             if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
             else if (errorText != null) {
@@ -2659,6 +2663,8 @@ public final class MainActivity extends Activity {
         state.starting = startDeadline != 0;
         state.stopping = stopping;
         state.accountWork = maintenanceRequested || accountChanging || accountDeleting;
+        state.modWork = modBusy;
+        state.termuxInstalled = installed(TERMUX_PACKAGE);
         state.gameInstalled = clientInstalled;
         state.ready = servicesReady();
         state.partial = onlineServices > 0 && !state.ready && !remoteStopped();
@@ -2687,6 +2693,10 @@ public final class MainActivity extends Activity {
                 errorText = null;
                 notice = null;
                 togglePlay();
+                break;
+            case SET_UP:
+                LauncherLog.event("play", "Main button: " + home + " (Termux is not installed)");
+                runFix(ErrorHints.Fix.SETUP);
                 break;
             case GET_GAME:
                 openGameDownload();
@@ -2829,8 +2839,12 @@ public final class MainActivity extends Activity {
         boolean playNow = false;
         if (playAfterRestart && (timedOut || finished && !stopping)) {
             playAfterRestart = false;
-            playNow = finished && ready && playStep == 0;
-            LauncherLog.event("play", "Restart " + (timedOut ? "timed out: the game is not opened" : "finished: opening the game"));
+            // Only while the user is still here and soon after their tap: a restart that finishes while they were away
+            // (or long ago) must not open the game by surprise.
+            boolean recent = SystemClock.elapsedRealtime() - playAfterRestartAt <= 2 * START_TIMEOUT_MS;
+            playNow = finished && ready && playStep == 0 && visible && recent;
+            LauncherLog.event("play", "Restart " + (timedOut ? "timed out: the game is not opened"
+                : playNow ? "finished: opening the game" : "finished: the game is not opened (visible=" + visible + " recent=" + recent + ")"));
         }
         if (finished && stopping) {
             stopRelayVpn();
@@ -3670,14 +3684,21 @@ public final class MainActivity extends Activity {
      */
     private void reconcileRegion(List<String> installedNow) {
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
-        java.util.Set<String> known = setup.getStringSet("knownClients", java.util.Collections.emptySet());
         java.util.Set<String> now = new java.util.TreeSet<>(installedNow);
+        if (!setup.contains("knownClients")) {
+            // First look (a fresh install or an update from a version without this list): what is installed now is not
+            // "new", so a region the user picked on purpose stays picked.
+            setup.edit().putStringSet("knownClients", now).apply();
+            return;
+        }
+        java.util.Set<String> known = setup.getStringSet("knownClients", java.util.Collections.emptySet());
         if (known.containsAll(now)) {
             if (!known.equals(now)) setup.edit().putStringSet("knownClients", now).apply();
             return;
         }
-        setup.edit().putStringSet("knownClients", now).apply();
+        // During a play nothing switches; the install stays "new" until the next look after it.
         if (playStep != 0) return;
+        setup.edit().putStringSet("knownClients", now).apply();
         String[] names = new String[REGIONS.length];
         for (int index = 0; index < REGIONS.length; index++) names[index] = REGIONS[index].name;
         int region = ClientPackages.reconcileRegion(names, installedNow, selectedRegionIndex);
@@ -4179,6 +4200,7 @@ public final class MainActivity extends Activity {
         dispatchStack(true, true);
         // Only a restart that was actually sent carries the play on; a refused one leaves its own error.
         playAfterRestart = thenPlay && startDeadline != 0;
+        playAfterRestartAt = SystemClock.elapsedRealtime();
         LauncherLog.event("play", "Restart " + (startDeadline != 0 ? "requested" : "not sent")
             + (playAfterRestart ? "; the game opens once the server is up again" : ""));
         render();
@@ -4201,6 +4223,8 @@ public final class MainActivity extends Activity {
         if (!stopRequested && proxy == null) {
             errorText = getString(R.string.outbound_proxy_invalid);
             playStep = 0;
+            if (playAfterRestart) LauncherLog.event("play", "Play after restart dropped: the outbound proxy setting is invalid");
+            playAfterRestart = false;
             render();
             return StackRequest.NOT_SENT;
         }
@@ -4554,7 +4578,10 @@ public final class MainActivity extends Activity {
                     }
                     break;
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
-                case RESTART_SERVER: restartServer(true); break;
+                case RESTART_SERVER:
+                    // Only the relay error is fixed by "restart, then play"; an account error just needs the server back.
+                    restartServer(ErrorHints.messageFor(lastErrorCode, lastErrorDetail) == R.string.err_relay);
+                    break;
                 case GET_GAME: openGameDownload(); break;
                 case START_SERVER:
                     errorText = null;
@@ -5165,6 +5192,9 @@ public final class MainActivity extends Activity {
             boolean allowed = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
             // The "Allow" fix worked: its error no longer applies.
             if (allowed && errorFix == ErrorHints.Fix.ALLOW_TERMUX && errorText != null && errorText == errorFixText) errorText = null;
+            // The same goes for a game-files notice whose button was "Allow".
+            if (allowed && clientCdnNotice != null && clientCdnNotice.fix() == ErrorHints.Fix.ALLOW_TERMUX) clientCdnNotice = null;
+            if (allowed && clientAuditNotice != null && clientAuditNotice.fix() == ErrorHints.Fix.ALLOW_TERMUX) clientAuditNotice = null;
             // A "Deny" in the dialog: say once, in a line, why it is needed. A cancelled dialog (no answer) says nothing.
             if (!allowed && grantResults.length > 0) reportError("TERMUX_PERMISSION", ErrorHints.TERMUX_PERMISSION_DENIED);
             checkTermuxStatus();
@@ -5962,7 +5992,7 @@ public final class MainActivity extends Activity {
 
     /** Takes the shown error off the screen once something observed proves it is over (see ErrorHints.clearedBy). */
     private boolean clearRecoveredError(ErrorHints.Recovery recovery) {
-        if (errorText == null || errorText != errorFixText || !ErrorHints.clearedBy(lastErrorCode, recovery)) return false;
+        if (errorText == null || errorText != errorFixText || !ErrorHints.clearedBy(lastErrorCode, lastErrorDetail, recovery)) return false;
         LauncherLog.event("ui", "error " + lastErrorCode + " cleared: " + recovery);
         errorText = null;
         return true;
@@ -6315,6 +6345,7 @@ public final class MainActivity extends Activity {
         outState.putBoolean("stoppingRemote", stoppingRemote);
         outState.putBoolean("restartStackAfterStop", restartStackAfterStop);
         outState.putBoolean("playAfterRestart", playAfterRestart);
+        outState.putLong("playAfterRestartAt", playAfterRestartAt);
         outState.putBoolean("maintenanceRequested", maintenanceRequested);
         outState.putString("maintenanceDelete", maintenanceDelete);
         outState.putLong("maintenanceDeadline", maintenanceDeadline);

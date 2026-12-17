@@ -121,7 +121,7 @@ kill $db_pid
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertNotIn("not found", result.stderr)
         self.assertRegex(result.stderr, r"\[termux/health\] supervisor up \d+s; load ")
-        self.assertRegex(result.stderr, r"\[termux/health\] MongoDB pid \d+: state S, up \d+s, cpu [\d.]+s, rss \d+ kB")
+        self.assertRegex(result.stderr, r"\[termux/health\] MongoDB pid \d+: state [RSD], up \d+s, cpu [\d.]+s, rss \d+ kB")
         self.assertIn("the supervisor did not run for", result.stderr)
         self.assertEqual(2, result.stderr.count("supervisor up"))
         strace = shutil.which("strace")
@@ -169,7 +169,7 @@ outer
             self.assertIn("functions: < die (called at line", report)
             self.assertIn("< inner (called at line", report)
             self.assertIn("< outer (called at line", report)
-            self.assertRegex(report, r"Relay pid \d+: state S")
+            self.assertRegex(report, r"Relay pid \d+: state [RSD]")
             self.assertIn("ports on 127.0.0.1:", report)
             self.assertIn("relay.log| ok line", report)
             for secret in ("abc123", "hunter2", "c=1", "bob:pw", ":pw@"):

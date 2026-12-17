@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """Builds the Termux packages and the Ubuntu image that a first install would otherwise download, so setup.sh needs no network.
 
-On a fresh Termux, setup.sh installs proot-distro, python and util-linux with `pkg install`, and proot-distro downloads its
-Ubuntu 24.04 image. Both reach the internet from the phone, which fails behind a broken mirror, a captive portal or no
-connection at all. The release carries them instead:
+On a fresh Termux, setup.sh installs proot-distro, python and util-linux with `pkg install`, and proot-distro pulls the
+Ubuntu 24.04 image from Docker Hub. Both reach the internet from the phone, which fails behind a broken mirror, a captive
+portal, Docker Hub's pull limit or no connection at all. The release carries them instead:
 
-    termuxbundle.py build --out DIR    download the packages (with every dependency) and the image, write the index
-    termuxbundle.py check --out DIR    offline: does every file still match MANIFEST.json?
+    termuxbundle.py build --out DIR --image FILE   download the packages (with every dependency), add the image, index
+    termuxbundle.py check --out DIR                offline: does every file still match MANIFEST.json?
+
+FILE is the Ubuntu 24.04 ARM64 image as an OCI image-layout archive (`docker save`, gzip-compressed), the same image the
+guest packages are resolved against. proot-distro 5 installs such an archive from a local path with no network.
 
 What lands in DIR:
     *.deb               the Termux aarch64 packages, checked against the repository's index
     Packages, Release   a flat apt repository index, installed with `apt-get` from a file: source (no network)
     install-roots.txt   the package names setup.sh may need
-    rootfs/<file>       proot-distro's Ubuntu image, under the name and SHA-256 that the bundled proot-distro expects
+    rootfs/ubuntu-24.04.oci.tar.gz          the Ubuntu image, with its SHA-256 beside it (.sha256) for setup.sh
     MANIFEST.json       versions and hashes
 
-Integrity: the repository's InRelease lists the SHA-256 of the package index, the index lists each package's SHA-256, and the
-bundled proot-distro names the image's SHA-256. The whole release zip is checked again by the app before it is unpacked.
+Integrity: the repository's InRelease lists the SHA-256 of the package index and the index lists each package's SHA-256;
+the image's SHA-256 is recorded here and checked by setup.sh before it is installed. The whole release zip is checked again by the app before it is unpacked.
 apt itself checks each .deb against the Packages file on the phone.
 """
 import argparse
@@ -36,7 +39,7 @@ TERMUX = "https://packages-cf.termux.dev/apt/termux-main/"
 SUITE = "stable"
 INDEX = "main/binary-aarch64/Packages"
 ROOTS = ("proot-distro", "python", "util-linux")
-PLUGIN = "data/data/com.termux/files/usr/etc/proot-distro/ubuntu.sh"
+IMAGE = "rootfs/ubuntu-24.04.oci.tar.gz"
 
 
 def release_hashes(text):
@@ -110,32 +113,56 @@ def deb_member(path, suffix):
                 return name, data
 
 
-def ubuntu_image(proot_distro_deb):
-    """(url, sha256) of the aarch64 Ubuntu image that this proot-distro build downloads."""
+def installs_local_archives(proot_distro_deb):
+    """Whether this proot-distro installs an OCI image-layout archive from a local path (proot-distro 5)."""
     name, data = deb_member(proot_distro_deb, "data.tar")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
-        members = [m for m in archive.getmembers() if not m.isdir()]
-        member = next((m for m in members if m.name.lstrip("./") == PLUGIN), None)
-        if member is None:
-            # A proot-distro that keeps its plugins elsewhere: the one Ubuntu plugin under its own folder.
-            found = [m for m in members if "/proot-distro/" in m.name and m.name.rsplit("/", 1)[-1] == "ubuntu.sh"]
-            if len(found) != 1:
-                listing = ", ".join(sorted(m.name for m in members if "proot-distro" in m.name)[:40])
-                raise BundleError(f"proot-distro has no Ubuntu plugin ({listing})")
-            member = found[0]
-        text = archive.extractfile(member).read().decode("utf-8")
-    return image_from_plugin(text)
+        for member in archive.getmembers():
+            if member.isfile() and "/proot_distro/" in member.name and member.name.endswith(".py"):
+                if b"oci-layout" in archive.extractfile(member).read():
+                    return True
+    return False
 
 
-def image_from_plugin(text):
-    url = re.search(r"""^\s*TARBALL_URL\['aarch64'\]=["']([^"']+)["']""", text, re.M)
-    digest = re.search(r"""^\s*TARBALL_SHA256\['aarch64'\]=["']([0-9a-fA-F]{64})["']""", text, re.M)
-    if not url or not digest or not url.group(1).startswith("https://"):
-        raise BundleError("Cannot read the Ubuntu image URL and SHA-256 from proot-distro")
-    return url.group(1), digest.group(1).lower()
+def oci_archive(path):
+    """The architecture and layer count of an OCI image-layout archive, or BundleError."""
+    with tarfile.open(path, mode="r:*") as archive:
+        names = {member.name.lstrip("./"): member for member in archive.getmembers()}
+
+        def read(name):
+            member = names.get(name)
+            if member is None or not member.isfile():
+                raise BundleError(f"The Ubuntu image archive has no {name}")
+            return archive.extractfile(member).read()
+
+        read("oci-layout")
+        index = json.loads(read("index.json"))
+        manifests = index.get("manifests") or []
+        if len(manifests) != 1:
+            raise BundleError("The Ubuntu image archive must hold exactly one image")
+
+        def blob(descriptor):
+            algorithm, digest = descriptor["digest"].split(":", 1)
+            if algorithm != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise BundleError("The Ubuntu image archive has an unexpected digest")
+            content = read(f"blobs/sha256/{digest}")
+            if hashlib.sha256(content).hexdigest() != digest:
+                raise BundleError("The Ubuntu image archive is damaged")
+            return json.loads(content)
+
+        manifest = blob(manifests[0])
+        if "manifests" in manifest:
+            arm = [item for item in manifest["manifests"] if item.get("platform", {}).get("architecture") == "arm64"]
+            if len(arm) != 1:
+                raise BundleError("The Ubuntu image archive has no single ARM64 image")
+            manifest = blob(arm[0])
+        config = blob(manifest["config"])
+        if config.get("architecture") != "arm64" or config.get("os") != "linux":
+            raise BundleError("The Ubuntu image is not linux/arm64")
+        return config["architecture"], len(manifest.get("layers") or [])
 
 
-def build(out):
+def build(out, image_source):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     index = Index(load_index())
@@ -155,20 +182,17 @@ def build(out):
     (out / "install-roots.txt").write_text(" ".join(ROOTS) + "\n", encoding="utf-8")
 
     proot_distro = next(file for file, item in files.items() if item["package"] == "proot-distro")
-    url, digest = ubuntu_image(out / proot_distro)
-    image_name = url.rsplit("/", 1)[1]
-    if not re.fullmatch(r"[A-Za-z0-9._+-]+", image_name):
-        raise BundleError(f"Unexpected Ubuntu image name {image_name!r}")
-    rootfs = out / "rootfs"
-    rootfs.mkdir(exist_ok=True)
-    image = rootfs / image_name
-    if not (image.exists() and file_sha256(image) == digest):
-        image.write_bytes(fetch_bytes(url))
-    if file_sha256(image) != digest:
-        image.unlink(missing_ok=True)
-        raise BundleError("The Ubuntu image does not match the SHA-256 that proot-distro names")
+    if not installs_local_archives(out / proot_distro):
+        raise BundleError("The bundled proot-distro cannot install an image from a local archive")
+    oci_archive(image_source)
+    image = out / IMAGE
+    image.parent.mkdir(exist_ok=True)
+    if Path(image_source).resolve() != image.resolve():
+        image.write_bytes(Path(image_source).read_bytes())
+    digest = file_sha256(image)
+    image.with_name(image.name + ".sha256").write_text(f"{digest}  {image.name}\n", encoding="utf-8")
     manifest = {"repository": TERMUX, "roots": list(ROOTS), "packages": files,
-                "rootfs": {"file": f"rootfs/{image_name}", "url": url, "sha256": digest}}
+                "rootfs": {"file": IMAGE, "sha256": digest}}
     (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     total = sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
     print(f"termux bundle: {len(files)} packages + Ubuntu image, {total / 1e6:.1f} MB")
@@ -187,6 +211,9 @@ def check(out):
         path = out / file
         if not path.is_file() or file_sha256(path) != digest:
             raise BundleError(f"Termux bundle file {file} is missing or damaged")
+    sidecar = out / (manifest["rootfs"]["file"] + ".sha256")
+    if not sidecar.is_file() or sidecar.read_text(encoding="utf-8").split()[0] != manifest["rootfs"]["sha256"]:
+        raise BundleError("Termux bundle image checksum file is missing or wrong")
     listed = set(re.findall(r"(?m)^Filename: \./(\S+)$", (out / "Packages").read_text(encoding="utf-8")))
     if listed != set(manifest["packages"]):
         raise BundleError("Termux bundle index does not match its packages")
@@ -196,9 +223,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("build", "check"))
     parser.add_argument("--out", required=True)
+    parser.add_argument("--image", help="the Ubuntu 24.04 ARM64 image as an OCI image-layout archive (build only)")
     args = parser.parse_args(argv)
+    if args.command == "build" and not args.image:
+        parser.error("build needs --image")
     try:
-        (build if args.command == "build" else check)(args.out)
+        if args.command == "build":
+            build(args.out, args.image)
+        else:
+            check(args.out)
     except BundleError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

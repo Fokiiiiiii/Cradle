@@ -63,22 +63,23 @@ termux_install() {
     return "$status"
 }
 
-# proot-distro reuses an image in its download cache when the name and SHA-256 match its plugin, so the image in the
-# release is put there first; a proot-distro of another version names another image, which is then downloaded as before.
-seed_ubuntu_image() {
-    local prefix=${PREFIX:-/data/data/com.termux/files/usr} plugin url digest name image cache
-    plugin=$prefix/etc/proot-distro/ubuntu.sh
-    [[ -f $plugin ]] || return 0
-    url=$(sed -n "s/^[[:space:]]*TARBALL_URL\['aarch64'\]=[\"']\([^\"']*\)[\"'].*/\1/p" "$plugin" | head -n 1)
-    digest=$(sed -n "s/^[[:space:]]*TARBALL_SHA256\['aarch64'\]=[\"']\([0-9a-fA-F]\{64\}\)[\"'].*/\1/p" "$plugin" | head -n 1)
-    name=${url##*/}
-    [[ -n $url && -n $digest && $name =~ ^[A-Za-z0-9._+-]+$ ]] || return 0
-    image=$script_dir/runtime/termux/rootfs/$name
-    cache=$prefix/var/lib/proot-distro/dlcache
-    [[ -f $image && ! -s $cache/$name ]] || return 0
-    [[ $(sha256sum < "$image" | cut -d' ' -f1) == "${digest,,}" ]] || return 0
-    mkdir -p "$cache" && cp -- "$image" "$cache/.$name.tmp" && mv -f -- "$cache/.$name.tmp" "$cache/$name" \
-        || rm -f -- "$cache/.$name.tmp"
+# The release carries the Ubuntu 24.04 image (an OCI archive, the one the guest packages were resolved against), which
+# proot-distro 5 installs from a local path: no Docker Hub, no network, no pull limit. Its SHA-256 is checked first; a missing
+# or damaged image, or a proot-distro that refuses it, falls back to pulling ubuntu:24.04 as before.
+install_ubuntu() {
+    local image=$script_dir/runtime/termux/rootfs/ubuntu-24.04.oci.tar.gz digest
+    if [[ -s $image && -s $image.sha256 ]]; then
+        digest=$(sha256sum < "$image" | cut -d' ' -f1)
+        if [[ $digest == "$(cut -d' ' -f1 < "$image.sha256")" ]]; then
+            # A failed install leaves nothing under the name (proot-distro builds in a staging folder and renames it).
+            proot-distro install "$image" --name "$distro" && return 0
+            printf '%s\n' 'The bundled Ubuntu image could not be installed; downloading it instead.' >&2
+        else
+            printf '%s\n' 'The bundled Ubuntu image is damaged; downloading it instead.' >&2
+        fi
+    fi
+    need_network 'Ubuntu image' https://registry-1.docker.io/v2/
+    proot-distro install ubuntu:24.04 --name "$distro"
 }
 
 ensure_distro() {
@@ -96,11 +97,7 @@ ensure_distro() {
         return 1
     fi
     phase 'Installing Ubuntu' running
-    seed_ubuntu_image || true
-    # proot-distro reuses an image it has downloaded before; only a first download needs the network.
-    compgen -G "${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/dlcache/ubuntu*" >/dev/null \
-        || need_network 'Ubuntu image' https://github.com
-    proot-distro install ubuntu:24.04 --name "$distro"
+    install_ubuntu
 }
 
 install_python_runtime() {
@@ -1053,7 +1050,9 @@ case ${1:-} in
         else
             mkdir "$stage/system"
             # Copied from outside the guest when that works (the same files, without proot tracing every one of them).
-            rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
+            # proot-distro 5 keeps the container under containers/NAME/rootfs (older ones: installed-rootfs/NAME).
+            rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/containers/$distro/rootfs
+            [[ -d $rootfs ]] || rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
             if [[ -d $rootfs/usr && -d $rootfs/etc && -d $rootfs/var ]] \
                 && cp -a -- "$rootfs/usr" "$rootfs/etc" "$rootfs/var" "$stage/system/" 2>/dev/null; then
                 :

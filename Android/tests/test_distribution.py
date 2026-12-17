@@ -1,4 +1,6 @@
 import ast
+import hashlib
+import os
 import io
 import struct
 import tempfile
@@ -107,6 +109,8 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         for scenario in ("usable", "broken", "missing"):
             with self.subTest(scenario=scenario):
                 result = self.run_setup_helper("ensure_distro", f'''distro=infinite-loop
+script_dir=$(mktemp -d)
+{re.search(r"(?ms)^install_ubuntu\(\) \{\n.*?^\}\n", (ANDROID / "setup.sh").read_text(encoding="utf-8")).group(0)}
 phase() {{ :; }}
 need_network() {{ :; }}
 proot-distro() {{
@@ -429,7 +433,7 @@ grep -q dpkg "$root/called"
         self.assertIn('if (( ${#packages[@]} )); then termux_install "${packages[@]}"; fi', setup)
         self.assertIn("printf 'deb [trusted=yes] file:%s ./\\n' \"$repo\" > \"$state/sources.list\"", setup)
         self.assertIn('pkg install -y "$@" || status=$?', setup)
-        self.assertIn("seed_ubuntu_image || true", setup)
+        self.assertIn('proot-distro install "$image" --name "$distro" && return 0', setup)
         self.assertIn("command -v flock >/dev/null || termux_install util-linux", setup)
         self.assertNotIn('> "$sources"', setup)
         self.assertIn('debs=(--bind "$script_dir/runtime/debs:/mnt/guest-debs")', setup)
@@ -444,6 +448,32 @@ grep -q dpkg "$root/called"
         self.assertIn('manifest["packages"]', guest)
         self.assertIn('apt-get "${apt[@]}" install -y --reinstall --allow-downgrades --no-install-recommends "${repairs[@]}"', guest)
         self.assertNotIn("aspnetcore-runtime-10.0", setup)
+
+    def test_the_bundled_ubuntu_image_is_installed_only_when_its_checksum_matches(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        function = re.search(r"(?ms)^install_ubuntu\(\) \{\n.*?^\}\n", setup).group(0)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rootfs = root / "runtime/termux/rootfs"
+            rootfs.mkdir(parents=True)
+            image = rootfs / "ubuntu-24.04.oci.tar.gz"
+            image.write_bytes(b"image")
+            (rootfs / "ubuntu-24.04.oci.tar.gz.sha256").write_text(hashlib.sha256(b"image").hexdigest() + "  x\n")
+            script = function + """
+proot-distro() { printf '%s\\n' "$*" >> "$script_dir/calls"; [[ $2 == ubuntu:24.04 || -z ${refuse:-} ]]; }
+need_network() { :; }
+install_ubuntu
+"""
+            for content, refuse, expected in ((b"image", "", [f"install {image} --name il"]),
+                                              (b"image", "1", [f"install {image} --name il", "install ubuntu:24.04 --name il"]),
+                                              (b"other", "", ["install ubuntu:24.04 --name il"])):
+                with self.subTest(content=content, refuse=refuse):
+                    image.write_bytes(content)
+                    (root / "calls").unlink(missing_ok=True)
+                    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10,
+                                            env=dict(os.environ, script_dir=str(root), distro="il", refuse=refuse))
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual(expected, (root / "calls").read_text().splitlines())
 
     def test_one_database_folder_is_never_created_or_removed_by_install(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")

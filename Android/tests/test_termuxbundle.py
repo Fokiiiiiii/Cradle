@@ -1,6 +1,8 @@
 import hashlib
+import io
 import json
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +35,25 @@ Filename: pool/d.deb
 """
 
 
+def add(tar, name, content):
+    info = tarfile.TarInfo(name)
+    info.size = len(content)
+    tar.addfile(info, io.BytesIO(content))
+
+
+def write_oci(path, architecture):
+    layer = b"layer"
+    config = json.dumps({"architecture": architecture, "os": "linux"}).encode()
+    manifest = json.dumps({"config": {"digest": "sha256:" + hashlib.sha256(config).hexdigest()},
+                           "layers": [{"digest": "sha256:" + hashlib.sha256(layer).hexdigest()}]}).encode()
+    index = json.dumps({"manifests": [{"digest": "sha256:" + hashlib.sha256(manifest).hexdigest()}]}).encode()
+    with tarfile.open(path, "w:gz") as tar:
+        add(tar, "oci-layout", b'{"imageLayoutVersion": "1.0.0"}')
+        add(tar, "index.json", index)
+        for blob in (layer, config, manifest):
+            add(tar, "blobs/sha256/" + hashlib.sha256(blob).hexdigest(), blob)
+
+
 class TermuxBundleTests(unittest.TestCase):
     def test_closure_takes_every_dependency_and_the_first_available_alternative(self):
         chosen = termuxbundle.closure(Index(parse_packages(INDEX, termuxbundle.TERMUX)), ["python"])
@@ -40,12 +61,21 @@ class TermuxBundleTests(unittest.TestCase):
         with self.assertRaises(BundleError):
             termuxbundle.closure(Index(parse_packages(INDEX, termuxbundle.TERMUX)), ["nonexistent"])
 
-    def test_reads_the_image_proot_distro_downloads(self):
-        digest = "ab" * 32
-        plugin = f"TARBALL_URL['aarch64']=\"https://example.org/ubuntu-noble-aarch64-pd.tar.xz\"\nTARBALL_SHA256['aarch64']=\"{digest}\"\n"
-        self.assertEqual(termuxbundle.image_from_plugin(plugin), ("https://example.org/ubuntu-noble-aarch64-pd.tar.xz", digest))
-        with self.assertRaises(BundleError):
-            termuxbundle.image_from_plugin(plugin.replace("https://", "http://"))
+    def test_the_image_must_be_one_linux_arm64_oci_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for architecture, valid in (("arm64", True), ("amd64", False)):
+                archive = Path(directory) / f"{architecture}.oci.tar.gz"
+                write_oci(archive, architecture)
+                if valid:
+                    self.assertEqual(("arm64", 1), termuxbundle.oci_archive(archive))
+                else:
+                    with self.assertRaises(BundleError):
+                        termuxbundle.oci_archive(archive)
+            plain = Path(directory) / "rootfs.tar.gz"
+            with tarfile.open(plain, "w:gz") as tar:
+                add(tar, "etc/os-release", b"ID=ubuntu\n")
+            with self.assertRaises(BundleError):
+                termuxbundle.oci_archive(plain)
 
     def test_check_finds_a_damaged_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -53,6 +83,7 @@ class TermuxBundleTests(unittest.TestCase):
             (out / "rootfs").mkdir()
             (out / "python.deb").write_bytes(b"deb")
             (out / "rootfs/ubuntu.tar.xz").write_bytes(b"image")
+            (out / "rootfs/ubuntu.tar.xz.sha256").write_text(hashlib.sha256(b"image").hexdigest() + "  ubuntu.tar.xz\n")
             (out / "Packages").write_text("Package: python\nFilename: ./python.deb\n", encoding="utf-8")
             manifest = {"roots": ["python"],
                         "packages": {"python.deb": {"package": "python", "version": "1", "sha256": hashlib.sha256(b"deb").hexdigest()}},

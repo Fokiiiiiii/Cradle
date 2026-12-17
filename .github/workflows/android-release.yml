@@ -173,7 +173,12 @@ jobs:
         if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          python Android/termuxbundle.py build --out runtime/termux
+          # The same ubuntu:24.04 the guest packages were resolved against above, saved as an OCI archive that
+          # proot-distro installs from a local path.
+          docker pull --platform linux/arm64 ubuntu:24.04
+          docker image inspect ubuntu:24.04 --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}'
+          docker save ubuntu:24.04 | gzip -9n > "$RUNNER_TEMP/ubuntu-24.04.oci.tar.gz"
+          python Android/termuxbundle.py build --out runtime/termux --image "$RUNNER_TEMP/ubuntu-24.04.oci.tar.gz"
           python Android/termuxbundle.py check --out runtime/termux
 
       # The bundle installs in a real Termux with no network, the way setup.sh installs it on a fresh phone.
@@ -192,6 +197,9 @@ jobs:
               DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends "${roots[@]}"
               command -v proot-distro flock python3
               python3 -c "import ssl, sqlite3, venv; print(\"python ok\")"
+              proot-distro --version || true
+              proot-distro install /repo/rootfs/ubuntu-24.04.oci.tar.gz --name il-test
+              proot-distro login il-test -- /bin/sh -c ". /etc/os-release; echo guest \$PRETTY_NAME"
             '
 
       - uses: actions/upload-artifact@v4

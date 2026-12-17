@@ -464,7 +464,7 @@ jobs:
               echo "${command:0:160}"
             done
             echo "::endgroup::"
-            echo "processes while the server runs (this test's own shells included): $count"
+            echo "processes while the server runs (the shells of this test included): $count"
             # The relay is restarted when it dies while the server runs.
             relay=
             for entry in /proc/[0-9]*; do

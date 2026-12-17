@@ -34,7 +34,7 @@
     <string name="error_copied">Error details copied. Paste them into your support message.</string>
     <string name="client_not_found">%1$s client not found</string>
     <string name="collecting_log">Collecting client log…</string>
-    <string name="select_log_folder">Select Downloads / InfiniteLoop for server logs</string>
+    <string name="select_log_folder">To read the server logs, tap Use this folder, then Allow.</string>
     <string name="select_progress_folder">Select Downloads / InfiniteLoop to show the update\'s progress</string>
     <string name="install_failed">Install failed</string>
     <string name="notify_channel_relay">Game connection</string>

@@ -114,9 +114,15 @@ def ubuntu_image(proot_distro_deb):
     """(url, sha256) of the aarch64 Ubuntu image that this proot-distro build downloads."""
     name, data = deb_member(proot_distro_deb, "data.tar")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
-        member = next((m for m in archive.getmembers() if m.name.lstrip("./") == PLUGIN), None)
+        members = [m for m in archive.getmembers() if not m.isdir()]
+        member = next((m for m in members if m.name.lstrip("./") == PLUGIN), None)
         if member is None:
-            raise BundleError("proot-distro has no Ubuntu plugin")
+            # A proot-distro that keeps its plugins elsewhere: the one Ubuntu plugin under its own folder.
+            found = [m for m in members if "/proot-distro/" in m.name and m.name.rsplit("/", 1)[-1] == "ubuntu.sh"]
+            if len(found) != 1:
+                listing = ", ".join(sorted(m.name for m in members if "proot-distro" in m.name)[:40])
+                raise BundleError(f"proot-distro has no Ubuntu plugin ({listing})")
+            member = found[0]
         text = archive.extractfile(member).read().decode("utf-8")
     return image_from_plugin(text)
 

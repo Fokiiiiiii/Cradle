@@ -40,6 +40,47 @@ need_network() {
     esac
 }
 
+# Termux packages from the release (runtime/termux, a flat apt repository): nothing is downloaded, so a first install works
+# offline and behind a broken mirror. A package that is already installed at the same or a newer version is left alone;
+# an older dependency is brought up to the bundled one. If the bundle is missing or apt refuses, `pkg` is tried as before.
+termux_install() {
+    local repo=$script_dir/runtime/termux state status=0
+    if [[ -s $repo/Packages ]] && command -v apt-get >/dev/null && state=$(mktemp -d); then
+        printf 'deb [trusted=yes] file:%s ./\n' "$repo" > "$state/sources.list"
+        mkdir -p "$state/lists/partial"
+        local -a apt=(-o Dir::Etc::sourcelist="$state/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$state/lists"
+            -o Acquire::Languages=none -o APT::Get::List-Cleanup=false)
+        if apt-get "${apt[@]}" update >/dev/null 2>&1 \
+            && DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends \
+                -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; then
+            rm -rf -- "$state"
+            return 0
+        fi
+        rm -rf -- "$state"
+        printf '%s\n' 'Bundled Termux packages could not be installed; downloading them instead.' >&2
+    fi
+    pkg install -y "$@" || status=$?
+    return "$status"
+}
+
+# proot-distro reuses an image in its download cache when the name and SHA-256 match its plugin, so the image in the
+# release is put there first; a proot-distro of another version names another image, which is then downloaded as before.
+seed_ubuntu_image() {
+    local prefix=${PREFIX:-/data/data/com.termux/files/usr} plugin url digest name image cache
+    plugin=$prefix/etc/proot-distro/ubuntu.sh
+    [[ -f $plugin ]] || return 0
+    url=$(sed -n "s/^[[:space:]]*TARBALL_URL\['aarch64'\]=[\"']\([^\"']*\)[\"'].*/\1/p" "$plugin" | head -n 1)
+    digest=$(sed -n "s/^[[:space:]]*TARBALL_SHA256\['aarch64'\]=[\"']\([0-9a-fA-F]\{64\}\)[\"'].*/\1/p" "$plugin" | head -n 1)
+    name=${url##*/}
+    [[ -n $url && -n $digest && $name =~ ^[A-Za-z0-9._+-]+$ ]] || return 0
+    image=$script_dir/runtime/termux/rootfs/$name
+    cache=$prefix/var/lib/proot-distro/dlcache
+    [[ -f $image && ! -s $cache/$name ]] || return 0
+    [[ $(sha256sum < "$image" | cut -d' ' -f1) == "${digest,,}" ]] || return 0
+    mkdir -p "$cache" && cp -- "$image" "$cache/.$name.tmp" && mv -f -- "$cache/.$name.tmp" "$cache/$name" \
+        || rm -f -- "$cache/.$name.tmp"
+}
+
 ensure_distro() {
     local login_error listing
     if login_error=$(proot-distro login "$distro" -- /usr/bin/true 2>&1); then
@@ -55,6 +96,7 @@ ensure_distro() {
         return 1
     fi
     phase 'Installing Ubuntu' running
+    seed_ubuntu_image || true
     # proot-distro reuses an image it has downloaded before; only a first download needs the network.
     compgen -G "${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/dlcache/ubuntu*" >/dev/null \
         || need_network 'Ubuntu image' https://github.com
@@ -656,7 +698,7 @@ mod_operation_lock() {
 }
 case ${1:-} in
     install|start|relay-only|maintenance)
-        command -v flock >/dev/null || pkg install -y util-linux
+        command -v flock >/dev/null || termux_install util-linux
         lock="$HOME/.cache/infinite-loop-runtime.lock"
         mkdir -p -- "${lock%/*}"
         if [[ ! /proc/$$/fd/8 -ef $lock ]]; then
@@ -910,7 +952,7 @@ case ${1:-} in
         packages=()
         command -v proot-distro >/dev/null || packages+=(proot-distro)
         command -v python3 >/dev/null || packages+=(python)
-        if (( ${#packages[@]} )); then pkg install -y "${packages[@]}"; fi
+        if (( ${#packages[@]} )); then termux_install "${packages[@]}"; fi
         ensure_distro
         payload=$(realpath -- "$2")
         # The server and MongoDB are unpacked here, as ordinary Termux processes: under proot every system call is traced and

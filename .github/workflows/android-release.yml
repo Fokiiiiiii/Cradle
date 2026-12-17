@@ -120,7 +120,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: runtime
-          key: arm-runtime-${{ hashFiles('.github/workflows/android-release.yml', 'Android/moddetect/Cargo.toml', 'Android/moddetect/Cargo.lock', 'Android/moddetect/src/**', 'AscNet.Launcher/src/bundle.rs', 'Android/runtime/requirements.txt', 'Android/wheelhouse.py', 'Android/debbundle.py') }}
+          key: arm-runtime-${{ hashFiles('.github/workflows/android-release.yml', 'Android/moddetect/Cargo.toml', 'Android/moddetect/Cargo.lock', 'Android/moddetect/src/**', 'AscNet.Launcher/src/bundle.rs', 'Android/runtime/requirements.txt', 'Android/wheelhouse.py', 'Android/debbundle.py', 'Android/termuxbundle.py') }}
 
       - name: Cache Cargo dependencies
         if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
@@ -167,6 +167,31 @@ jobs:
               /tmp/mongo/usr/bin/mongod --version
               dotnet --list-runtimes | grep Microsoft.AspNetCore.App
               python3 -m venv /tmp/venv
+            '
+
+      - name: Bundle Termux packages and the Ubuntu image
+        if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python Android/termuxbundle.py build --out runtime/termux
+          python Android/termuxbundle.py check --out runtime/termux
+
+      # The bundle installs in a real Termux with no network, the way setup.sh installs it on a fresh phone.
+      - name: Install the Termux bundle offline
+        if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --privileged -v "$PWD/runtime/termux:/repo:ro" termux/termux-docker:aarch64 \
+            bash -ec '
+              state=$(mktemp -d); mkdir -p "$state/lists/partial"
+              printf "%s\n" "deb [trusted=yes] file:/repo ./" >"$state/sources.list"
+              apt=(-o Dir::Etc::sourcelist="$state/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$state/lists" -o Acquire::Languages=none)
+              apt-get "${apt[@]}" update
+              read -r -a roots </repo/install-roots.txt
+              DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends "${roots[@]}"
+              command -v proot-distro flock python3
+              python3 -c "import ssl, sqlite3, venv; print(\"python ok\")"
             '
 
       - uses: actions/upload-artifact@v4

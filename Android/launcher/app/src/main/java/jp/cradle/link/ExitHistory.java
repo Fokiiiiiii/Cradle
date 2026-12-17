@@ -78,7 +78,7 @@ final class ExitHistory {
             .append(" rss=").append(SystemNames.bytes(exit.getRss() * 1024));
         String hint = SystemNames.exitHint(reason, exit.getStatus());
         if (!hint.isEmpty()) text.append(" -> ").append(hint);
-        if (exit.getDescription() != null) text.append("\ndescription: ").append(SystemNames.clip(exit.getDescription(), 1024));
+        if (exit.getDescription() != null) text.append("\ndescription: ").append(SystemNames.withoutBlobs(SystemNames.clip(exit.getDescription(), 1024)));
         byte[] summary = exit.getProcessStateSummary();
         if (summary != null && summary.length > 0) {
             text.append("\nlast state: ").append(new String(summary, StandardCharsets.UTF_8));
@@ -102,15 +102,22 @@ final class ExitHistory {
         } catch (Exception error) {
             return "trace: unreadable (" + error.getClass().getSimpleName() + ")";
         }
+        // Only crash facts are kept: a native record also holds memory contents, registers and log lines, any of which can
+        // carry a password or token, and every kept string loses long hex and base64 runs.
         String excerpt;
+        int room = Math.min(budget[0], 12 * 1024);
         if (SystemNames.looksBinary(data, length)) {
-            excerpt = "trace (" + length + " bytes, binary tombstone; readable parts):\n"
-                + SystemNames.printableStrings(data, length, 6, Math.min(budget[0], 12 * 1024));
+            excerpt = "trace (" + length + " bytes, binary tombstone; crash facts only):\n" + SystemNames.tombstone(data, length, room);
         } else {
             String trace = new String(data, 0, length, StandardCharsets.UTF_8);
-            excerpt = "trace (" + length + " bytes" + (length == data.length ? ", cut" : "") + "):\n"
-                + (reason == ApplicationExitInfo.REASON_ANR ? SystemNames.anrExcerpt(trace, 8 * 1024, Math.min(budget[0], 16 * 1024))
-                    : SystemNames.clip(trace, Math.min(budget[0], 12 * 1024)));
+            String head = "trace (" + length + " bytes" + (length == data.length ? ", cut" : "") + "):\n";
+            if (reason == ApplicationExitInfo.REASON_ANR) {
+                excerpt = head + SystemNames.withoutBlobs(SystemNames.anrExcerpt(trace, 8 * 1024, Math.min(budget[0], 16 * 1024)));
+            } else if (reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                excerpt = head + SystemNames.nativeTraceLines(trace, room);
+            } else {
+                excerpt = head + SystemNames.withoutBlobs(SystemNames.clip(trace, room));
+            }
         }
         budget[0] -= excerpt.length();
         return excerpt;

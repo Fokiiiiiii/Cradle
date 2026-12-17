@@ -327,7 +327,20 @@ final class SystemNames {
         return checked > 0 && control * 20 > checked;
     }
 
-    /** The readable runs of a binary record (like the strings tool), at least minRun characters each, max characters in all. */
+    private static final java.util.regex.Pattern HEX_BLOB = java.util.regex.Pattern.compile("[0-9A-Fa-f]{32,}");
+    private static final java.util.regex.Pattern BASE64_RUN = java.util.regex.Pattern.compile("[A-Za-z0-9+/_-]{24,}={0,2}");
+    private static final java.util.regex.Pattern SIGNAL_NAME =
+        java.util.regex.Pattern.compile("SIG[A-Z0-9]{2,8}|(?:SEGV|BUS|ILL|FPE|TRAP|SI|SYS|CLD|POLL)_[A-Z0-9_]{2,24}");
+    private static final java.util.regex.Pattern FRAME_LINE = java.util.regex.Pattern.compile("#[0-9]{1,4} pc [0-9a-fA-F]{4,16}\\s.*");
+    private static final java.util.regex.Pattern LIBRARY = java.util.regex.Pattern.compile(
+        "(?:/[A-Za-z0-9._@~+-]+)*/?[A-Za-z0-9._@~+-]+\\.(?:so|oat|odex|vdex|art|apk|jar|dex)(?:![A-Za-z0-9._/-]*)?");
+    private static final java.util.regex.Pattern MANGLED = java.util.regex.Pattern.compile("_Z[A-Za-z0-9_.$]{1,400}");
+
+    /**
+     * The readable runs of a binary record (like the strings tool) that can only be crash facts: signal and cause names,
+     * abort messages, library paths and symbols. Anything else (memory near registers, log buffers, open files) may hold
+     * secrets and is left out. Each run is at least minRun characters, all of them at most max.
+     */
     static String printableStrings(byte[] data, int length, int minRun, int max) {
         StringBuilder text = new StringBuilder();
         Set<String> runs = new LinkedHashSet<>();
@@ -338,7 +351,7 @@ final class SystemNames {
                 run.append((char) value);
                 continue;
             }
-            if (run.length() >= minRun) runs.add(run.toString());
+            if (run.length() >= minRun && isCrashFact(run.toString().trim())) runs.add(withoutBlobs(run.toString().trim()));
             run.setLength(0);
         }
         for (String part : runs) {
@@ -349,6 +362,284 @@ final class SystemNames {
             text.append(part).append('\n');
         }
         return text.toString();
+    }
+
+    private static boolean isCrashFact(String run) {
+        return SIGNAL_NAME.matcher(run).matches() || run.startsWith("Abort message") || run.startsWith("Cause: ")
+            || run.matches("signal [0-9]{1,2} \\(SIG.*") || FRAME_LINE.matcher(run).matches()
+            || LIBRARY.matcher(run).matches() || MANGLED.matcher(run).matches();
+    }
+
+    /**
+     * text with every run that may be a key, password or token replaced by "[blob]": 32 or more hex digits, or 24 or more
+     * base64 characters mixing digits, capitals and small letters. C++ symbol names ("_ZN3art...") keep their letters.
+     */
+    static String withoutBlobs(String text) {
+        if (text == null) return "";
+        String hexless = HEX_BLOB.matcher(text).replaceAll("[blob]");
+        java.util.regex.Matcher run = BASE64_RUN.matcher(hexless);
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        while (run.find()) {
+            String part = run.group();
+            if (part.startsWith("_Z") || !mixed(part)) continue;
+            out.append(hexless, last, run.start()).append("[blob]");
+            last = run.end();
+        }
+        return last == 0 ? hexless : out.append(hexless, last, hexless.length()).toString();
+    }
+
+    private static boolean mixed(String part) {
+        boolean digit = false;
+        boolean upper = false;
+        boolean lower = false;
+        for (int index = 0; index < part.length(); index++) {
+            char value = part.charAt(index);
+            digit |= value >= '0' && value <= '9';
+            upper |= value >= 'A' && value <= 'Z';
+            lower |= value >= 'a' && value <= 'z';
+        }
+        return digit && upper && lower;
+    }
+
+    /**
+     * The lines of a text tombstone (a native crash before Android 12) that say what crashed and where: the signal and cause,
+     * the abort message, each thread's "pid: .., tid: .., name: .." line and backtrace frames. Register and memory dumps,
+     * memory maps, open files and log lines are dropped, as they may hold secrets. At most max characters.
+     */
+    static String nativeTraceLines(String trace, int max) {
+        StringBuilder kept = new StringBuilder();
+        int dropped = 0;
+        for (String line : trace.replace("\r\n", "\n").split("\n", -1)) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            if (trimmed.startsWith("signal ") || trimmed.startsWith("Cause: ") || trimmed.startsWith("Abort message")
+                || trimmed.matches("pid: [0-9]+, tid: [0-9]+, name: .*") || FRAME_LINE.matcher(trimmed).matches()) {
+                kept.append(trimmed.startsWith("#") ? "  " : "").append(withoutBlobs(trimmed)).append('\n');
+            } else {
+                dropped++;
+            }
+        }
+        if (dropped > 0) kept.append("[").append(dropped).append(" other lines not logged: registers, memory, maps, files, logs]\n");
+        return clip(kept.toString(), max);
+    }
+
+    /**
+     * A protobuf tombstone (a native crash since Android 12) as text: signal, abort message, causes, thread names and their
+     * backtraces, read field by field from the record's schema, so register values, memory dumps, memory maps, open files and
+     * log buffers are never read out. A record that does not parse as a tombstone falls back to {@link #printableStrings}.
+     */
+    static String tombstone(byte[] data, int length, int max) {
+        Tombstone tomb;
+        try {
+            tomb = Tombstone.parse(data, length);
+        } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException malformed) {
+            tomb = null;
+        }
+        if (tomb == null || (tomb.signal == null && tomb.threads.isEmpty())) {
+            return "(not a readable tombstone; crash facts among its strings:)\n" + printableStrings(data, length, 6, max);
+        }
+        StringBuilder text = new StringBuilder();
+        if (tomb.signal != null) text.append(tomb.signal).append('\n');
+        if (tomb.abort != null) text.append("Abort message: '").append(printable(tomb.abort, 1024)).append("'\n");
+        for (String cause : tomb.causes) text.append("Cause: ").append(printable(cause, 512)).append('\n');
+        List<TombstoneThread> threads = new ArrayList<>(tomb.threads);
+        long crashed = tomb.tid;
+        threads.sort((left, right) -> Boolean.compare(right.id == crashed, left.id == crashed));
+        for (TombstoneThread thread : threads) {
+            boolean crashing = thread.id == crashed;
+            text.append("thread ").append(thread.id).append(" \"").append(printable(thread.name, 64)).append('"')
+                .append(crashing ? " (crashing)" : "").append('\n');
+            int frames = crashing ? thread.frames.size() : Math.min(8, thread.frames.size());
+            for (int index = 0; index < frames; index++) text.append("  ").append(thread.frames.get(index)).append('\n');
+            if (frames < thread.frames.size()) text.append("  [").append(thread.frames.size() - frames).append(" more frames]\n");
+            if (text.length() > max) break;
+        }
+        return clip(text.toString(), max);
+    }
+
+    /** At most max characters of a string from a crash record, without control characters or blobs. */
+    private static String printable(String value, int max) {
+        if (value == null) return "";
+        StringBuilder text = new StringBuilder();
+        for (int index = 0; index < value.length() && text.length() < max; index++) {
+            char character = value.charAt(index);
+            text.append(character < 0x20 || character == 0x7f ? '?' : character);
+        }
+        if (value.length() > max) text.append("...");
+        return withoutBlobs(text.toString());
+    }
+
+    private static final class TombstoneThread {
+        long id;
+        String name = "";
+        final List<String> frames = new ArrayList<>();
+    }
+
+    /**
+     * The few fields of Android's tombstone.proto (system/core/debuggerd/proto) that say what crashed. Every other field,
+     * memory dumps and log buffers among them, is skipped by its length without being decoded.
+     */
+    private static final class Tombstone {
+        long tid = -1;
+        String signal;
+        String abort;
+        final List<String> causes = new ArrayList<>();
+        final List<TombstoneThread> threads = new ArrayList<>();
+
+        static Tombstone parse(byte[] data, int length) {
+            Tombstone tomb = new Tombstone();
+            Proto top = new Proto(data, 0, length);
+            while (top.more()) {
+                int tag = top.tag();
+                switch (tag) {
+                    case (6 << 3): tomb.tid = top.varint(); break;
+                    case (10 << 3) | 2: tomb.signal = signal(top.message()); break;
+                    case (14 << 3) | 2: tomb.abort = top.string(); break;
+                    case (15 << 3) | 2: {
+                        Proto cause = top.message();
+                        while (cause.more()) {
+                            int field = cause.tag();
+                            if (field == ((1 << 3) | 2)) tomb.causes.add(cause.string());
+                            else cause.skip(field);
+                        }
+                        break;
+                    }
+                    case (16 << 3) | 2: {
+                        Proto entry = top.message();
+                        TombstoneThread thread = null;
+                        while (entry.more()) {
+                            int field = entry.tag();
+                            if (field == ((2 << 3) | 2)) thread = thread(entry.message());
+                            else entry.skip(field);
+                        }
+                        if (thread != null) tomb.threads.add(thread);
+                        break;
+                    }
+                    default: top.skip(tag);
+                }
+            }
+            return tomb;
+        }
+
+        private static String signal(Proto signal) {
+            long number = -1;
+            long code = 0;
+            String name = "";
+            String codeName = "";
+            boolean hasFault = false;
+            long fault = 0;
+            while (signal.more()) {
+                int tag = signal.tag();
+                switch (tag) {
+                    case (1 << 3): number = (int) signal.varint(); break;
+                    case (2 << 3) | 2: name = signal.string(); break;
+                    case (3 << 3): code = (int) signal.varint(); break;
+                    case (4 << 3) | 2: codeName = signal.string(); break;
+                    case (8 << 3): hasFault = signal.varint() != 0; break;
+                    case (9 << 3): fault = signal.varint(); break;
+                    default: signal.skip(tag);
+                }
+            }
+            return "signal " + number + " (" + printable(name, 16) + "), code " + code + " (" + printable(codeName, 32) + ")"
+                + (hasFault ? String.format(java.util.Locale.ROOT, ", fault addr 0x%016x", fault) : "");
+        }
+
+        private static TombstoneThread thread(Proto message) {
+            TombstoneThread thread = new TombstoneThread();
+            while (message.more()) {
+                int tag = message.tag();
+                switch (tag) {
+                    case (1 << 3): thread.id = (int) message.varint(); break;
+                    case (2 << 3) | 2: thread.name = message.string(); break;
+                    case (4 << 3) | 2: thread.frames.add(frame(message.message(), thread.frames.size())); break;
+                    default: message.skip(tag);
+                }
+            }
+            return thread;
+        }
+
+        private static String frame(Proto frame, int number) {
+            long relPc = 0;
+            String function = "";
+            long offset = 0;
+            String file = "";
+            while (frame.more()) {
+                int tag = frame.tag();
+                switch (tag) {
+                    case (1 << 3): relPc = frame.varint(); break;
+                    case (4 << 3) | 2: function = frame.string(); break;
+                    case (5 << 3): offset = frame.varint(); break;
+                    case (6 << 3) | 2: file = frame.string(); break;
+                    default: frame.skip(tag);
+                }
+            }
+            return String.format(java.util.Locale.ROOT, "#%02d pc %016x  %s", number, relPc, printable(file, 256))
+                + (function.isEmpty() ? "" : " (" + printable(function, 256) + "+" + offset + ")");
+        }
+    }
+
+    /** A protobuf reader over data[pos, end): throws IllegalArgumentException where the bytes are not well formed. */
+    private static final class Proto {
+        private final byte[] data;
+        private int pos;
+        private final int end;
+
+        Proto(byte[] data, int start, int end) {
+            if (start < 0 || end > data.length || start > end) throw new IllegalArgumentException("bounds");
+            this.data = data;
+            this.pos = start;
+            this.end = end;
+        }
+
+        boolean more() {
+            return pos < end;
+        }
+
+        int tag() {
+            long tag = varint();
+            if (tag >>> 3 == 0 || tag > Integer.MAX_VALUE) throw new IllegalArgumentException("tag");
+            return (int) tag;
+        }
+
+        long varint() {
+            long value = 0;
+            for (int shift = 0; shift < 64; shift += 7) {
+                if (pos >= end) throw new IllegalArgumentException("varint");
+                int b = data[pos++] & 0xff;
+                value |= (long) (b & 0x7f) << shift;
+                if ((b & 0x80) == 0) return value;
+            }
+            throw new IllegalArgumentException("varint");
+        }
+
+        Proto message() {
+            long size = varint();
+            if (size < 0 || size > end - pos) throw new IllegalArgumentException("length");
+            Proto inner = new Proto(data, pos, pos + (int) size);
+            pos += (int) size;
+            return inner;
+        }
+
+        String string() {
+            Proto bytes = message();
+            return new String(data, bytes.pos, bytes.end - bytes.pos, StandardCharsets.UTF_8);
+        }
+
+        void skip(int tag) {
+            switch (tag & 7) {
+                case 0: varint(); break;
+                case 1: advance(8); break;
+                case 2: message(); break;
+                case 5: advance(4); break;
+                default: throw new IllegalArgumentException("wire type " + (tag & 7));
+            }
+        }
+
+        private void advance(int count) {
+            if (count > end - pos) throw new IllegalArgumentException("length");
+            pos += count;
+        }
     }
 
     /** Selected fields of /proc/meminfo, "Key=value" joined with ", ". */

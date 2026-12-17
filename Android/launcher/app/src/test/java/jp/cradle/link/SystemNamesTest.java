@@ -171,4 +171,123 @@ public class SystemNamesTest {
         assertEquals(6, cut.length);
         assertEquals("ああ", new String(cut, StandardCharsets.UTF_8));
     }
+
+    private static final String HEX_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    @Test
+    public void aProtobufTombstoneKeepsOnlyCrashFacts() throws Exception {
+        byte[] frame = message(varint(1, 0x4f0c8), string(4, "abort"), varint(5, 164),
+            string(6, "/apex/com.android.runtime/lib64/bionic/libc.so"), string(8, "aabbccddeeff00112233445566778899aabbccdd"));
+        byte[] register = message(string(1, "x0"), varint(2, 0x7fdeadbeefL));
+        byte[] memory = message(string(1, "[stack]"), varint(2, 0x7fff0000L),
+            bytes(3, ("password=hunter2 " + HEX_SECRET + " SuperSecretToken123ABCxyz7890").getBytes(StandardCharsets.UTF_8)));
+        byte[] main = message(varint(1, 1234), string(2, "main"), bytes(3, register), bytes(4, frame), bytes(4, frame),
+            bytes(5, memory));
+        byte[] render = message(varint(1, 1240), string(2, "RenderThread"));
+        byte[] signal = message(varint(1, 6), string(2, "SIGABRT"), varint(3, -1L), string(4, "SI_TKILL"));
+        byte[] tombstone = message(varint(1, 3), string(2, "brand/device/x:15/ID/1:user/release-keys"), varint(5, 1234),
+            varint(6, 1234), string(9, "jp.cradle.link"), bytes(10, signal),
+            string(14, "Check failed: key " + HEX_SECRET),
+            bytes(15, message(string(1, "null pointer dereference"))),
+            bytes(16, message(varint(1, 1240), bytes(2, render))),
+            bytes(16, message(varint(1, 1234), bytes(2, main))),
+            bytes(18, message(string(1, "main"), bytes(2, message(string(7, "token=SuperSecretToken123ABCxyz7890"))))),
+            bytes(19, message(varint(1, 3), string(2, "/data/user/0/jp.cradle.link/files/db.key"))));
+
+        String text = SystemNames.tombstone(tombstone, tombstone.length, 12 * 1024);
+        assertTrue(text, text.startsWith("signal 6 (SIGABRT), code -1 (SI_TKILL)\n"));
+        assertTrue(text, text.contains("Abort message: 'Check failed: key [blob]'\n"));
+        assertTrue(text, text.contains("Cause: null pointer dereference\n"));
+        assertTrue(text, text.contains("thread 1234 \"main\" (crashing)\n"
+            + "  #00 pc 000000000004f0c8  /apex/com.android.runtime/lib64/bionic/libc.so (abort+164)\n"
+            + "  #01 pc "));
+        assertTrue(text, text.indexOf("\"main\"") < text.indexOf("\"RenderThread\""));
+        for (String leak : new String[] {"hunter2", HEX_SECRET, "SuperSecret", "db.key", "brand/device", "[stack]", "aabbccdd",
+                "jp.cradle.link"}) {
+            assertFalse(leak + " in " + text, text.contains(leak));
+        }
+    }
+
+    @Test
+    public void aRecordThatIsNoTombstoneYieldsOnlyCrashFactStrings() {
+        byte[] data = ("\u0001\u0002SIGSEGV\u0000password=hunter2abc\u0000/system/lib64/libc.so\u0000"
+            + "SuperSecretToken123ABCxyz7890\u0000plain words here\u0000").getBytes(StandardCharsets.ISO_8859_1);
+        String text = SystemNames.tombstone(data, data.length, 4096);
+        assertTrue(text, text.contains("SIGSEGV\n/system/lib64/libc.so\n"));
+        assertFalse(text, text.contains("hunter2"));
+        assertFalse(text, text.contains("SuperSecret"));
+        assertFalse(text, text.contains("plain words"));
+    }
+
+    @Test
+    public void aTextTombstoneKeepsSignalAbortThreadsAndFrames() {
+        String trace = "*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***\n"
+            + "Build fingerprint: 'brand/device/x:11/ID/1:user/release-keys'\n"
+            + "pid: 4321, tid: 4330, name: launcher-log  >>> jp.cradle.link <<<\n"
+            + "signal 6 (SIGABRT), code -1 (SI_TKILL), fault addr --------\n"
+            + "Abort message: 'mongo key " + HEX_SECRET + "'\n"
+            + "    x0  0000000000000000  x1  00000000000010e2  x2  0000000000000006\n"
+            + "backtrace:\n"
+            + "      #00 pc 000000000004f0c8  /apex/com.android.runtime/lib64/bionic/libc.so (abort+164) (BuildId: aabbccddeeff00112233445566778899aabbccdd)\n"
+            + "memory near x1:\n"
+            + "    0000007fdeadbe00 64726f7773736170 327265746e75683d  password=hunter2\n"
+            + "open files:\n"
+            + "    fd 3: /data/user/0/jp.cradle.link/files/db.key\n";
+        String text = SystemNames.nativeTraceLines(trace, 8192);
+        assertTrue(text, text.contains("pid: 4321, tid: 4330, name: launcher-log  >>> jp.cradle.link <<<\n"));
+        assertTrue(text, text.contains("signal 6 (SIGABRT), code -1 (SI_TKILL), fault addr --------\n"));
+        assertTrue(text, text.contains("Abort message: 'mongo key [blob]'\n"));
+        assertTrue(text, text.contains("  #00 pc 000000000004f0c8  /apex/com.android.runtime/lib64/bionic/libc.so (abort+164) (BuildId: [blob])\n"));
+        for (String leak : new String[] {"hunter2", HEX_SECRET, "db.key", "brand/device", "deadbe", "x0  "}) {
+            assertFalse(leak + " in " + text, text.contains(leak));
+        }
+        assertTrue(text, text.contains("other lines not logged"));
+    }
+
+    @Test
+    public void blobsAreStrippedButNamesAndPathsStay() {
+        assertEquals("key [blob] end", SystemNames.withoutBlobs("key " + HEX_SECRET + " end"));
+        assertEquals("token [blob]", SystemNames.withoutBlobs("token dGhpc0lzQVNlY3JldFRva2VuMTIzNDU2"));
+        assertEquals("t=[blob];", SystemNames.withoutBlobs("t=eyJhbGciOiJIUzI1NiJ9-abc_DEF123;"));
+        String symbol = "(_ZN3art9ArtMethod6InvokeEPNS_6ThreadEPjjPNS_6JValueEPKc+200)";
+        assertEquals(symbol, SystemNames.withoutBlobs(symbol));
+        String path = "/apex/com.android.runtime/lib64/bionic/libc.so";
+        assertEquals(path, SystemNames.withoutBlobs(path));
+        String java = "at jp.cradle.link.MainActivity.render(MainActivity.java:1) Landroid/app/ActivityThread$H";
+        assertEquals(java, SystemNames.withoutBlobs(java));
+        assertEquals("", SystemNames.withoutBlobs(null));
+    }
+
+    private static byte[] message(byte[]... fields) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (byte[] field : fields) out.write(field);
+        return out.toByteArray();
+    }
+
+    private static byte[] varint(int field, long value) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        writeVarint(out, (long) field << 3);
+        writeVarint(out, value);
+        return out.toByteArray();
+    }
+
+    private static byte[] string(int field, String value) {
+        return bytes(field, value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] bytes(int field, byte[] value) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        writeVarint(out, ((long) field << 3) | 2);
+        writeVarint(out, value.length);
+        out.write(value, 0, value.length);
+        return out.toByteArray();
+    }
+
+    private static void writeVarint(java.io.ByteArrayOutputStream out, long value) {
+        while ((value & ~0x7fL) != 0) {
+            out.write((int) ((value & 0x7f) | 0x80));
+            value >>>= 7;
+        }
+        out.write((int) value);
+    }
 }

@@ -32,10 +32,14 @@ class UpdateScreenTests(unittest.TestCase):
         check = method(ACTIVITY, "checkUpdates")
         self.assertIn("boolean checkApp = manual || (!recentlyChecked && !fresh)", check)
         self.assertIn("if (updateChecking) return", check)
-        apk = check.index("if (checkApp) {")
         server = check.index("AppUpdater.checkServer(repository)")
-        self.assertIn("AppUpdater.check(repository, current)", check[apk:server])
-        self.assertIn("\n            }\n            boolean serverFailed", check[apk:server])
+        apk = check.index("if (checkApp) {")
+        result = check.index("cacheServerBuild(serverCheck.get())")
+        # The server manifest request starts first and runs beside the launcher release list.
+        self.assertLess(server, apk)
+        self.assertIn('new Thread(serverCheck, "server-update-check").start()', check[server:apk])
+        self.assertIn("AppUpdater.check(repository, current)", check[apk:result])
+        self.assertIn("\n            }\n            boolean serverFailed", check[apk:result])
         self.assertIn("boolean success = !appFailure && !serverFailed", check)
         self.assertIn("updateCheckFailed = !success;", check)
 

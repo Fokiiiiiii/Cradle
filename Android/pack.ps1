@@ -39,7 +39,7 @@ function New-SplitArchives([string] $Package, [string] $Directory) {
             $archive.Dispose()
         }
     }
-    $runtimeParts = @('runtime/debs', 'runtime/wheels', 'runtime/requirements.lock')
+    $runtimeParts = @('runtime/debs', 'runtime/termux', 'runtime/wheels', 'runtime/requirements.lock')
     $entries = @(Get-ChildItem -LiteralPath $Package -File -Recurse -Force | Where-Object { $_.Name -ne 'SHA256SUMS' } | ForEach-Object {
         [pscustomobject]@{ Full = $_.FullName; Name = $_.FullName.Substring($Package.Length + 1).Replace('\', '/') }
     })
@@ -72,7 +72,11 @@ $null = New-Item -ItemType Directory -Path $package
 
 try {
 
-& (Join-Path $PSScriptRoot 'pack-server.ps1') -Archive (Join-Path $package 'server-arm64.tar.gz')
+# The server archive is also published as parts (server_parts.py), listed in Infinite-Loop-Server.parts: an app that has
+# the unchanged parts downloads only the others. They stay out of the package and its archives.
+$serverParts = Join-Path $stage 'server-parts'
+$serverPartsList = Join-Path $stage 'Infinite-Loop-Server.parts'
+& (Join-Path $PSScriptRoot 'pack-server.ps1') -Archive (Join-Path $package 'server-arm64.tar.gz') -PartsDirectory $serverParts -Manifest $serverPartsList
 
 # The ARM64 workflow prepares and tests the complete offline dependency set before signing.
 $python = if ($env:ASCNET_PYTHON) { $env:ASCNET_PYTHON } elseif (Get-Command python -ErrorAction SilentlyContinue) { 'python' } else { 'python3' }
@@ -130,6 +134,11 @@ if ((Get-FileHash -LiteralPath $dexPath -Algorithm SHA256).Hash.ToLowerInvariant
 Invoke-Checked $python @((Join-Path $PSScriptRoot 'wheelhouse.py'), 'verify', '--wheels', (Join-Path $packageRuntime 'wheels'),
     '--lock', (Join-Path $packageRuntime 'requirements.lock'))
 Invoke-Checked $python @((Join-Path $PSScriptRoot 'debbundle.py'), 'check', '--out', (Join-Path $packageRuntime 'debs'))
+# Termux packages and the Ubuntu image (termuxbundle.py): optional, so a runtime built before them still packs.
+$termuxBundle = Join-Path $packageRuntime 'termux'
+if (Test-Path -LiteralPath (Join-Path $termuxBundle 'MANIFEST.json') -PathType Leaf) {
+    Invoke-Checked $python @((Join-Path $PSScriptRoot 'termuxbundle.py'), 'check', '--out', $termuxBundle)
+}
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_gm_bundle.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_bundles.py') -Destination $package
 Copy-Item -LiteralPath (Join-Path $root 'Scripts/pgr_prerelease.py') -Destination $package
@@ -161,11 +170,12 @@ $runtimeIdFile = $split.IdFile
 foreach ($item in Get-ChildItem -LiteralPath $package) {
     if (Test-Path -LiteralPath (Join-Path $out $item.Name)) { throw "Output already exists: $($item.Name)" }
 }
-foreach ($name in 'Infinite-Loop-Android.zip', 'Infinite-Loop-Server.zip', 'Infinite-Loop-Setup.zip', 'Infinite-Loop-Runtime.zip', 'Infinite-Loop-Runtime.id') {
+foreach ($name in 'Infinite-Loop-Android.zip', 'Infinite-Loop-Server.zip', 'Infinite-Loop-Setup.zip', 'Infinite-Loop-Runtime.zip', 'Infinite-Loop-Runtime.id', 'Infinite-Loop-Server.parts') {
     if (Test-Path -LiteralPath (Join-Path $out $name)) { throw "Output already exists: $name" }
 }
 Copy-Item -Path (Join-Path $package '*') -Destination $out -Recurse
-Copy-Item -LiteralPath $zip, $serverZip, $setupZip, $runtimeZip, $runtimeIdFile -Destination $out
+Copy-Item -LiteralPath $zip, $serverZip, $setupZip, $runtimeZip, $runtimeIdFile, $serverPartsList -Destination $out
+Copy-Item -Path (Join-Path $serverParts 'server-part-*.tar.gz') -Destination $out
 Write-Manifest $out (Join-Path $out 'SHA256SUMS')
 Write-Output "Release package: $(Join-Path $out 'Infinite-Loop-Android.zip')"
 } finally {

@@ -19,6 +19,14 @@ public final class InstallSessionTest {
         assertEquals(Arrays.asList(17, 26), abandoned);
     }
 
+    @Test public void startupSweepDropsOnlySessionsNobodyWillFinish() {
+        assertTrue(AppUpdater.orphanSession(17, false, -1, -1, -1));
+        assertFalse("sent to the installer", AppUpdater.orphanSession(18, true, -1, -1, -1));
+        assertFalse("still being written", AppUpdater.orphanSession(19, false, 19, -1, -1));
+        assertFalse("waiting for its result", AppUpdater.orphanSession(20, false, -1, 20, -1));
+        assertFalse("held across the uninstall", AppUpdater.orphanSession(21, false, -1, -1, 21));
+    }
+
     @Test public void interruptedUninstallRestoresOriginalAfterReturningToLauncher() {
         assertEquals(ApkResourceSwap.UninstallAction.RESTORE, ApkResourceSwap.afterUninstall(true, false, true));
         assertEquals(ApkResourceSwap.UninstallAction.WAIT, ApkResourceSwap.afterUninstall(true, true, true));

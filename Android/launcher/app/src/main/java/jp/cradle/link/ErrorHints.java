@@ -4,32 +4,142 @@ package jp.cradle.link;
 final class ErrorHints {
     private ErrorHints() { }
 
-    /** The resource id of the explanation, or 0 when the error is only shown as code and detail. */
+    /**
+     * The resource id of what the user reads for an error. The code and detail themselves never reach the screen: they
+     * go to the launcher log and the copied report. A code with no hint of its own gets the generic message.
+     */
     static int messageFor(String code, String detail) {
         String text = detail == null ? "" : detail;
         switch (code) {
             case "SERVER_START_TIMEOUT": case "SERVER_STOP_TIMEOUT": return R.string.err_server_timeout;
+            case "SERVER_START_FAILED": return serverStart(text);
             case "TERMUX_MISSING": return R.string.err_termux_missing;
             case "TERMUX_DISABLED": return R.string.err_termux_disabled;
             case "TERMUX_PERMISSION": return R.string.err_termux_permission;
             case "TERMUX_SERVICE": case "TERMUX_START_BLOCKED": return R.string.err_termux_blocked;
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
+            case "MOD_GATE": return R.string.err_mod_gate;
             case "UPDATE_FAILED": return updateFailed(text);
-            case "APP_UPDATE": case "DEPENDENCY": return R.string.err_download;
-            case "RELAY": case "RELAY_DISPATCH": return R.string.err_relay;
+            case "APP_UPDATE": case "DEPENDENCY": return download(text);
+            case "RELAY": case "RELAY_DISPATCH":
+                if (text.contains("RELAY_REVOKED")) return R.string.err_vpn_revoked;
+                // VpnService.Builder.establish() returns null only when this app's VPN consent is gone.
+                if (text.contains("RELAY_ESTABLISH")) return R.string.err_vpn_denied;
+                return R.string.err_relay;
+            case "VPN_DENIED": return R.string.err_vpn_denied;
             case "ACCOUNT_SELECT": return R.string.err_account;
             case "ACCOUNT_ADD": return R.string.err_account_add;
             case "ACCOUNT_DELETE": return R.string.err_account_delete;
             case "ACCOUNT_SYNC": return R.string.err_account_sync;
             case "LAUNCH": return R.string.err_launch;
             case "MOD_APPLY": return modApply(text);
-            default: return 0;
+            case "SERVER_DROPPED": return R.string.err_server_dropped;
+            case "PUBLIC_ADDRESS": return R.string.public_address_invalid;
+            default: return R.string.err_generic;
         }
     }
 
+    /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
+    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY,
+        RESTART_SERVER, MODS, SERVER_ADDRESS }
+
+    static Fix fixFor(String code, String detail) {
+        if (code == null) return Fix.NONE;
+        int hint = messageFor(code, detail);
+        if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
+        if (hint == R.string.err_mod_gate) return Fix.MODS;
+        if (hint == R.string.public_address_invalid) return Fix.SERVER_ADDRESS;
+        if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
+        if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
+        if (hint == R.string.err_termux_blocked) return Fix.OPEN_TERMUX;
+        if (hint == R.string.err_termux_packages) return Fix.UPGRADE_TERMUX;
+        if (hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth) return Fix.OPEN_SHIZUKU;
+        if (hint == R.string.err_no_space) return Fix.STORAGE;
+        if (hint == R.string.err_termux_missing || hint == R.string.err_run_install) return Fix.SETUP;
+        if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
+        if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
+        if (hint == R.string.err_server_timeout || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
+            || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
+        return Fix.NONE;
+    }
+
+    /**
+     * The text a long press on an error copies, to paste into a support message: what failed, the whole untruncated
+     * cause, and the versions, with credentials redacted. Never more than the error itself.
+     */
+    static String report(String code, String detail, String appVersion, int api) {
+        String cause = display(code, detail);
+        StringBuilder text = new StringBuilder("Infinite Loop ").append(appVersion).append(" · Android API ").append(api)
+            .append('\n').append(code);
+        String phase = phase(detail);
+        if (!phase.isEmpty()) text.append(" · phase: ").append(phase);
+        if (cause != null && !cause.trim().isEmpty()) text.append('\n').append(cause.trim());
+        return LogRedaction.text(text.toString());
+    }
+
+    /** The command that brings Termux's own packages back in step; copied for the user, never typed by them. */
+    static final String TERMUX_UPGRADE_COMMAND = "apt update && apt full-upgrade -y";
+
+    /** An app or dependency download: the exception (class and message) decides what the user can do about it. */
+    private static int download(String detail) {
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("no space left") || lower.contains("enospc") || lower.contains("free storage is required")) return R.string.err_no_space;
+        if (lower.contains("requires an arm64")) return R.string.err_device_abi;
+        if (lower.contains("checksum mismatch") || lower.contains("download is not") || lower.contains("unexpected end")
+            || lower.contains("eofexception")) return R.string.err_download_corrupt;
+        return R.string.err_download;
+    }
+
+    /** Why staging the game's own APK files failed, in words the user can act on (OfficialApkInstaller's messages). */
+    static int officialApk(String detail) {
+        String text = detail == null ? "" : detail;
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("no space left") || lower.contains("enospc") || lower.contains("free storage is required"))
+            return R.string.err_no_space;
+        if (text.contains("official signing certificate") || text.contains("Certificate does not match")) return R.string.official_apk_err_signer;
+        if (text.contains("Not an APK")) return R.string.official_apk_err_not_apk;
+        if (text.contains("Not the ARM64 build")) return R.string.official_apk_err_abi;
+        if (text.contains("Incomplete APK set") || text.contains("split APKs are missing") || text.contains("ARM64 game loader"))
+            return R.string.official_apk_err_incomplete;
+        if (text.contains("versions do not match")) return R.string.official_apk_err_mixed;
+        if (text.contains("Package or split mismatch") || text.contains("Unsupported game package")) return R.string.official_apk_err_package;
+        if (text.contains("older than the current")) return R.string.official_apk_err_older;
+        if (text.contains("installation is pending")) return R.string.official_apk_err_pending;
+        if (text.contains("already patched for local play")) return R.string.local_apk_already;
+        return R.string.official_apk_prepare_failed;
+    }
+
+    /** "SocketTimeoutException: timeout ← UnknownHostException: github.com": class and message of an exception and its causes. */
+    static String describe(Throwable error) {
+        StringBuilder text = new StringBuilder();
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Throwable current = error; current != null && seen.add(current) && seen.size() <= 4; current = current.getCause()) {
+            if (text.length() > 0) text.append(" ← ");
+            text.append(current.getClass().getSimpleName());
+            String message = current.getMessage();
+            if (message != null && !message.isEmpty() && (current.getCause() == null || !message.equals(current.getCause().toString())))
+                text.append(": ").append(message);
+        }
+        return LogRedaction.text(text.toString());
+    }
+
+    /** Why the server stopped while starting, from the last lines setup.sh printed before it ended. */
+    private static int serverStart(String detail) {
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("is already in use")) return R.string.err_port_busy;
+        if (lower.contains("no space left") || lower.contains("disk quota")) return R.string.err_no_space;
+        if (lower.contains("run install first")) return R.string.err_run_install;
+        return R.string.err_server_start;
+    }
+
+    /** The detail of an update that cannot start because the published server build could not be looked up. */
+    static final String UPDATE_INFO_UNAVAILABLE = "Server update information unavailable";
+
     private static int updateFailed(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains(UPDATE_INFO_UNAVAILABLE.toLowerCase(java.util.Locale.ROOT))) return R.string.server_update_unavailable;
+        if (lower.contains("requires an arm64")) return R.string.err_device_abi;
         if (lower.contains("cannot link executable") || lower.contains("curl does not work")) return R.string.err_termux_packages;
         if (lower.contains("error: 404")) return R.string.err_update_missing;
         if (lower.contains("checksum") || lower.contains("incomplete") || lower.contains("unexpected end")) return R.string.err_update_corrupt;

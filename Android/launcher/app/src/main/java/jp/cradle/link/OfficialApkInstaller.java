@@ -55,6 +55,38 @@ final class OfficialApkInstaller {
         return "com.herogame.gplay.punishing.grayraven.jp".equals(packageName) ? JAPAN_PLAY_SIGNER : "";
     }
 
+    /**
+     * The certificate of the build Google Play installed, or "" when the game is missing, came from elsewhere or has
+     * more than one signer. Play installs only the publisher's build, so APKs from that publisher must match it.
+     */
+    static String storeSigner(Context context, String packageName) {
+        PackageInfo info = installed(context, packageName);
+        if (info == null || info.signingInfo == null || info.signingInfo.hasMultipleSigners()
+                || info.signingInfo.getApkContentsSigners().length != 1) return "";
+        try {
+            PackageManager manager = context.getPackageManager();
+            String installer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? manager.getInstallSourceInfo(packageName).getInstallingPackageName()
+                : manager.getInstallerPackageName(packageName);
+            if (!"com.android.vending".equals(installer)) return "";
+            return hexDigest(info.signingInfo.getApkContentsSigners()[0].toByteArray());
+        } catch (PackageManager.NameNotFoundException | GeneralSecurityException | RuntimeException unknown) {
+            return "";
+        }
+    }
+
+    /** The certificate of the installed game, whatever installed it, or "" when it is missing or has several signers. */
+    static String installedSigner(Context context, String packageName) {
+        PackageInfo info = installed(context, packageName);
+        if (info == null || info.signingInfo == null || info.signingInfo.hasMultipleSigners()
+                || info.signingInfo.getApkContentsSigners().length != 1) return "";
+        try {
+            return hexDigest(info.signingInfo.getApkContentsSigners()[0].toByteArray());
+        } catch (GeneralSecurityException error) {
+            return "";
+        }
+    }
+
     static PackageInfo installed(Context context, String name) {
         try {
             return context.getPackageManager().getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES);
@@ -81,61 +113,94 @@ final class OfficialApkInstaller {
             byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
+            if (localKey != null && installSigner.equalsIgnoreCase(expectedSigner)) {
+                throw new IOException("The game is already patched for local play");
+            }
             PackageInfo current = installed(context, packageName);
             List<Part> parts = new ArrayList<>();
             Set<String> seenSplits = new HashSet<>();
             sessionId = AppUpdater.createInstallSession(context, packageName, true);
             try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                 for (Uri uri : inputs) {
-                    File source = File.createTempFile("official-", ".apk", context.getCacheDir());
-                    File signed = null;
-                    File patchedBase = null;
+                    // The installed game's own files (file:// from its ApplicationInfo) are read in place, never
+                    // copied or deleted; anything picked is copied first, as a provider may hand it out only once.
+                    boolean borrowed = "file".equals(uri.getScheme()) && uri.getPath() != null;
+                    File selected = borrowed ? new File(uri.getPath()) : null;
                     try {
-                        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                            if (input == null) throw new IOException("Cannot open APK");
-                            try (OutputStream output = Files.newOutputStream(source.toPath())) {
-                                copy(input, output);
+                        if (!borrowed) {
+                            FreeSpace.require(declaredLength(context, uri), context.getCacheDir().getUsableSpace());
+                            selected = File.createTempFile("official-", ".apk", context.getCacheDir());
+                            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                                if (input == null) throw new IOException("Cannot open APK");
+                                try (OutputStream output = Files.newOutputStream(selected.toPath())) {
+                                    copy(input, output);
+                                }
                             }
                         }
-                        Part part = inspect(source, expectedSigner, Build.VERSION.SDK_INT);
-                        if (!packageName.equals(part.packageName()) || !seenSplits.add(part.split())) {
-                            throw new IOException("Package or split mismatch");
+                        // An .xapk/.apks bundle (what APK sites hand out) holds the split APKs: stage each, one at a time.
+                        List<String> bundled = bundleEntries(selected);
+                        if (seenSplits.size() + Math.max(1, bundled.size()) > 64) throw new IOException("Too many APK files");
+                        for (int index = 0; index < Math.max(1, bundled.size()); index++) {
+                            File source;
+                            if (bundled.isEmpty()) {
+                                source = selected;
+                            } else {
+                                source = File.createTempFile("official-part-", ".apk", context.getCacheDir());
+                                extractEntry(selected, bundled.get(index), source);
+                            }
+                            File signed = null;
+                            File patchedBase = null;
+                            try {
+                                Part part = inspect(source, expectedSigner, Build.VERSION.SDK_INT);
+                                if (!packageName.equals(part.packageName()) || !seenSplits.add(part.split())) {
+                                    throw new IOException("Package or split mismatch");
+                                }
+                                parts.add(part);
+                                if (localKey == null) {
+                                    writePart(session, part);
+                                    continue;
+                                }
+                                boolean nativeMain = LocalSdkApk.hasNativeMain(source);
+                                if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
+                                nativePatched |= nativeMain;
+                                File input = source;
+                                if (part.split().isEmpty() || nativeMain) {
+                                    FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
+                                    patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
+                                    LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
+                                        nativeMain ? router : null, nativeMain ? shield : null);
+                                    if (!(borrowed && source == selected)) deleteWorkFile(source);
+                                    input = patchedBase;
+                                }
+                                FreeSpace.require(input.length(), context.getCacheDir().getUsableSpace());
+                                signed = File.createTempFile("local-signed-", ".apk", context.getCacheDir());
+                                LocalSdkApk.sign(input, signed, localKey);
+                                if (!(borrowed && input == selected)) deleteWorkFile(input);
+                                Part verified = inspect(signed, installSigner, Build.VERSION.SDK_INT);
+                                if (!part.packageName().equals(verified.packageName()) ||
+                                        !part.split().equals(verified.split()) || part.version() != verified.version()) {
+                                    throw new IOException("APK identity changed during local signing");
+                                }
+                                writePart(session, verified);
+                            } finally {
+                                if (!(borrowed && source == selected)) source.delete();
+                                if (patchedBase != null) patchedBase.delete();
+                                if (signed != null) signed.delete();
+                            }
                         }
-                        parts.add(part);
-                        if (localKey == null) {
-                            writePart(session, part);
-                            continue;
-                        }
-                        boolean nativeMain = LocalSdkApk.hasNativeMain(source);
-                        if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
-                        nativePatched |= nativeMain;
-                        File input = source;
-                        if (part.split().isEmpty() || nativeMain) {
-                            patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                            LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
-                                nativeMain ? router : null, nativeMain ? shield : null);
-                            deleteWorkFile(source);
-                            input = patchedBase;
-                        }
-                        signed = File.createTempFile("local-signed-", ".apk", context.getCacheDir());
-                        LocalSdkApk.sign(input, signed, localKey);
-                        deleteWorkFile(input);
-                        Part verified = inspect(signed, installSigner, Build.VERSION.SDK_INT);
-                        if (!part.packageName().equals(verified.packageName()) ||
-                                !part.split().equals(verified.split()) || part.version() != verified.version()) {
-                            throw new IOException("APK identity changed during local signing");
-                        }
-                        writePart(session, verified);
                     } finally {
-                        source.delete();
-                        if (patchedBase != null) patchedBase.delete();
-                        if (signed != null) signed.delete();
+                        if (!borrowed && selected != null) selected.delete();
                     }
                 }
             }
 
             Part base = verifySet(parts, packageName);
-            if (localPatch && !nativePatched) throw new IOException("Include the APK containing the ARM64 game loader");
+            if (localPatch && !nativePatched) {
+                String other = otherAbiSplit(seenSplits);
+                // APK sites sometimes hand out the 32-bit build even when arm64 was asked for: say so, not "missing".
+                if (other != null) throw new IOException("Not the ARM64 build: only " + other + " was selected");
+                throw new IOException("Include the APK containing the ARM64 game loader");
+            }
             if (current != null && base.version() == current.getLongVersionCode() && current.splitNames != null &&
                     !seenSplits.containsAll(java.util.Arrays.asList(current.splitNames))) {
                 throw new IOException("Some installed split APKs are missing");
@@ -160,6 +225,60 @@ final class OfficialApkInstaller {
         } catch (IOException | RuntimeException error) {
             abandon(context, sessionId);
             throw error;
+        }
+    }
+
+    /**
+     * The top-level split APK names of an .xapk/.apks bundle, or empty for anything else (a plain APK has its own
+     * AndroidManifest.xml at the root). Nested paths and other files (icons, manifest.json, OBB folders) are ignored.
+     */
+    static List<String> bundleEntries(File file) throws IOException {
+        List<String> names = new ArrayList<>();
+        try (ZipFile zip = new ZipFile(file)) {
+            if (zip.getEntry("AndroidManifest.xml") != null) return names;
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                String name = entry.getName();
+                if (entry.isDirectory() || name.contains("/") || name.contains("\\") || name.startsWith(".")
+                    || !name.toLowerCase(Locale.ROOT).endsWith(".apk")) continue;
+                if (names.size() >= 64) throw new IOException("Too many APK files in the bundle");
+                names.add(name);
+            }
+        } catch (java.util.zip.ZipException notZip) {
+            throw new IOException("Not an APK or APK bundle", notZip);
+        }
+        if (names.isEmpty()) throw new IOException("Not an APK or APK bundle");
+        return names;
+    }
+
+    /** The ABI split of a set that has no arm64 one (e.g. "config.armeabi_v7a"), or null. */
+    static String otherAbiSplit(Set<String> splits) {
+        String other = null;
+        for (String split : splits) {
+            if (split.equals("config.arm64_v8a")) return null;
+            if (split.startsWith("config.armeabi") || split.startsWith("config.x86")) other = split;
+        }
+        return other;
+    }
+
+    static void extractEntry(File bundle, String name, File target) throws IOException {
+        try (ZipFile zip = new ZipFile(bundle)) {
+            var entry = zip.getEntry(name);
+            if (entry == null) throw new IOException("Bundle entry missing: " + name);
+            FreeSpace.require(Math.max(0, entry.getSize()), target.getAbsoluteFile().getParentFile().getUsableSpace());
+            try (InputStream input = zip.getInputStream(entry); OutputStream output = Files.newOutputStream(target.toPath())) {
+                copy(input, output);
+            }
+        }
+    }
+
+    /** The picked file's size if the provider says it, else 0 (the copy then finds out the hard way). */
+    private static long declaredLength(Context context, Uri uri) {
+        try (var descriptor = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            return descriptor == null ? 0 : Math.max(0, descriptor.getLength());
+        } catch (IOException | RuntimeException unknown) {
+            return 0;
         }
     }
 

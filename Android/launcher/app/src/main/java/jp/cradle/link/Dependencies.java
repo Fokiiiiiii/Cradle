@@ -47,16 +47,27 @@ final class Dependencies {
     private Dependencies() { }
 
     static String deviceIssue(String[] supportedAbis, long availableBytes, Kind kind) {
-        if (kind == Kind.TERMUX) {
-            boolean arm64 = false;
-            for (String abi : supportedAbis) if ("arm64-v8a".equalsIgnoreCase(abi)) arm64 = true;
-            if (!arm64) return "Termux requires an ARM64 (arm64-v8a) device. This phone's supported ABIs: " + String.join(", ", supportedAbis);
-        }
+        if (kind == Kind.TERMUX && !arm64(supportedAbis))
+            return "Termux requires an ARM64 (arm64-v8a) device. This phone's supported ABIs: " + String.join(", ", supportedAbis);
         if (availableBytes < MINIMUM_FREE_BYTES) {
             return String.format(Locale.ROOT, "At least 512 MB of free storage is required before downloading %s; available: %d MB.",
                 kind.title, availableBytes / (1 << 20));
         }
         return null;
+    }
+
+    /**
+     * The server runs only on 64-bit ARM. A Termux the user installed by hand can still be there on another phone, and
+     * the server install would download first and only then fail; this is known before anything is downloaded.
+     */
+    static String serverIssue(String[] supportedAbis) {
+        return arm64(supportedAbis) ? null
+            : "Install requires an ARM64 (arm64-v8a) device. This phone's supported ABIs: " + String.join(", ", supportedAbis);
+    }
+
+    private static boolean arm64(String[] supportedAbis) {
+        for (String abi : supportedAbis) if ("arm64-v8a".equalsIgnoreCase(abi)) return true;
+        return false;
     }
 
     static final class Download {

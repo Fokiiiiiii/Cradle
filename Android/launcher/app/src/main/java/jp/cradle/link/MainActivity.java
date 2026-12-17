@@ -49,8 +49,10 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 
 import jp.cradle.link.RuntimeUpdate.Phase;
 
@@ -78,13 +80,13 @@ public final class MainActivity extends Activity {
     private static final int TERMUX_PERMISSION_REQUEST = 11;
     private static final int TERMUX_STOP_PERMISSION_REQUEST = 12;
     private static final int LOG_FOLDER_REQUEST = 13;
-    private static final int PROGRESS_FOLDER_REQUEST = 14;
     private static final int TERMUX_MOD_PERMISSION_REQUEST = 15;
     private static final int TERMUX_UPDATE_PERMISSION_REQUEST = 16;
     private static final int WIZARD_PERMISSION_REQUEST = 17;
     private static final int CLIENT_CDN_PERMISSION_REQUEST = 18;
     private static final int OFFICIAL_APK_REQUEST = 19;
     private static final int OFFICIAL_UNINSTALL_REQUEST = 20;
+    private static final int NOTIFICATION_PERMISSION_REQUEST = 21;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
     private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
@@ -100,15 +102,20 @@ public final class MainActivity extends Activity {
     private static final String UPDATE_ACTION = "jp.cradle.link.UPDATE_RESULT";
     private static final String STATUS_ACTION = "jp.cradle.link.TERMUX_STATUS";
     private static final long SHIZUKU_CHECK_TIMEOUT_MS = 30_000;
-    private static final long START_TIMEOUT_MS = 120_000;
+    // The guest gives each service up to three minutes while its process lives and reports a failure at once; this window is
+    // the backstop for a start that stops making progress, and every service that comes online renews it.
+    private static final long START_TIMEOUT_MS = 200_000;
+    /** How long "I pasted it" waits for Termux to answer before saying the command has not run. */
+    private static final long BOOTSTRAP_CHECK_MS = 10_000;
     private static final long PROBE_INTERVAL_MS = 2_000;
+    /** Local port checks are cheap, so a start or stop in progress is noticed within half a second. */
+    private static final long ACTIVE_PROBE_INTERVAL_MS = 500;
     private static final long IDLE_PROBE_INTERVAL_MS = 15_000;
     private static final long UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
     private static final long CLIENT_LOG_TIMEOUT_MS = 60_000;
     private static final long ACCOUNT_CREATE_TIMEOUT_MS = 60_000;
     private static final ExecutorService ACCOUNT_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final int[] SERVICE_PORTS = {27017, 8080, 2335, 18084};
-    private static final String[] CHAIN_NAMES = {"MongoDB", "AscNet", "Relay"};
     private static final String[] LANGUAGE_TAGS = {"", "ja", "en", "ko", "zh-CN", "zh-TW"};
     private static final String[] LANGUAGE_NAMES = {null, "日本語", "English", "한국어", "简体中文", "繁體中文"};
     private static final RegionProfile[] REGIONS = {
@@ -133,6 +140,7 @@ public final class MainActivity extends Activity {
         }
     };
     private int officialPreparedSession = -1;
+    private final List<java.lang.ref.WeakReference<Dialog>> shownDialogs = new ArrayList<>();
     private boolean uninstallPromptActive;
     private final ExecutorService accountExecutor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -159,6 +167,8 @@ public final class MainActivity extends Activity {
     private LinearLayout runtimePhases;
     private Screen screen = Screen.MAIN;
     private Screen renderedScreen;
+    /** The back stack depth of the rendered screen, to tell a forward move from a back move. */
+    private int renderedDepth;
 
     private boolean updateChecking;
     private long lastUpdateCheckAt;
@@ -169,11 +179,17 @@ public final class MainActivity extends Activity {
     private boolean appCheckFailed;
     private boolean updateCheckFailed;
     private boolean updateChecked;
+    /** The app update or dependency download runs as a {@link BackgroundJobs} job; these mirror it (see readJobs). */
     private boolean appUpdating;
     private String availableTag;
     private boolean dependencyBusy;
+    private static final String APP_UPDATE_JOB = "app-update";
+    private static final String DEPENDENCY_JOB = "dependency";
+    private final Runnable jobWatcher = () -> postIfActive(this::syncJobs);
     private boolean termuxStatusReady;
     private boolean runtimeStatusInstalled;
+    /** termuxStatusReady came from the last answer, kept in the setup prefs, and this Activity has not heard Termux yet. */
+    private boolean termuxStatusAssumed;
     private String dependencyStatus = "";
     private SetupFlow.Step wizardStep = SetupFlow.Step.BUSY;
     private SetupFlow.Step wizardBase = SetupFlow.Step.BUSY;
@@ -181,12 +197,26 @@ public final class MainActivity extends Activity {
     private boolean setupFailed;
     private boolean setupFinished;
     private boolean noClientDismissed;
+    /** "I pasted it" was tapped: install once Termux answers the status check, or say the command did not run. */
+    private boolean installAfterStatus;
+    /** Back from Termux with the command copied and Termux not yet ready: a status answer then starts the install. */
+    private boolean installWhenTermuxAnswers;
+    private final Runnable bootstrapCheckTimeout = () -> {
+        if (!installAfterStatus) return;
+        installAfterStatus = false;
+        errorText = getString(R.string.err_bootstrap_not_run);
+        refreshWizard();
+    };
     private int playStep;
     private record PreloadCompatibility(String region, String version, String build, String matrixHash) { }
     private PreloadCompatibility preloadCompatibility;
     private String preloadPlayRegion;
     private boolean preloadWaitingForProbe;
+    /** Play was tapped while the service state was stale: the probe it started carries the tap through when it ends. */
+    private boolean playWaitingForProbe;
     private long vpnStartDeadline;
+    /** The relay already got its one automatic retry since it last connected. */
+    private boolean relayRetried;
     private boolean playSawStart;
     private RuntimeUpdate runtimeUpdate;
     private boolean runtimeMetadataChecking;
@@ -195,7 +225,6 @@ public final class MainActivity extends Activity {
     private String updateDetail = "";
     private int installPhase = -1;
     private float updateFraction = -1f;
-    private boolean progressFolderAsked;
     private int updateStage = -1;
     private float updateInStage = -1f;
     private float appFraction = -1f;
@@ -218,6 +247,7 @@ public final class MainActivity extends Activity {
     private boolean probing;
     private long lastServiceCheckAt;
     private long startDeadline;
+    private int startProgress;
     private boolean stopping;
     private boolean stoppingRemote;
     private boolean lastTimedOut;
@@ -226,6 +256,20 @@ public final class MainActivity extends Activity {
     private long runningSince;
     private boolean vpnConnected;
     private String errorText;
+    /** Downloads of Termux or Shizuku that failed in a row; the second one also opens the release page. */
+    private int dependencyFailures;
+    /** The errorText that {@link #errorFix} belongs to; any other errorText (or none) shows no fix button. */
+    private String errorFixText;
+    private ErrorHints.Fix errorFix = ErrorHints.Fix.NONE;
+    /** What a long press on {@link #errorFixText} copies for a support message. */
+    private String errorReport;
+    /** The errorText whose entrance animation already played, so a re-render does not replay it. */
+    private String errorAnimated;
+    /** The custom-server address as typed on the region screen; saved only once usable (see {@link #commitAddress}). */
+    private String addressDraft;
+    private EditText addressField;
+    /** The user tried to turn the custom server on without a usable address: the hint shows even for an empty field. */
+    private boolean addressInsist;
     private String notice;
     private ModSelection pendingModSelection;
     private boolean modBusy;
@@ -237,7 +281,6 @@ public final class MainActivity extends Activity {
     private long shizukuOperationId;
     private boolean shizukuPrompt;
     private boolean shizukuRecheck;
-    private boolean termuxPermissionRequested;
     private boolean modRestoring;
     private int modLabelRes = R.string.apply_mods;
     private boolean collectingClientLog;
@@ -271,44 +314,52 @@ public final class MainActivity extends Activity {
                 updateStatusProbeAt = now;
                 queryUpdateStatus();
             }
+            // With a granted folder the progress is read from it every two seconds; without one, Termux's status answer
+            // (every five seconds above) carries it, so the update never has to ask for a folder first.
             Uri folder = savedLogFolder();
-            long seconds = (SystemClock.elapsedRealtime() - updateStartedAt) / 1000;
-            String elapsed = String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
-            executeIfActive(executor, () -> {
+            if (folder != null) executeIfActive(executor, () -> {
                 String step = LogExport.lastLine(getContentResolver(), folder, "update-progress.txt", "");
-                String label;
-                int index = -1;
-                if ("Installing".equals(step)) {
-                    // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
-                    List<String> phases = LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144);
-                    label = getString(R.string.progress_install);
-                    if (!phases.isEmpty()) {
-                        label += " · " + localizedStep(ProgressSteps.phaseName(phases.get(phases.size() - 1)));
-                        index = ProgressSteps.furthestInstallPhase(phases);
-                    }
-                } else {
-                    label = localizedStep(step);
-                }
-                String text = getString(R.string.updating_server_step, label, elapsed);
-                int phaseIndex = index;
-                postIfActive(() -> {
-                    if (updatePhase != Phase.INSTALLING) return;
-                    updateDetail = text;
-                    // Progress never goes backwards: an empty or buried line in the logs keeps what was shown.
-                    installPhase = ProgressSteps.advance(installPhase, phaseIndex);
-                    updateFraction = ProgressSteps.advance(updateFraction, ProgressSteps.fraction(step, installPhase));
-                    int stage = ProgressSteps.stage(step);
-                    if (stage >= updateStage) {
-                        float inStage = ProgressSteps.inStage(step, installPhase);
-                        updateInStage = stage == updateStage && inStage < 0 ? updateInStage : inStage;
-                        updateStage = stage;
-                    }
-                    updateRuntimeProgress();
-                });
+                // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
+                List<String> phases = "Installing".equals(step)
+                    ? LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144) : new ArrayList<>();
+                showUpdateProgress(step, phases);
             });
             ui.postDelayed(this, 2000);
         }
     };
+
+    /** Shows the update's step and install phases; may be called from any thread. */
+    private void showUpdateProgress(String step, List<String> phases) {
+        long seconds = (SystemClock.elapsedRealtime() - updateStartedAt) / 1000;
+        String elapsed = String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+        String label;
+        int index = -1;
+        if ("Installing".equals(step)) {
+            label = getString(R.string.progress_install);
+            if (!phases.isEmpty()) {
+                label += " · " + localizedStep(ProgressSteps.phaseName(phases.get(phases.size() - 1)));
+                index = ProgressSteps.furthestInstallPhase(phases);
+            }
+        } else {
+            label = localizedStep(step);
+        }
+        String text = getString(R.string.updating_server_step, label, elapsed);
+        int phaseIndex = index;
+        postIfActive(() -> {
+            if (updatePhase != Phase.INSTALLING) return;
+            updateDetail = text;
+            // Progress never goes backwards: an empty or buried line in the logs keeps what was shown.
+            installPhase = ProgressSteps.advance(installPhase, phaseIndex);
+            updateFraction = ProgressSteps.advance(updateFraction, ProgressSteps.fraction(step, installPhase));
+            int stage = ProgressSteps.stage(step);
+            if (stage >= updateStage) {
+                float inStage = ProgressSteps.inStage(step, installPhase);
+                updateInStage = stage == updateStage && inStage < 0 ? updateInStage : inStage;
+                updateStage = stage;
+            }
+            updateRuntimeProgress();
+        });
+    }
 
     private final Runnable accountCreateTimeout = () -> {
         finishAccountCreate();
@@ -345,6 +396,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         runtimeUpdate = new RuntimeUpdate(this);
+        AppUpdater.sweepOrphanSessions(getApplicationContext());
         pal = Palette.of(this);
         w = new Widgets(this, pal);
         if (savedInstanceState != null) {
@@ -359,6 +411,7 @@ public final class MainActivity extends Activity {
             clientAuditPlan = savedInstanceState.getString("clientAuditPlan");
             clientAuditBytes = savedInstanceState.getLong("clientAuditBytes");
             startDeadline = savedInstanceState.getLong("startDeadline");
+            startProgress = savedInstanceState.getInt("startProgress");
             stopping = savedInstanceState.getBoolean("stopping");
             stoppingRemote = savedInstanceState.getBoolean("stoppingRemote");
             restartStackAfterStop = savedInstanceState.getBoolean("restartStackAfterStop");
@@ -418,6 +471,8 @@ public final class MainActivity extends Activity {
             int region = startupRegion(saved);
             if (region >= 0) selectedRegionIndex = region;
         }
+        if (savedInstanceState == null) requestNotificationsOnce();
+        readJobs();
         long expires = runtimeUpdate.expires();
         if (expires > 0) {
             updatePhase = Phase.INSTALLING;
@@ -501,6 +556,17 @@ public final class MainActivity extends Activity {
         runtimePercent = null;
         runtimePhases = null;
         int offset = renderedScreen == screen ? scroll.getScrollY() : 0;
+        // A re-render of the region screen keeps the address being typed where it was: text, cursor and focus.
+        EditText typing = renderedScreen == Screen.REGION && screen == Screen.REGION ? addressField : null;
+        boolean refocus = typing != null && typing.hasFocus();
+        int selectionStart = typing == null ? 0 : typing.getSelectionStart();
+        int selectionEnd = typing == null ? 0 : typing.getSelectionEnd();
+        if (renderedScreen == Screen.REGION && screen != Screen.REGION) {
+            commitAddress();
+            addressDraft = null;
+            addressInsist = false;
+        }
+        addressField = null;
         content.removeAllViews();
         switch (screen) {
             case SETTINGS: renderSettings(); break;
@@ -519,11 +585,24 @@ public final class MainActivity extends Activity {
                 if (fullScreenWizard) renderWizard();
                 else renderMain();
         }
+        if (refocus && addressField != null) {
+            int length = addressField.length();
+            addressField.requestFocus();
+            addressField.setSelection(Math.min(Math.max(selectionStart, 0), length), Math.min(Math.max(selectionEnd, 0), length));
+        }
         if (renderedScreen != screen && UiKit.animationsEnabled(this)) {
+            // Forward slides in from the right, back from the left, anything else only fades: the motion says which way
+            // the user went.
+            int depth = backStack.size();
+            float from = renderedScreen == null || depth == renderedDepth ? 0f : w.dp(depth > renderedDepth ? 28 : -28);
+            content.animate().cancel();
             content.setAlpha(0f);
-            content.animate().alpha(1f).setDuration(120).start();
+            content.setTranslationX(from);
+            content.animate().alpha(1f).translationX(0f).setDuration(200)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
         }
         renderedScreen = screen;
+        renderedDepth = backStack.size();
         scroll.post(() -> { if (!destroyed) scroll.scrollTo(0, offset); });
     }
 
@@ -546,7 +625,7 @@ public final class MainActivity extends Activity {
 
     private int[] chainStates() {
         boolean starting = startDeadline != 0 && !stopping;
-        int[] states = new int[CHAIN_NAMES.length];
+        int[] states = new int[DiagnosticsSummary.PART_NAMES.length];
         for (int group = 0; group < states.length; group++) {
             if (groupUp(group)) states[group] = UiKit.STATE_UP;
             else if (starting) states[group] = UiKit.STATE_BOOT;
@@ -554,6 +633,13 @@ public final class MainActivity extends Activity {
             else states[group] = UiKit.STATE_OFF;
         }
         return states;
+    }
+
+    /** The server parts in plain words, in the device's language: data, game server, connection. */
+    private String[] chainNames() {
+        String[] names = new String[DiagnosticsSummary.PART_NAMES.length];
+        for (int part = 0; part < names.length; part++) names[part] = getString(DiagnosticsSummary.PART_NAMES[part]);
+        return names;
     }
 
     private int headlineRes() {
@@ -611,7 +697,7 @@ public final class MainActivity extends Activity {
             chain.set(new String[] {getString(R.string.upd_seg_prepare), getString(R.string.upd_seg_download),
                 getString(R.string.upd_seg_unpack), getString(R.string.upd_seg_install)}, stageStates, stageFills);
         } else {
-            chain.set(CHAIN_NAMES, chainStates());
+            chain.set(chainNames(), chainStates());
         }
         band.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 18, 0));
         String detail = null;
@@ -626,6 +712,7 @@ public final class MainActivity extends Activity {
             TextView detailView = w.paragraph(detail, detailColor);
             if (updatePhase == Phase.INSTALLING) runtimeDetail = detailView;
             band.addView(detailView, w.params(Widgets.MATCH, Widgets.WRAP, 16, 0));
+            if (detail == errorText) addErrorFix(band, detailView);
         }
         content.addView(band, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
 
@@ -744,7 +831,8 @@ public final class MainActivity extends Activity {
             currentState = UiKit.STATE_BOOT;
         } else if (setupFailed) {
             index = 3;
-            titleRes = R.string.update_failed;
+            // This is the first install: "update failed" would name something the player never started.
+            titleRes = R.string.wiz_t_install_failed;
             hint = errorText == null ? "" : errorText;
             currentState = UiKit.STATE_BAD;
             failedView = true;
@@ -783,11 +871,14 @@ public final class MainActivity extends Activity {
                 refreshWizard();
             }));
         } else if (setupFailed) {
-            body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
-                setupFailed = false;
-                errorText = null;
-                requestRuntimeUpdate();
-            }));
+            // A phone that cannot run the server gets no "Try again": it would only fail the same way.
+            if (errorText == null || !errorText.startsWith(getString(R.string.err_device_abi))) {
+                body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
+                    setupFailed = false;
+                    errorText = null;
+                    requestRuntimeUpdate();
+                }));
+            }
             body.addView(w.wide(UiKit.OUTLINE, getString(R.string.export_logs), () -> go(Screen.EXPORT)));
         } else {
             if (wizardBase == SetupFlow.Step.TERMUX_BOOTSTRAP) {
@@ -803,6 +894,12 @@ public final class MainActivity extends Activity {
             primary.setEnabled(!dependencyBusy && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate()));
             body.addView(primary);
             if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
+            else if (errorText != null) {
+                // A failed download or permission step says why right under the button that retries it.
+                TextView error = w.paragraph(errorText, pal.bad);
+                body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+                addErrorFix(body, error);
+            }
             if (wizardBase == SetupFlow.Step.TERMUX_CONFIRM) {
                 body.addView(w.wide(UiKit.OUTLINE, getString(R.string.wiz_recopy), this::copyBootstrap));
             }
@@ -981,6 +1078,16 @@ public final class MainActivity extends Activity {
 
     private String outboundProxy() {
         return OutboundProxy.normalize(getSharedPreferences("outbound-proxy", MODE_PRIVATE).getString("url", ""));
+    }
+
+    /**
+     * Whether the running stack was started with the proxy now saved. A changed proxy then counts as not ready, so the
+     * next PLAY restarts the server with it instead of the user having to remember a restart.
+     */
+    private boolean outboundProxyApplied() {
+        SharedPreferences saved = getSharedPreferences("outbound-proxy", MODE_PRIVATE);
+        if (!saved.contains("applied")) return true;
+        return saved.getString("applied", "").equals(outboundProxy());
     }
 
     private void showOutboundProxyDialog() {
@@ -1181,14 +1288,39 @@ public final class MainActivity extends Activity {
         }
         officialApkState().edit().remove("staged").apply();
         if (!getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
+            getSharedPreferences("setup", MODE_PRIVATE).edit()
+                .putString("installAfterAllow", (localPatch ? "local-apk:" : "official-apk:") + requestedPackage).apply();
+            openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
         String signer = OfficialApkInstaller.knownSigner(packageName);
+        // No certificate to type when Google Play installed the game (Play only installs the publisher's build),
+        // or when this phone already prepared that game with a certificate the user gave once.
+        if (signer.isEmpty()) signer = OfficialApkInstaller.storeSigner(this, packageName);
+        if (signer.isEmpty()) signer = officialSigners().getString(packageName, "");
         if (!signer.isEmpty()) {
+            // The official game is already on the phone: patch its own APK files, nothing to find or pick.
+            List<Uri> own = localPatch ? installedOfficialApks(packageName, signer) : List.of();
+            if (!own.isEmpty()) {
+                record("Local APK from the installed game: " + own.size() + " file(s)");
+                stageGameApks(packageName, signer, true, own, true);
+                return;
+            }
             openOfficialApkPicker(packageName, signer, localPatch);
             return;
+        }
+        if (localPatch) {
+            // A game installed from outside Google Play (an APK site, another store) has no certificate the launcher
+            // knows, and nobody can be expected to type one. Patching it in place adds nothing the phone does not
+            // already run, so its own certificate is the reference; it is not remembered for official APKs.
+            String own = OfficialApkInstaller.installedSigner(this, packageName);
+            List<Uri> files = own.isEmpty() ? List.of() : installedOfficialApks(packageName, own);
+            if (!files.isEmpty()) {
+                record("Local APK from the installed game (not from Google Play): " + files.size() + " file(s)");
+                stageGameApks(packageName, own, true, files, false);
+                return;
+            }
         }
         EditText fingerprint = accountField(getString(R.string.official_apk_fingerprint));
         showDialog(getString(R.string.official_apk_verify_title), fingerprint, getString(R.string.official_apk_select), () -> {
@@ -1235,6 +1367,33 @@ public final class MainActivity extends Activity {
             files.add(result.getData());
         }
         if (files.isEmpty()) return;
+        stageGameApks(packageName, signer, localPatch, files, true);
+    }
+
+    /** The installed game's base and split APK files, when that copy is signed with {@code signer}; else empty. */
+    private List<Uri> installedOfficialApks(String packageName, String signer) {
+        android.content.pm.PackageInfo current = OfficialApkInstaller.installed(this, packageName);
+        try {
+            if (current == null || current.applicationInfo == null || !OfficialApkInstaller.hasSigner(current, signer)) {
+                return List.of();
+            }
+        } catch (IOException unreadable) {
+            return List.of();
+        }
+        List<Uri> files = new ArrayList<>();
+        android.content.pm.ApplicationInfo app = current.applicationInfo;
+        if (app.sourceDir == null || !new java.io.File(app.sourceDir).canRead()) return List.of();
+        files.add(Uri.fromFile(new java.io.File(app.sourceDir)));
+        if (app.splitSourceDirs != null) {
+            for (String split : app.splitSourceDirs) {
+                if (split == null || !new java.io.File(split).canRead()) return List.of();
+                files.add(Uri.fromFile(new java.io.File(split)));
+            }
+        }
+        return files;
+    }
+
+    private void stageGameApks(String packageName, String signer, boolean localPatch, List<Uri> files, boolean remember) {
         officialApkWorking = true;
         localApkWorking = localPatch;
         render();
@@ -1243,18 +1402,28 @@ public final class MainActivity extends Activity {
             try {
                 plan = OfficialApkInstaller.stage(getApplicationContext(), packageName, files, signer, localPatch);
             } catch (IOException | RuntimeException error) {
+                String detail = ErrorHints.describe(error);
                 postIfActive(() -> {
                     officialApkWorking = false;
                     localApkWorking = false;
-                    record(localPatch ? "Local APK preparation failed" : "Official APK preparation failed");
-                    Toast.makeText(this, localPatch ? R.string.local_apk_prepare_failed :
-                        R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
+                    record((localPatch ? "Local APK preparation failed: " : "Official APK preparation failed: ") + detail);
+                    int reason = ErrorHints.officialApk(detail);
+                    if (reason == R.string.official_apk_prepare_failed && localPatch) reason = R.string.local_apk_prepare_failed;
+                    // A dialog, not a toast: the reason is two sentences. The exception is in the log above, for support.
+                    showDialog(getString(R.string.official_apk_failed_title), getString(reason),
+                        getString(R.string.ok), null, false);
                     render();
                 });
                 return;
             }
+            if (remember) officialSigners().edit().putString(packageName, signer).apply();
             offerOfficialInstall(plan);
         });
+    }
+
+    /** The official certificate per game package, kept once an APK set signed with it was prepared. */
+    private SharedPreferences officialSigners() {
+        return getSharedPreferences("official-apk-signers", MODE_PRIVATE);
     }
 
     private synchronized void offerOfficialInstall(OfficialApkInstaller.Plan plan) {
@@ -1815,10 +1984,12 @@ public final class MainActivity extends Activity {
         for (int index = 0; index < REGIONS.length; index++) {
             int position = index;
             content.addView(w.radioRow(REGIONS[index].name, null, index == selectedRegionIndex, () -> {
+                if (position == selectedRegionIndex) return;
                 stopRelayVpn();
                 selectedRegionIndex = position;
                 getPreferences(MODE_PRIVATE).edit().putString("regionPackage", REGIONS[position].packageName).apply();
                 refreshWizard();
+                if (typingAddress()) render();
             }));
             content.addView(w.divider());
         }
@@ -1826,17 +1997,42 @@ public final class MainActivity extends Activity {
         boolean enabled = prefs.getBoolean("enabled", false);
         LinearLayout body = padded(18);
         EditText address = accountField(getString(R.string.public_address_hint));
-        address.setText(prefs.getString("address", ""));
-        address.setEnabled(enabled);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        address.setText(typedAddress());
+        TextView hint = w.paragraph(getString(R.string.public_address_invalid), pal.bad);
+        hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         address.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
             @Override public void afterTextChanged(android.text.Editable text) {
-                prefs.edit().putString("address", text.toString().trim()).apply();
-                stopRelayVpn();
+                // Nothing is saved or stopped per keystroke: the address is committed when typing ends.
+                addressDraft = text.toString();
+                hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
             }
         });
+        address.setOnEditorActionListener((view, action, event) -> {
+            if (view == addressField) commitAddress();
+            return false;
+        });
+        address.setOnFocusChangeListener((view, focused) -> {
+            if (!focused && view == addressField) commitAddress();
+        });
+        addressField = address;
         content.addView(w.toggleRow(getString(R.string.custom_server), getString(R.string.custom_server_note), enabled, checked -> {
+            commitAddress();
+            if (checked && RuntimeState.origin(typedAddress().trim()) == null) {
+                // Never on without a usable address: PLAY would only fail. The toggle stays off and the field asks.
+                addressInsist = true;
+                render();
+                EditText field = addressField;
+                if (field != null) {
+                    field.requestFocus();
+                    field.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                        .showSoftInput(field, 0));
+                }
+                return;
+            }
             prefs.edit().putBoolean("enabled", checked).apply();
             stopRelayVpn();
             errorText = null;
@@ -1844,7 +2040,11 @@ public final class MainActivity extends Activity {
         }));
         content.addView(w.divider());
         body.addView(address);
-        if (errorText != null) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
+        body.addView(hint, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
+        // An invalid address reported by PLAY is the hint above; anything else shows here.
+        boolean addressError = errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText;
+        if (errorText != null && !addressError) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
         content.addView(body);
         content.addView(w.divider());
         String proxy = outboundProxy();
@@ -1883,10 +2083,38 @@ public final class MainActivity extends Activity {
             }));
             content.addView(w.divider());
         }
+        // With the local server stopped, adding an account starts it: the database comes up with it.
+        boolean startable = !databaseUp && !customServer() && !servicesReady();
         content.addView(w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null, () -> {
             if (databaseUp) showAddAccountDialog();
+            else if (startable) startServerForAccounts();
         }));
         content.addView(w.divider());
+        LinearLayout body = padded(14);
+        if (errorText != null) {
+            TextView error = w.paragraph(errorText, pal.bad);
+            body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+            addErrorFix(body, error);
+        }
+        if (startable) {
+            boolean idle = startDeadline == 0 && updatePhase == Phase.IDLE && !maintenanceRequested && !accountChanging && !accountDeleting;
+            Button start = w.wide(UiKit.PRIMARY, getString(startDeadline != 0 ? (stopping ? R.string.stopping : R.string.starting)
+                : R.string.start_server), this::startServerForAccounts);
+            start.setEnabled(idle);
+            body.addView(start, w.params(Widgets.MATCH, Widgets.WRAP, errorText != null ? 12 : 0, 0));
+        }
+        if (body.getChildCount() > 0) content.addView(body);
+    }
+
+    /** The main screen's Start Server, from the account screen. */
+    private void startServerForAccounts() {
+        if (startDeadline != 0 || updatePhase != Phase.IDLE || maintenanceRequested || accountChanging || accountDeleting
+            || customServer() || servicesReady()) return;
+        lastTimedOut = false;
+        errorText = null;
+        notice = null;
+        runTermuxStack(false);
+        render();
     }
 
     private void renderDisplay() {
@@ -1992,11 +2220,15 @@ public final class MainActivity extends Activity {
             render();
         }));
         content.addView(w.divider());
-        content.addView(w.row(getString(R.string.open_lua_folder), "Download/InfiniteLoop/mod-staging", pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
+        content.addView(w.row(getString(R.string.open_lua_folder), getString(R.string.mod_folder_where), pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
             () -> openFolder("Download/InfiniteLoop/mod-staging")));
         content.addView(w.divider());
         LinearLayout body = padded(18);
-        if (errorText != null) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        if (errorText != null) {
+            TextView error = w.paragraph(errorText, pal.bad);
+            body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+            addErrorFix(body, error);
+        }
 
         String primaryLabel;
         boolean primaryEnabled = updatePhase == Phase.IDLE && !modBusy && !dependencyBusy && !runtimeMetadataChecking;
@@ -2035,7 +2267,7 @@ public final class MainActivity extends Activity {
             primaryAction = () -> {
                 String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
                 String origin = mode.equals("local") ? "http://127.0.0.1:8080" : mode.equals("remote") ? customAddress() : "";
-                if (origin == null) { reportError("MOD_GATE", getString(R.string.public_address_invalid)); return; }
+                if (origin == null) { reportError("PUBLIC_ADDRESS", "Custom server address is invalid"); return; }
                 runTermuxMods(new ModSelection(prefs.getBoolean("gm", false), prefs.getBoolean("lua", false), mode, origin));
             };
         }
@@ -2056,9 +2288,40 @@ public final class MainActivity extends Activity {
         return RuntimeState.origin(value);
     }
 
+    /** The address the region screen shows: what is being typed, else the saved one. */
+    private String typedAddress() {
+        return addressDraft != null ? addressDraft
+            : getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "");
+    }
+
+    private boolean addressHintShown() {
+        String text = typedAddress().trim();
+        return RuntimeState.origin(text) == null && (!text.isEmpty() || addressInsist || customServer());
+    }
+
+    /**
+     * Saves the typed address once typing ends (done, focus leaving, leaving the screen or the app), and only if it is
+     * usable, or empty while the custom server is off. A running relay stops only when the address it serves changed.
+     */
+    private void commitAddress() {
+        if (addressDraft == null) return;
+        String text = addressDraft.trim();
+        SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean("enabled", false);
+        if (RuntimeState.origin(text) == null && !(text.isEmpty() && !enabled)) return;
+        if (text.equals(prefs.getString("address", "").trim())) return;
+        String before = customAddress();
+        prefs.edit().putString("address", text).apply();
+        if (errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText) errorText = null;
+        if (enabled && !java.util.Objects.equals(before, customAddress())) {
+            record("Custom server address changed");
+            stopRelayVpn();
+        }
+    }
+
     // Counts the server as ready when the services this mode needs are up.
     private boolean servicesReady() {
-        if (!runtimeState.matches(customServer(), customAddress())) return false;
+        if (!runtimeState.matches(customServer(), customAddress()) || !outboundProxyApplied()) return false;
         if (customServer()) return serviceUp[SERVICE_PORTS.length - 1];
         return onlineServices == SERVICE_PORTS.length;
     }
@@ -2074,20 +2337,19 @@ public final class MainActivity extends Activity {
 
     private void renderDiagnostics() {
         addSubScreenBar(getString(R.string.diagnostics));
-        String[] ports = {"27017", "8080 / 2335", "18084"};
-        for (int group = 0; group < CHAIN_NAMES.length; group++) {
+        String[] names = chainNames();
+        for (int group = 0; group < names.length; group++) {
             content.addView(w.divider());
             boolean up = groupUp(group);
-            TextView port = w.mono(ports[group], 12, pal.sub);
             TextView status = w.text(onlineServices < 0 ? "…" : getString(up ? R.string.svc_up : R.string.svc_down), 13, up ? pal.up : pal.sub);
             status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            content.addView(w.row(CHAIN_NAMES[group], null, pal.sub, w.trailingGroup(port, status), null));
+            content.addView(w.row(names[group], null, pal.sub, status, null));
         }
         content.addView(w.divider());
         LinearLayout body = padded(18);
         body.addView(w.wide(UiKit.OUTLINE, getString(R.string.run_diag), () -> {
             checkServices();
-            showDialog(getString(R.string.diagnostics), diagnosticsText(), getString(R.string.ok), null, false);
+            showDiagnosticsSummary();
         }));
         if (runtimeState.canStop(startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || accountChanging || maintenanceRequested,
                 playStep != 0, onlineServices)) {
@@ -2098,6 +2360,52 @@ public final class MainActivity extends Activity {
         content.addView(w.row(getString(R.string.set_uninstall), null, pal.sub, w.chevronBox(),
             () -> go(Screen.UNINSTALL)));
         content.addView(w.divider());
+    }
+
+    /** What works, what does not and the one next step, in plain words; the English details go to the exported logs. */
+    private void showDiagnosticsSummary() {
+        DiagnosticsSummary.State state = new DiagnosticsSummary.State();
+        state.termuxInstalled = installed(TERMUX_PACKAGE);
+        state.termuxDisabled = state.termuxInstalled && packageDisabled(TERMUX_PACKAGE);
+        state.termuxPermission = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+        state.termuxReady = termuxStatusReady;
+        state.runtimeInstalled = termuxStatusReady && runtimeStatusInstalled;
+        state.clientInstalled = installed(clientPackage(selectedRegion()));
+        state.customServer = customServer();
+        state.servicesKnown = onlineServices >= 0;
+        for (int part = 0; part < state.partsUp.length; part++) state.partsUp[part] = groupUp(part);
+        state.updating = updatePhase != Phase.IDLE;
+        state.starting = startDeadline != 0;
+        state.stopping = stopping;
+        state.ready = servicesReady();
+        state.partial = onlineServices > 0 && !state.ready && !remoteStopped();
+        state.timedOut = lastTimedOut;
+        DiagnosticsSummary summary = DiagnosticsSummary.of(state);
+        StringBuilder text = new StringBuilder();
+        for (DiagnosticsSummary.Line line : summary.lines) {
+            text.append(line.mark == DiagnosticsSummary.Mark.OK ? "✓ " : line.mark == DiagnosticsSummary.Mark.PROBLEM ? "✕ " : "• ");
+            text.append(line.part == 0 ? getString(line.text) : getString(line.text, getString(line.part))).append('\n');
+        }
+        DiagnosticsSummary.Next next = summary.next;
+        String step = next.arg == 0 ? getString(next.text) : getString(next.text, getString(next.arg));
+        text.append('\n').append(getString(R.string.diag_next, step));
+        record("Diagnostics: next " + next + "\n" + diagnosticsText());
+        TextView message = w.paragraph(text.toString(), pal.sub);
+        message.setPadding(0, w.dp(12), w.dp(8), w.dp(8));
+        if (next.action == 0) {
+            showDialog(getString(R.string.diagnostics), message, getString(R.string.ok), () -> true, false, pal.ink);
+            return;
+        }
+        ErrorHints.Fix fix = next.fix;
+        showDialog(getString(R.string.diagnostics), message, getString(next.action), () -> {
+            if (fix != ErrorHints.Fix.NONE) runFix(fix);
+            else {
+                backStack.clear();
+                screen = Screen.MAIN;
+                render();
+            }
+            return true;
+        }, true, pal.ink);
     }
 
     private void openExport() {
@@ -2181,17 +2489,18 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_stop), null, onlineServices == 0, getString(R.string.un_run), onlineServices > 0 && startDeadline == 0, () -> runTermuxStack(true)));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run), !modBusy && updatePhase == Phase.IDLE, () ->
-            runTermuxMods(new ModSelection(false, false))));
+        // Restoring MODs needs the server's files, so it cannot run once they are deleted.
+        content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run),
+            !modBusy && updatePhase == Phase.IDLE && !unDataDone && unBusy == 0, () -> runTermuxMods(new ModSelection(false, false))));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(R.string.un_delete), unBusy == 0, () ->
+        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(R.string.un_delete), serverDataDeletable(), () ->
             showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true)));
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(R.string.un_delete), unBusy == 0, () ->
+        content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(R.string.un_delete), unBusy == 0 && !modBusy, () ->
             showDialog(getString(R.string.un_files), getString(R.string.un_confirm_files), getString(R.string.un_delete), this::deleteSharedFiles, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_app), getString(R.string.un_app_hint), false, getString(R.string.un_open), true, () ->
-            startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName())))));
+            openSafely(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName())))));
         content.addView(w.divider());
         TextView note = w.paragraph(getString(R.string.un_note), pal.sub);
         note.setPadding(w.dp(20), w.dp(16), w.dp(20), w.dp(24));
@@ -2259,9 +2568,32 @@ public final class MainActivity extends Activity {
             ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
             : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.show();
+        fitDialog(dialog);
+        shownDialogs.add(new java.lang.ref.WeakReference<>(dialog));
+        return dialog;
+    }
+
+    private void fitDialog(Dialog dialog) {
         int width = Math.min(getResources().getDisplayMetrics().widthPixels - w.dp(40), w.dp(360));
         dialog.getWindow().setLayout(width, Widgets.WRAP);
-        return dialog;
+    }
+
+    /**
+     * Turning the phone or resizing the window keeps this activity (see configChanges in the manifest): a recreated
+     * activity would close every open question and drop work that was about to report back, like a prepared APK.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (destroyed) return;
+        shownDialogs.removeIf(reference -> {
+            Dialog dialog = reference.get();
+            if (dialog == null || !dialog.isShowing()) return true;
+            fitDialog(dialog);
+            return false;
+        });
+        // No render(): every screen is laid out by size, not built for one, and rebuilding it would drop what is typed in it.
+        host.requestApplyInsets();
     }
 
     private void onPrimary() {
@@ -2285,7 +2617,10 @@ public final class MainActivity extends Activity {
         if (!visible || probing) return;
         long now = SystemClock.elapsedRealtime();
         boolean pending = getSharedPreferences("termux-operations", MODE_PRIVATE).contains(RUNTIME_STATE_ACTION);
-        if (RuntimeState.probeDue(now, runtimeProbeAt, pending, PROBE_INTERVAL_MS)) {
+        // Once every port answers during a start, the runtime state is the last thing to confirm: ask sooner.
+        boolean confirming = startDeadline != 0 && !stopping && onlineServices == SERVICE_PORTS.length
+            && !runtimeState.matches(customServer(), customAddress());
+        if (RuntimeState.probeDue(now, runtimeProbeAt, pending, confirming ? ACTIVE_PROBE_INTERVAL_MS : PROBE_INTERVAL_MS)) {
             runtimeProbeAt = now;
             queryRuntimeState();
         }
@@ -2310,9 +2645,11 @@ public final class MainActivity extends Activity {
 
     private void showProgress(int online, String details) {
         probing = false;
+        boolean playAsked = playWaitingForProbe;
+        playWaitingForProbe = false;
         if (!visible) return;
         lastServiceCheckAt = SystemClock.elapsedRealtime();
-        ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
+        ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? ACTIVE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
         if (onlineServices != online) record("Services: " + online + "/" + SERVICE_PORTS.length + " online");
         onlineServices = online;
         if (servicesReady()) {
@@ -2342,12 +2679,22 @@ public final class MainActivity extends Activity {
             if (startDeadline == 0) finishRuntimeUpdate(false, "Could not stop server");
             return;
         }
+        if (!stopping) {
+            startDeadline = RuntimeState.startDeadline(startDeadline, SystemClock.elapsedRealtime(), startProgress, online, START_TIMEOUT_MS);
+            startProgress = Math.max(startProgress, online);
+        }
         boolean ready = servicesReady();
         boolean finished = startDeadline != 0 && (stopping ? runtimeState.stopComplete(stoppingRemote, serviceUp[SERVICE_PORTS.length - 1], online) : ready);
         boolean timedOut = startDeadline != 0 && !finished && SystemClock.elapsedRealtime() >= startDeadline;
         if (timedOut) {
             lastTimedOut = true;
             reportError(stopping ? "SERVER_STOP_TIMEOUT" : "SERVER_START_TIMEOUT", details);
+            // A start that never became ready may still hold the ports and the runtime lock, and the next PLAY would then
+            // fail with "port in use": ask it to stop now, so Try again starts from a clean state.
+            if (!stopping && runSetupCommand(new String[] {"stop"}, null)) {
+                stopRelayVpn();
+                record("Server start timed out; stop requested");
+            }
         }
         if (finished) lastTimedOut = false;
         if (finished || timedOut) startDeadline = 0;
@@ -2375,6 +2722,7 @@ public final class MainActivity extends Activity {
         }
         refreshServerButton();
         if (preloadWaitingForProbe) startPreparedPreloadPlay();
+        else if (playAsked && playStep == 0) beginPlay();
         else advancePlay();
     }
 
@@ -2576,18 +2924,22 @@ public final class MainActivity extends Activity {
     private boolean accountMaintenanceAttempted;
 
     private void deleteAccount(String username) {
-        requestMaintenance(username);
+        if (requestMaintenance(username)) return;
+        // The row could be swiped while something else ran; say why nothing happened and what to do.
+        errorText = getString(R.string.account_delete_busy);
+        render();
     }
 
-    private void requestMaintenance(String username) {
+    private boolean requestMaintenance(String username) {
         if (accountChanging || playerSyncing || maintenanceRequested || startDeadline != 0 || updatePhase != Phase.IDLE
-            || !runtimeStatusInstalled || onlineServices < 0) return;
+            || !runtimeStatusInstalled || onlineServices < 0) return false;
         maintenanceDelete = username;
         maintenanceRequested = true;
         accountMaintenanceAttempted = true;
         maintenanceDeadline = SystemClock.elapsedRealtime() + 2 * START_TIMEOUT_MS;
         if (onlineServices == 0) dispatchMaintenance();
         else dispatchStack(true, false);
+        return true;
     }
 
     private void dispatchMaintenance() {
@@ -2647,13 +2999,27 @@ public final class MainActivity extends Activity {
         } else if (failure == null && vpnStartDeadline != 0 && SystemClock.elapsedRealtime() >= vpnStartDeadline) {
             failure = "RELAY_START_TIMEOUT";
         }
+        // Another VPN taking over or the VPN consent being gone are the user's choices: never undone behind their back.
+        if (failure != null && playStep == 2 && !relayRetried
+                && !failure.contains("RELAY_REVOKED") && !failure.contains("RELAY_ESTABLISH")) {
+            // One quiet retry first: a relay that failed to come up usually starts on a second try, and asking the user to
+            // stop and start the server for it is the one thing they should not have to work out.
+            relayRetried = true;
+            record("Relay failed (" + failure + "), retrying once");
+            vpnStartDeadline = 0;
+            stopRelayVpn();
+            ui.postDelayed(() -> { if (playStep == 2 && !destroyed) startRelayVpn(); }, 1_000);
+            failure = null;
+        }
         if (failure != null) {
             vpnStartDeadline = 0;
+            relayRetried = false;
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
             reportError("RELAY", failure);
             refreshWizard();
         }
         boolean connected = GameProxyVpnService.isConnected();
+        if (connected) relayRetried = false;
         if (vpnConnected != connected) record(connected ? "Relay connected" : "Relay stopped");
         vpnConnected = connected;
         advancePlay();
@@ -2723,6 +3089,10 @@ public final class MainActivity extends Activity {
         String repository = getString(R.string.update_repository);
         String current = currentVersion();
         executeIfActive(updateExecutor, () -> {
+            // The server manifest and the release list are independent requests: fetch them side by side.
+            FutureTask<UpdateChecker.ServerBuild> serverCheck = new FutureTask<>(() -> AppUpdater.checkServer(repository));
+            if (checkApp) new Thread(serverCheck, "server-update-check").start();
+            else serverCheck.run();
             boolean appFailed = previousAppFailure;
             if (checkApp) {
                 try {
@@ -2736,10 +3106,16 @@ public final class MainActivity extends Activity {
             }
             boolean serverFailed = false;
             try {
-                cacheServerBuild(AppUpdater.checkServer(repository));
-            } catch (Exception error) {
+                cacheServerBuild(serverCheck.get());
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                serverCheck.cancel(true);
                 serverFailed = true;
                 record("Server update check failed: " + error.getClass().getSimpleName());
+            } catch (Exception error) {
+                Throwable cause = error instanceof ExecutionException && error.getCause() != null ? error.getCause() : error;
+                serverFailed = true;
+                record("Server update check failed: " + cause.getClass().getSimpleName());
             }
             boolean appFailure = appFailed;
             boolean success = !appFailure && !serverFailed;
@@ -2788,7 +3164,7 @@ public final class MainActivity extends Activity {
             if (!installed.isEmpty() && choice == null) {
                 postIfActive(() -> {
                     runtimeMetadataChecking = false;
-                    reportError("UPDATE_FAILED", getString(R.string.server_update_unavailable));
+                    reportError("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE);
                 });
                 return;
             }
@@ -2814,38 +3190,88 @@ public final class MainActivity extends Activity {
         String tag = availableTag;
         if (tag == null || !canInstallAppUpdate()) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
+            getSharedPreferences("setup", MODE_PRIVATE).edit().putString("installAfterAllow", "app-update").apply();
+            openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
-        appUpdating = true;
-        appFraction = -1f;
-        render();
         String repository = getString(R.string.update_repository);
-        executeIfActive(updateExecutor, () -> {
-            try {
-                int[] shownPercent = {-2};
-                File apk = AppUpdater.download(this, repository, tag, (done, total) -> {
-                    int percent = total > 0 ? (int) (done * 100 / total) : -1;
-                    if (percent == shownPercent[0]) return;
-                    shownPercent[0] = percent;
-                    postIfActive(() -> {
-                        appFraction = percent < 0 ? -1f : percent / 100f;
-                        if (appProgress != null) appProgress.set("app", appFraction);
-                    });
-                });
-                PendingIntent result = PendingIntent.getBroadcast(this, 0, new Intent(this, InstallResultReceiver.class),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                AppUpdater.install(this, apk, result);
-                record("Update " + tag + " handed to the installer");
-            } catch (Exception exception) {
-                postIfActive(() -> reportError("APP_UPDATE", exception.getClass().getSimpleName() + ": " + exception.getMessage()));
-            }
-            postIfActive(() -> {
-                appUpdating = false;
-                showAvailableUpdate();
+        Context app = getApplicationContext();
+        // Runs outside this Activity: a rotation or a theme switch meanwhile shows the same download, never a second one.
+        BackgroundJobs.start(APP_UPDATE_JOB, tag, job -> {
+            int[] shownPercent = {-2};
+            File apk = AppUpdater.download(app, repository, tag, (done, total) -> {
+                int percent = total > 0 ? (int) (done * 100 / total) : -1;
+                if (percent == shownPercent[0]) return;
+                shownPercent[0] = percent;
+                job.progress(done, total);
             });
-        });
+            PendingIntent result = PendingIntent.getBroadcast(app, 0, new Intent(app, InstallResultReceiver.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            AppUpdater.install(app, apk, result);
+        }, BackgroundJobs.THREAD);
+        syncJobs();
+    }
+
+    /** Mirrors the background downloads, also those an earlier Activity started, into the flags the screens read. */
+    private void readJobs() {
+        BackgroundJobs.Job app = BackgroundJobs.find(APP_UPDATE_JOB);
+        appUpdating = app != null;
+        if (app != null) appFraction = jobFraction(app);
+        BackgroundJobs.Job dependency = BackgroundJobs.find(DEPENDENCY_JOB);
+        dependencyBusy = dependency != null;
+        if (dependency != null) {
+            String title = Dependencies.Kind.valueOf(dependency.detail).title;
+            dependencyStatus = dependency.done() > 0 ? getString(R.string.downloading_dep_mb, title, dependency.done() >> 20)
+                : getString(R.string.downloading_dep, title);
+            dependencyFraction = jobFraction(dependency);
+        }
+    }
+
+    private static float jobFraction(BackgroundJobs.Job job) {
+        return job.total() > 0 ? (float) job.done() / job.total() : -1f;
+    }
+
+    /** Takes a finished download's result once and shows the current state; runs on the UI thread. */
+    private void syncJobs() {
+        if (destroyed) return;
+        boolean wasUpdating = appUpdating, wasBusy = dependencyBusy;
+        BackgroundJobs.Job app = BackgroundJobs.collect(APP_UPDATE_JOB);
+        BackgroundJobs.Job dependency = BackgroundJobs.collect(DEPENDENCY_JOB);
+        readJobs();
+        if (appUpdating && appProgress != null) appProgress.set("app", appFraction);
+        if (dependencyBusy) {
+            if (dependencyProgress != null) dependencyProgress.set("dependency", dependencyFraction);
+            if (dependencyButton != null) dependencyButton.setText(dependencyStatus);
+        }
+        if (app != null) {
+            if (app.error() == null) record("Update " + app.detail + " handed to the installer");
+            else reportError("APP_UPDATE", ErrorHints.describe(app.error()));
+        }
+        if (dependency != null) finishDependency(Dependencies.Kind.valueOf(dependency.detail), dependency.error());
+        if (app != null || appUpdating != wasUpdating) showAvailableUpdate();
+        if (dependency != null || dependencyBusy != wasBusy) refreshWizard();
+    }
+
+    private void finishDependency(Dependencies.Kind kind, Throwable error) {
+        if (error == null) {
+            record(kind.title + " handed to the installer");
+            dependencyFailures = 0;
+            errorText = null;
+            return;
+        }
+        String detail = kind.title + ": " + ErrorHints.describe(error);
+        reportError("DEPENDENCY", detail);
+        // The first failure is retried with the same button. Only a repeat (and not a full phone) opens the
+        // release page as the manual way out.
+        if (++dependencyFailures >= 2 && ErrorHints.messageFor("DEPENDENCY", detail) != R.string.err_no_space) {
+            Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
+            } catch (ActivityNotFoundException ignored) {
+                // No browser: the error above still says what to do.
+            }
+        }
     }
 
     private void refreshWizard() {
@@ -2872,7 +3298,13 @@ public final class MainActivity extends Activity {
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
         fullScreenWizard = ApkResourceSwap.get(this) == null && (pending || noClient || setupFinished);
         if (dependencyBusy) wizardStep = SetupFlow.Step.BUSY;
-        render();
+        // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
+        // keyboard; taps on that screen still render themselves.
+        if (!typingAddress()) render();
+    }
+
+    private boolean typingAddress() {
+        return screen == Screen.REGION && renderedScreen == Screen.REGION && addressField != null && addressField.hasFocus();
     }
 
     private void checkTermuxStatus() {
@@ -2896,50 +3328,68 @@ public final class MainActivity extends Activity {
 
     private void installDependency(Dependencies.Kind kind) {
         if (!canInstallAppUpdate()) return;
-        String deviceIssue = Dependencies.deviceIssue(android.os.Build.SUPPORTED_ABIS, getCacheDir().getUsableSpace(), kind);
+        String deviceIssue = Dependencies.deviceIssue(android.os.Build.SUPPORTED_ABIS, freeBytes(getCacheDir()), kind);
         if (deviceIssue != null) {
-            Toast.makeText(this, deviceIssue, Toast.LENGTH_LONG).show();
+            reportError("DEPENDENCY", deviceIssue);
             return;
         }
         if (!getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
+            // Coming back with the switch on carries on by itself (onStart); coming back without it asks nothing again.
+            getSharedPreferences("setup", MODE_PRIVATE).edit().putString("installAfterAllow", kind.name()).apply();
+            openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
-        dependencyBusy = true;
-        dependencyStatus = getString(R.string.downloading_dep, kind.title);
-        dependencyFraction = -1f;
-        refreshWizard();
-        executeIfActive(updateExecutor, () -> {
-            try {
-                long[] shownStep = {-2};
-                File apk = AppUpdater.downloadDependency(this, kind, (done, total) -> {
-                    long step = total > 0 ? done * 100 / total : done >> 20;
-                    if (step == shownStep[0]) return;
-                    shownStep[0] = step;
-                    postIfActive(() -> {
-                        dependencyStatus = getString(R.string.downloading_dep_mb, kind.title, done >> 20);
-                        dependencyFraction = total > 0 ? (float) done / total : -1f;
-                        if (dependencyProgress != null) dependencyProgress.set("dependency", dependencyFraction);
-                        if (dependencyButton != null) dependencyButton.setText(dependencyStatus);
-                    });
-                });
-                PendingIntent result = PendingIntent.getBroadcast(this, 0, new Intent(this, InstallResultReceiver.class),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                AppUpdater.install(this, apk, kind.packageName, result);
-                record(kind.title + " handed to the installer");
-            } catch (Exception exception) {
-                postIfActive(() -> {
-                    reportError("DEPENDENCY", kind.title + ": " + exception.getClass().getSimpleName());
-                    Toast.makeText(this, getString(R.string.download_failed, kind.title), Toast.LENGTH_LONG).show();
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
-                });
-            }
-            postIfActive(() -> {
-                dependencyBusy = false;
-                refreshWizard();
+        Context app = getApplicationContext();
+        BackgroundJobs.start(DEPENDENCY_JOB, kind.name(), job -> {
+            long[] shownStep = {-2};
+            File apk = AppUpdater.downloadDependency(app, kind, (done, total) -> {
+                long step = total > 0 ? done * 100 / total : done >> 20;
+                if (step == shownStep[0]) return;
+                shownStep[0] = step;
+                job.progress(done, total);
             });
-        });
+            PendingIntent result = PendingIntent.getBroadcast(app, 0, new Intent(app, InstallResultReceiver.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            AppUpdater.install(app, apk, kind.packageName, result);
+        }, BackgroundJobs.THREAD);
+        syncJobs();
+    }
+
+    /**
+     * Space a download can use, counting cached data Android will clear on its own; a phone full of other apps' caches
+     * is not "full". Falls back to the plain free space when the storage cannot say.
+     */
+    private long freeBytes(File directory) {
+        try {
+            android.os.storage.StorageManager storage = getSystemService(android.os.storage.StorageManager.class);
+            if (storage != null) return storage.getAllocatableBytes(storage.getUuidForPath(directory));
+        } catch (IOException | RuntimeException ignored) {
+            // Unknown volume or a vendor that refuses: the plain figure below is still honest, only more cautious.
+        }
+        return directory.getUsableSpace();
+    }
+
+    /** Back from "Install unknown apps": carry on with the install the user asked for, once, if the switch is now on. */
+    private void resumeInstallAfterAllow() {
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        String pending = setup.getString("installAfterAllow", null);
+        if (pending == null) return;
+        setup.edit().remove("installAfterAllow").apply();
+        if (!getPackageManager().canRequestPackageInstalls()) return;
+        if (pending.equals("app-update")) {
+            installAppUpdate();
+            return;
+        }
+        for (String prefix : new String[] {"local-apk:", "official-apk:"}) {
+            if (pending.startsWith(prefix) && ClientPackages.region(pending.substring(prefix.length())) != null) {
+                chooseGameApks(pending.substring(prefix.length()), prefix.equals("local-apk:"));
+                return;
+            }
+        }
+        for (Dependencies.Kind kind : Dependencies.Kind.values()) {
+            if (kind.name().equals(pending) && !installed(kind.packageName)) installDependency(kind);
+        }
     }
 
     private void copyBootstrap() {
@@ -2964,6 +3414,15 @@ public final class MainActivity extends Activity {
                 copyBootstrap();
                 break;
             case TERMUX_CONFIRM:
+                // Termux only answers once the pasted command has run: ask it first instead of starting an install that
+                // Termux would refuse without a word.
+                errorText = null;
+                installAfterStatus = true;
+                ui.removeCallbacks(bootstrapCheckTimeout);
+                ui.postDelayed(bootstrapCheckTimeout, BOOTSTRAP_CHECK_MS);
+                checkTermuxStatus();
+                refreshWizard();
+                break;
             case RUNTIME:
                 setupFailed = false;
                 errorText = null;
@@ -2986,10 +3445,12 @@ public final class MainActivity extends Activity {
             playStep = 0;
             preloadPlayRegion = null;
             preloadWaitingForProbe = false;
+            playWaitingForProbe = false;
             refreshWizard();
             return;
         }
         if (serviceProbeStale()) {
+            playWaitingForProbe = true;
             checkServices();
             return;
         }
@@ -3004,8 +3465,7 @@ public final class MainActivity extends Activity {
     private boolean beginPlay() {
         if (updatePhase != Phase.IDLE || startDeadline != 0 || accountDeleting || maintenanceRequested || accountChanging) return false;
         if (!servicesReady() && customServer() && customAddress() == null) {
-            errorText = getString(R.string.public_address_invalid);
-            render();
+            reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return false;
         }
         if (preloadPlayRegion != null && !servicesReady()
@@ -3013,6 +3473,8 @@ public final class MainActivity extends Activity {
                     || "legacy".equals(getSharedPreferences("setup", MODE_PRIVATE).getString("runtimeVersion", "")))) {
             return false;
         }
+        // Before the server or the VPN starts: a game that would open with stale MOD settings is stopped here.
+        if (preloadPlayRegion == null && gateBlocksPlay()) return false;
         playStep = 1;
         playSawStart = false;
         errorText = null;
@@ -3132,12 +3594,25 @@ public final class MainActivity extends Activity {
         if (resourcesUnavailable(gamePackage)) return false;
         android.content.pm.PackageInfo info;
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
-        catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", getString(R.string.gate_mod_reapply)); return false; }
+        catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", "Game package not found: " + gamePackage); return false; }
         if (!gateReady(gamePackage, info)) {
-            reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
+            reportError("MOD_GATE", GATE_STALE);
             return false;
         }
         return openInstalledGame(gamePackage);
+    }
+
+    private static final String GATE_STALE = "The applied game server connection does not match this game or server setting";
+
+    /** True, with the error shown, when the selected game is installed but its applied MOD gate no longer matches. */
+    private boolean gateBlocksPlay() {
+        String gamePackage = clientPackage(selectedRegion());
+        android.content.pm.PackageInfo info;
+        try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
+        catch (PackageManager.NameNotFoundException missing) { return false; }
+        if (gateReady(gamePackage, info)) return false;
+        reportError("MOD_GATE", GATE_STALE);
+        return true;
     }
 
     private boolean gateReady(String gamePackage, android.content.pm.PackageInfo info) {
@@ -3155,7 +3630,12 @@ public final class MainActivity extends Activity {
             return false;
         }
         record("Launching game");
-        startActivity(launch);
+        try {
+            startActivity(launch);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            reportError("LAUNCH", ErrorHints.describe(error));
+            return false;
+        }
         return true;
     }
 
@@ -3165,6 +3645,30 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException ignored) {
             return false;
         }
+    }
+
+    /** When this copy of Termux was installed, or -1 without it: a reinstalled Termux has to be set up again. */
+    private long termuxInstallTime() {
+        try {
+            return getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0).firstInstallTime;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return -1;
+        }
+    }
+
+    /**
+     * A new Activity knows nothing until Termux answers the status check, which takes a Termux round trip and longer on a
+     * slow phone, or never comes when Termux is kept from starting. Without this a phone that was set up long ago opened on the
+     * paste step every time, and "I pasted it" then asked to paste again. What Termux said last time stands until it answers,
+     * as long as it is still the same copy of Termux.
+     */
+    private void assumeLastTermuxStatus(SharedPreferences setup) {
+        if (termuxStatusReady || !setup.getBoolean("termuxReady", false)) return;
+        long installedAt = termuxInstallTime();
+        if (installedAt < 0 || setup.getLong("termuxReadyInstall", -2) != installedAt) return;
+        termuxStatusReady = true;
+        termuxStatusAssumed = true;
+        runtimeStatusInstalled = setup.getBoolean("runtimeInstalled", false);
     }
 
     private boolean installed(String packageName) {
@@ -3196,12 +3700,22 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!stopRequested && customServer() && customAddress() == null) {
-            errorText = getString(R.string.public_address_invalid);
-            render();
+            reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return;
         }
         boolean replace = !stopRequested && onlineServices > 0 && !servicesReady() && !remoteStopped();
         dispatchStack(stopRequested || replace, replace);
+    }
+
+    /** Stops the server stack and starts it again, the one step that brings back a relay that would not start. */
+    private void restartServer() {
+        if (startDeadline != 0 || updatePhase != Phase.IDLE || accountDeleting || maintenanceRequested || accountChanging) return;
+        lastTimedOut = false;
+        errorText = null;
+        notice = null;
+        playStep = 0;
+        dispatchStack(true, true);
+        render();
     }
 
     private void dispatchStack(boolean stopRequested, boolean restart) {
@@ -3213,9 +3727,8 @@ public final class MainActivity extends Activity {
         }
         String target = customAddress();
         if (!stopRequested && customServer() && target == null) {
-            errorText = getString(R.string.public_address_invalid);
             playStep = 0;
-            render();
+            reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return;
         }
         String proxy = outboundProxy();
@@ -3231,8 +3744,10 @@ public final class MainActivity extends Activity {
             reportError("TERMUX_SERVICE", "Termux service not found");
             return;
         }
+        if (!stopRequested) getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("applied", proxy).apply();
         restartStackAfterStop = restart;
         startDeadline = SystemClock.elapsedRealtime() + START_TIMEOUT_MS;
+        startProgress = onlineServices;
         stopping = stopRequested;
         stoppingRemote = stopRequested && runtimeState.mode == RuntimeState.Mode.REMOTE;
         if (stopping) stopRelayVpn();
@@ -3249,20 +3764,16 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_UPDATE_PERMISSION_REQUEST);
             return;
         }
-        if (savedLogFolder() == null && !progressFolderAsked) {
-            // The update's progress is read from the shared Download folder, which only a granted folder lets the launcher see.
-            progressFolderAsked = true;
-            Toast.makeText(this, R.string.select_progress_folder, Toast.LENGTH_LONG).show();
-            Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            choose.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
-            choose.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(choose, PROGRESS_FOLDER_REQUEST);
-            return;
-        }
         selectRuntimeUpdate();
     }
 
     private void dispatchRuntimeUpdate() {
+        String deviceIssue = Dependencies.serverIssue(android.os.Build.SUPPORTED_ABIS);
+        if (deviceIssue != null) {
+            updatePhase = Phase.INSTALLING;
+            finishRuntimeUpdate(false, deviceIssue);
+            return;
+        }
         String repository = getString(R.string.update_repository);
         String tag = UpdateChecker.TAG_PREFIX + currentVersion();
         String[] arguments;
@@ -3302,7 +3813,7 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(updateProgressPoll);
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         if (success) {
-            setup.edit().putBoolean("termuxReady", true).putBoolean("runtimeInstalled", true)
+            setup.edit().putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime()).putBoolean("runtimeInstalled", true)
                 .putString("runtimeVersion", currentVersion()).putString("serverRevision", installedRevision).apply();
             termuxStatusReady = runtimeStatusInstalled = true;
             setupFailed = false;
@@ -3314,7 +3825,7 @@ public final class MainActivity extends Activity {
             if (!setup.getBoolean("termuxReady", false)) setup.edit().putBoolean("bootstrapOpened", false).apply();
             setupFailed = wasWizard;
         }
-        if (!success) reportError("UPDATE_FAILED", detail + " · Export Logs");
+        if (!success) reportError("UPDATE_FAILED", detail);
         checkTermuxStatus();
         refreshServerButton();
         if (ModSelection.restartAfterRuntimeUpdate(success)) runTermuxStack(false);
@@ -3350,7 +3861,7 @@ public final class MainActivity extends Activity {
                 .putExtra("modCommandGateState", selection.gateState()).putExtra("modCommandVersion", info.getLongVersionCode())
                 .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring);
             if (!getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit().putString(gamePackage, "pending").commit()) {
-                reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
+                reportError("MOD_GATE", "Could not save the pending MOD state");
                 return;
             }
             command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
@@ -3365,9 +3876,9 @@ public final class MainActivity extends Activity {
             record("Client MOD command requested");
             render();
         } catch (SecurityException exception) {
-            reportError("TERMUX_PERMISSION", exception.getClass().getSimpleName());
+            reportError("TERMUX_PERMISSION", ErrorHints.describe(exception));
         } catch (IllegalStateException exception) {
-            reportError("TERMUX_START_BLOCKED", exception.getClass().getSimpleName());
+            reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
         } catch (PackageManager.NameNotFoundException exception) {
             reportError("MOD_CLIENT", exception.getClass().getSimpleName());
         }
@@ -3375,22 +3886,192 @@ public final class MainActivity extends Activity {
 
     private void openAppSettings(String packageName) {
         Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName));
-        startActivity(settings);
+        openSafely(settings);
+    }
+
+    /**
+     * Opens a system or app screen. Some phones (Android Go, work profiles, vendor builds) leave a screen out or block
+     * it: then Android's main Settings opens instead, and failing that the user is told to open it themselves. Never
+     * crashes the launcher.
+     */
+    private boolean openSafely(Intent intent) {
+        try {
+            startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException error) {
+            record("Cannot open " + intent.getAction() + ": " + error.getClass().getSimpleName());
+        }
+        try {
+            if (!Settings.ACTION_SETTINGS.equals(intent.getAction())) startActivity(new Intent(Settings.ACTION_SETTINGS));
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // Nothing to open: the message below is all that can be done.
+        }
+        Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
+        return false;
     }
 
     private void launchShizuku() {
         Intent launch = getPackageManager().getLaunchIntentForPackage(Dependencies.Kind.SHIZUKU.packageName);
-        if (launch == null) return;
+        if (launch == null) {
+            // Installed but with no home-screen entry (hidden or disabled): its app page is where it can be turned on.
+            openAppSettings(Dependencies.Kind.SHIZUKU.packageName);
+            return;
+        }
         shizukuRecheck = true;
-        startActivity(launch);
+        openSafely(launch);
+    }
+
+    /**
+     * Adds the one button that fixes the current error, if the user can fix it, under its message. A new error enters
+     * with a short shake and the button rises in; re-renders of the same error stay still.
+     */
+    private void addErrorFix(LinearLayout parent, TextView message) {
+        // On the MOD screen the button that applies them is already there.
+        ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
+            || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION ? ErrorHints.Fix.NONE : errorFix;
+        View button = null;
+        if (errorText != null && errorText == errorFixText && errorReport != null) {
+            String report = errorReport;
+            message.setOnLongClickListener(view -> {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Infinite Loop error", report));
+                Toast.makeText(this, R.string.error_copied, Toast.LENGTH_SHORT).show();
+                return true;
+            });
+        }
+        if (fix != ErrorHints.Fix.NONE) {
+            int label = fix == ErrorHints.Fix.ALLOW_TERMUX ? R.string.fix_allow
+                : fix == ErrorHints.Fix.TERMUX_SETTINGS ? R.string.fix_termux_settings
+                : fix == ErrorHints.Fix.OPEN_TERMUX ? R.string.fix_open_termux
+                : fix == ErrorHints.Fix.UPGRADE_TERMUX ? R.string.fix_upgrade_termux
+                : fix == ErrorHints.Fix.OPEN_SHIZUKU ? R.string.fix_open_shizuku
+                : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage
+                : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings
+                : fix == ErrorHints.Fix.TERMUX_BATTERY ? R.string.fix_termux_battery
+                : fix == ErrorHints.Fix.RESTART_SERVER ? R.string.fix_restart_server
+                : fix == ErrorHints.Fix.MODS ? R.string.fix_open_mods
+                : fix == ErrorHints.Fix.SERVER_ADDRESS ? R.string.fix_server_address
+                : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
+            button = w.small(getString(label), () -> runFix(fix));
+            LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
+            parent.addView(button, params);
+        }
+        // By identity: the same failure reported again is a new string and shakes again, a re-render is not.
+        if (errorText == null || errorText == errorAnimated) return;
+        errorAnimated = errorText;
+        // TalkBack users hear a new error once, like sighted users see it shake once.
+        String announced = errorText;
+        message.post(() -> message.announceForAccessibility(announced));
+        if (!UiKit.animationsEnabled(this)) return;
+        float shake = w.dp(6);
+        message.setTranslationX(shake);
+        message.animate().translationX(0f).setDuration(420)
+            .setInterpolator(new android.view.animation.OvershootInterpolator(6f)).start();
+        if (button != null) {
+            button.setAlpha(0f);
+            button.setTranslationY(w.dp(8));
+            button.animate().alpha(1f).translationY(0f).setStartDelay(140).setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        }
+    }
+
+    /**
+     * The server went away under a running game (the relay stopped answering). The usual cause is Android closing
+     * Termux in the background to save battery, so while Termux is still limited this says so once, with the one
+     * setting that stops it. After a refusal, or once Termux may run in the background, it is not brought up again.
+     */
+    private void explainServerDrop(SharedPreferences setupState) {
+        if (errorFix == ErrorHints.Fix.TERMUX_BATTERY && errorText != null && errorText == errorFixText
+                && !TermuxBattery.limited(this)) {
+            errorText = null;
+            render();
+        }
+        SharedPreferences drop = getSharedPreferences(GameProxyVpnService.DROP_PREFS, MODE_PRIVATE);
+        if (!drop.getBoolean(GameProxyVpnService.DROPPED_KEY, false)) return;
+        drop.edit().remove(GameProxyVpnService.DROPPED_KEY).apply();
+        if (setupState.getBoolean("batteryAsked", false) || !TermuxBattery.limited(this)) return;
+        reportError("SERVER_DROPPED", "The server stopped answering while the game ran; Termux is limited in the background.");
+    }
+
+    private void runFix(ErrorHints.Fix fix) {
+        try {
+            switch (fix) {
+                case ALLOW_TERMUX: requestTermuxPermissionWithFallback(); break;
+                case TERMUX_SETTINGS: openAppSettings(TERMUX_PACKAGE); break;
+                case UPGRADE_TERMUX:
+                    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                        .setPrimaryClip(ClipData.newPlainText("Termux command", ErrorHints.TERMUX_UPGRADE_COMMAND));
+                    Toast.makeText(this, R.string.copied_paste, Toast.LENGTH_LONG).show();
+                    // fall through: the copied command is pasted in Termux
+                case OPEN_TERMUX: {
+                    Intent termux = getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
+                    if (termux == null) throw new ActivityNotFoundException(TERMUX_PACKAGE);
+                    startActivity(termux);
+                    break;
+                }
+                case OPEN_SHIZUKU:
+                    if (installed(Dependencies.Kind.SHIZUKU.packageName)) launchShizuku();
+                    else installDependency(Dependencies.Kind.SHIZUKU);
+                    break;
+                case STORAGE: startActivity(new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); break;
+                case VPN_SETTINGS: startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)); break;
+                case TERMUX_BATTERY:
+                    // Asked once: a "Deny" there is the answer, and this is not offered again.
+                    getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("batteryAsked", true).apply();
+                    try {
+                        startActivity(TermuxBattery.request());
+                    } catch (ActivityNotFoundException missing) {
+                        startActivity(TermuxBattery.settings());
+                    }
+                    break;
+                case EXPORT_LOGS: go(Screen.EXPORT); break;
+                case RESTART_SERVER: restartServer(); break;
+                case MODS:
+                    errorText = null;
+                    go(Screen.MOD);
+                    break;
+                case SERVER_ADDRESS:
+                    errorText = null;
+                    go(Screen.REGION);
+                    break;
+                case SETUP:
+                    // Back to the guided setup, even after "Skip setup": it shows the one step that is missing.
+                    getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", false).apply();
+                    errorText = null;
+                    backStack.clear();
+                    screen = Screen.MAIN;
+                    refreshWizard();
+                    break;
+                default: break;
+            }
+        } catch (ActivityNotFoundException | SecurityException error) {
+            record("Fix " + fix + " could not open: " + error.getClass().getSimpleName());
+            Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
+     * Android 13+ drops the "tap to finish installing" and relay notifications until they are allowed. Ask once, on a
+     * fresh start; the answer never blocks anything, and a refusal is not asked again.
+     */
+    private void requestNotificationsOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33
+            || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        if (setup.getBoolean("notificationsAsked", false)) return;
+        setup.edit().putBoolean("notificationsAsked", true).apply();
+        requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, NOTIFICATION_PERMISSION_REQUEST);
     }
 
     private void requestTermuxPermissionWithFallback() {
-        if (termuxPermissionRequested && !shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION)) {
+        // Remembered across restarts: once Android stops showing the dialog ("Don't ask again"), a request would return
+        // at once with nothing on screen, so the tap goes straight to the app's permission settings instead.
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        if (setup.getBoolean("termuxPermissionRequested", false) && !shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION)) {
+            Toast.makeText(this, R.string.termux_permission_settings, Toast.LENGTH_LONG).show();
             openAppSettings(getPackageName());
             return;
         }
-        termuxPermissionRequested = true;
+        setup.edit().putBoolean("termuxPermissionRequested", true).apply();
         requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, WIZARD_PERMISSION_REQUEST);
     }
 
@@ -3467,13 +4148,22 @@ public final class MainActivity extends Activity {
             }
             return true;
         } catch (SecurityException | IllegalStateException exception) {
-            reportError("TERMUX_START_BLOCKED", exception.getClass().getSimpleName());
+            reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
             return false;
         }
     }
 
+    /**
+     * Deleting the server's files under a running server or a MOD operation would pull them from processes still using
+     * them, so the button waits until the row above it (Stop the server) is done and nothing else is running.
+     */
+    private boolean serverDataDeletable() {
+        return unBusy == 0 && updatePhase == Phase.IDLE && onlineServices == 0 && startDeadline == 0 && !modBusy
+            && !maintenanceRequested && !accountChanging && !accountDeleting;
+    }
+
     private void deleteServerData() {
-        if (updatePhase != Phase.IDLE || unBusy != 0) return;
+        if (!serverDataDeletable()) return;
         errorText = null;
         String script = "command -v flock >/dev/null || pkg install -y util-linux || exit $?; "
             + "mkdir -p -- \"$HOME/.cache\" && exec 8>\"$HOME/.cache/infinite-loop-runtime.lock\" || exit $?; "
@@ -3495,6 +4185,8 @@ public final class MainActivity extends Activity {
     }
 
     private void deleteSharedFiles() {
+        // MOD staging lives in this folder: never delete it under a MOD operation.
+        if (unBusy != 0 || modBusy) return;
         errorText = null;
         if (termuxScript("rm -rf /sdcard/Download/InfiniteLoop", 4)) {
             unBusy = 4;
@@ -3530,7 +4222,10 @@ public final class MainActivity extends Activity {
                 lastTimedOut = true;
                 restartStackAfterStop = false;
                 playStep = 0;
-                reportError("SERVER_START_FAILED", getString(R.string.st_failed));
+                // The last lines setup.sh printed say why it stopped ("Port 8080 is already in use."), which picks the hint.
+                Bundle result = intent.getBundleExtra("result");
+                String detail = result == null ? "" : LogRedaction.text(lastLines(termuxOutput(result), 3));
+                reportError("SERVER_START_FAILED", detail.isEmpty() ? getString(R.string.st_failed) : detail);
                 checkServices();
             }
             return;
@@ -3543,6 +4238,8 @@ public final class MainActivity extends Activity {
                 if (visible && (previous.mode != runtimeState.mode
                         || !java.util.Objects.equals(previous.address, runtimeState.address))) {
                     refreshServerButton();
+                    // A start or stop waiting on this state finishes now instead of at the next port check.
+                    if (startDeadline != 0) checkServices();
                 }
             }
             if (serviceUp[0] && !accountChanging && (runtimeState.mode == RuntimeState.Mode.RECOVERY
@@ -3570,12 +4267,15 @@ public final class MainActivity extends Activity {
             boolean success = result != null && result.getInt("exitCode", -1) == 0
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK;
             String output = success ? result.getString("stdout", "").trim() : "";
+            boolean answered = false;
             try {
                 org.json.JSONObject status = new org.json.JSONObject(output);
                 termuxStatusReady = true;
+                answered = true;
                 runtimeStatusInstalled = status.getBoolean("installed");
                 SharedPreferences.Editor setup = getSharedPreferences("setup", MODE_PRIVATE).edit();
-                setup.putBoolean("termuxReady", true).putBoolean("runtimeInstalled", runtimeStatusInstalled);
+                setup.putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime())
+                    .putBoolean("runtimeInstalled", runtimeStatusInstalled);
                 String version = status.optString("version");
                 if (runtimeStatusInstalled && !version.isEmpty())
                     setup.putString("runtimeVersion", version);
@@ -3585,15 +4285,40 @@ public final class MainActivity extends Activity {
                 else setup.remove("serverRevision");
                 setup.apply();
             } catch (org.json.JSONException ignored) { }
+            // Termux answered, but not with the status: its setup is gone (its data was cleared, say), so the steps show again.
+            if (!answered && termuxStatusAssumed && result != null) termuxStatusReady = runtimeStatusInstalled = false;
+            if (result != null) termuxStatusAssumed = false;
+            if (installAfterStatus) {
+                installAfterStatus = false;
+                ui.removeCallbacks(bootstrapCheckTimeout);
+                if (!termuxStatusReady) errorText = getString(R.string.err_bootstrap_not_run);
+                else if (!runtimeStatusInstalled) {
+                    setupFailed = false;
+                    errorText = null;
+                    requestRuntimeUpdate();
+                }
+                installWhenTermuxAnswers = false;
+            } else if (installWhenTermuxAnswers) {
+                installWhenTermuxAnswers = false;
+                if (answered && !runtimeStatusInstalled && !setupFailed) {
+                    record("Termux answered after the pasted command; starting the server install");
+                    errorText = null;
+                    requestRuntimeUpdate();
+                }
+            }
             refreshWizard();
             return;
         }
         if (UPDATE_STATUS_ACTION.equals(intent.getAction())) {
             if (updatePhase != Phase.INSTALLING || !runtimeUpdate.operation().equals(intent.getStringExtra("operation"))) return;
             Bundle result = intent.getBundleExtra("result");
-            String status = result == null ? "" : result.getString("stdout", "").trim();
-            if (!status.isEmpty()) finishRuntimeUpdate(status.equals("0"),
-                status.equals("interrupted") ? "Runtime update interrupted" : "Runtime update exit " + status);
+            UpdateStatus status = UpdateStatus.parse(result == null ? "" : result.getString("stdout", ""));
+            if (status.result != null) {
+                finishRuntimeUpdate(status.result.equals("0"),
+                    status.result.equals("interrupted") ? "Runtime update interrupted" : "Runtime update exit " + status.result);
+            } else if (status.step != null && savedLogFolder() == null) {
+                showUpdateProgress(status.step, status.phases);
+            }
             return;
         }
         if (UPDATE_ACTION.equals(intent.getAction()) && updatePhase == Phase.INSTALLING) {
@@ -3602,7 +4327,8 @@ public final class MainActivity extends Activity {
             boolean success = result != null && result.getInt("exitCode", -1) == 0
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK;
             if (result != null && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK && result.getInt("exitCode", -1) >= 0) {
-                getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("termuxReady", true).apply();
+                getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("termuxReady", true)
+                    .putLong("termuxReadyInstall", termuxInstallTime()).apply();
             }
             String detail = result == null ? "Termux returned no result" : termuxOutput(result);
             if (detail.isEmpty() && result != null) detail = result.getString("errmsg", "exit " + result.getInt("exitCode", -1));
@@ -3771,7 +4497,7 @@ public final class MainActivity extends Activity {
             }
             if (!committed) {
                 modLabelRes = R.string.apply_mods;
-                reportError("MOD_GATE", getString(R.string.gate_mod_reapply));
+                reportError("MOD_GATE", "Could not save the applied MOD state");
                 intent.removeExtra("result");
                 return;
             }
@@ -3798,7 +4524,11 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST) return;
         if (requestCode == WIZARD_PERMISSION_REQUEST) {
+            boolean allowed = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+            // The "Allow" fix worked: its error no longer applies.
+            if (allowed && errorFix == ErrorHints.Fix.ALLOW_TERMUX && errorText != null && errorText == errorFixText) errorText = null;
             checkTermuxStatus();
             if (screen == Screen.MOD) checkShizuku();
             refreshWizard();
@@ -3857,19 +4587,9 @@ public final class MainActivity extends Activity {
         } else if (requestCode == VPN_REQUEST && resultCode == RESULT_OK) {
             if (playStep == 2) startRelayVpn();
         } else if (requestCode == VPN_REQUEST) {
-            record("Relay permission not granted");
             playStep = 0;
+            reportError("VPN_DENIED", "VPN consent not granted");
             refreshWizard();
-        } else if (requestCode == PROGRESS_FOLDER_REQUEST) {
-            Uri chosen = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            if (chosen != null) {
-                try {
-                    getContentResolver().takePersistableUriPermission(chosen, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    getPreferences(MODE_PRIVATE).edit().putString("serverLogFolder", chosen.toString()).apply();
-                } catch (SecurityException ignored) { }
-            }
-            // Updating goes on without the folder too: the bars then only show that it is working.
-            requestRuntimeUpdate();
         } else if (requestCode == LOG_FOLDER_REQUEST) {
             logFolder = resultCode == RESULT_OK && data != null ? data.getData() : null;
             if (logFolder != null) {
@@ -3909,6 +4629,14 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException ignored) { }
         text.append("\nLog folder: ").append(savedLogFolder() == null ? "not selected" : "selected");
         text.append("\nServices online: ").append(onlineServices < 0 ? "unknown" : onlineServices + "/" + SERVICE_PORTS.length);
+        if (onlineServices >= 0) {
+            text.append(" (");
+            for (int index = 0; index < SERVICE_PORTS.length; index++) {
+                if (index > 0) text.append(", ");
+                text.append(SERVICE_PORTS[index]).append(serviceUp[index] ? " up" : " down");
+            }
+            text.append(customServer() ? "; custom server" : "").append(")");
+        }
         return text.toString();
     }
 
@@ -3932,13 +4660,16 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Shows the localized explanation of an error and nothing else: the code and the raw detail go to the launcher log
+     * (exported with Export Logs) and to the report a long press on the message copies.
+     */
     private void reportError(String code, String detail) {
-        String shown = ErrorHints.display(code, detail);
-        String shortDetail = shown != null && shown.length() > 400 ? "…" + shown.substring(shown.length() - 400) : shown;
-        String message = code + " · " + shortDetail;
-        record("ERROR " + code + " · " + shown);
-        int hint = ErrorHints.messageFor(code, detail);
-        errorText = hint == 0 ? message : getString(hint, ErrorHints.phase(detail)) + "\n(" + message + ")";
+        record("ERROR " + code + " · " + ErrorHints.display(code, detail));
+        errorText = getString(ErrorHints.messageFor(code, detail), ErrorHints.phase(detail));
+        errorFix = ErrorHints.fixFor(code, detail);
+        errorFixText = errorText;
+        errorReport = ErrorHints.report(code, detail, currentVersion(), android.os.Build.VERSION.SDK_INT);
         render();
     }
 
@@ -4072,11 +4803,23 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseLogFolder() {
-        Toast.makeText(this, R.string.select_log_folder, Toast.LENGTH_LONG).show();
         Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         choose.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+        // Android does not let the launcher read Termux's files without this one grant, but it can open the picker
+        // already inside the right folder, so the user only confirms it instead of finding it.
+        choose.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/InfiniteLoop"));
         choose.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(choose, LOG_FOLDER_REQUEST);
+        try {
+            startActivityForResult(choose, LOG_FOLDER_REQUEST);
+            Toast.makeText(this, R.string.select_log_folder, Toast.LENGTH_LONG).show();
+        } catch (ActivityNotFoundException | SecurityException missing) {
+            // A phone without the folder picker still gets a zip: the app's own logs and diagnostics, as after a cancel.
+            record("Log folder picker unavailable: " + missing.getClass().getSimpleName());
+            logFolder = null;
+            if (restoringExportCapture) exportAfterRestore = true;
+            else buildZip();
+        }
     }
 
     private void buildZip() {
@@ -4151,7 +4894,7 @@ public final class MainActivity extends Activity {
             record("Relay start requested");
         } catch (RuntimeException exception) {
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
-            reportError("RELAY_DISPATCH", exception.getClass().getSimpleName());
+            reportError("RELAY_DISPATCH", ErrorHints.describe(exception));
             refreshWizard();
         }
     }
@@ -4162,6 +4905,8 @@ public final class MainActivity extends Activity {
         visible = true;
         foreground = true;
         TermuxResultReceiver.attach(this);
+        BackgroundJobs.watch(jobWatcher);
+        syncJobs();
         if (clientCdnApplying != null
                 && !getSharedPreferences("termux-operations", MODE_PRIVATE).contains(CLIENT_CDN_APPLY_RESULT)) {
             clientCdnApplying = null;
@@ -4171,7 +4916,14 @@ public final class MainActivity extends Activity {
             modLabelRes = R.string.apply_mods;
         }
         restoreAccountCreation();
+        resumeInstallAfterAllow();
+        SharedPreferences setupState = getSharedPreferences("setup", MODE_PRIVATE);
+        // Coming back from Termux after pasting the command: if Termux now answers, the server install starts at once,
+        // as "I pasted it" would have started it. If it does not answer yet, nothing is said; the button is still there.
+        installWhenTermuxAnswers = setupState.getBoolean("bootstrapOpened", false) && !setupState.getBoolean("termuxReady", false);
+        assumeLastTermuxStatus(setupState);
         checkTermuxStatus();
+        explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         InstallResultReceiver.resumePending(this);
         ui.removeCallbacks(apkResourcePoll);
@@ -4188,11 +4940,13 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        commitAddress();
         getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
         visible = false;
         lastServiceCheckAt = 0;
         foreground = false;
         TermuxResultReceiver.detach(this);
+        BackgroundJobs.unwatch(jobWatcher);
         ui.removeCallbacks(apkResourcePoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);
@@ -4212,6 +4966,7 @@ public final class MainActivity extends Activity {
         outState.putString("clientAuditPlan", clientAuditPlan);
         outState.putLong("clientAuditBytes", clientAuditBytes);
         outState.putLong("startDeadline", startDeadline);
+        outState.putInt("startProgress", startProgress);
         outState.putBoolean("stopping", stopping);
         outState.putBoolean("stoppingRemote", stoppingRemote);
         outState.putBoolean("restartStackAfterStop", restartStackAfterStop);

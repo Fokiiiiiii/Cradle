@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
@@ -75,8 +76,41 @@ public class ErrorHintsTest {
     }
 
     @Test
-    public void unknownCodesFallBackToNoMessage() {
-        assertEquals(0, ErrorHints.messageFor("SOMETHING_NEW", "x"));
+    public void unknownCodesGetTheGenericMessageAndTheLogExport() {
+        assertEquals(R.string.err_generic, ErrorHints.messageFor("SOMETHING_NEW", "x"));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SOMETHING_NEW", "x"));
+    }
+
+    @Test
+    public void everyCodeTheLauncherReportsHasItsOwnMessageOrTheGenericOne() {
+        String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
+            "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
+            "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS"};
+        for (String code : codes) {
+            assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
+            assertEquals(code, true, ErrorHints.messageFor(code, null) != R.string.err_generic);
+        }
+    }
+
+    @Test
+    public void aGameThatNeedsItsModsAppliedAgainOffersTheModSettings() {
+        assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", "Applied MOD state does not match the installed game"));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the applied MOD state"));
+        assertEquals(R.string.err_mod_client, ErrorHints.messageFor("MOD_CLIENT", "Game package not found: com.example"));
+        assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
+    }
+
+    @Test
+    public void anUnusableCustomServerAddressOffersTheServerSettings() {
+        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
+        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("PUBLIC_ADDRESS", null));
+    }
+
+    @Test
+    public void anUpdateWithNoPublishedBuildInformationSaysSo() {
+        assertEquals(R.string.server_update_unavailable, ErrorHints.messageFor("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE));
     }
 
     @Test
@@ -91,5 +125,135 @@ public class ErrorHintsTest {
     public void aMissingOrBrokenBundledPackageSetIsAComponentsFailure() {
         assertEquals(R.string.err_update_packages, ErrorHints.messageFor("UPDATE_FAILED", "The offline package set is missing from the release."));
         assertEquals(R.string.err_update_packages, ErrorHints.messageFor("UPDATE_FAILED", "Could not install the bundled Python packages."));
+    }
+
+    @Test
+    public void eachSelfFixableErrorOffersExactlyTheActionThatFixesIt() {
+        assertEquals(ErrorHints.Fix.ALLOW_TERMUX, ErrorHints.fixFor("TERMUX_PERMISSION", "Permission not granted"));
+        assertEquals(ErrorHints.Fix.TERMUX_SETTINGS, ErrorHints.fixFor("TERMUX_DISABLED", null));
+        assertEquals(ErrorHints.Fix.OPEN_TERMUX, ErrorHints.fixFor("TERMUX_START_BLOCKED", "IllegalStateException"));
+        assertEquals(ErrorHints.Fix.UPGRADE_TERMUX, ErrorHints.fixFor("UPDATE_FAILED", "CANNOT LINK EXECUTABLE \"curl\""));
+        assertEquals(ErrorHints.Fix.OPEN_SHIZUKU, ErrorHints.fixFor("MOD_APPLY", "Termux is not allowed in Shizuku."));
+        assertEquals(ErrorHints.Fix.OPEN_SHIZUKU, ErrorHints.fixFor("MOD_APPLY", "Shizuku is not running."));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("UPDATE_FAILED", "write: No space left on device"));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SERVER_START_TIMEOUT", ""));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("UPDATE_FAILED", "exit 1"));
+    }
+
+    @Test
+    public void errorsTheUserCannotFixThemselvesOfferNoButton() {
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_APPLY", "Close PGR before changing MODs."));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("UPDATE_FAILED", "curl: (6) Could not resolve host"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor(null, null));
+    }
+
+    @Test
+    public void aRefusedOrRevokedVpnSaysSoAndOffersVpnSettings() {
+        assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("VPN_DENIED", "VPN consent not granted"));
+        assertEquals(R.string.err_vpn_revoked, ErrorHints.messageFor("RELAY", "RELAY_REVOKED"));
+        assertEquals(R.string.err_relay, ErrorHints.messageFor("RELAY", "RELAY_START_TIMEOUT"));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("VPN_DENIED", ""));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_REVOKED"));
+        // A relay that would not start, even after the quiet retry, is brought back by restarting the server.
+        assertEquals(ErrorHints.Fix.RESTART_SERVER, ErrorHints.fixFor("RELAY", "RELAY_START_TIMEOUT"));
+        assertEquals(ErrorHints.Fix.RESTART_SERVER, ErrorHints.fixFor("RELAY_DISPATCH", "IllegalStateException: VPN service unavailable"));
+        assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("RELAY", "RELAY_ESTABLISH: No tunnel returned"));
+    }
+
+    @Test
+    public void aStaleGameServerConnectionSaysToApplyTheModsAgainAndOpensThem() {
+        String detail = "The applied game server connection does not match this game or server setting";
+        assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", detail));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", detail));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the MOD state"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_CLIENT", "EN client not installed"));
+    }
+
+    @Test
+    public void aServerThatStoppedUnderTheGameOffersToLetTermuxRun() {
+        assertEquals(R.string.err_server_dropped, ErrorHints.messageFor("SERVER_DROPPED", "x"));
+        assertEquals(ErrorHints.Fix.TERMUX_BATTERY, ErrorHints.fixFor("SERVER_DROPPED", "x"));
+    }
+
+    @Test
+    public void theCopiedReportHasTheWholeCauseAndVersionsButNoSecrets() {
+        String detail = "x".repeat(600) + " password=hunter2\nphase=Building selected MODs status=failed exit=1";
+        String report = ErrorHints.report("MOD_APPLY", detail, "1.5.6", 34);
+        assertEquals(true, report.startsWith("Infinite Loop 1.5.6 · Android API 34\nMOD_APPLY · phase: Building selected MODs\n"));
+        assertEquals(true, report.contains("x".repeat(600)));
+        assertEquals(false, report.contains("hunter2"));
+        assertEquals("Infinite Loop 1.5.6 · Android API 34\nVPN_DENIED", ErrorHints.report("VPN_DENIED", null, "1.5.6", 34));
+    }
+
+    @Test
+    public void aFailedDownloadSaysWhetherTheNetworkTheFileOrTheStorageFailed() {
+        assertEquals(R.string.err_download, ErrorHints.messageFor("DEPENDENCY", "Termux: UnknownHostException: github.com"));
+        assertEquals(R.string.err_download_corrupt, ErrorHints.messageFor("DEPENDENCY", "Termux: IOException: Checksum mismatch"));
+        assertEquals(R.string.err_download_corrupt, ErrorHints.messageFor("APP_UPDATE", "EOFException"));
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", "Shizuku: IOException: write failed: ENOSPC (No space left on device)"));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", "IOException: No space left on device"));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("APP_UPDATE", "IOException: 54 MB more free storage is required"));
+    }
+
+    @Test
+    public void aStartThatEndedEarlySaysWhatToDoFromItsLastLines() {
+        assertEquals(R.string.err_port_busy, ErrorHints.messageFor("SERVER_START_FAILED", "phase=start status=failed\nPort 8080 is already in use."));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("SERVER_START_FAILED", "Port 27017 is already in use."));
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("SERVER_START_FAILED", "mongod: No space left on device"));
+        assertEquals(R.string.err_run_install, ErrorHints.messageFor("SERVER_START_FAILED", "Run install first."));
+        assertEquals(R.string.err_server_start, ErrorHints.messageFor("SERVER_START_FAILED", "MongoDB exited with status 14."));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SERVER_START_FAILED", "Could not start"));
+    }
+
+    @Test
+    public void anExceptionIsDescribedWithItsCausesOnceAndRedacted() {
+        java.io.IOException wrapped = new java.io.IOException(new java.net.UnknownHostException("github.com"));
+        assertEquals("IOException ← UnknownHostException: github.com", ErrorHints.describe(wrapped));
+        assertEquals("IOException: Checksum mismatch", ErrorHints.describe(new java.io.IOException("Checksum mismatch")));
+        assertEquals(false, ErrorHints.describe(new java.io.IOException("https://user:pass@example.com/x")).contains("pass@"));
+        RuntimeException loop = new RuntimeException("a");
+        RuntimeException other = new RuntimeException("b", loop);
+        loop.initCause(other);
+        assertEquals("RuntimeException: a ← RuntimeException: b", ErrorHints.describe(loop));
+    }
+
+    @Test
+    public void aPhoneThatCannotRunTheServerOrIsFullSaysSoBeforeAnyDownload() {
+        String abi = Dependencies.deviceIssue(new String[] {"x86_64"}, 1L << 30, Dependencies.Kind.TERMUX);
+        String full = Dependencies.deviceIssue(new String[] {"arm64-v8a"}, 1L << 20, Dependencies.Kind.TERMUX);
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("DEPENDENCY", abi));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("DEPENDENCY", abi));
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("DEPENDENCY", full));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("DEPENDENCY", full));
+        // A Termux installed by hand on such a phone: the server install says the same, whether the launcher or the
+        // runtime script finds it, never "check your connection".
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("UPDATE_FAILED", Dependencies.serverIssue(new String[] {"x86_64"})));
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("UPDATE_FAILED",
+            "Install requires an ARM64 device.\nphase=initializing status=failed exit=1 line=1040 command=die · Export Logs"));
+        assertNull(Dependencies.serverIssue(new String[] {"arm64-v8a", "armeabi-v7a"}));
+    }
+
+    @Test
+    public void aMissingTermuxOrServerLeadsBackToSetupEvenAfterSkipping() {
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("TERMUX_MISSING", "Termux not installed"));
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("MOD_APPLY", "Run install first."));
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor("UPDATE_FAILED", "Run install first"));
+    }
+
+    @Test
+    public void aRefusedGameApkSaysWhichPartOfTheSelectionIsWrong() {
+        assertEquals(R.string.official_apk_err_signer, ErrorHints.officialApk("IOException: APK does not match the official signing certificate"));
+        assertEquals(R.string.err_no_space, ErrorHints.officialApk("IOException: 812 MB more free storage is required"));
+        assertEquals(R.string.official_apk_err_not_apk, ErrorHints.officialApk("IOException: Not an APK or APK bundle ← ZipException: zip END header not found"));
+        assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Incomplete APK set"));
+        assertEquals(R.string.local_apk_already, ErrorHints.officialApk("IOException: The game is already patched for local play"));
+        assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Include the APK containing the ARM64 game loader"));
+        assertEquals(R.string.official_apk_err_mixed, ErrorHints.officialApk("IOException: APK versions do not match"));
+        assertEquals(R.string.official_apk_err_package, ErrorHints.officialApk("IOException: Package or split mismatch"));
+        assertEquals(R.string.official_apk_err_older, ErrorHints.officialApk("IOException: APK is older than the current installation"));
+        assertEquals(R.string.official_apk_err_pending, ErrorHints.officialApk("IOException: Another installation is pending"));
+        assertEquals(R.string.err_no_space, ErrorHints.officialApk("IOException: write failed: ENOSPC (No space left on device)"));
+        assertEquals(R.string.official_apk_prepare_failed, ErrorHints.officialApk(null));
     }
 }

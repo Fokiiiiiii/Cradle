@@ -33,7 +33,9 @@ public class RuntimeStateTest {
         assertTrue(RuntimeState.read("remote\nhttps://example.org/\n").matches(true, RuntimeState.origin("https://example.org")));
         assertTrue(ModSelection.gateMatches("remote|https://example.org", true, true, RuntimeState.origin("https://example.org/")));
         for (String invalid : new String[] {"http://a:65536", "http://a:0", "http://a:", "http://a:443//", "http://a:443/path",
-            "http://[2001:::1]", "http://[fe80::1%eth0]", "http://a?key=1", "http://user@a", "file://a"}) {
+            "http://[2001:::1]", "http://[fe80::1%eth0]", "http://a?key=1", "http://user@a", "file://a",
+            // What the address field holds part-way through typing: never saved, never turns the custom server on.
+            "", "h", "http", "http:", "http://", "example.org", "example.org:8080", "http://[::1"}) {
             assertNull(invalid, RuntimeState.origin(invalid));
         }
     }
@@ -93,5 +95,18 @@ public class RuntimeStateTest {
         for (String restricted : new String[] {"hidden", "alice", "secret", "101", "Player One", "900",
             "Player Two", "012345", "player@example.org"}) assertFalse(restricted, safe.contains(restricted));
         assertTrue(safe.contains("region=jp"));
+    }
+
+    @Test
+    public void aStartThatBringsServicesUpIsGivenMoreTime() {
+        // MongoDB came up at 150 s of a 200 s window: the start now has until 350 s.
+        assertEquals(350_000L, RuntimeState.startDeadline(200_000L, 150_000L, 1, 2, 200_000L));
+        // Nothing new came up: the deadline stands.
+        assertEquals(200_000L, RuntimeState.startDeadline(200_000L, 150_000L, 2, 2, 200_000L));
+        assertEquals(200_000L, RuntimeState.startDeadline(200_000L, 150_000L, 2, 1, 200_000L));
+        // A later deadline (an automatic recovery's) is never shortened.
+        assertEquals(900_000L, RuntimeState.startDeadline(900_000L, 150_000L, 1, 2, 200_000L));
+        // No start under way: nothing to extend.
+        assertEquals(0L, RuntimeState.startDeadline(0L, 150_000L, 1, 2, 200_000L));
     }
 }

@@ -140,6 +140,8 @@ final class LocalSdkApk {
                 (source.getEntry(RedTidePatcher.LIB_ANOGS) == null && source.getEntry(RedTidePatcher.LIB_TERSAFE) == null))) {
             throw new IOException("Clean anti-tamper libraries are required");
         }
+        File file = new File(source.getName());
+        if (ZipCopy.rewrite(file, target, name -> edits(name, config, router, shield))) return;
         byte[] buffer = new byte[64 * 1024];
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
             var entries = source.entries();
@@ -157,8 +159,7 @@ final class LocalSdkApk {
                     output.putNextEntry(entry);
                     output.write(config);
                 } else {
-                    if (nativeMain || anogs || tersafe || original.getMethod() == ZipEntry.STORED || name.startsWith("res/raw/") ||
-                        (name.startsWith("res/raw-") && name.indexOf('/', 8) >= 0)) {
+                    if (nativeMain || anogs || tersafe || original.getMethod() == ZipEntry.STORED || rawResource(name)) {
                         entry.setMethod(ZipEntry.STORED);
                         entry.setSize(original.getSize());
                         entry.setCompressedSize(original.getSize());
@@ -199,6 +200,26 @@ final class LocalSdkApk {
         output.putNextEntry(entry);
         output.write(content);
         output.closeEntry();
+    }
+
+    private static List<ZipCopy.Out> edits(String name, byte[] config, byte[] router, byte[] shield) {
+        if (config != null && SDK_CONFIG.equals(name)) return List.of(new ZipCopy.Out(name, config, false));
+        if (router != null && NATIVE_MAIN.equals(name)) {
+            return List.of(new ZipCopy.Out(ORIGINAL_MAIN, null, true), new ZipCopy.Out(NATIVE_MAIN, router, true));
+        }
+        if (shield != null && RedTidePatcher.LIB_ANOGS.equals(name)) {
+            return List.of(new ZipCopy.Out(RedTidePatcher.LIB_ANOGS_ORIG, null, true),
+                new ZipCopy.Out(name, shield, true));
+        }
+        if (shield != null && RedTidePatcher.LIB_TERSAFE.equals(name)) {
+            return List.of(new ZipCopy.Out(RedTidePatcher.LIB_TERSAFE_ORIG, null, true),
+                new ZipCopy.Out(name, shield, true));
+        }
+        return List.of(new ZipCopy.Out(name, null, rawResource(name)));
+    }
+
+    static boolean rawResource(String name) {
+        return name.startsWith("res/raw/") || (name.startsWith("res/raw-") && name.indexOf('/', 8) >= 0);
     }
 
     static X509Certificate certificate(KeyStore.PrivateKeyEntry key) {

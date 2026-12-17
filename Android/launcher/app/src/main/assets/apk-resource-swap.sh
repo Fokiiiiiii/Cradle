@@ -50,7 +50,7 @@ allow_game_access() {
     for tree in $trees; do
         path=$root/$tree
         if [ -d "$path" ] && [ ! -L "$path" ]; then
-            find "$path" -user shell \( -type d -o -type f \) -print0 | xargs -0 -r -n 128 chmod o+rwX
+            find "$path" -user shell \( -type d -o -type f \) -print0 | xargs -0 -r -n 1024 chmod o+rwX
         fi
     done
 }

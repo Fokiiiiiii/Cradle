@@ -29,6 +29,15 @@ public class RetryTest {
     }
 
     @Test
+    public void aBodyCutShortOrATlsResetMidDownloadIsTransientButABadCertificateIsNot() {
+        assertTrue(Retry.transientFailure(new java.net.ProtocolException("unexpected end of stream on https://github.com/...")));
+        assertTrue(Retry.transientFailure(new javax.net.ssl.SSLException("Read error: ssl=0x7b: I/O error during system call, Connection reset by peer")));
+        assertFalse(Retry.transientFailure(new java.net.ProtocolException("Too many follow-up requests: 21")));
+        assertFalse(Retry.transientFailure(new javax.net.ssl.SSLHandshakeException("Chain validation failed")));
+        assertFalse(Retry.transientFailure(new javax.net.ssl.SSLPeerUnverifiedException("Hostname not verified")));
+    }
+
+    @Test
     public void aTransientFailureIsTriedAgainAndThenSucceeds() throws IOException {
         AtomicInteger calls = new AtomicInteger();
         String result = Retry.run(3, 0, () -> {

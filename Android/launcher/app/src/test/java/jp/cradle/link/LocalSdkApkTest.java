@@ -98,6 +98,35 @@ public final class LocalSdkApkTest {
         }
     }
 
+    @Test
+    public void patchesRouterAndShieldInTheSameApk() throws Exception {
+        File original = files.newFile("router-and-shield.apk");
+        File result = files.newFile("router-and-shield-patched.apk");
+        byte[] originalLoader = {1, 2, 3};
+        byte[] originalAnogs = {4, 5, 6};
+        byte[] originalTersafe = {7, 8, 9};
+        byte[] router = {10, 11};
+        byte[] shield = {12, 13};
+        byte[] resource = {14, 15, 16};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, LocalSdkApk.NATIVE_MAIN, originalLoader);
+            entry(zip, RedTidePatcher.LIB_ANOGS, originalAnogs);
+            entry(zip, RedTidePatcher.LIB_TERSAFE, originalTersafe);
+            entry(zip, "res/raw/video_g.wav", resource);
+        }
+        LocalSdkApk.patch(original, result, false, router, shield);
+        try (ZipFile patched = new ZipFile(result)) {
+            assertArrayEquals(originalLoader, read(patched, LocalSdkApk.ORIGINAL_MAIN));
+            assertArrayEquals(router, read(patched, LocalSdkApk.NATIVE_MAIN));
+            assertArrayEquals(originalAnogs, read(patched, RedTidePatcher.LIB_ANOGS_ORIG));
+            assertArrayEquals(originalTersafe, read(patched, RedTidePatcher.LIB_TERSAFE_ORIG));
+            assertArrayEquals(shield, read(patched, RedTidePatcher.LIB_ANOGS));
+            assertArrayEquals(shield, read(patched, RedTidePatcher.LIB_TERSAFE));
+            assertArrayEquals(resource, read(patched, "res/raw/video_g.wav"));
+            assertEquals(ZipEntry.STORED, patched.getEntry("res/raw/video_g.wav").getMethod());
+        }
+    }
+
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content);

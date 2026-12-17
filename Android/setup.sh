@@ -8,16 +8,60 @@ failure() {
 }
 die() { printf '%s\n' "$*" >&2; failure 1 "${BASH_LINENO[0]}" die; exit 1; }
 listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
+# Sets silent_port to the first of the given ports that does not accept a connection, or to nothing when all of them do. The
+# supervisor checks its ports every 10 seconds for hours, and under proot each program start is slow and costs the phone CPU
+# time, so all the ports share one start instead of two programs each. The three seconds cover them all, so a connect that hangs
+# (a full backlog) still cannot hold the supervisor up for longer. Each port that answers prints a dot, so the port that
+# refused, or was still connecting when the time ran out, is the one after those dots. Three seconds, not one, because a slow phone
+# can spend most of a second just starting bash under proot, and a port reported silent stops the whole server.
+find_silent_port() {
+    local answered
+    answered=$(timeout 3 bash -c 'for p; do : </dev/tcp/127.0.0.1/$p || exit; printf .; done' _ "$@" 2>/dev/null) || true
+    silent_port=
+    (( ${#answered} == $# )) || silent_port=${@:${#answered}+1:1}
+}
+# A child that died stays a zombie until bash reaps it, and kill -0 still succeeds on it. The Ubuntu guest has no ps (procps is
+# not installed), so the state comes from /proc: without it a crashed service looked alive until its wait ran out.
 process_alive() {
-    local state
+    local stat
     kill -0 "$1" 2>/dev/null || return 1
-    state=$(ps -o stat= -p "$1" 2>/dev/null | awk '{print $1}') || return 0
-    [[ $state != Z* ]]
+    read -r stat < "/proc/$1/stat" 2>/dev/null || return 0
+    [[ ${stat##*) } != Z* ]]
 }
 service_exited() {
     local name=$1 pid=$2 code=0
     wait "$pid" || code=$?
     die "$name exited unexpectedly (exit $code)."
+}
+# Waits while the service's process lives until all its ports answer, checking every 0.2 s. A service that dies is reported at
+# once, so the limit only catches one that hangs: a slow phone, or MongoDB recovering after Android killed it, is given time.
+wait_listening() {
+    local name=$1 pid=$2 deadline=$((SECONDS + $3)) port
+    shift 3
+    for port; do
+        until listening "$port"; do
+            process_alive "$pid" || service_exited "$name" "$pid"
+            (( SECONDS < deadline )) || return 1
+            nap 0.2
+        done
+    done
+}
+# Waits $1 seconds without starting a process. The supervisor checks its services twice a second for hours, and under proot
+# every new process (sleep included) is slow to start and costs the phone CPU time, so once open_nap has run the wait is a
+# read, with a timeout, from a pipe that nobody writes to. Before that, or where the pipe could not be made, it is sleep.
+nap() {
+    if [[ -n ${nap_fd:-} ]]; then
+        read -r -t "$1" -u "$nap_fd" _ || true
+    else
+        sleep "$1"
+    fi
+}
+open_nap() {
+    local dir
+    nap_fd=
+    dir=$(mktemp -d "$base/.nap.XXXXXXXX") || return 0
+    if mkfifo -m 600 "$dir/nap" 2>/dev/null; then exec {nap_fd}<> "$dir/nap" || nap_fd=; fi
+    rm -rf -- "$dir"
 }
 phase() { current_phase=$1; printf 'phase=%s status=%s\n' "$1" "${2:-ok}"; }
 trap 'code=$?; failure "$code" "$LINENO" "$BASH_COMMAND"' ERR
@@ -40,6 +84,59 @@ need_network() {
     esac
 }
 
+# Termux packages from the release (runtime/termux, a flat apt repository): nothing is downloaded, so a first install works
+# offline and behind a broken mirror. A package that is already installed at the same or a newer version is left alone;
+# an older dependency is brought up to the bundled one. If the bundle is missing or apt refuses, `pkg` is tried as before.
+termux_install() {
+    local repo=$script_dir/runtime/termux state status=0
+    if [[ -s $repo/Packages ]] && command -v apt-get >/dev/null && state=$(mktemp -d); then
+        printf 'deb [trusted=yes] file:%s ./\n' "$repo" > "$state/sources.list"
+        mkdir -p "$state/lists/partial"
+        local -a apt=(-o Dir::Etc::sourcelist="$state/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$state/lists"
+            -o Acquire::Languages=none -o APT::Get::List-Cleanup=false)
+        # Termux closed during an earlier install leaves dpkg half done, and apt then refuses everything until
+        # `dpkg --configure -a` has run: finish that first (it does nothing when there is nothing to finish).
+        dpkg_finish
+        if apt-get "${apt[@]}" update >/dev/null 2>&1 \
+            && DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends \
+                -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"; then
+            rm -rf -- "$state"
+            return 0
+        fi
+        rm -rf -- "$state"
+        printf '%s\n' 'Bundled Termux packages could not be installed; downloading them instead.' >&2
+    fi
+    pkg install -y "$@" || status=$?
+    return "$status"
+}
+
+# Packages left unpacked but not configured by an install that was cut off (Termux swiped away, the phone restarted) are
+# configured now, with the configuration files kept as they are. Used in Termux and in the guest alike.
+dpkg_finish() {
+    [[ -n $(dpkg --audit 2>/dev/null) ]] || return 0
+    printf '%s\n' 'Finishing a package install that was interrupted.' >&2
+    DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a
+}
+
+# The release carries the Ubuntu 24.04 image (an OCI archive, the one the guest packages were resolved against), which
+# proot-distro 5 installs from a local path: no Docker Hub, no network, no pull limit. Its SHA-256 is checked first; a missing
+# or damaged image, or a proot-distro that refuses it, falls back to pulling ubuntu:24.04 as before.
+install_ubuntu() {
+    local image=$script_dir/runtime/termux/rootfs/ubuntu-24.04.oci.tar.gz digest
+    if [[ -s $image && -s $image.sha256 ]]; then
+        digest=$(sha256sum < "$image" | cut -d' ' -f1)
+        if [[ $digest == "$(cut -d' ' -f1 < "$image.sha256")" ]]; then
+            # A failed install leaves nothing under the name (proot-distro builds in a staging folder and renames it).
+            proot-distro install "$image" --name "$distro" && return 0
+            printf '%s\n' 'The bundled Ubuntu image could not be installed; downloading it instead.' >&2
+        else
+            printf '%s\n' 'The bundled Ubuntu image is damaged; downloading it instead.' >&2
+        fi
+    fi
+    need_network 'Ubuntu image' https://registry-1.docker.io/v2/
+    proot-distro install ubuntu:24.04 --name "$distro"
+}
+
 ensure_distro() {
     local login_error listing
     if login_error=$(proot-distro login "$distro" -- /usr/bin/true 2>&1); then
@@ -55,10 +152,10 @@ ensure_distro() {
         return 1
     fi
     phase 'Installing Ubuntu' running
-    # proot-distro reuses an image it has downloaded before; only a first download needs the network.
-    compgen -G "${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/dlcache/ubuntu*" >/dev/null \
-        || need_network 'Ubuntu image' https://github.com
-    proot-distro install ubuntu:24.04 --name "$distro"
+    # proot-distro 4 (a shell script, on phones that installed it long ago) has neither image installs nor --name: bring
+    # it up to the bundled version 5 first, which also takes over containers it installed.
+    head -n 1 "$(command -v proot-distro)" 2>/dev/null | grep -q python || termux_install proot-distro
+    install_ubuntu
 }
 
 install_python_runtime() {
@@ -100,9 +197,11 @@ install_guest_packages() (
     if ! python3 -c 'import hashlib, json' 2>/dev/null; then
         (( ! check_only )) || return 42
         phase 'Installing system packages' running
+        dpkg_finish
         apt-get "${apt[@]}" update
         read -r -a roots < "$repo/install-roots.txt"
         DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --reinstall --no-install-recommends "${roots[@]}"
+        hash -r
     fi
     rows=$(python3 - "$repo" <<'PY'
 import hashlib, json, sys
@@ -132,6 +231,7 @@ PY
     if (( ${#repairs[@]} )); then
         (( ! check_only )) || return 42
         phase 'Installing system packages' running
+        dpkg_finish
         apt-get "${apt[@]}" update
         DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --reinstall --allow-downgrades --no-install-recommends "${repairs[@]}"
         while IFS=$'\t' read -r name version file; do
@@ -239,7 +339,7 @@ wait_until_stopped() {
     local pid=$1 deadline=$((SECONDS + $2))
     while process_alive "$pid"; do
         (( SECONDS < deadline )) || return 1
-        sleep .2
+        nap .2
     done
     wait "$pid" || true
 }
@@ -264,7 +364,18 @@ runtime_control() {
     [[ -d $logs ]] || logs=$base
     mkdir -p "$base"
     exec 9>"$base/run.lock"
-    flock -n 9 || die 'Already running.'
+    if ! flock -n 9; then
+        # Only one Termux-side start runs at a time (it holds the runtime lock), so a server still holding this lock was
+        # left behind when Android closed its Termux session. Ask it to stop and take over instead of refusing to start.
+        printf 'Stopping the server left running by a closed Termux session.\n' >&2
+        printf 'takeover\n' > "$control/stop"
+        flock -w "${INFINITE_LOOP_TAKEOVER_SECONDS:-60}" 9 || die 'Already running.'
+        # A stop the player asked for meanwhile empties the file: it stays, and this start then ends at once. The old server
+        # usually removes the file as it exits, so it may be gone (and reading a missing file would end this start).
+        local request=
+        [[ ! -s $control/stop ]] || read -r request < "$control/stop" || true
+        [[ $request != takeover ]] || rm -f -- "$control/stop"
+    fi
     rm -f -- "$control/runtime-state" "$control/account-recovered"
     if [[ -s $app/.runtime-verified ]]; then
         # Verified when it was installed (the imports, pip check and runtime listing take seconds on every start).
@@ -380,7 +491,7 @@ MONGO_BOOTSTRAP
         local stop_deadline=$((SECONDS + 30))
         while process_alive "$db_pid"; do
             (( SECONDS < stop_deadline )) || die 'MongoDB authentication setup did not stop cleanly.'
-            sleep .2
+            nap .2
         done
         if ! wait "$db_pid"; then
             db_pid=
@@ -396,12 +507,8 @@ MONGO_BOOTSTRAP
         --setParameter diagnosticDataCollectionEnabled=false \
         --dbpath "$base/db" --nounixsocket 3>&- 8>&- 9>&- > "$logs/mongodb.log" 2>&1 &
     db_pid=$!
-    for _ in {1..100}; do
-        if listening 27017; then break; fi
-        process_alive "$db_pid" || service_exited MongoDB "$db_pid"
-        sleep 0.2
-    done
-    listening 27017 || die "MongoDB did not start. See $logs/mongodb.log."
+    wait_listening MongoDB "$db_pid" 180 27017 \
+        || die "MongoDB did not start. See $logs/mongodb.log."
     phase 'MongoDB online'
 }
 
@@ -417,26 +524,47 @@ relay_spawn() {
         listening "$outbound_port" && die "Port $outbound_port is already in use."
         "$app/.venv/bin/python" "$helper" "$outbound_proxy" "$outbound_port" 3>&- 8>&- 9>&- > "$logs/outbound-proxy.log" 2>&1 &
         outbound_pid=$!
-        for _ in {1..100}; do
-            if listening "$outbound_port"; then break; fi
-            process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            sleep 0.2
-        done
-        listening "$outbound_port" || die 'Outbound proxy did not start.'
+        wait_listening 'Outbound proxy' "$outbound_pid" 60 "$outbound_port" || die 'Outbound proxy did not start.'
         process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
         mode="upstream:http://127.0.0.1:$outbound_port"
     fi
-    CRADLE_PUBLIC_SERVER=$1 CRADLE_RELAY_MODE=$2 "$app/.venv/bin/mitmdump" --quiet --mode "$mode" --listen-host 127.0.0.1 --listen-port 18084         --ignore-hosts '.*' --scripts "$app/relay.py" 3>&- 8>&- 9>&- > "$logs/relay.log" 2>&1 &
+    relay_args=("$1" "$2" "$mode")
+    relay_launch
+}
+
+relay_launch() {
+    CRADLE_PUBLIC_SERVER=${relay_args[0]} CRADLE_RELAY_MODE=${relay_args[1]} "$app/.venv/bin/mitmdump" --quiet \
+        --mode "${relay_args[2]}" --listen-host 127.0.0.1 --listen-port 18084 --ignore-hosts '.*' --scripts "$app/relay.py" \
+        3>&- 8>&- 9>&- >> "$logs/relay.log" 2>&1 &
     relay_pid=$!
 }
 
+# The relay is only a forwarder with no state, so when it exits or stops listening it is started again (three times at most,
+# counted afresh after ten quiet minutes) instead of taking the database and the game server down with it. Its port is checked
+# by the loop's find_silent_port, together with the others.
+relay_check() {
+    local tick=$1 code=0
+    if kill -0 "$relay_pid" 2>/dev/null && { (( tick % 10 )) || process_alive "$relay_pid"; } \
+        && [[ ${silent_port:-} != 18084 ]]; then
+        return 0
+    fi
+    if process_alive "$relay_pid"; then
+        stop_child Relay "$relay_pid"
+    else
+        wait "$relay_pid" 2>/dev/null || code=$?
+    fi
+    (( SECONDS - relay_restarted_at < 600 )) || relay_restarts=0
+    (( relay_restarts < 3 )) || die "Relay exited unexpectedly (exit $code) and did not stay up after 3 restarts. See $logs/relay.log."
+    relay_restarts=$((relay_restarts + 1))
+    relay_restarted_at=$SECONDS
+    printf 'Relay stopped (exit %s); starting it again (%s of 3).\n' "$code" "$relay_restarts" >&2
+    relay_launch
+    relay_wait
+}
+
 relay_wait() {
-    for _ in {1..100}; do
-        if listening 18084; then break; fi
-        process_alive "$relay_pid" || service_exited Relay "$relay_pid"
-        sleep 0.2
-    done
-    listening 18084 || die "Relay did not start. See $logs/relay.log."
+    wait_listening Relay "$relay_pid" 60 18084 || die "Relay did not start. See $logs/relay.log."
+    # The port can belong to something else: the relay itself must still be running.
     process_alive "$relay_pid" || service_exited Relay "$relay_pid"
     phase 'Relay online'
 }
@@ -469,14 +597,62 @@ cleanup_services() {
 }
 
 supervise_services() {
-    db_pid= game_pid= relay_pid= outbound_pid= fifo=
+    db_pid= game_pid= relay_pid= outbound_pid= fifo= relay_restarts=0 relay_restarted_at=0
+    relay_args=()
     trap cleanup_services EXIT
     trap 'exit 0' INT TERM HUP
+    open_nap
+}
+
+# A supervisor that was killed (Termux swiped away or stopped by Android) can leave its services running and holding the
+# ports, and every later start would stop at "port in use" until the phone restarts. run.lock is held now, and the services
+# never inherit it, so any process still running this runtime's database, game server, relay or proxy is such an orphan:
+# it is stopped the way the supervisor would have stopped it. Nothing else is touched.
+reclaim_orphans() {
+    local entry pid command environment stat found=()
+    for entry in /proc/[0-9]*; do
+        pid=${entry#/proc/}
+        [[ $pid != "$$" && $pid != "$BASHPID" ]] || continue
+        command=$(tr '\0' '\n' 2>/dev/null < "$entry/cmdline") || continue
+        command=$'\n'$command$'\n'
+        case $command in
+            *$'\n--dbpath\n'"$base/db"$'\n'*) ;;
+            *$'\n--listen-port\n18084\n'*relay.py*) ;;
+            *outbound_proxy.py$'\n'*$'\n18087'*) ;;
+            *$'\n./AscNet.dll\n--urls\nhttp://127.0.0.1:8080'*)
+                environment=$(tr '\0' '\n' 2>/dev/null < "$entry/environ") || continue
+                [[ $'\n'$environment$'\n' == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue ;;
+            *) continue ;;
+        esac
+        found+=("$pid")
+    done
+    (( ${#found[@]} )) || return 0
+    printf 'Stopping %s service process(es) left from an earlier run.\n' "${#found[@]}" >&2
+    kill -TERM "${found[@]}" 2>/dev/null || true
+    local deadline=$((SECONDS + 10))
+    for pid in "${found[@]}"; do
+        # A process that has exited but not been reaped yet (state Z) no longer holds anything.
+        while (( SECONDS < deadline )) && stat=$(cat 2>/dev/null < "/proc/$pid/stat") && [[ ${stat##*) } != Z* ]]; do
+            sleep .2
+        done
+        kill -KILL "$pid" 2>/dev/null || true
+    done
+}
+
+# MongoDB stops when the storage fills up under it, and the game then loses its server mid-session: starting needs some room,
+# and a phone that has none is told so (with the figures) before anything starts.
+need_free_space() {
+    local free_mb minimum=${INFINITE_LOOP_START_FREE_MB:-256}
+    free_mb=$(df -Pk "$base" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }') || true
+    [[ $free_mb =~ ^[0-9]+$ ]] || return 0
+    (( free_mb >= minimum )) || die "No space left on device: ${free_mb} MB free, ${minimum} MB needed to start the server."
 }
 
 guest_start() {
     runtime_control
     [[ ! -e $control/stop ]] || return 0
+    reclaim_orphans
+    need_free_space
     for port in 27017 8080 2335 18084; do
         if listening "$port"; then die "Port $port is already in use."; fi
     done
@@ -484,6 +660,7 @@ guest_start() {
     fifo=$(mktemp -d "$base/.run.XXXXXXXX")
     mkfifo -m 600 "$fifo/commands"
     exec 3<> "$fifo/commands"
+    : > "$logs/relay.log"
     relay_spawn "" local
     start_database
     export DOTNET_ROLL_FORWARD=Major ASCNET_GAME_BIND_ADDRESS=127.0.0.1 ASCNET_MANAGED_STDIN=1
@@ -496,7 +673,7 @@ guest_start() {
             [[ ! -e $control/stop ]] || return 0
             (( SECONDS < recovery_deadline )) || die 'Pending account deletion recovery timed out.'
             process_alive "$db_pid" || service_exited MongoDB "$db_pid"
-            sleep .5
+            nap .5
         done
         (cd "$app" && dotnet ./AscNet.dll --android-check-account-deletions) || die 'Pending account deletion was not completed.'
     elif (( deletion_status != 0 )); then
@@ -510,33 +687,32 @@ guest_start() {
     phase 'Starting AscNet' running
     dotnet ./AscNet.dll --urls http://127.0.0.1:8080 <&3 3>&- 8>&- 9>&- &
     game_pid=$!
-    for _ in {1..150}; do
-        if listening 8080 && listening 2335; then break; fi
-        process_alive "$game_pid" || service_exited AscNet "$game_pid"
-        sleep 0.2
-    done
-    listening 8080 && listening 2335 || die 'AscNet did not start. See start-cradle.log.'
+    wait_listening AscNet "$game_pid" 120 8080 2335 || die 'AscNet did not start. See start-cradle.log.'
     phase 'AscNet online'
     publish_runtime local
     local tick=0
     while [[ ! -e $control/stop ]]; do
-        for service in "MongoDB:$db_pid:27017" "Relay:$relay_pid:18084" "AscNet:$game_pid:8080"; do
+        # Each port check is a connection the server logs, so check them every 10 seconds, not every half second. The relay
+        # comes last: it is restarted rather than fatal, so when it is the silent one every other port has answered.
+        silent_port=
+        (( tick % 20 )) || find_silent_port 27017 8080 2335 ${outbound_pid:+"$outbound_port"} 18084
+        relay_check "$tick"
+        for service in "MongoDB:$db_pid:27017" "AscNet:$game_pid:8080"; do
             IFS=: read -r name pid port <<< "$service"
-            # The server idles here for hours. kill -0 is a builtin; process_alive also runs ps (a process of its own, and
-            # a slow one under proot) to rule out a zombie, so that stricter check only runs every 5 seconds.
+            # The server idles here for hours. kill -0 is a builtin; process_alive also reads /proc to rule out a zombie,
+            # so that stricter check only runs every 5 seconds.
             kill -0 "$pid" 2>/dev/null || service_exited "$name" "$pid"
             (( tick % 10 )) || process_alive "$pid" || service_exited "$name" "$pid"
-            # Each port check is a connection the server logs, so check them every 10 seconds, not every half second.
-            (( tick % 20 )) || listening "$port" || die "$name port $port stopped listening."
+            [[ $silent_port != "$port" ]] || die "$name port $port stopped listening."
         done
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
+            [[ $silent_port != "$outbound_port" ]] || die 'Outbound proxy stopped listening.'
         fi
-        (( tick % 20 )) || listening 2335 || die 'AscNet port 2335 stopped listening.'
+        [[ $silent_port != 2335 ]] || die 'AscNet port 2335 stopped listening.'
         tick=$((tick + 1))
-        sleep .5
+        nap .5
     done
 }
 
@@ -563,26 +739,31 @@ try:
 except (AssertionError, ValueError):
     raise SystemExit("Invalid public server address")
 URL_CHECK
+    reclaim_orphans
     listening 18084 && die 'Port 18084 is already in use.'
     supervise_services
+    : > "$logs/relay.log"
     relay_start "$target" remote
     publish_runtime remote "$target"
     local tick=0
     while [[ ! -e $control/stop ]]; do
-        kill -0 "$relay_pid" 2>/dev/null || service_exited Relay "$relay_pid"
-        (( tick % 10 )) || process_alive "$relay_pid" || service_exited Relay "$relay_pid"
+        silent_port=
+        (( tick % 20 )) || find_silent_port ${outbound_pid:+"$outbound_port"} 18084
+        relay_check "$tick"
         if [[ -n $outbound_pid ]]; then
             kill -0 "$outbound_pid" 2>/dev/null || service_exited 'Outbound proxy' "$outbound_pid"
             (( tick % 10 )) || process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
-            (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
+            [[ $silent_port != "$outbound_port" ]] || die 'Outbound proxy stopped listening.'
         fi
         tick=$((tick + 1))
-        sleep .5
+        nap .5
     done
 )
 
 guest_maintenance() (
     runtime_control
+    reclaim_orphans
+    need_free_space
     for port in 27017 8080 2335 18084; do
         if listening "$port"; then die "Port $port is already in use."; fi
     done
@@ -595,12 +776,15 @@ guest_maintenance() (
         kill -0 "$db_pid" 2>/dev/null || service_exited MongoDB "$db_pid"
         (( tick % 10 )) || process_alive "$db_pid" || service_exited MongoDB "$db_pid"
         tick=$((tick + 1))
-        sleep .5
+        nap .5
     done
 )
 
 if [[ ${1:-} == --guest ]]; then
     shift
+    # proot-distro adds Termux's bin directory to the guest PATH. Termux's own python3 cannot run inside Ubuntu,
+    # and bash would remember its path before apt installs Ubuntu's, so the guest uses Ubuntu's directories only.
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     base="$HOME/.local/share/infinite-loop"
     app=${INFINITE_LOOP_APP:-$base/server}
     case "$1" in
@@ -656,13 +840,16 @@ mod_operation_lock() {
 }
 case ${1:-} in
     install|start|relay-only|maintenance)
-        command -v flock >/dev/null || pkg install -y util-linux
+        command -v flock >/dev/null || termux_install util-linux
         lock="$HOME/.cache/infinite-loop-runtime.lock"
         mkdir -p -- "${lock%/*}"
         if [[ ! /proc/$$/fd/8 -ef $lock ]]; then
             exec 8>"$lock"
         fi
         flock -w 10 8 || die 'Another runtime operation is active.'
+        # Nothing else runs under this lock, so a runtime state left here belongs to a server whose session was closed:
+        # it would show that server as online while this start is still taking over from it.
+        [[ $1 == install ]] || rm -f -- "$control/runtime-state"
         ;;
 esac
 
@@ -910,7 +1097,7 @@ case ${1:-} in
         packages=()
         command -v proot-distro >/dev/null || packages+=(proot-distro)
         command -v python3 >/dev/null || packages+=(python)
-        if (( ${#packages[@]} )); then pkg install -y "${packages[@]}"; fi
+        if (( ${#packages[@]} )); then termux_install "${packages[@]}"; fi
         ensure_distro
         payload=$(realpath -- "$2")
         # The server and MongoDB are unpacked here, as ordinary Termux processes: under proot every system call is traced and
@@ -941,7 +1128,9 @@ case ${1:-} in
         else
             mkdir "$stage/system"
             # Copied from outside the guest when that works (the same files, without proot tracing every one of them).
-            rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
+            # proot-distro 5 keeps the container under containers/NAME/rootfs (older ones: installed-rootfs/NAME).
+            rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/containers/$distro/rootfs
+            [[ -d $rootfs ]] || rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
             if [[ -d $rootfs/usr && -d $rootfs/etc && -d $rootfs/var ]] \
                 && cp -a -- "$rootfs/usr" "$rootfs/etc" "$rootfs/var" "$stage/system/" 2>/dev/null; then
                 :

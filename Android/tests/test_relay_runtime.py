@@ -12,7 +12,7 @@ from pathlib import Path
 class RelayRuntimeTests(unittest.TestCase):
     def test_an_unrelated_listener_does_not_hide_an_exited_relay(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")
-        relay = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group() for name in ("relay_spawn", "relay_wait", "relay_start"))
+        relay = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group() for name in ("relay_spawn", "relay_launch", "relay_wait", "relay_start", "wait_listening", "nap"))
         alive = re.search(r"(?ms)^process_alive\(\) \{\n.*?^\}", setup).group()
         bash = shutil.which("bash")
         if bash is None:
@@ -43,7 +43,7 @@ relay_start "" local
         android = Path(__file__).parents[1]
         setup = (android / "setup.sh").read_text()
         functions = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group()
-                              for name in ("relay_spawn", "process_alive"))
+                              for name in ("relay_spawn", "relay_launch", "process_alive", "wait_listening", "nap"))
         with socket.socket() as guard, tempfile.TemporaryDirectory() as directory:
             guard.bind(("127.0.0.1", 18085))
             guard.listen()
@@ -154,6 +154,7 @@ test -f "$1/control/stop"
             script = "set -e\n" + function + '''
 die() { echo "$*" >&2; exit 1; }
 runtime_control() { :; }
+reclaim_orphans() { :; }
 listening() { return 1; }
 supervise_services() { :; }
 relay_start() { printf 'target=%s mode=%s\\n' "$1" "$2"; : > "$control/stop"; }
@@ -164,7 +165,7 @@ guest_relay_only "$1"
                 with self.subTest(address=address):
                     stop = root / "stop"
                     stop.unlink(missing_ok=True)
-                    env = dict(os.environ, app=str(root), control=str(root))
+                    env = dict(os.environ, app=str(root), control=str(root), logs=str(root))
                     result = subprocess.run([bash, "-c", script, "_", address], env=env, capture_output=True, text=True, timeout=10)
                     if valid:
                         self.assertEqual(0, result.returncode, result.stderr)

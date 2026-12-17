@@ -47,6 +47,14 @@ final class RuntimeState {
         return waiting && !stopping;
     }
 
+    /**
+     * A start that is still bringing services up is slow, not stuck: each service that comes online gives it the whole window
+     * again. A start that brings nothing new up for a window has stopped making progress.
+     */
+    static long startDeadline(long deadline, long now, int seenOnline, int online, long window) {
+        return deadline != 0 && online > seenOnline ? Math.max(deadline, now + window) : deadline;
+    }
+
     static boolean probeDue(long now, long lastAttempt, boolean pending, long interval) {
         return lastAttempt < 0 || now < lastAttempt || now - lastAttempt >= (pending ? 60_000L : interval);
     }

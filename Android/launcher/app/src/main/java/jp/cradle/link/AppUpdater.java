@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -19,6 +20,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
@@ -31,8 +34,10 @@ import org.json.JSONObject;
  * the system confirmation dialog, and Android refuses an APK signed with a different key than the installed app.
  */
 final class AppUpdater {
-    private static final int MAX_LIST_BYTES = 1 << 20;
+    private static final int MAX_LIST_BYTES = 4 << 20;
     private static final int RELEASES_PER_PAGE = 30;
+    /** GitHub's largest page: the launcher's own release list fits in one request instead of two or more. */
+    private static final int APP_RELEASES_PER_PAGE = 100;
     private static final int MAX_RELEASE_PAGES = 5;
     private static final int MAX_SUMS_BYTES = 1 << 16;
     private static final long MAX_APK_BYTES = 64L << 20;
@@ -40,6 +45,8 @@ final class AppUpdater {
     private static final long MAX_DEPENDENCY_BYTES = 256L << 20;
 
     private static final AtomicInteger liveGameSession = new AtomicInteger(-1);
+    /** Files a download is writing in this process; a second download of the same file must not delete it. */
+    private static final java.util.Set<String> writing = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private AppUpdater() { }
 
@@ -48,10 +55,10 @@ final class AppUpdater {
         if (!UpdateChecker.validRepository(repository)) throw new IOException("Invalid update repository");
         List<UpdateChecker.ReleaseInfo> releases = new ArrayList<>();
         for (int page = 1; page <= MAX_RELEASE_PAGES; page++) {
-            String url = "https://api.github.com/repos/" + repository + "/releases?per_page=" + RELEASES_PER_PAGE + "&page=" + page;
+            String url = "https://api.github.com/repos/" + repository + "/releases?per_page=" + APP_RELEASES_PER_PAGE + "&page=" + page;
             List<UpdateChecker.ReleaseInfo> found = parse(new String(read(url, MAX_LIST_BYTES), StandardCharsets.UTF_8));
             releases.addAll(found);
-            if (found.size() < RELEASES_PER_PAGE) break;
+            if (found.size() < APP_RELEASES_PER_PAGE) break;
         }
         return UpdateChecker.newest(repository, currentVersion, releases);
     }
@@ -96,22 +103,44 @@ final class AppUpdater {
 
     static File download(Context context, String repository, String tag, Progress progress) throws IOException {
         if (!UpdateChecker.validRepository(repository) || UpdateChecker.versionOfTag(tag) == null) throw new IOException("Invalid update release");
-        String sums = new String(read(UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS), MAX_SUMS_BYTES), StandardCharsets.UTF_8);
-        String expected = UpdateChecker.expectedHash(sums, UpdateChecker.APK);
-        if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
-
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, UpdateChecker.APK);
+        claim(apk);
         try {
-            String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
-            String actual = Retry.run(3, 2_000, () -> fetch(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress));
-            if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
-            verifyPackage(context, apk);
-            return apk;
-        } catch (IOException | RuntimeException exception) {
-            apk.delete();
-            throw exception;
+            // The checksum list downloads beside the APK; nothing is trusted until the two are compared below.
+            String sumsUrl = UpdateChecker.assetUrl(repository, tag, UpdateChecker.SUMS);
+            FutureTask<byte[]> sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
+            new Thread(sums, "update-checksums").start();
+            try {
+                String url = UpdateChecker.assetUrl(repository, tag, UpdateChecker.APK);
+                String actual = downloadTo(url, apk, MAX_APK_BYTES, "Update is too large", 64 << 10, progress);
+                String expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), UpdateChecker.APK);
+                if (expected == null) throw new IOException("Release has no checksum for " + UpdateChecker.APK);
+                if (!actual.equals(expected)) throw new IOException("Checksum mismatch");
+                verifyPackage(context, apk);
+                return apk;
+            } catch (IOException | RuntimeException exception) {
+                sums.cancel(true);
+                apk.delete();
+                throw exception;
+            }
+        } finally {
+            release(apk);
+        }
+    }
+
+    private static byte[] await(FutureTask<byte[]> task) throws IOException {
+        try {
+            return task.get();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException("Interrupted");
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof IOException) throw (IOException) cause;
+            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+            throw new IOException(cause);
         }
     }
 
@@ -137,33 +166,45 @@ final class AppUpdater {
         Dependencies.Download choice = Dependencies.pick(kind, releases);
         if (choice == null) throw new IOException("No download found for " + kind.title);
         UpdateChecker.Asset asset = choice.apk;
-        String expected = null;
+        // A published checksum list downloads beside the APK and is compared before the APK is used.
+        FutureTask<byte[]> sums = null;
         if (choice.checksum != null) {
-            String sums = new String(read(choice.checksum.url, MAX_SUMS_BYTES), StandardCharsets.UTF_8);
-            expected = UpdateChecker.expectedHash(sums, asset.name);
-            if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
+            String sumsUrl = choice.checksum.url;
+            sums = new FutureTask<>(() -> read(sumsUrl, MAX_SUMS_BYTES));
+            new Thread(sums, "dependency-checksums").start();
         }
 
         File directory = new File(context.getCacheDir(), "update");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create update folder");
         File apk = new File(directory, kind.name().toLowerCase(Locale.ROOT) + ".apk");
-        String actual;
+        claim(apk);
         try {
-            actual = Retry.run(3, 2_000, () -> fetch(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress));
-        } catch (IOException | RuntimeException exception) {
-            apk.delete();
-            throw exception;
+            String actual;
+            String expected = null;
+            try {
+                actual = downloadTo(asset.url, apk, MAX_DEPENDENCY_BYTES, "Download is too large", 128 << 10, progress);
+                if (sums != null) {
+                    expected = UpdateChecker.expectedHash(new String(await(sums), StandardCharsets.UTF_8), asset.name);
+                    if (expected == null) throw new IOException(kind.title + " release has no checksum for its APK");
+                }
+            } catch (IOException | RuntimeException exception) {
+                if (sums != null) sums.cancel(true);
+                apk.delete();
+                throw exception;
+            }
+            if (expected != null && !actual.equals(expected)) {
+                apk.delete();
+                throw new IOException("Checksum mismatch");
+            }
+            PackageInfo archive = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+            if (archive == null || !kind.packageName.equals(archive.packageName)) {
+                apk.delete();
+                throw new IOException("Download is not " + kind.title);
+            }
+            return apk;
+        } finally {
+            release(apk);
         }
-        if (expected != null && !actual.equals(expected)) {
-            apk.delete();
-            throw new IOException("Checksum mismatch");
-        }
-        PackageInfo archive = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
-        if (archive == null || !kind.packageName.equals(archive.packageName)) {
-            apk.delete();
-            throw new IOException("Download is not " + kind.title);
-        }
-        return apk;
     }
 
     /** The APK must be this app, and newer than what is installed. */
@@ -187,6 +228,37 @@ final class AppUpdater {
 
     static void releaseGameSession(int id) {
         liveGameSession.compareAndSet(id, -1);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean sessionsSwept = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Once per process, gives back the space of install sessions an earlier process left half written or prepared but never
+     * offered (the launcher was closed or killed meanwhile). A game APK copy is gigabytes, and Android only drops such
+     * sessions itself after days. Kept: a session sent to the installer, one an APK replacement holds across the uninstall
+     * of the old game, and one still being written in this process.
+     */
+    static void sweepOrphanSessions(Context context) {
+        if (!sessionsSwept.compareAndSet(false, true)) return;
+        try {
+            PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+            SharedPreferences official = context.getSharedPreferences("official-apk", Context.MODE_PRIVATE);
+            ApkResourceSwap.Job swap = ApkResourceSwap.get(context);
+            int saved = official.getInt("session", -1), held = swap == null ? -1 : swap.sessionId();
+            for (PackageInstaller.SessionInfo info : installer.getMySessions()) {
+                if (!orphanSession(info.getSessionId(), info.isSealed(), liveGameSession.get(), saved, held)) continue;
+                try {
+                    installer.abandonSession(info.getSessionId());
+                } catch (SecurityException | IllegalStateException ignored) { }
+            }
+            official.edit().remove("staged").apply();
+        } catch (RuntimeException error) {
+            android.util.Log.w("CradleApkSwap", "Cannot check leftover install sessions", error);
+        }
+    }
+
+    static boolean orphanSession(int id, boolean sealed, int live, int saved, int held) {
+        return !sealed && id != live && id != saved && id != held;
     }
 
     static void recoverInstallSession(int id, boolean sealed, int live, int saved, int retired, IntConsumer abandon) throws IOException {
@@ -231,21 +303,63 @@ final class AppUpdater {
         }
     }
 
-    /** Downloads {@code url} into {@code target} from the start and returns the SHA-256 of what was written. */
-    private static String fetch(String url, File target, long limit, String tooLarge, int step, Progress progress) throws IOException {
+    /**
+     * Downloads {@code url} into {@code target} and returns the SHA-256 of the whole file. The first attempt starts from
+     * nothing; a retry after a dropped connection asks for the rest of the file and hashes the bytes already written, so
+     * the returned hash always covers every byte of {@code target}, and the caller still compares it with the release's.
+     */
+    private static String downloadTo(String url, File target, long limit, String tooLarge, int step, Progress progress) throws IOException {
+        if (target.exists() && !target.delete()) throw new IOException("Cannot replace " + target.getName());
+        boolean[] started = {false};
+        return Retry.run(3, 2_000, () -> {
+            long resumeFrom = started[0] ? target.length() : 0;
+            started[0] = true;
+            return fetch(url, target, resumeFrom, limit, tooLarge, step, progress);
+        });
+    }
+
+    /** Claims {@code file} for one download in this process; a second claim fails before anything touches the file. */
+    private static void claim(File file) throws IOException {
+        if (!writing.add(file.getAbsolutePath())) throw new IOException("Download already running");
+    }
+
+    private static void release(File file) {
+        writing.remove(file.getAbsolutePath());
+    }
+
+    private static String fetch(String url, File target, long resumeFrom, long limit, String tooLarge, int step, Progress progress)
+            throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception) {
             throw new IOException(exception);
         }
-        HttpURLConnection connection = open(url);
-        try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(target)) {
-            byte[] buffer = new byte[32 * 1024];
-            long total = 0;
-            long reported = 0;
-            long length = connection.getContentLengthLong();
+        long offset = 0;
+        HttpURLConnection connection = null;
+        if (resumeFrom > 0 && resumeFrom < limit) {
+            connection = open(url, resumeFrom);
+            if (connection.getResponseCode() == HttpURLConnection.HTTP_PARTIAL) {
+                if (partialStart(connection.getHeaderField("Content-Range")) == resumeFrom) {
+                    offset = resumeFrom;
+                } else {
+                    connection.disconnect();
+                    connection = null;
+                }
+            }
+        }
+        if (connection == null) connection = open(url, 0);
+        if (offset > 0) hashPrefix(target, offset, digest);
+        try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(target, offset > 0)) {
+            byte[] buffer = new byte[64 * 1024];
+            long total = offset;
+            long reported = offset;
+            long body = connection.getContentLengthLong();
+            long length = body < 0 ? -1 : offset + body;
+            File folder = target.getAbsoluteFile().getParentFile();
+            FreeSpace.require(body, folder == null ? -1 : folder.getUsableSpace());
             for (int count; (count = in.read(buffer)) > 0; ) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Interrupted");
                 total += count;
                 if (total > limit) throw new IOException(tooLarge);
                 digest.update(buffer, 0, count);
@@ -255,10 +369,39 @@ final class AppUpdater {
                     progress.update(total, length);
                 }
             }
+            // A connection closed early can end the body without an error; resume it rather than hash a short file.
+            if (length >= 0 && total < length) throw new java.io.EOFException("Download ended at " + total + " of " + length + " bytes");
         } finally {
             connection.disconnect();
         }
         return hex(digest.digest());
+    }
+
+    /** The first byte of a {@code bytes first-last/total} range, or -1 when the header is missing or malformed. */
+    static long partialStart(String contentRange) {
+        if (contentRange == null) return -1;
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$")
+            .matcher(contentRange.trim());
+        if (!match.matches()) return -1;
+        try {
+            long first = Long.parseLong(match.group(1));
+            return first <= Long.parseLong(match.group(2)) ? first : -1;
+        } catch (NumberFormatException exception) {
+            return -1;
+        }
+    }
+
+    private static void hashPrefix(File file, long length, MessageDigest digest) throws IOException {
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            long left = length;
+            while (left > 0) {
+                int count = in.read(buffer, 0, (int) Math.min(buffer.length, left));
+                if (count < 0) throw new IOException("Partial download changed");
+                digest.update(buffer, 0, count);
+                left -= count;
+            }
+        }
     }
 
     private static byte[] read(String url, int limit) throws IOException {
@@ -271,6 +414,7 @@ final class AppUpdater {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[8 * 1024];
             for (int count; (count = in.read(buffer)) > 0; ) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Interrupted");
                 if (out.size() + count > limit) throw new IOException("Response is too large");
                 out.write(buffer, 0, count);
             }
@@ -282,6 +426,11 @@ final class AppUpdater {
 
     /** GET with redirects followed by hand, so every hop is checked against the trusted GitHub hosts. */
     private static HttpURLConnection open(String url) throws IOException {
+        return open(url, 0);
+    }
+
+    /** As {@link #open(String)}; with {@code rangeStart > 0} it asks for the file from that byte and also accepts 206. */
+    private static HttpURLConnection open(String url, long rangeStart) throws IOException {
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!UpdateChecker.isTrustedUrl(url)) throw new IOException("Untrusted update URL");
             HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
@@ -290,8 +439,12 @@ final class AppUpdater {
             connection.setReadTimeout(15_000);
             connection.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
             connection.setRequestProperty("User-Agent", "InfiniteLoopLauncher");
+            if (rangeStart > 0) {
+                connection.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+            }
             int code = connection.getResponseCode();
-            if (code == HttpURLConnection.HTTP_OK) return connection;
+            if (code == HttpURLConnection.HTTP_OK || rangeStart > 0 && code == HttpURLConnection.HTTP_PARTIAL) return connection;
             String location = connection.getHeaderField("Location");
             connection.disconnect();
             if (code >= 301 && code <= 308 && code != 304 && location != null) {

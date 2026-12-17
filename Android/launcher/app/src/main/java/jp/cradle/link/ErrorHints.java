@@ -154,6 +154,7 @@ final class ErrorHints {
     }
 
     private static int modApply(String detail) {
+        if (detail.contains("game resource index is missing")) return R.string.err_mod_resources_missing;
         if (detail.contains("Close PGR")) return R.string.err_mod_running;
         if (detail.contains("Run install first")) return R.string.err_run_install;
         if (detail.contains("Termux is not allowed in Shizuku")) return R.string.err_mod_shizuku_auth;

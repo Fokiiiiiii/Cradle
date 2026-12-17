@@ -96,6 +96,7 @@
     <string name="err_mod_phase">MOD 적용이 다음 단계에서 실패했습니다: %1$s. 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_mod_generic">MOD 적용에 실패했습니다. 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_mod_running">PGR이 실행 중입니다. 게임을 완전히 종료한 뒤 MOD를 변경해 주세요.</string>
+    <string name="err_mod_resources_missing">게임을 실행해 데이터 다운로드를 마친 뒤 다시 시도하세요.</string>
     <string name="err_update_corrupt">다운로드한 업데이트 파일이 손상되었거나 불완전합니다. 다시 시도해 주세요. 반복되면 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_update_network">업데이트를 다운로드할 수 없습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.</string>
     <string name="err_bootstrap_not_run">Termux가 아직 명령을 받아들이지 않았습니다. 다시 복사를 탭하고 Termux에 붙여 넣은 뒤 Enter를 누르고 돌아오세요.</string>

@@ -2415,7 +2415,7 @@ public final class MainActivity extends Activity {
             fitDialog(dialog);
             return false;
         });
-        render();
+        // No render(): every screen is laid out by size, not built for one, and rebuilding it would drop what is typed in it.
         host.requestApplyInsets();
     }
 

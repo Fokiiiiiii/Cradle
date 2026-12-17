@@ -167,6 +167,8 @@ jobs:
               /tmp/mongo/usr/bin/mongod --version
               dotnet --list-runtimes | grep Microsoft.AspNetCore.App
               python3 -m venv /tmp/venv
+              # Storage the guest packages add to Ubuntu, for the free-space check.
+              du -smx / | sed "s/^/storage MB: guest system /"
             '
 
       - name: Bundle Termux packages and the Ubuntu image
@@ -200,6 +202,8 @@ jobs:
               proot-distro --version || true
               proot-distro install /repo/rootfs/ubuntu-24.04.oci.tar.gz --name il-test
               proot-distro login il-test -- /bin/sh -c ". /etc/os-release; echo guest \$PRETTY_NAME"
+              # Storage a first install takes in Termux (packages and the bare Ubuntu container), for the free-space check.
+              du -sm "$PREFIX" "$PREFIX/var/lib/proot-distro" | sed "s/^/storage MB: /"
             '
 
       - uses: actions/upload-artifact@v4

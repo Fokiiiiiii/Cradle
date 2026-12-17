@@ -27,7 +27,7 @@ text = path.read_text(encoding="utf-8-sig")
 needle = '                                    string safeName = IsSafeRpcIdentifier(dispatchRequestName) ? dispatchRequestName! : "<invalid>";'
 if text.count(needle) != 1:
     raise SystemExit("sentry-overlay: dispatcher hook target not unique")
-text = text.replace(needle, needle + '\n                                    SentryDispatchHook.Capture?.Invoke(ex, IsSafeRpcIdentifier(dispatchRequestName) && PacketFactory.GetRequestPacketHandler(dispatchRequestName!) is not null ? dispatchRequestName! : "<unknown>", dispatchRequestId, packet.Content?.Length ?? 0);')
+text = text.replace(needle, needle + '\n                                    SentryDispatchHook.Capture?.Invoke(ex, IsSafeRpcIdentifier(dispatchRequestName) && PacketFactory.GetRequestPacketHandler(dispatchRequestName!) is not null ? dispatchRequestName! : "<unknown>", dispatchRequestId, packet.EffectiveContentLength);')
 path.write_text(text, encoding="utf-8")
 PYCODE
   echo "Sentry added to the server"

@@ -113,10 +113,23 @@ public final class SetupFlowTest {
     }
 
     @Test
-    public void everyStepHasShortText() {
-        for (SetupFlow.Step step : SetupFlow.Step.values()) {
-            assertTrue(step.name(), step.label.length() > 0 && step.label.length() <= 40);
-            assertTrue(step.name(), step.hint.length() > 0 && step.hint.length() <= 80);
+    public void everySetupStepHasItsOwnLabel() {
+        java.util.Set<Integer> setupLabels = new java.util.HashSet<>();
+        for (SetupFlow.Step step : new SetupFlow.Step[] {SetupFlow.Step.TERMUX_MISSING, SetupFlow.Step.TERMUX_PERMISSION,
+                SetupFlow.Step.TERMUX_BOOTSTRAP, SetupFlow.Step.TERMUX_CONFIRM, SetupFlow.Step.RUNTIME, SetupFlow.Step.NO_CLIENT,
+                SetupFlow.Step.PLAY}) {
+            assertTrue(step.name(), setupLabels.add(step.labelRes));
         }
+        // The steps a player works through name what the button does, in order.
+        assertEquals(R.string.step_termux_missing, SetupFlow.Step.TERMUX_MISSING.labelRes);
+        assertEquals(R.string.step_termux_permission, SetupFlow.Step.TERMUX_PERMISSION.labelRes);
+        assertEquals(R.string.step_termux_bootstrap, SetupFlow.Step.TERMUX_BOOTSTRAP.labelRes);
+        assertEquals(R.string.step_termux_confirm, SetupFlow.Step.TERMUX_CONFIRM.labelRes);
+        assertEquals(R.string.step_runtime, SetupFlow.Step.RUNTIME.labelRes);
+        // Without the game the one thing to do is get it, not a step that can only fail.
+        assertEquals(R.string.wiz_download_game, SetupFlow.Step.NO_CLIENT.labelRes);
+        assertEquals(R.string.step_play, SetupFlow.Step.PLAY.labelRes);
+        // A running start is cancelled with the same word the home screen uses.
+        assertEquals(R.string.step_cancel, SetupFlow.Step.CANCEL.labelRes);
     }
 }

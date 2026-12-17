@@ -2,35 +2,30 @@ package jp.cradle.link;
 
 /**
  * The first-run wizard: from what is installed and granted, decide the single next action the primary button
- * offers. Free of Android types so the order and wording are unit-testable.
+ * offers. Free of Android types so the order is unit-testable.
  */
 final class SetupFlow {
     enum Step {
-        TERMUX_MISSING("1 · Install Termux", "Downloads Termux. Tap Install on the next screen.", true, R.string.step_termux_missing, R.string.step_termux_missing_hint),
-        TERMUX_PERMISSION("2 · Allow Termux control", "Tap Allow on the next screen.", true, R.string.step_termux_permission, R.string.step_termux_permission_hint),
-        TERMUX_BOOTSTRAP("3 · Copy command and open Termux", "Wait for the $ prompt, long-press, Paste, Enter. Tap Allow if asked.", true, R.string.step_termux_bootstrap, R.string.step_termux_bootstrap_hint),
-        TERMUX_CONFIRM("4 · I pasted it — continue", "Installs the server. This takes a few minutes.", true, R.string.step_termux_confirm, R.string.step_termux_confirm_hint),
-        RUNTIME("Install server", "Downloads and installs the server. This takes a few minutes.", true, R.string.step_runtime, R.string.step_runtime_hint),
-        NO_CLIENT("Install Punishing: Gray Raven first", "No game client was found on this phone.", false, R.string.step_no_client, R.string.step_no_client_hint),
-        PLAY("PLAY", "Starts the server and relay, then opens the game.", true, R.string.step_play, R.string.step_play_hint),
-        CANCEL("Cancel", "Starting… tap to cancel.", true, R.string.step_cancel, R.string.step_cancel_hint),
-        BUSY("Working…", "Please wait.", false, R.string.step_busy, R.string.step_busy_hint),
+        TERMUX_MISSING(true, R.string.step_termux_missing),
+        TERMUX_PERMISSION(true, R.string.step_termux_permission),
+        TERMUX_BOOTSTRAP(true, R.string.step_termux_bootstrap),
+        TERMUX_CONFIRM(true, R.string.step_termux_confirm),
+        RUNTIME(true, R.string.step_runtime),
+        /** No game on the phone: the wizard's button downloads it. */
+        NO_CLIENT(false, R.string.wiz_download_game),
+        PLAY(true, R.string.step_play),
+        CANCEL(true, R.string.step_cancel),
+        BUSY(false, R.string.step_busy),
         /** Waiting on a short check (Termux's status, the server's release information): shown, and not tappable again. */
-        CHECKING("Checking…", "Please wait.", false, R.string.step_checking, R.string.step_busy_hint);
+        CHECKING(false, R.string.step_checking);
 
-        final String label;
-        final String hint;
         final boolean enabled;
-        /** The same texts as string resources, in the device's language; label and hint stay as the English reference. */
+        /** The button's label as a string resource, in the device's language. */
         final int labelRes;
-        final int hintRes;
 
-        Step(String label, String hint, boolean enabled, int labelRes, int hintRes) {
-            this.label = label;
-            this.hint = hint;
+        Step(boolean enabled, int labelRes) {
             this.enabled = enabled;
             this.labelRes = labelRes;
-            this.hintRes = hintRes;
         }
     }
 

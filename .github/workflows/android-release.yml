@@ -472,3 +472,65 @@ jobs:
             bash "$il" status --json | grep -q "\"installed\":true"
             du -sm "$PREFIX" "$HOME" | sed "s/^/storage MB: /"
           '
+
+  termux-upgrade-smoke:
+    needs: release
+    if: inputs.prepare_only
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-candidate
+          path: dist
+
+      - name: Install the published release, then update to this build offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern Infinite-Loop-Server.zip --pattern Infinite-Loop-Runtime.zip --dir published
+          for name in published dist; do
+            mkdir "$name-pkg"
+            unzip -q "$name/Infinite-Loop-Server.zip" -d "$name-pkg"
+            unzip -q -o "$name/Infinite-Loop-Runtime.zip" -d "$name-pkg"
+            chmod -R a+rX "$name-pkg"
+          done
+          docker volume create termux-data
+          # A phone that installed the published release, with the network it had then.
+          if ! docker run --rm --privileged -v termux-data:/data -v "$PWD/published-pkg:/pkg:ro" termux/termux-docker:aarch64 bash -ec '
+            cp -a /pkg "$HOME/published"
+            version=$(head -n 1 "$HOME/published/runtime-version.txt" 2>/dev/null || true)
+            bash "$HOME/published/setup.sh" install "$HOME/published/server-arm64.tar.gz" ${version:+"$version"} > "$HOME/published-install.log" 2>&1 \
+              || { tail -n 80 "$HOME/published-install.log"; exit 1; }
+            il=$HOME/.local/share/infinite-loop/setup.sh
+            bash "$il" status --json | grep -q "\"installed\":true"
+            bash "$il" start > "$HOME/published-start.log" 2>&1 &
+            for _ in $(seq 1 600); do [[ $(bash "$il" runtime-state | head -n 1) == local ]] && break; sleep 1; done
+            [[ $(bash "$il" runtime-state | head -n 1) == local ]] || { tail -n 80 "$HOME/published-start.log"; exit 1; }
+            bash "$il" stop
+            wait || true
+          '; then
+            echo "::warning::The published release does not install on current Termux, so the update path was not checked."
+            exit 0
+          fi
+          # The same phone updates to this build with no network at all.
+          docker run --rm --network none --privileged -v termux-data:/data -v "$PWD/dist-pkg:/pkg:ro" termux/termux-docker:aarch64 bash -ec '
+            rm -rf "$HOME/pkg"; cp -a /pkg "$HOME/pkg"
+            read -r version < "$HOME/pkg/runtime-version.txt"
+            begin=$SECONDS
+            if ! timeout 3000 bash "$HOME/pkg/setup.sh" install "$HOME/pkg/server-arm64.tar.gz" "$version" > "$HOME/update.log" 2>&1; then
+              tail -n 200 "$HOME/update.log"; echo "update failed"; exit 1
+            fi
+            echo "update seconds: $((SECONDS - begin))"
+            il=$HOME/.local/share/infinite-loop/setup.sh
+            bash "$il" status --json | tee "$HOME/status.json"
+            grep -q "\"version\":\"$version\"" "$HOME/status.json"
+            bash "$il" start > "$HOME/start.log" 2>&1 &
+            runner=$!
+            for _ in $(seq 1 600); do [[ $(bash "$il" runtime-state | head -n 1) == local ]] && break; sleep 1; done
+            [[ $(bash "$il" runtime-state | head -n 1) == local ]] || { tail -n 200 "$HOME/start.log"; echo "server not online after the update"; exit 1; }
+            bash "$il" stop
+            wait "$runner" || true
+            du -sm "$PREFIX" "$HOME" | sed "s/^/storage MB: /"
+          '

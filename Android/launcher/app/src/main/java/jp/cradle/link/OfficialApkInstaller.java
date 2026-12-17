@@ -75,6 +75,18 @@ final class OfficialApkInstaller {
         }
     }
 
+    /** The certificate of the installed game, whatever installed it, or "" when it is missing or has several signers. */
+    static String installedSigner(Context context, String packageName) {
+        PackageInfo info = installed(context, packageName);
+        if (info == null || info.signingInfo == null || info.signingInfo.hasMultipleSigners()
+                || info.signingInfo.getApkContentsSigners().length != 1) return "";
+        try {
+            return hexDigest(info.signingInfo.getApkContentsSigners()[0].toByteArray());
+        } catch (GeneralSecurityException error) {
+            return "";
+        }
+    }
+
     static PackageInfo installed(Context context, String name) {
         try {
             return context.getPackageManager().getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES);
@@ -100,6 +112,9 @@ final class OfficialApkInstaller {
             byte[] router = localPatch ? LocalSdkApk.router(context) : null;
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
+            if (localKey != null && installSigner.equalsIgnoreCase(expectedSigner)) {
+                throw new IOException("The game is already patched for local play");
+            }
             PackageInfo current = installed(context, packageName);
             List<Part> parts = new ArrayList<>();
             Set<String> seenSplits = new HashSet<>();

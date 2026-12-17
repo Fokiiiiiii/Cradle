@@ -332,6 +332,7 @@
     <string name="official_apk_package_changed">已安裝的遊戲發生變更。請重新選擇官方 APK。</string>
     <string name="local_apk_patch">套用本機連線修補</string>
     <string name="local_apk_preparing">正在修補及簽署…</string>
+    <string name="local_apk_already">此遊戲已在本機完成本地遊玩修補，無需其他操作。啟動伺服器即可遊玩。</string>
     <string name="local_apk_remove_warning">%1$s 的簽章不同。安裝本機版本前，需要解除安裝目前的遊戲並刪除裝置內的遊戲資料。啟動器的伺服器資料另行儲存。</string>
     <string name="local_apk_install_confirmation">要安裝在裝置上重新簽署的 %1$s APK 嗎？</string>
     <string name="local_apk_prepare_failed">無法準備本機 APK。請檢查官方來源、分割 APK 和可用空間。</string>

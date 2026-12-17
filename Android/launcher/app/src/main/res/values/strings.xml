@@ -332,6 +332,7 @@
     <string name="official_apk_package_changed">The installed game changed. Verify the official APKs again.</string>
     <string name="local_apk_patch">Patch for local play</string>
     <string name="local_apk_preparing">Patching and signing…</string>
+    <string name="local_apk_already">This game is already patched for local play on this phone. There is nothing more to do: start the server and play.</string>
     <string name="local_apk_remove_warning">The signing certificate for %1$s differs. Installing the local build requires uninstalling the game and removes its on-device data. The launcher server data is separate.</string>
     <string name="local_apk_install_confirmation">Install the locally signed APKs for %1$s?</string>
     <string name="local_apk_prepare_failed">Could not prepare the local APKs. Check the official source, split files and available storage.</string>

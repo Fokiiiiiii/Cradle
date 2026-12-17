@@ -332,6 +332,7 @@
     <string name="official_apk_package_changed">설치된 게임이 변경되었습니다. 공식 APK를 다시 선택하세요.</string>
     <string name="local_apk_patch">로컬 플레이용 패치</string>
     <string name="local_apk_preparing">패치 및 서명 중…</string>
+    <string name="local_apk_already">이 게임은 이미 이 기기에서 로컬 플레이용으로 패치되었습니다. 더 할 일은 없습니다. 서버를 시작하고 플레이하세요.</string>
     <string name="local_apk_remove_warning">%1$s의 서명이 다릅니다. 로컬 버전을 설치하려면 현재 게임과 기기 내 게임 데이터를 삭제해야 합니다. 런처의 서버 데이터는 별도로 저장됩니다.</string>
     <string name="local_apk_install_confirmation">기기에서 다시 서명한 %1$s APK를 설치할까요?</string>
     <string name="local_apk_prepare_failed">로컬 APK를 준비하지 못했습니다. 공식 배포처, 분할 APK 및 여유 공간을 확인하세요.</string>

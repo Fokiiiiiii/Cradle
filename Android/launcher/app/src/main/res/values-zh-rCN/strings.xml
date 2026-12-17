@@ -332,6 +332,7 @@
     <string name="official_apk_package_changed">已安装的游戏发生变化。请重新选择官方 APK。</string>
     <string name="local_apk_patch">应用本地连接补丁</string>
     <string name="local_apk_preparing">正在修补和签名…</string>
+    <string name="local_apk_already">此游戏已在本机完成本地游玩补丁，无需其他操作。启动服务器即可游玩。</string>
     <string name="local_apk_remove_warning">%1$s 的签名不同。安装本地版本前，需要卸载当前游戏并删除设备内的游戏数据。启动器的服务器数据另行保存。</string>
     <string name="local_apk_install_confirmation">要安装在设备上重新签名的 %1$s APK 吗？</string>
     <string name="local_apk_prepare_failed">无法准备本地 APK。请检查官方来源、拆分 APK 和可用空间。</string>

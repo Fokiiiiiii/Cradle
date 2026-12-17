@@ -191,6 +191,7 @@ public class ErrorHintsTest {
         assertEquals(R.string.err_no_space, ErrorHints.officialApk("IOException: 812 MB more free storage is required"));
         assertEquals(R.string.official_apk_err_not_apk, ErrorHints.officialApk("IOException: Not an APK or APK bundle ← ZipException: zip END header not found"));
         assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Incomplete APK set"));
+        assertEquals(R.string.local_apk_already, ErrorHints.officialApk("IOException: The game is already patched for local play"));
         assertEquals(R.string.official_apk_err_incomplete, ErrorHints.officialApk("IOException: Include the APK containing the ARM64 game loader"));
         assertEquals(R.string.official_apk_err_mixed, ErrorHints.officialApk("IOException: APK versions do not match"));
         assertEquals(R.string.official_apk_err_package, ErrorHints.officialApk("IOException: Package or split mismatch"));

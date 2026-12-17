@@ -332,6 +332,7 @@
     <string name="official_apk_package_changed">実機のゲームが変更されました。公式APKを選び直してください。</string>
     <string name="local_apk_patch">ローカル接続用にパッチ</string>
     <string name="local_apk_preparing">パッチ・署名中…</string>
+    <string name="local_apk_already">このゲームはすでにこの端末でローカル接続用にパッチ済みです。追加の作業はありません。サーバーを起動して遊べます。</string>
     <string name="local_apk_remove_warning">%1$s の署名が異なります。ローカル版をインストールするには、現在のゲームと端末内のゲームデータを削除する必要があります。ランチャーのサーバーデータは別に保存されています。</string>
     <string name="local_apk_install_confirmation">端末で再署名した %1$s のAPKをインストールしますか？</string>
     <string name="local_apk_prepare_failed">ローカルAPKを準備できませんでした。公式の配布元、分割APK、空き容量を確認してください。</string>

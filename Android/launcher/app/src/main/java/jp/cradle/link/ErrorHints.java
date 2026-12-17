@@ -95,6 +95,7 @@ final class ErrorHints {
         if (text.contains("Package or split mismatch") || text.contains("Unsupported game package")) return R.string.official_apk_err_package;
         if (text.contains("older than the current")) return R.string.official_apk_err_older;
         if (text.contains("installation is pending")) return R.string.official_apk_err_pending;
+        if (text.contains("already patched for local play")) return R.string.local_apk_already;
         return R.string.official_apk_prepare_failed;
     }
 

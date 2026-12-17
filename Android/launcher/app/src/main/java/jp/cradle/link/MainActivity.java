@@ -1258,11 +1258,23 @@ public final class MainActivity extends Activity {
             List<Uri> own = localPatch ? installedOfficialApks(packageName, signer) : List.of();
             if (!own.isEmpty()) {
                 record("Local APK from the installed game: " + own.size() + " file(s)");
-                stageGameApks(packageName, signer, true, own);
+                stageGameApks(packageName, signer, true, own, true);
                 return;
             }
             openOfficialApkPicker(packageName, signer, localPatch);
             return;
+        }
+        if (localPatch) {
+            // A game installed from outside Google Play (an APK site, another store) has no certificate the launcher
+            // knows, and nobody can be expected to type one. Patching it in place adds nothing the phone does not
+            // already run, so its own certificate is the reference; it is not remembered for official APKs.
+            String own = OfficialApkInstaller.installedSigner(this, packageName);
+            List<Uri> files = own.isEmpty() ? List.of() : installedOfficialApks(packageName, own);
+            if (!files.isEmpty()) {
+                record("Local APK from the installed game (not from Google Play): " + files.size() + " file(s)");
+                stageGameApks(packageName, own, true, files, false);
+                return;
+            }
         }
         EditText fingerprint = accountField(getString(R.string.official_apk_fingerprint));
         showDialog(getString(R.string.official_apk_verify_title), fingerprint, getString(R.string.official_apk_select), () -> {
@@ -1309,7 +1321,7 @@ public final class MainActivity extends Activity {
             files.add(result.getData());
         }
         if (files.isEmpty()) return;
-        stageGameApks(packageName, signer, localPatch, files);
+        stageGameApks(packageName, signer, localPatch, files, true);
     }
 
     /** The installed game's base and split APK files, when that copy is signed with {@code signer}; else empty. */
@@ -1335,7 +1347,7 @@ public final class MainActivity extends Activity {
         return files;
     }
 
-    private void stageGameApks(String packageName, String signer, boolean localPatch, List<Uri> files) {
+    private void stageGameApks(String packageName, String signer, boolean localPatch, List<Uri> files, boolean remember) {
         officialApkWorking = true;
         localApkWorking = localPatch;
         render();
@@ -1358,7 +1370,7 @@ public final class MainActivity extends Activity {
                 });
                 return;
             }
-            officialSigners().edit().putString(packageName, signer).apply();
+            if (remember) officialSigners().edit().putString(packageName, signer).apply();
             offerOfficialInstall(plan);
         });
     }

@@ -325,6 +325,9 @@ public final class MainActivity extends Activity {
     /** Asks before an action would close the running game (see {@link #askBeforeClosingGame}). */
     private final GameGuard gameGuard = new GameGuard();
     private Dialog gameGuardDialog;
+    /** Asks before a large download on mobile data (see {@link #askBeforeMeteredDownload}). */
+    private final MeteredDownload meteredDownload = new MeteredDownload();
+    private Dialog meteredDialog;
     /** The system question PLAY is waiting for (a request code), or 0; its answer carries the PLAY on. */
     private int playQuestion;
     /** One-shot: the VPN consent was just given at the PLAY tap, so the PLAY it carries on does not ask for it again. */
@@ -2055,6 +2058,12 @@ public final class MainActivity extends Activity {
             setClientNotice(region.name, getString(R.string.client_cdn_unavailable), true, operation != null);
             return;
         }
+        // The update's size is worked out in Termux; a repair's size is what the check found missing.
+        if (operation == null || "repair".equals(operation)) {
+            String meteredJob = "game files " + (operation == null ? "update to " + build : "repair") + " for " + region.name;
+            if (askBeforeMeteredDownload(meteredJob, operation == null ? -1 : clientAuditBytes, () -> runClientCdn(region, operation))) return;
+            meteredDownload.finished(meteredJob);
+        }
 
         String regionKey = region.name.toLowerCase(java.util.Locale.ROOT);
         String[] args;
@@ -2949,6 +2958,46 @@ public final class MainActivity extends Activity {
     private void stopServerByUser() {
         if (askBeforeClosingGame(GameGuard.Action.STOP_SERVER, this::stopServerByUser)) return;
         runTermuxStack(true);
+    }
+
+    /**
+     * On mobile data, asks once before {@code job} downloads {@code bytes} (negative: not known beforehand). True when the
+     * caller must stop here: the question is shown (or already open). On "Download", {@code retry} runs the job again and
+     * this check lets it through; "Cancel" changes nothing. On Wi-Fi, or for a small download, nothing is asked.
+     */
+    private boolean askBeforeMeteredDownload(String job, long bytes, Runnable retry) {
+        boolean metered = activeNetworkMetered();
+        boolean open = meteredDialog != null && meteredDialog.isShowing();
+        MeteredDownload.Decision decision = meteredDownload.check(job, bytes, metered, open, SystemClock.elapsedRealtime());
+        LauncherLog.event("net", "Mobile data check for " + job + ": size " + (bytes < 0 ? "unknown" : LogDetail.bytes(bytes))
+            + ", connection " + (metered ? "metered" : "unmetered or none") + ", threshold " + LogDetail.bytes(MeteredDownload.THRESHOLD)
+            + " -> " + decision);
+        if (decision != MeteredDownload.Decision.ASK) return decision == MeteredDownload.Decision.WAIT;
+        boolean[] confirmed = {false};
+        String body = bytes < 0 ? getString(R.string.metered_body_unknown)
+            : getString(R.string.metered_body_size, MeteredDownload.megabytes(bytes));
+        Dialog dialog = showDialog(getString(R.string.metered_title), body, getString(R.string.metered_continue), () -> {
+            confirmed[0] = true;
+            LauncherLog.event("net", job + ": the user chose to download on mobile data");
+            meteredDownload.confirm(job, SystemClock.elapsedRealtime());
+            retry.run();
+        }, true, false);
+        dialog.setOnDismissListener(ignored -> {
+            if (!confirmed[0] && !destroyed) LauncherLog.event("net", job + ": not started, the user kept mobile data for later");
+        });
+        meteredDialog = dialog;
+        return true;
+    }
+
+    /** Whether this app's traffic goes over a metered connection now. No connection counts as unmetered: the download fails on its own. */
+    private boolean activeNetworkMetered() {
+        try {
+            android.net.ConnectivityManager connectivity = getSystemService(android.net.ConnectivityManager.class);
+            return connectivity != null && connectivity.getActiveNetwork() != null && connectivity.isActiveNetworkMetered();
+        } catch (RuntimeException error) {
+            LauncherLog.event("net", "Mobile data check unavailable: " + LogDetail.brief(error));
+            return false;
+        }
     }
 
     /** {@code destructive}: the confirm button deletes something and is red; any other confirm keeps the normal colour. */
@@ -4758,8 +4807,12 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_UPDATE_PERMISSION_REQUEST);
             return;
         }
+        // Asked before the close-the-game question, so "Continue" there carries on without asking this again.
+        String meteredJob = "server files for " + currentVersion();
+        if (askBeforeMeteredDownload(meteredJob, -1, this::requestRuntimeUpdate)) return;
         // The update stops the server first.
         if (askBeforeClosingGame(GameGuard.Action.SERVER_UPDATE, this::requestRuntimeUpdate)) return;
+        meteredDownload.finished(meteredJob);
         selectRuntimeUpdate();
     }
 

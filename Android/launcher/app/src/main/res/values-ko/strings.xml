@@ -53,6 +53,10 @@
     <string name="game_close_title">게임을 종료할까요?</string>
     <string name="game_close_body">게임이 실행 중입니다. 계속하면 게임이 종료됩니다.</string>
     <string name="game_close_continue">계속</string>
+    <string name="metered_title">모바일 데이터를 사용할까요?</string>
+    <string name="metered_body_size">모바일 데이터에 연결되어 있습니다. 이 다운로드는 약 %1$d MB입니다.</string>
+    <string name="metered_body_unknown">모바일 데이터에 연결되어 있습니다. 이 다운로드는 용량이 클 수 있습니다.</string>
+    <string name="metered_continue">다운로드</string>
     <string name="install_failed_detail">설치 실패: %1$s</string>
     <string name="step_termux_missing">1 · Termux 설치</string>
     <string name="step_termux_missing_hint">Termux를 다운로드합니다. 다음 화면에서 \'설치\'를 누르세요.</string>

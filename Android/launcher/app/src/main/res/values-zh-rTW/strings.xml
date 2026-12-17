@@ -53,6 +53,10 @@
     <string name="game_close_title">要關閉遊戲嗎？</string>
     <string name="game_close_body">遊戲正在執行。繼續操作會關閉遊戲。</string>
     <string name="game_close_continue">繼續</string>
+    <string name="metered_title">要使用行動數據嗎？</string>
+    <string name="metered_body_size">你正在使用行動數據。本次下載約 %1$d MB。</string>
+    <string name="metered_body_unknown">你正在使用行動數據。本次下載可能較大。</string>
+    <string name="metered_continue">下載</string>
     <string name="install_failed_detail">安裝失敗:%1$s</string>
     <string name="step_termux_missing">1 · 安裝 Termux</string>
     <string name="step_termux_missing_hint">下載 Termux。請在下一個畫面點選「安裝」。</string>

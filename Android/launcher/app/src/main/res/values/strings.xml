@@ -53,6 +53,10 @@
     <string name="game_close_title">Close the game?</string>
     <string name="game_close_body">The game is running. This will close it.</string>
     <string name="game_close_continue">Continue</string>
+    <string name="metered_title">Use mobile data?</string>
+    <string name="metered_body_size">You\'re on mobile data. This download is about %1$d MB.</string>
+    <string name="metered_body_unknown">You\'re on mobile data. This download can be large.</string>
+    <string name="metered_continue">Download</string>
     <string name="install_conflict">A copy of this app from another source is already installed, so this one could not be installed. Remove the old copy, then try again.</string>
     <string name="install_incompatible">This app can\'t be installed on this phone.</string>
     <string name="install_failed_storage">Not enough storage to install. Tap Free up space, delete something, then try again.</string>

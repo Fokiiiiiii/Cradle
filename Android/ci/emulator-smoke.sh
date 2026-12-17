@@ -11,6 +11,9 @@ launch() { adb shell am start -W -n "$package/.MainActivity" >/dev/null; sleep 5
 shot() {
     adb exec-out screencap -p > "$out/$1.png"
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$out/$1.xml" >/dev/null 2>&1 || true
+    # What the screen says, in the job log: the words a player would read.
+    echo "--- $1"
+    [[ -s $out/$1.xml ]] && grep -o 'text="[^"]\+"' "$out/$1.xml" | sed 's/^text="//; s/"$//' || true
 }
 alive() { adb shell pidof "$package" >/dev/null; }
 

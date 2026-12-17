@@ -295,6 +295,16 @@ jobs:
           [ "$(cat parts.sum)" = "$(awk '$2 == "server-arm64.tar.gz" { print $1 }' sums.txt)" ] \
             || { echo "server parts do not add up to server-arm64.tar.gz"; exit 1; }
 
+      # The APK alone, so a phone can fetch it without the whole candidate.
+      - name: Save the signed APK
+        if: inputs.prepare_only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Infinite-Loop-apk
+          if-no-files-found: error
+          compression-level: 0
+          path: dist/Infinite-Loop.apk
+
       - name: Save the signed release candidate
         if: inputs.prepare_only
         uses: actions/upload-artifact@v4

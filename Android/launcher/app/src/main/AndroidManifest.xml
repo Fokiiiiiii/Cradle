@@ -52,6 +52,14 @@
         <receiver
             android:name=".TermuxResultReceiver"
             android:exported="false" />
+        <!-- Posts "updated, tap to open" after the launcher is replaced: Android does not reopen it. Sent by the system only. -->
+        <receiver
+            android:name=".AppReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".GameProxyVpnService"
             android:exported="false"

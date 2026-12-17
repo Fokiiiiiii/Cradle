@@ -46,6 +46,7 @@
     <string name="notify_server_stopped">탭하여 Infinite Loop를 열고 다시 시작하세요.</string>
     <string name="notify_channel_installs">설치</string>
     <string name="notify_install_confirm">탭하여 설치 완료</string>
+    <string name="notify_app_updated">Infinite Loop 업데이트 완료 · 탭하여 열기</string>
     <string name="notify_relay_stop">중지</string>
     <string name="notify_relay_revoked_title">게임 연결이 꺼졌습니다</string>
     <string name="notify_relay_revoked">탭하여 Infinite Loop를 열고 플레이를 탭하면 다시 연결됩니다.</string>

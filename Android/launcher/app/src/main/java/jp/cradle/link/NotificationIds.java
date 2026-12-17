@@ -10,6 +10,8 @@ final class NotificationIds {
     static final int INSTALL_CONFIRM = 3;
     /** Android turned the game connection off (the user or another VPN). */
     static final int RELAY_REVOKED = 4;
+    /** The launcher was updated (replaced); tapping opens it again. */
+    static final int APP_UPDATED = 5;
 
     /**
      * Extra on the launcher intent of an alert notification: the launcher then opens on its main screen, where the
@@ -20,6 +22,6 @@ final class NotificationIds {
     private NotificationIds() { }
 
     static int[] all() {
-        return new int[] {RELAY_ACTIVE, SERVER_STOPPED, INSTALL_CONFIRM, RELAY_REVOKED};
+        return new int[] {RELAY_ACTIVE, SERVER_STOPPED, INSTALL_CONFIRM, RELAY_REVOKED, APP_UPDATED};
     }
 }

@@ -19,5 +19,6 @@ public final class NotificationIdsTest {
         assertTrue(seen.contains(NotificationIds.SERVER_STOPPED));
         assertTrue(seen.contains(NotificationIds.INSTALL_CONFIRM));
         assertTrue(seen.contains(NotificationIds.RELAY_REVOKED));
+        assertTrue(seen.contains(NotificationIds.APP_UPDATED));
     }
 }

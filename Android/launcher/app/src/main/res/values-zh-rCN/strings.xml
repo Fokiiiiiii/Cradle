@@ -46,6 +46,7 @@
     <string name="notify_server_stopped">点按打开 Infinite Loop 并重新启动。</string>
     <string name="notify_channel_installs">安装</string>
     <string name="notify_install_confirm">点按以完成安装</string>
+    <string name="notify_app_updated">Infinite Loop 已更新 · 点按打开</string>
     <string name="notify_relay_stop">停止</string>
     <string name="notify_relay_revoked_title">游戏连接已关闭</string>
     <string name="notify_relay_revoked">点按打开 Infinite Loop，然后点按“开始游戏”即可重新连接。</string>

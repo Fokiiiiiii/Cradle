@@ -172,6 +172,10 @@ public final class MainActivity extends Activity {
     private TextView runtimeDetail;
     private TextView runtimePercent;
     private LinearLayout runtimePhases;
+    /** The Updates screen's server update text, percent and bar while an update runs (see updateRuntimeProgress). */
+    private TextView updatesDetail;
+    private TextView updatesPercent;
+    private UiKit.Progress updatesProgress;
     private Screen screen = Screen.MAIN;
     private Screen renderedScreen;
     /** The back stack depth of the rendered screen, to tell a forward move from a back move. */
@@ -280,6 +284,14 @@ public final class MainActivity extends Activity {
     private float dependencyFraction = -1f;
     private long updateStartedAt;
     private long updateStatusProbeAt;
+    /** When the update's progress was last read from the log folder (elapsedRealtime); the poll itself ticks every second. */
+    private long updateFolderReadAt;
+    /** The update's current step in the user's language, once known: the shown elapsed time is rebuilt from it every second. */
+    private String updateStepLabel;
+    /** When PLAY asked for a server update first (elapsedRealtime, 0 for none): it opens the game once that update is done. */
+    private long playUpdateAskedAt;
+    /** The launcher version PLAY already started a server update for in this run (see ServerUpdateFlow.updateBeforePlay). */
+    private String playUpdateTriedFor;
     private int selectedRegionIndex = 1;
     private String playerCurrent = "";
     private boolean playerSynced;
@@ -394,10 +406,14 @@ public final class MainActivity extends Activity {
                 updateStatusProbeAt = now;
                 queryUpdateStatus();
             }
+            // The elapsed time on screen moves every second, between the progress reads below.
+            tickUpdateElapsed();
             // With a granted folder the progress is read from it every two seconds; without one, or while it has nothing to
             // read, Termux's status answer (every five seconds above) carries it, so the update never has to ask for a folder.
             Uri folder = savedLogFolder();
-            if (folder != null) executeIfActive(executor, () -> {
+            boolean readFolder = folder != null && now - updateFolderReadAt >= 2_000;
+            if (readFolder) updateFolderReadAt = now;
+            if (readFolder) executeIfActive(executor, () -> {
                 String step = LogExport.lastLine(getContentResolver(), folder, "update-progress.txt", "");
                 boolean readable = step != null;
                 if (readable != logFolderReadable) LauncherLog.event("update", "Update progress now comes from "
@@ -409,14 +425,22 @@ public final class MainActivity extends Activity {
                     ? LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144) : new ArrayList<>();
                 showUpdateProgress(step, phases);
             });
-            ui.postDelayed(this, 2000);
+            ui.postDelayed(this, 1000);
         }
     };
 
+    /** Rebuilds the update's step line with the elapsed time now; only the text views change, not the bars. */
+    private void tickUpdateElapsed() {
+        if (updateStepLabel == null) return;
+        updateDetail = getString(R.string.updating_server_step, updateStepLabel,
+            ServerUpdateFlow.elapsed(SystemClock.elapsedRealtime() - updateStartedAt));
+        if (runtimeDetail != null) runtimeDetail.setText(updateDetail);
+        if (updatesDetail != null) updatesDetail.setText(updateDetail);
+    }
+
     /** Shows the update's step and install phases; may be called from any thread. */
     private void showUpdateProgress(String step, List<String> phases) {
-        long seconds = (SystemClock.elapsedRealtime() - updateStartedAt) / 1000;
-        String elapsed = String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+        String elapsed = ServerUpdateFlow.elapsed(SystemClock.elapsedRealtime() - updateStartedAt);
         String label;
         int index = -1;
         if ("Installing".equals(step)) {
@@ -429,9 +453,11 @@ public final class MainActivity extends Activity {
             label = localizedStep(step);
         }
         String text = getString(R.string.updating_server_step, label, elapsed);
+        String stepLabel = label;
         int phaseIndex = index;
         postIfActive(() -> {
             if (updatePhase != Phase.INSTALLING) return;
+            updateStepLabel = stepLabel;
             updateDetail = text;
             // Progress never goes backwards: an empty or buried line in the logs keeps what was shown.
             installPhase = ProgressSteps.advance(installPhase, phaseIndex);
@@ -508,6 +534,8 @@ public final class MainActivity extends Activity {
             restartStackAfterStop = savedInstanceState.getBoolean("restartStackAfterStop");
             playAfterRestart = savedInstanceState.getBoolean("playAfterRestart");
             playAfterRestartAt = savedInstanceState.getLong("playAfterRestartAt");
+            playUpdateAskedAt = savedInstanceState.getLong("playUpdateAskedAt");
+            playUpdateTriedFor = savedInstanceState.getString("playUpdateTriedFor");
             maintenanceRequested = savedInstanceState.getBoolean("maintenanceRequested");
             maintenanceDelete = savedInstanceState.getString("maintenanceDelete");
             maintenanceDeadline = savedInstanceState.getLong("maintenanceDeadline");
@@ -573,6 +601,7 @@ public final class MainActivity extends Activity {
             if (runtimeFlow == null) runtimeFlow = LogFlow.start("runtime-update", "resumed: an update was already running when this screen started");
             updateStartedAt = SystemClock.elapsedRealtime() - Math.max(0, RuntimeUpdate.TIMEOUT_MS - (expires - System.currentTimeMillis()));
             updateDetail = getString(R.string.updating_runtime_to, currentVersion());
+            updateStepLabel = null;
             ui.postDelayed(updateProgressPoll, 500);
         } else if (updatePhase == Phase.INSTALLING) {
             updatePhase = Phase.IDLE;
@@ -658,6 +687,9 @@ public final class MainActivity extends Activity {
         runtimeDetail = null;
         runtimePercent = null;
         runtimePhases = null;
+        updatesDetail = null;
+        updatesPercent = null;
+        updatesProgress = null;
         int offset = renderedScreen == screen ? scroll.getScrollY() : 0;
         // A re-render of the region screen keeps the address being typed where it was: text, cursor and focus.
         EditText typing = renderedScreen == Screen.REGION && screen == Screen.REGION ? addressField : null;
@@ -882,7 +914,10 @@ public final class MainActivity extends Activity {
 
     private void updateRuntimeProgress() {
         if (runtimeDetail != null) runtimeDetail.setText(updateDetail);
-        if (runtimePercent != null) runtimePercent.setText(updateFraction >= 0 ? Math.round(updateFraction * 100) + "%" : "");
+        if (runtimePercent != null) runtimePercent.setText(ServerUpdateFlow.percent(updateFraction));
+        if (updatesDetail != null) updatesDetail.setText(updateDetail);
+        if (updatesPercent != null) updatesPercent.setText(ServerUpdateFlow.percent(updateFraction));
+        if (updatesProgress != null) updatesProgress.set("runtime", updateFraction);
         if (runtimeChain != null) {
             if (fullScreenWizard) {
                 String[] names = {getString(R.string.wiz_seg_termux), getString(R.string.wiz_seg_allow), getString(R.string.wiz_seg_paste), getString(R.string.wiz_seg_server)};
@@ -1201,13 +1236,30 @@ public final class MainActivity extends Activity {
         if (revision.matches("[0-9a-f]{40}")) version += " · " + getString(R.string.server_revision, revision.substring(0, 12));
         LinearLayout panel = padded(20);
         String detail = version;
-        if ((availableTag == null && !runtimeOutdated()) || updateChecking || updatePhase != Phase.IDLE || updateCheckFailed) {
+        // A running server update gets its own live line, percent and bar below instead of a line that is never redrawn.
+        boolean installing = updatePhase == Phase.INSTALLING && !appUpdating && !InstallResultReceiver.pending(this);
+        if (!installing && ((availableTag == null && !runtimeOutdated()) || updateChecking || updatePhase != Phase.IDLE || updateCheckFailed)) {
             detail += "\n" + (updateCheckFailed && !updateChecking ? getString(R.string.update_check_failed) : updateSummary());
         }
         long lastSuccess = getSharedPreferences("app-update", MODE_PRIVATE).getLong("lastSuccess", 0);
         if (lastSuccess > 0) detail += "\n" + getString(R.string.update_last_success,
             java.text.DateFormat.getDateTimeInstance().format(new Date(lastSuccess)));
         panel.addView(w.paragraph(detail, pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        if (updatePhase == Phase.INSTALLING) {
+            // The same step, elapsed time and percent as the home screen, kept current by updateRuntimeProgress.
+            LinearLayout line = new LinearLayout(this);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
+            textParams.weight = 1;
+            updatesDetail = w.paragraph(updateDetail, pal.sub);
+            line.addView(updatesDetail, textParams);
+            updatesPercent = w.text(ServerUpdateFlow.percent(updateFraction), 13, pal.sub);
+            line.addView(updatesPercent);
+            panel.addView(line, w.params(Widgets.MATCH, Widgets.WRAP, 0, 8));
+            updatesProgress = new UiKit.Progress(this, pal, 6);
+            updatesProgress.set("runtime", updateFraction);
+            panel.addView(updatesProgress, w.params(Widgets.MATCH, w.dp(6), 0, 12));
+        }
         Button check = w.wide(UiKit.OUTLINE, getString(R.string.settings_check_updates), () -> checkUpdates(true));
         check.setEnabled(!updateChecking && !appUpdating && !runtimeMetadataChecking && updatePhase == Phase.IDLE);
         panel.addView(check);
@@ -3030,6 +3082,7 @@ public final class MainActivity extends Activity {
                 lastTimedOut = false;
                 errorText = null;
                 notice = null;
+                if (updateServerBeforePlay()) break;
                 togglePlay();
                 break;
             case SET_UP:
@@ -3043,6 +3096,30 @@ public final class MainActivity extends Activity {
                 LauncherLog.event("play", "Main button ignored: " + home + busyFlags());
                 break;
         }
+    }
+
+    /**
+     * PLAY after the launcher updated itself: the installed server was made for the old version, so the update starts now
+     * and the game opens once the server is up again (see finishRuntimeUpdate), instead of PLAY starting the old server
+     * and the update waiting behind a separate button. True when PLAY went into the update.
+     */
+    private boolean updateServerBeforePlay() {
+        // Other work that holds the server: PLAY handles it as before (it says busy) rather than an update that cannot start.
+        if (unBusy != 0 || maintenanceRequested || accountChanging || startDeadline != 0 || updatePhase != Phase.IDLE) return false;
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        String runtime = setup.getString("runtimeVersion", "");
+        String app = currentVersion();
+        if (!ServerUpdateFlow.updateBeforePlay(customServer(), setup.getBoolean("runtimeInstalled", false), runtime, app,
+                playUpdateTriedFor)) {
+            return false;
+        }
+        playUpdateTriedFor = app;
+        playUpdateAskedAt = SystemClock.elapsedRealtime();
+        LauncherLog.event("play", "PLAY updates the server first: installed for " + (runtime.isEmpty() ? "an unknown version" : runtime)
+            + ", launcher " + app + "; the game opens once the updated server is up");
+        requestRuntimeUpdate();
+        render();
+        return true;
     }
 
     /** The game is missing: the game files screen, with the official download page of the selected region opened. */
@@ -4710,9 +4787,11 @@ public final class MainActivity extends Activity {
         getSharedPreferences("setup", MODE_PRIVATE).edit().remove("serverDataDeleted").apply();
         LogFlow.step(runtimeFlow, "update-runtime.sh prepared (" + arguments.length + " arguments); dispatching");
         updateDetail = getString(R.string.updating_runtime_to, currentVersion());
+        updateStepLabel = null;
         updateStartedAt = SystemClock.elapsedRealtime();
         logFolderReadable = false;
         updateStatusProbeAt = 0;
+        updateFolderReadAt = 0;
         ui.removeCallbacks(updateProgressPoll);
         ui.postDelayed(updateProgressPoll, 2000);
         refreshServerButton();
@@ -4757,8 +4836,20 @@ public final class MainActivity extends Activity {
         if (!success) reportError("UPDATE_FAILED", detail);
         checkTermuxStatus();
         refreshServerButton();
+        boolean playAfter = ServerUpdateFlow.playAfterUpdate(success, visible, playUpdateAskedAt, updateStartedAt);
+        if (playUpdateAskedAt != 0) {
+            LauncherLog.event("play", "Server update that PLAY asked for ended (" + (success ? "succeeded" : "failed") + "): "
+                + (playAfter ? "the game opens once the server is up" : "the game is not opened (visible=" + visible + ")"));
+        }
+        playUpdateAskedAt = 0;
         if (ModSelection.restartAfterRuntimeUpdate(success)) runTermuxStack(false);
         else if (success) checkServices();
+        if (playAfter && startDeadline != 0) {
+            // The same promise as a restart from an error: the start opens the game when it is ready, and PLAY can cancel it.
+            playAfterRestart = true;
+            playAfterRestartAt = SystemClock.elapsedRealtime();
+            render();
+        }
     }
 
     private void runTermuxMods(ModSelection selection) {
@@ -6381,6 +6472,8 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         LauncherLog.event("life", "onResume screen=" + screen + heapNow());
+        // The launcher is open again: "updated, tap to open" has done its job.
+        AppReplacedReceiver.clear(this);
         // Answers arrive before onResume: a question still marked open here lost its answer (the system screen was
         // closed some other way), and must not leave PLAY ignoring taps for good. The next tap asks again if needed.
         if (playQuestion != 0) {
@@ -6832,6 +6925,8 @@ public final class MainActivity extends Activity {
         outState.putBoolean("stoppingRemote", stoppingRemote);
         outState.putBoolean("restartStackAfterStop", restartStackAfterStop);
         outState.putBoolean("playAfterRestart", playAfterRestart);
+        outState.putLong("playUpdateAskedAt", playUpdateAskedAt);
+        outState.putString("playUpdateTriedFor", playUpdateTriedFor);
         outState.putLong("playAfterRestartAt", playAfterRestartAt);
         outState.putBoolean("maintenanceRequested", maintenanceRequested);
         outState.putString("maintenanceDelete", maintenanceDelete);

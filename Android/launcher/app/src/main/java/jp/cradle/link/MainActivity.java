@@ -184,6 +184,8 @@ public final class MainActivity extends Activity {
     private boolean dependencyBusy;
     private boolean termuxStatusReady;
     private boolean runtimeStatusInstalled;
+    /** termuxStatusReady came from the last answer, kept in the setup prefs, and this Activity has not heard Termux yet. */
+    private boolean termuxStatusAssumed;
     private String dependencyStatus = "";
     private SetupFlow.Step wizardStep = SetupFlow.Step.BUSY;
     private SetupFlow.Step wizardBase = SetupFlow.Step.BUSY;
@@ -3536,6 +3538,30 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** When this copy of Termux was installed, or -1 without it: a reinstalled Termux has to be set up again. */
+    private long termuxInstallTime() {
+        try {
+            return getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0).firstInstallTime;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return -1;
+        }
+    }
+
+    /**
+     * A new Activity knows nothing until Termux answers the status check, which takes a Termux round trip and longer on a
+     * slow phone, or never comes when Termux is kept from starting. Without this a phone that was set up long ago opened on the
+     * paste step every time, and "I pasted it" then asked to paste again. What Termux said last time stands until it answers,
+     * as long as it is still the same copy of Termux.
+     */
+    private void assumeLastTermuxStatus(SharedPreferences setup) {
+        if (termuxStatusReady || !setup.getBoolean("termuxReady", false)) return;
+        long installedAt = termuxInstallTime();
+        if (installedAt < 0 || setup.getLong("termuxReadyInstall", -2) != installedAt) return;
+        termuxStatusReady = true;
+        termuxStatusAssumed = true;
+        runtimeStatusInstalled = setup.getBoolean("runtimeInstalled", false);
+    }
+
     private boolean installed(String packageName) {
         try {
             getPackageManager().getApplicationInfo(packageName, 0);
@@ -3680,7 +3706,7 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(updateProgressPoll);
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         if (success) {
-            setup.edit().putBoolean("termuxReady", true).putBoolean("runtimeInstalled", true)
+            setup.edit().putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime()).putBoolean("runtimeInstalled", true)
                 .putString("runtimeVersion", currentVersion()).putString("serverRevision", installedRevision).apply();
             termuxStatusReady = runtimeStatusInstalled = true;
             setupFailed = false;
@@ -4136,7 +4162,8 @@ public final class MainActivity extends Activity {
                 answered = true;
                 runtimeStatusInstalled = status.getBoolean("installed");
                 SharedPreferences.Editor setup = getSharedPreferences("setup", MODE_PRIVATE).edit();
-                setup.putBoolean("termuxReady", true).putBoolean("runtimeInstalled", runtimeStatusInstalled);
+                setup.putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime())
+                    .putBoolean("runtimeInstalled", runtimeStatusInstalled);
                 String version = status.optString("version");
                 if (runtimeStatusInstalled && !version.isEmpty())
                     setup.putString("runtimeVersion", version);
@@ -4146,6 +4173,9 @@ public final class MainActivity extends Activity {
                 else setup.remove("serverRevision");
                 setup.apply();
             } catch (org.json.JSONException ignored) { }
+            // Termux answered, but not with the status: its setup is gone (its data was cleared, say), so the steps show again.
+            if (!answered && termuxStatusAssumed && result != null) termuxStatusReady = runtimeStatusInstalled = false;
+            if (result != null) termuxStatusAssumed = false;
             if (installAfterStatus) {
                 installAfterStatus = false;
                 ui.removeCallbacks(bootstrapCheckTimeout);
@@ -4185,7 +4215,8 @@ public final class MainActivity extends Activity {
             boolean success = result != null && result.getInt("exitCode", -1) == 0
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK;
             if (result != null && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK && result.getInt("exitCode", -1) >= 0) {
-                getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("termuxReady", true).apply();
+                getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("termuxReady", true)
+                    .putLong("termuxReadyInstall", termuxInstallTime()).apply();
             }
             String detail = result == null ? "Termux returned no result" : termuxOutput(result);
             if (detail.isEmpty() && result != null) detail = result.getString("errmsg", "exit " + result.getInt("exitCode", -1));
@@ -4776,6 +4807,7 @@ public final class MainActivity extends Activity {
         // Coming back from Termux after pasting the command: if Termux now answers, the server install starts at once,
         // as "I pasted it" would have started it. If it does not answer yet, nothing is said; the button is still there.
         installWhenTermuxAnswers = setupState.getBoolean("bootstrapOpened", false) && !setupState.getBoolean("termuxReady", false);
+        assumeLastTermuxStatus(setupState);
         checkTermuxStatus();
         explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);

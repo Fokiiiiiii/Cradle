@@ -10,12 +10,13 @@ die() { printf '%s\n' "$*" >&2; failure 1 "${BASH_LINENO[0]}" die; exit 1; }
 listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
 # Sets silent_port to the first of the given ports that does not accept a connection, or to nothing when all of them do. The
 # supervisor checks its ports every 10 seconds for hours, and under proot each program start is slow and costs the phone CPU
-# time, so all the ports share one start instead of two programs each. The one second covers them all, so a connect that hangs
+# time, so all the ports share one start instead of two programs each. The three seconds cover them all, so a connect that hangs
 # (a full backlog) still cannot hold the supervisor up for longer. Each port that answers prints a dot, so the port that
-# refused, or was still connecting when the second ran out, is the one after those dots.
+# refused, or was still connecting when the time ran out, is the one after those dots. Three seconds, not one, because a slow phone
+# can spend most of a second just starting bash under proot, and a port reported silent stops the whole server.
 find_silent_port() {
     local answered
-    answered=$(timeout 1 bash -c 'for p; do : </dev/tcp/127.0.0.1/$p || exit; printf .; done' _ "$@" 2>/dev/null) || true
+    answered=$(timeout 3 bash -c 'for p; do : </dev/tcp/127.0.0.1/$p || exit; printf .; done' _ "$@" 2>/dev/null) || true
     silent_port=
     (( ${#answered} == $# )) || silent_port=${@:${#answered}+1:1}
 }

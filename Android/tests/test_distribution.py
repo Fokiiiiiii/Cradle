@@ -212,7 +212,7 @@ rm -f "$flag".*
             hung_port = full.getsockname()[1]
             output, elapsed = silent_port(first, hung_port, second)
             self.assertEqual(f"silent={hung_port}", output)
-            self.assertLess(elapsed, 2.5)
+            self.assertLess(elapsed, 4.5)
         finally:
             for item in clients + servers:
                 item.close()

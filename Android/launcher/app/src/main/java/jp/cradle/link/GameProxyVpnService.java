@@ -141,7 +141,7 @@ public final class GameProxyVpnService extends VpnService {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Infinite Loop")
             .setContentText(getString(R.string.notify_relay_active))
-            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setSmallIcon(R.drawable.ic_notify_link)
             .setOngoing(true);
         // Tapping the notification brings the launcher back, where the relay can be stopped.
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());

@@ -178,6 +178,10 @@ public final class MainActivity extends Activity {
     private boolean updateChecking;
     private long lastUpdateCheckAt;
     private final SharedPreferences.OnSharedPreferenceChangeListener installStateChanged = (state, key) -> {
+        if (InstallResultReceiver.FAILURE_KEY.equals(key)) {
+            if (MainActivity.this.visible) showInstallFailure();
+            return;
+        }
         if ((key == null || "id".equals(key)) && MainActivity.this.visible &&
                 (screen == Screen.MAIN || screen == Screen.SETTINGS || screen == Screen.UPDATES)) render();
     };
@@ -233,6 +237,8 @@ public final class MainActivity extends Activity {
     /** Whether {@link #playFlow} got past {@link #beginPlay}: only then does play step 0 mean that it ended. */
     private static volatile boolean playBegun;
     private String lastErrorCode;
+    /** The detail reported with {@link #lastErrorCode}; a fix that depends on it (which app to install again) reads it. */
+    private String lastErrorDetail;
     private record PreloadCompatibility(String region, String version, String build, String matrixHash) { }
     private PreloadCompatibility preloadCompatibility;
     private String preloadPlayRegion;
@@ -960,10 +966,21 @@ public final class MainActivity extends Activity {
                     else getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", true).apply();
                     refreshWizard();
                 });
-                LinearLayout.LayoutParams skipParams = w.params(Widgets.WRAP, w.dp(48), 6, 0);
+                skip.setMinHeight(w.dp(48));
+                LinearLayout.LayoutParams skipParams = w.params(Widgets.WRAP, Widgets.WRAP, 6, 0);
                 skipParams.gravity = Gravity.CENTER_HORIZONTAL;
                 body.addView(skip, skipParams);
             }
+        }
+        // Every setup screen can send its logs, not only the failed install: a stuck step is reported from where it is.
+        if (!failedView) {
+            Button export = w.button(UiKit.LINK, getString(R.string.export_logs), () -> go(Screen.EXPORT));
+            export.setTextSize(13);
+            export.setTextColor(pal.sub);
+            export.setMinHeight(w.dp(48));
+            LinearLayout.LayoutParams exportParams = w.params(Widgets.WRAP, Widgets.WRAP, 2, 0);
+            exportParams.gravity = Gravity.CENTER_HORIZONTAL;
+            body.addView(export, exportParams);
         }
         content.addView(body);
     }
@@ -979,7 +996,12 @@ public final class MainActivity extends Activity {
         row.addView(new UiKit.Mark(this, pal, state));
         LinearLayout.LayoutParams params = w.params(Widgets.WRAP, Widgets.WRAP);
         params.leftMargin = w.dp(14);
-        row.addView(w.text(label, 15, state == UiKit.STATE_OFF ? pal.sub : pal.ink), params);
+        TextView name = w.text(label, 15, state == UiKit.STATE_OFF ? pal.sub : pal.ink);
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(name, params);
+        // The mark's colour is the state; TalkBack reads it in words.
+        row.setContentDescription(ProgressSteps.describe(label, getString(ProgressSteps.stateWord(state))));
+        row.setScreenReaderFocusable(true);
         return row;
     }
 
@@ -1188,7 +1210,7 @@ public final class MainActivity extends Activity {
     private final Runnable clientCdnProgressPoll = this::pollClientCdnProgress;
     private String clientCdnWorking;
     private boolean distributionLoading;
-    private record ClientNotice(String region, String message, boolean error) { }
+    private record ClientNotice(String region, String message, boolean error, ErrorHints.Fix fix) { }
 
     private ClientNotice clientCdnNotice;
     private ClientNotice clientAuditNotice;
@@ -1657,6 +1679,10 @@ public final class MainActivity extends Activity {
         TextView message = w.text(status, 16, !running && !fetching && notice.error() ? pal.bad : pal.ink);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(message, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        if (!running && !fetching && notice.error() && notice.fix() != ErrorHints.Fix.NONE) {
+            ErrorHints.Fix fix = notice.fix();
+            panel.addView(w.small(getString(fixLabel(fix)), () -> runFix(fix)), w.params(Widgets.WRAP, Widgets.WRAP, 0, 12));
+        }
         if (running || fetching) {
             android.widget.ProgressBar progress = new android.widget.ProgressBar(
                 this, null, android.R.attr.progressBarStyleHorizontal);
@@ -1764,11 +1790,16 @@ public final class MainActivity extends Activity {
     }
 
     private void setClientNotice(String region, String message, boolean error, boolean audit) {
+        setClientNotice(region, message, error, audit, ErrorHints.Fix.NONE);
+    }
+
+    /** {@code fix} is the one button shown under an error notice, or NONE. */
+    private void setClientNotice(String region, String message, boolean error, boolean audit, ErrorHints.Fix fix) {
         if (message != null) {
             LauncherLog.event("client", (audit ? "check" : "update") + " notice for " + region + (error ? " (error)" : "")
-                + ": " + clip(message, 200));
+                + (fix == ErrorHints.Fix.NONE ? "" : " fix " + fix) + ": " + clip(message, 200));
         }
-        ClientNotice notice = message == null ? null : new ClientNotice(region, message, error);
+        ClientNotice notice = message == null ? null : new ClientNotice(region, message, error, fix);
         if (audit) clientAuditNotice = notice;
         else clientCdnNotice = notice;
         if (screen == Screen.CLIENT_CDN || screen == Screen.CLIENT_CHECK) render();
@@ -1890,7 +1921,10 @@ public final class MainActivity extends Activity {
         } catch (IOException | IllegalStateException | SecurityException error) {
             logThrowable("termux", "Client files command not sent (" + describeCommand(args) + ")", error);
             TermuxResultReceiver.clear(this, CLIENT_CDN_APPLY_RESULT);
-            setClientNotice(region.name, getString(operation == null ? R.string.client_cdn_apply_failed : R.string.client_audit_failed), true, operation != null);
+            // Nothing reached Termux: say which of its problems it is, with the button that fixes it.
+            String code = termuxSendFailureCode();
+            setClientNotice(region.name, getString(ErrorHints.messageFor(code, null)), true, operation != null,
+                ErrorHints.fixFor(code, null));
         }
     }
 
@@ -1898,7 +1932,7 @@ public final class MainActivity extends Activity {
     private void handleClientAuditResult(String region, Bundle result) {
         String output = result == null ? "" : termuxOutput(result);
         if (output.contains("CRADLE_AUDIT_SHIZUKU_UNAVAILABLE")) {
-            setClientAuditNotice(region, getString(R.string.client_audit_shizuku_unavailable), true);
+            setClientNotice(region, getString(R.string.client_audit_shizuku_unavailable), true, true, ErrorHints.Fix.OPEN_SHIZUKU);
             return;
         }
         if (result != null && result.getInt("exitCode", -1) == 0
@@ -1951,7 +1985,7 @@ public final class MainActivity extends Activity {
             }
         }
         clientAuditPlan = null;
-        setClientAuditNotice(region, getString(R.string.client_audit_failed), true);
+        setClientNotice(region, getString(R.string.client_audit_failed), true, true, ErrorHints.Fix.EXPORT_LOGS);
     }
 
     private void renderRegion() {
@@ -2450,7 +2484,7 @@ public final class MainActivity extends Activity {
             if (exportPhase == 1 && exportStep == 0) body.addView(w.paragraph(getString(R.string.collecting_log), pal.sub));
             if (exportPhase == 3) {
                 body.addView(w.paragraph(getString(R.string.ex_failed), pal.bad));
-                body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), this::startExport), w.params(Widgets.MATCH, w.dp(52), 14, 0));
+                body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), this::startExport), w.params(Widgets.MATCH, Widgets.WRAP, 14, 0));
             }
             content.addView(body);
             return;
@@ -2491,11 +2525,11 @@ public final class MainActivity extends Activity {
             !modBusy && updatePhase == Phase.IDLE && !unDataDone && unBusy == 0, () -> runTermuxMods(new ModSelection(false, false))));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(unBusy == 3 ? R.string.un_deleting : R.string.un_delete), serverDataDeletable(), () ->
-            showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true)));
+            showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(unBusy == 4 ? R.string.un_deleting : R.string.un_delete),
             unBusy == 0 && !modBusy, () ->
-            showDialog(getString(R.string.un_files), getString(R.string.un_confirm_files), getString(R.string.un_delete), this::deleteSharedFiles, true)));
+            showDialog(getString(R.string.un_files), getString(R.string.un_confirm_files), getString(R.string.un_delete), this::deleteSharedFiles, true, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_app), getString(R.string.un_app_hint), false, getString(R.string.un_open), true, () ->
             openSafely(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName())))));
@@ -2520,12 +2554,18 @@ public final class MainActivity extends Activity {
     }
 
     private void showDialog(CharSequence title, CharSequence body, CharSequence positive, Runnable yes, boolean cancellable) {
+        showDialog(title, body, positive, yes, cancellable, false);
+    }
+
+    /** {@code destructive}: the confirm button deletes something and is red; any other confirm keeps the normal colour. */
+    private void showDialog(CharSequence title, CharSequence body, CharSequence positive, Runnable yes, boolean cancellable,
+                            boolean destructive) {
         TextView message = w.paragraph(body, pal.sub);
         message.setPadding(0, w.dp(12), w.dp(8), w.dp(8));
         showDialog(title, message, positive, () -> {
             if (yes != null) yes.run();
             return true;
-        }, cancellable, cancellable ? pal.bad : pal.ink);
+        }, cancellable, destructive ? pal.bad : pal.ink);
     }
 
     /** The app's dialog frame around {@code body}. {@code yes} returns false to keep the dialog open. */
@@ -2556,7 +2596,8 @@ public final class MainActivity extends Activity {
             });
             cancel.setTextColor(pal.sub);
             cancel.setPaintFlags(cancel.getPaintFlags() & ~Paint.UNDERLINE_TEXT_FLAG);
-            buttons.addView(cancel, w.params(Widgets.WRAP, w.dp(48)));
+            cancel.setMinHeight(w.dp(48));
+            buttons.addView(cancel, w.params(Widgets.WRAP, Widgets.WRAP));
         }
         Button confirm = w.button(UiKit.LINK, positive, () -> {
             if (logged) LauncherLog.event("ui", "dialog '" + named + "': '" + clip(String.valueOf(positive), 40) + "'" + busyFlags());
@@ -2565,7 +2606,8 @@ public final class MainActivity extends Activity {
         });
         confirm.setTextColor(positiveColor);
         confirm.setPaintFlags(confirm.getPaintFlags() & ~Paint.UNDERLINE_TEXT_FLAG);
-        buttons.addView(confirm, w.params(Widgets.WRAP, w.dp(48)));
+        confirm.setMinHeight(w.dp(48));
+        buttons.addView(confirm, w.params(Widgets.WRAP, Widgets.WRAP));
         box.addView(buttons);
         dialog.setContentView(box);
         dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -2755,6 +2797,7 @@ public final class MainActivity extends Activity {
             startProgress = Math.max(startProgress, online);
         }
         boolean ready = servicesReady();
+        if (ready && !stopping && clearRecoveredError(ErrorHints.Recovery.SERVICES_READY)) render();
         boolean finished = startDeadline != 0 && (stopping ? runtimeState.stopComplete(stoppingRemote, serviceUp[SERVICE_PORTS.length - 1], online) : ready);
         boolean timedOut = startDeadline != 0 && !finished && SystemClock.elapsedRealtime() >= startDeadline;
         if (timedOut) {
@@ -2864,6 +2907,7 @@ public final class MainActivity extends Activity {
                 getString(R.string.account_label), getString(R.string.account_label_last)));
         }
         playerCurrent = accounts.current;
+        clearRecoveredError(ErrorHints.Recovery.ACCOUNTS_LISTED);
         render();
     }
 
@@ -3004,7 +3048,8 @@ public final class MainActivity extends Activity {
         } else {
             accountFlow = LogFlow.end(accountFlow, "not sent to Termux");
             finishAccountCreate();
-            reportError("ACCOUNT_ADD", "Could not request account creation from Termux");
+            // Nothing reached the database: the fix is Termux's, not the server's.
+            reportError(termuxSendFailureCode(), "Could not request account creation from Termux: " + termuxRefusal());
         }
     }
 
@@ -3145,7 +3190,7 @@ public final class MainActivity extends Activity {
 
     private void confirmDeleteAccount(String username, String label) {
         showDialog(getString(R.string.account_delete_title), getString(R.string.account_delete_body, label),
-            getString(R.string.un_delete), () -> deleteAccount(username), true);
+            getString(R.string.un_delete), () -> deleteAccount(username), true, true);
     }
 
     private boolean accountMaintenanceAttempted;
@@ -3195,7 +3240,7 @@ public final class MainActivity extends Activity {
         if (!runSetupCommand(new String[] {"maintenance"}, null)) {
             maintenanceFlow = LogFlow.end(maintenanceFlow, "maintenance command not sent");
             maintenanceRequested = false;
-            reportError("ACCOUNT_DELETE", "Could not start database maintenance");
+            reportError(termuxSendFailureCode(), "Could not start database maintenance: " + termuxRefusal());
         } else {
             LogFlow.step(maintenanceFlow, "maintenance command sent");
             checkServices();
@@ -4393,9 +4438,10 @@ public final class MainActivity extends Activity {
      * with a short shake and the button rises in; re-renders of the same error stay still.
      */
     private void addErrorFix(LinearLayout parent, TextView message) {
-        // On the MOD screen the button that applies them is already there.
+        // On the MOD screen the button that applies them is already there, and so is the setup's install button.
         ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
-            || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION ? ErrorHints.Fix.NONE : errorFix;
+            || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION
+            || errorFix == ErrorHints.Fix.INSTALL_AGAIN && screen == Screen.MAIN && fullScreenWizard ? ErrorHints.Fix.NONE : errorFix;
         View button = null;
         if (errorText != null && errorText == errorFixText && errorReport != null) {
             String report = errorReport;
@@ -4406,30 +4452,18 @@ public final class MainActivity extends Activity {
             });
         }
         if (fix != ErrorHints.Fix.NONE) {
-            int label = fix == ErrorHints.Fix.ALLOW_TERMUX ? R.string.fix_allow
-                : fix == ErrorHints.Fix.TERMUX_SETTINGS ? R.string.fix_termux_settings
-                : fix == ErrorHints.Fix.OPEN_TERMUX ? R.string.fix_open_termux
-                : fix == ErrorHints.Fix.UPGRADE_TERMUX ? R.string.fix_upgrade_termux
-                : fix == ErrorHints.Fix.OPEN_SHIZUKU ? R.string.fix_open_shizuku
-                : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage
-                : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings
-                : fix == ErrorHints.Fix.TERMUX_BATTERY ? R.string.fix_termux_battery
-                : fix == ErrorHints.Fix.RESTART_SERVER ? R.string.fix_restart_server
-                : fix == ErrorHints.Fix.MODS ? R.string.fix_open_mods
-                : fix == ErrorHints.Fix.SERVER_ADDRESS ? R.string.fix_server_address
-                : fix == ErrorHints.Fix.GET_GAME ? R.string.home_get_game
-                : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
-            button = w.small(getString(label), () -> runFix(fix));
-            LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
+            button = w.small(getString(fixLabel(fix)), () -> runFix(fix));
+            LinearLayout.LayoutParams params = w.params(Widgets.WRAP, Widgets.WRAP, 0, 12);
             parent.addView(button, params);
         }
         if (errorText != null && errorText == errorFixText && "DEPENDENCY".equals(lastErrorCode) && dependencyManualUrl != null) {
             String url = dependencyManualUrl;
             Button browser = w.button(UiKit.LINK, getString(R.string.download_in_browser, dependencyManualTitle),
                 () -> openDependencyInBrowser(url));
-            parent.addView(browser, w.params(Widgets.WRAP, w.dp(48), 4, 0));
+            parent.addView(browser, w.params(Widgets.WRAP, Widgets.WRAP, 4, 0));
         }
-        // By identity: the same failure reported again is a new string and shakes again, a re-render is not.
+        // By identity: reportError keeps the shown string when the same failure comes again (an automatic retry), so
+        // only a new failure shakes and is announced, never a re-render or a repeat.
         if (errorText == null || errorText == errorAnimated) return;
         errorAnimated = errorText;
         // TalkBack users hear a new error once, like sighted users see it shake once.
@@ -4466,6 +4500,28 @@ public final class MainActivity extends Activity {
         reportError("SERVER_DROPPED", "The server stopped answering while the game ran; Termux is limited in the background.");
     }
 
+    private static int fixLabel(ErrorHints.Fix fix) {
+        switch (fix) {
+            case ALLOW_TERMUX: return R.string.fix_allow;
+            case TERMUX_SETTINGS: return R.string.fix_termux_settings;
+            case OPEN_TERMUX: return R.string.fix_open_termux;
+            case UPGRADE_TERMUX: return R.string.fix_upgrade_termux;
+            case OPEN_SHIZUKU: return R.string.fix_open_shizuku;
+            case STORAGE: return R.string.fix_storage;
+            case VPN_SETTINGS: return R.string.fix_vpn_settings;
+            case TERMUX_BATTERY: return R.string.fix_termux_battery;
+            case RESTART_SERVER: return R.string.fix_restart_server;
+            case START_SERVER: return R.string.start_server;
+            case MODS: return R.string.fix_open_mods;
+            case SERVER_ADDRESS: return R.string.fix_server_address;
+            case SETUP: return R.string.fix_setup;
+            case GET_GAME: return R.string.home_get_game;
+            case REPLACE_TERMUX: case REPLACE_SHIZUKU: return R.string.fix_replace_app;
+            case INSTALL_AGAIN: return R.string.ex_retry;
+            default: return R.string.export_logs;
+        }
+    }
+
     private void runFix(ErrorHints.Fix fix) {
         try {
             switch (fix) {
@@ -4500,6 +4556,30 @@ public final class MainActivity extends Activity {
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
                 case RESTART_SERVER: restartServer(true); break;
                 case GET_GAME: openGameDownload(); break;
+                case START_SERVER:
+                    errorText = null;
+                    runTermuxStack(false);
+                    render();
+                    break;
+                case REPLACE_TERMUX: case REPLACE_SHIZUKU: {
+                    // Android asks before removing the old copy; the setup then offers the supported one.
+                    String old = fix == ErrorHints.Fix.REPLACE_TERMUX ? TERMUX_PACKAGE : Dependencies.Kind.SHIZUKU.packageName;
+                    errorText = null;
+                    openSafely(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + old)));
+                    render();
+                    break;
+                }
+                case INSTALL_AGAIN: {
+                    String target = InstallFailure.packageName(lastErrorDetail);
+                    for (Dependencies.Kind kind : Dependencies.Kind.values()) {
+                        if (!kind.packageName.equals(target)) continue;
+                        errorText = null;
+                        installDependency(kind);
+                        break;
+                    }
+                    render();
+                    break;
+                }
                 case MODS:
                     errorText = null;
                     go(Screen.MOD);
@@ -4542,13 +4622,33 @@ public final class MainActivity extends Activity {
         // Remembered across restarts: once Android stops showing the dialog ("Don't ask again"), a request would return
         // at once with nothing on screen, so the tap goes straight to the app's permission settings instead.
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
-        if (setup.getBoolean("termuxPermissionRequested", false) && !shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION)) {
+        boolean termux = installed(TERMUX_PACKAGE);
+        boolean defined = termux && termuxDefinesRunPermission();
+        ErrorHints.PermissionStep step = ErrorHints.termuxPermissionStep(termux, defined,
+            setup.getBoolean("termuxPermissionRequested", false), shouldShowRequestPermissionRationale(TERMUX_RUN_PERMISSION));
+        LauncherLog.event("perm", "Termux permission tap: " + step + " (Termux " + (termux ? "installed" : "missing")
+            + ", permission " + (defined ? "defined" : "not defined") + ")");
+        if (step == ErrorHints.PermissionStep.UNSUPPORTED_TERMUX) {
+            reportError("TERMUX_UNSUPPORTED", "The installed Termux does not define " + TERMUX_RUN_PERMISSION);
+            return;
+        }
+        if (step == ErrorHints.PermissionStep.OPEN_SETTINGS) {
             Toast.makeText(this, R.string.termux_permission_settings, Toast.LENGTH_LONG).show();
             openAppSettings(getPackageName());
             return;
         }
         setup.edit().putBoolean("termuxPermissionRequested", true).apply();
         requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, WIZARD_PERMISSION_REQUEST);
+    }
+
+    /** Old store builds of Termux do not define the command permission at all, so it can never be granted. */
+    private boolean termuxDefinesRunPermission() {
+        try {
+            getPackageManager().getPermissionInfo(TERMUX_RUN_PERMISSION, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return false;
+        }
     }
 
     private void showShizukuDialog() {
@@ -4935,7 +5035,7 @@ public final class MainActivity extends Activity {
                 record(termuxOutput(result));
             } else if (region != null) {
                 if (result != null) record(lastLines(termuxOutput(result), 3));
-                setClientCdnNotice(region, getString(R.string.client_cdn_apply_failed), true);
+                setClientNotice(region, getString(R.string.client_cdn_apply_failed), true, false, ErrorHints.Fix.EXPORT_LOGS);
             }
             return;
         }
@@ -4981,7 +5081,7 @@ public final class MainActivity extends Activity {
                     if (result != null) record("Client preload result " + result.getInt("exitCode", -1)
                         + "/" + result.getInt("err", Activity.RESULT_OK));
                     if (!detail.isEmpty()) record("Client preload: " + detail);
-                    setClientCdnNotice(region, getString(R.string.client_cdn_apply_failed), true);
+                    setClientNotice(region, getString(R.string.client_cdn_apply_failed), true, false, ErrorHints.Fix.EXPORT_LOGS);
                 }
             }
             return;
@@ -5065,6 +5165,8 @@ public final class MainActivity extends Activity {
             boolean allowed = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
             // The "Allow" fix worked: its error no longer applies.
             if (allowed && errorFix == ErrorHints.Fix.ALLOW_TERMUX && errorText != null && errorText == errorFixText) errorText = null;
+            // A "Deny" in the dialog: say once, in a line, why it is needed. A cancelled dialog (no answer) says nothing.
+            if (!allowed && grantResults.length > 0) reportError("TERMUX_PERMISSION", ErrorHints.TERMUX_PERMISSION_DENIED);
             checkTermuxStatus();
             if (screen == Screen.MOD) checkShizuku();
             refreshWizard();
@@ -5078,7 +5180,7 @@ public final class MainActivity extends Activity {
             pendingCdnOperation = null;
             for (RegionProfile region : REGIONS) if (region.name.equals(requested)) {
                 if (granted) runClientCdn(region, operation);
-                else setClientNotice(region.name, getString(operation == null ? R.string.client_cdn_apply_failed : R.string.client_audit_failed), true, operation != null);
+                else setClientNotice(region.name, getString(R.string.err_termux_permission), true, operation != null, ErrorHints.Fix.ALLOW_TERMUX);
                 break;
             }
             return;
@@ -5376,6 +5478,12 @@ public final class MainActivity extends Activity {
         }
         if (value.matches("[0-9a-fA-F]{32,}")) return value.substring(0, 12) + "…";
         return PLAIN_ARGUMENT.matcher(value).matches() ? value : "<" + value.length() + " chars>";
+    }
+
+    /** The error code for a Termux command that could not be sent, so the message offers the fix that applies. */
+    private String termuxSendFailureCode() {
+        return ErrorHints.termuxSendFailure(installed(TERMUX_PACKAGE), packageDisabled(TERMUX_PACKAGE),
+            checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED);
     }
 
     /** Why a Termux command could not be sent, from what this side can see. */
@@ -5827,22 +5935,46 @@ public final class MainActivity extends Activity {
      * (exported with Export Logs) and to the report a long press on the message copies.
      */
     private void reportError(String code, String detail) {
+        String previousCode = lastErrorCode;
         lastErrorCode = code;
         if (playAfterRestart) {
             // A failure during a restart-then-play ends the promise: the game is not opened later by surprise.
             playAfterRestart = false;
             LauncherLog.event("play", "Play after restart dropped: error " + code);
         }
+        lastErrorDetail = detail;
         for (String flow : new String[] {playFlow, serverFlow, runtimeFlow, apkFlow, appUpdateFlow, dependencyFlow, accountFlow,
                 maintenanceFlow, exportFlow}) {
             LogFlow.step(flow, "error " + code + " shown");
         }
         record("ERROR " + code + " · " + ErrorHints.display(code, detail) + errorContext());
-        errorText = getString(ErrorHints.messageFor(code, detail), ErrorHints.phase(detail));
+        int argument = ErrorHints.messageArgument(code, detail);
+        String text = getString(ErrorHints.messageFor(code, detail), argument == 0 ? "" : getString(argument));
+        // The same failure again (an automatic retry every few seconds) keeps the string on screen, so it does not shake
+        // or get announced on every probe; addErrorFix compares by identity.
+        boolean repeated = errorText != null && errorText == errorFixText && code.equals(previousCode) && errorText.equals(text);
+        errorText = repeated ? errorText : text;
         errorFix = ErrorHints.fixFor(code, detail);
         errorFixText = errorText;
         errorReport = ErrorHints.report(code, detail, currentVersion(), android.os.Build.VERSION.SDK_INT);
         render();
+    }
+
+    /** Takes the shown error off the screen once something observed proves it is over (see ErrorHints.clearedBy). */
+    private boolean clearRecoveredError(ErrorHints.Recovery recovery) {
+        if (errorText == null || errorText != errorFixText || !ErrorHints.clearedBy(lastErrorCode, recovery)) return false;
+        LauncherLog.event("ui", "error " + lastErrorCode + " cleared: " + recovery);
+        errorText = null;
+        return true;
+    }
+
+    /** An install the system installer refused, kept by InstallResultReceiver until the launcher can show it. */
+    private void showInstallFailure() {
+        SharedPreferences state = getSharedPreferences("install-session", MODE_PRIVATE);
+        String failure = state.getString(InstallResultReceiver.FAILURE_KEY, null);
+        if (failure == null) return;
+        state.edit().remove(InstallResultReceiver.FAILURE_KEY).apply();
+        reportError("INSTALL_FAILED", failure);
     }
 
     private void startExport() {
@@ -6132,6 +6264,7 @@ public final class MainActivity extends Activity {
         explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         InstallResultReceiver.resumePending(this);
+        showInstallFailure();
         ui.removeCallbacks(apkInstallPoll);
         ui.post(apkInstallPoll);
         refreshVpnButton();

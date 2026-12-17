@@ -230,9 +230,14 @@ final class Widgets {
         return button;
     }
 
+    /**
+     * A full-width button. Its height is a minimum, not a fixed size: at a large font scale a long label wraps to a
+     * second line and the button grows instead of cutting the text off.
+     */
     Button wide(int style, CharSequence label, Runnable click) {
         Button button = button(style, label, click);
-        button.setLayoutParams(params(MATCH, dp(style == UiKit.PRIMARY ? 52 : 48), 0, 10));
+        grow(button, style == UiKit.PRIMARY ? 52 : 48);
+        button.setLayoutParams(params(MATCH, WRAP, 0, 10));
         return button;
     }
 
@@ -241,9 +246,16 @@ final class Widgets {
         button.setTextSize(13);
         button.setPadding(dp(12), 0, dp(12), 0);
         button.setMinimumWidth(dp(48));
-        button.setMinimumHeight(dp(48));
-        button.setLayoutParams(params(WRAP, dp(48)));
+        grow(button, 48);
+        button.setLayoutParams(params(WRAP, WRAP));
         return button;
+    }
+
+    /** At least {@code minDp} tall (the touch target), with room above and below a label that wraps. */
+    private void grow(Button button, int minDp) {
+        button.setMinHeight(dp(minDp));
+        button.setMinimumHeight(dp(minDp));
+        button.setPadding(button.getPaddingLeft(), dp(8), button.getPaddingRight(), dp(8));
     }
 
     TextView paragraph(CharSequence value, int color) {

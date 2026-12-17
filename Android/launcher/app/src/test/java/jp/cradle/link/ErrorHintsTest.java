@@ -87,7 +87,7 @@ public class ErrorHintsTest {
         String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
             "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
             "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
-            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "TERMUX_NO_ANSWER"};
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED"};
         for (String code : codes) {
             assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
             assertEquals(code, true, ErrorHints.messageFor(code, null) != R.string.err_generic);
@@ -269,5 +269,102 @@ public class ErrorHintsTest {
         assertEquals(R.string.official_apk_err_pending, ErrorHints.officialApk("IOException: Another installation is pending"));
         assertEquals(R.string.err_no_space, ErrorHints.officialApk("IOException: write failed: ENOSPC (No space left on device)"));
         assertEquals(R.string.official_apk_prepare_failed, ErrorHints.officialApk(null));
+    }
+
+    @Test
+    public void aFailedModPhaseIsNamedInTheUsersLanguageOrLeftOut() {
+        String detect = "phase=Detecting client Lua bundle status=failed exit=1 line=1004 command=return 1";
+        assertEquals(R.string.mod_phase_detect, ErrorHints.modPhase("Detecting client Lua bundle"));
+        assertEquals(R.string.mod_phase_stage, ErrorHints.modPhase("Staging original Lua bundle"));
+        assertEquals(R.string.mod_phase_build, ErrorHints.modPhase("Building selected MODs"));
+        assertEquals(R.string.mod_phase_install, ErrorHints.modPhase("Installing selected MODs"));
+        assertEquals(R.string.err_mod_phase, ErrorHints.messageFor("MOD_APPLY", detect));
+        assertEquals(R.string.mod_phase_detect, ErrorHints.messageArgument("MOD_APPLY", detect));
+        // A phase with no translation never puts setup.sh's English on screen: the message leaves it out.
+        String unknown = "phase=initializing status=failed exit=1 line=40 command=die";
+        assertEquals(0, ErrorHints.modPhase("initializing"));
+        assertEquals(R.string.err_mod_generic, ErrorHints.messageFor("MOD_APPLY", unknown));
+        assertEquals(0, ErrorHints.messageArgument("MOD_APPLY", unknown));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("MOD_APPLY", unknown));
+        // Other messages have no placeholder to fill; the copied report still names the phase.
+        assertEquals(0, ErrorHints.messageArgument("UPDATE_FAILED", detect));
+        assertEquals(true, ErrorHints.report("MOD_APPLY", unknown, "1.6.1", 34).contains("phase: initializing"));
+    }
+
+    @Test
+    public void modsBeforeTheFirstServerStartOfferToStartTheServer() {
+        String venv = "Start the server once before applying MODs.\nphase=Building selected MODs status=failed exit=1";
+        assertEquals(R.string.err_mod_server, ErrorHints.messageFor("MOD_APPLY", venv));
+        assertEquals(ErrorHints.Fix.START_SERVER, ErrorHints.fixFor("MOD_APPLY", venv));
+        assertEquals(ErrorHints.Fix.START_SERVER, ErrorHints.fixFor("MOD_SERVER", "x"));
+        assertEquals(ErrorHints.Fix.START_SERVER, ErrorHints.fixFor("MOD_APPLY", "Start Infinite Loop Server and VPN first."));
+    }
+
+    @Test
+    public void accountFailuresOfferARestartOfTheServer() {
+        for (String code : new String[] {"ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC"}) {
+            assertEquals(code, ErrorHints.Fix.RESTART_SERVER, ErrorHints.fixFor(code, "Connection refused"));
+        }
+    }
+
+    @Test
+    public void aCommandTermuxNeverReceivedIsATermuxErrorWithItsOwnFix() {
+        assertEquals("TERMUX_MISSING", ErrorHints.termuxSendFailure(false, false, false));
+        assertEquals("TERMUX_DISABLED", ErrorHints.termuxSendFailure(true, true, true));
+        assertEquals("TERMUX_PERMISSION", ErrorHints.termuxSendFailure(true, false, false));
+        assertEquals("TERMUX_SERVICE", ErrorHints.termuxSendFailure(true, false, true));
+        assertEquals(ErrorHints.Fix.OPEN_TERMUX, ErrorHints.fixFor(ErrorHints.termuxSendFailure(true, false, true),
+            "Could not request account creation from Termux"));
+        assertEquals(ErrorHints.Fix.ALLOW_TERMUX, ErrorHints.fixFor(ErrorHints.termuxSendFailure(true, false, false), null));
+        assertEquals(ErrorHints.Fix.SETUP, ErrorHints.fixFor(ErrorHints.termuxSendFailure(false, false, false), null));
+    }
+
+    @Test
+    public void anErrorIsClearedOnlyByWhatProvesItIsOver() {
+        assertEquals(true, ErrorHints.clearedBy("ACCOUNT_SYNC", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        assertEquals(false, ErrorHints.clearedBy("ACCOUNT_SELECT", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        assertEquals(false, ErrorHints.clearedBy("ACCOUNT_ADD", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        assertEquals(false, ErrorHints.clearedBy("ACCOUNT_SYNC", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(true, ErrorHints.clearedBy("SERVER_START_TIMEOUT", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(true, ErrorHints.clearedBy("SERVER_START_FAILED", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(true, ErrorHints.clearedBy("MOD_SERVER", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("SERVER_STOP_TIMEOUT", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("SERVER_DROPPED", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("TERMUX_PERMISSION", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("RELAY", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy(null, ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("ACCOUNT_SYNC", null));
+    }
+
+    @Test
+    public void aTermuxThatCannotGrantThePermissionIsReplacedNotAskedAgain() {
+        assertEquals(ErrorHints.PermissionStep.UNSUPPORTED_TERMUX, ErrorHints.termuxPermissionStep(true, false, false, false));
+        assertEquals(ErrorHints.PermissionStep.UNSUPPORTED_TERMUX, ErrorHints.termuxPermissionStep(true, false, true, false));
+        assertEquals(ErrorHints.PermissionStep.REQUEST, ErrorHints.termuxPermissionStep(true, true, false, false));
+        assertEquals(ErrorHints.PermissionStep.REQUEST, ErrorHints.termuxPermissionStep(true, true, true, true));
+        assertEquals(ErrorHints.PermissionStep.OPEN_SETTINGS, ErrorHints.termuxPermissionStep(true, true, true, false));
+        // With no Termux at all there is no definition to look for; the wizard installs Termux first.
+        assertEquals(ErrorHints.PermissionStep.REQUEST, ErrorHints.termuxPermissionStep(false, false, false, false));
+        assertEquals(R.string.err_termux_unsupported, ErrorHints.messageFor("TERMUX_UNSUPPORTED", "not defined"));
+        assertEquals(ErrorHints.Fix.REPLACE_TERMUX, ErrorHints.fixFor("TERMUX_UNSUPPORTED", "not defined"));
+    }
+
+    @Test
+    public void aRefusedPermissionDialogSaysWhyItIsNeeded() {
+        assertEquals(R.string.err_termux_permission_denied, ErrorHints.messageFor("TERMUX_PERMISSION", ErrorHints.TERMUX_PERMISSION_DENIED));
+        assertEquals(ErrorHints.Fix.ALLOW_TERMUX, ErrorHints.fixFor("TERMUX_PERMISSION", ErrorHints.TERMUX_PERMISSION_DENIED));
+        assertEquals(R.string.err_termux_permission, ErrorHints.messageFor("TERMUX_PERMISSION", "Permission not granted"));
+    }
+
+    @Test
+    public void aRefusedInstallIsShownWithItsFix() {
+        String storage = InstallFailure.detail(InstallFailure.STORAGE, "com.termux", "INSTALL_FAILED_INSUFFICIENT_STORAGE");
+        assertEquals(R.string.install_failed_storage, ErrorHints.messageFor("INSTALL_FAILED", storage));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("INSTALL_FAILED", storage));
+        String conflict = InstallFailure.detail(InstallFailure.CONFLICT, "com.termux", "INSTALL_FAILED_UPDATE_INCOMPATIBLE");
+        assertEquals(R.string.install_conflict, ErrorHints.messageFor("INSTALL_FAILED", conflict));
+        assertEquals(ErrorHints.Fix.REPLACE_TERMUX, ErrorHints.fixFor("INSTALL_FAILED", conflict));
+        // The installer's English never reaches the screen, only the report.
+        assertEquals(true, ErrorHints.report("INSTALL_FAILED", conflict, "1.6.1", 34).contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"));
     }
 }

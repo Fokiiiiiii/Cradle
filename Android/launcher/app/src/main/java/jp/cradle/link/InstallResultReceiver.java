@@ -14,6 +14,11 @@ import android.widget.Toast;
 public final class InstallResultReceiver extends BroadcastReceiver {
     private static final String CHANNEL = "install";
     private static final int NOTIFICATION_ID = 2;
+    /**
+     * The last refused install ({@link InstallFailure#detail}), kept until the launcher shows it in its error area: a
+     * toast vanishes, and the launcher may be closed when the installer answers. A new install session clears it.
+     */
+    static final String FAILURE_KEY = "failure";
 
     private static void clearNotification(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -155,15 +160,16 @@ public final class InstallResultReceiver extends BroadcastReceiver {
                 LogDetail.event("install", "installer result for session " + id + " ignored (stale: not the recorded session)");
                 return;
             }
+            boolean show = InstallFailure.worthShowing(status);
             LogDetail.event("install", "install session " + id + " ended: " + statusName(status)
-                + (status == PackageInstaller.STATUS_SUCCESS ? "" : status == PackageInstaller.STATUS_FAILURE_ABORTED
-                    ? " (the user cancelled or the installer stopped; no message shown)" : " (failure message shown)"));
-            if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
-                int message = status == PackageInstaller.STATUS_FAILURE_CONFLICT ? R.string.install_conflict : R.string.install_incompatible;
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show();
-            } else if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                String detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                Toast.makeText(context, detail == null ? context.getString(R.string.install_failed) : context.getString(R.string.install_failed_detail, detail), Toast.LENGTH_LONG).show();
+                + (status == PackageInstaller.STATUS_SUCCESS ? "" : show ? " (failure kept for the launcher's error area)"
+                    : " (the user cancelled or the installer stopped; no message shown)"));
+            if (show) {
+                String failure = InstallFailure.detail(status, intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME),
+                    intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+                state(context).edit().putString(FAILURE_KEY, failure).apply();
+                // The launcher shows it with its fix button; only a launcher in the background needs a word now.
+                if (!MainActivity.foreground) Toast.makeText(context, InstallFailure.messageFor(status), Toast.LENGTH_LONG).show();
             }
         }
     }

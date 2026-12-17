@@ -425,7 +425,7 @@ final class UiKit {
     static final class Chain extends View {
         private final Palette palette;
         private final Paint segment = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.text.TextPaint label = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
         private String[] names = new String[0];
         private int[] states = new int[0];
@@ -458,8 +458,7 @@ final class UiKit {
             StringBuilder description = new StringBuilder();
             for (int index = 0; index < Math.min(names.length, states.length); index++) {
                 if (description.length() > 0) description.append(", ");
-                int status = states[index] == STATE_UP ? R.string.progress_done : states[index] == STATE_BOOT || states[index] == STATE_NOW ? R.string.progress_active : states[index] == STATE_BAD ? R.string.progress_failed : R.string.progress_waiting;
-                description.append(names[index]).append(": ").append(getContext().getString(status));
+                description.append(ProgressSteps.describe(names[index], getContext().getString(ProgressSteps.stateWord(states[index]))));
                 if (states[index] == STATE_BOOT && this.fills[index] >= 0) description.append(" ").append(Math.round(this.fills[index] * 100)).append("%");
             }
             setContentDescription(description.toString());
@@ -573,7 +572,10 @@ final class UiKit {
                     canvas.restore();
                 }
                 label.setColor(state == STATE_UP || state == STATE_NOW ? palette.ink : palette.sub);
-                canvas.drawText(names[index], x - lean, height + 8 * density - metrics.ascent, label);
+                // A long translation or a large font must not run into the next step's name: cut it with "…".
+                CharSequence name = android.text.TextUtils.ellipsize(names[index], label, Math.max(0f, width + gap * 0.5f),
+                    android.text.TextUtils.TruncateAt.END);
+                canvas.drawText(name, 0, name.length(), x - lean, height + 8 * density - metrics.ascent, label);
             }
         }
     }

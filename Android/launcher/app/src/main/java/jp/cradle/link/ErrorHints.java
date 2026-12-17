@@ -15,7 +15,10 @@ final class ErrorHints {
             case "SERVER_START_FAILED": return serverStart(text);
             case "TERMUX_MISSING": return R.string.err_termux_missing;
             case "TERMUX_DISABLED": return R.string.err_termux_disabled;
-            case "TERMUX_PERMISSION": return R.string.err_termux_permission;
+            case "TERMUX_PERMISSION":
+                // The user just said no in Android's dialog: say once why the app needs it.
+                return text.contains(TERMUX_PERMISSION_DENIED) ? R.string.err_termux_permission_denied : R.string.err_termux_permission;
+            case "TERMUX_UNSUPPORTED": return R.string.err_termux_unsupported;
             case "TERMUX_SERVICE": case "TERMUX_START_BLOCKED": return R.string.err_termux_blocked;
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
@@ -38,18 +41,25 @@ final class ErrorHints {
             case "MOD_APPLY": return modApply(text);
             case "SERVER_DROPPED": return R.string.err_server_dropped;
             case "PUBLIC_ADDRESS": return R.string.public_address_invalid;
+            case "INSTALL_FAILED": return InstallFailure.messageFor(InstallFailure.status(text));
             default: return R.string.err_generic;
         }
     }
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
     enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY,
-        RESTART_SERVER, MODS, SERVER_ADDRESS, GET_GAME }
+        RESTART_SERVER, MODS, SERVER_ADDRESS, START_SERVER, REPLACE_TERMUX, REPLACE_SHIZUKU, INSTALL_AGAIN, GET_GAME }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
+        if ("INSTALL_FAILED".equals(code)) return InstallFailure.fixFor(detail);
         int hint = messageFor(code, detail);
-        if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
+        if (hint == R.string.err_termux_permission || hint == R.string.err_termux_permission_denied) return Fix.ALLOW_TERMUX;
+        if (hint == R.string.err_termux_unsupported) return Fix.REPLACE_TERMUX;
+        if (hint == R.string.err_mod_server) return Fix.START_SERVER;
+        // The database answers only while the server runs; a restart brings it back, and the list reloads by itself.
+        if (hint == R.string.err_account || hint == R.string.err_account_add || hint == R.string.err_account_delete
+            || hint == R.string.err_account_sync) return Fix.RESTART_SERVER;
         if (hint == R.string.err_mod_gate || hint == R.string.err_mod_gate_unfinished) return Fix.MODS;
         if (hint == R.string.public_address_invalid) return Fix.SERVER_ADDRESS;
         if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
@@ -79,6 +89,80 @@ final class ErrorHints {
         if (!phase.isEmpty()) text.append(" · phase: ").append(phase);
         if (cause != null && !cause.trim().isEmpty()) text.append('\n').append(cause.trim());
         return LogRedaction.text(text.toString());
+    }
+
+    /** What a tap on "Allow" for Termux's command permission does. */
+    enum PermissionStep { REQUEST, OPEN_SETTINGS, UNSUPPORTED_TERMUX }
+
+    /**
+     * An installed Termux that does not define the permission (an old store build) can never grant it: Android would
+     * refuse at once with nothing on screen, and the app's own settings have no such switch. Once Android stops showing
+     * its dialog ("Don't ask again"), the tap opens the app's permission settings instead.
+     */
+    static PermissionStep termuxPermissionStep(boolean termuxInstalled, boolean permissionDefined, boolean askedBefore,
+                                               boolean mayAskAgain) {
+        if (termuxInstalled && !permissionDefined) return PermissionStep.UNSUPPORTED_TERMUX;
+        if (askedBefore && !mayAskAgain) return PermissionStep.OPEN_SETTINGS;
+        return PermissionStep.REQUEST;
+    }
+
+    /** The detail of a Termux permission the user refused in Android's dialog. */
+    static final String TERMUX_PERMISSION_DENIED = "Permission denied in the dialog";
+
+    /**
+     * Which error a Termux command that could not be sent is, from what the launcher can see: each has its own fix
+     * (install, enable, allow, open Termux). Never a database or server error: nothing reached the server.
+     */
+    static String termuxSendFailure(boolean installed, boolean disabled, boolean granted) {
+        if (!installed) return "TERMUX_MISSING";
+        if (disabled) return "TERMUX_DISABLED";
+        if (!granted) return "TERMUX_PERMISSION";
+        return "TERMUX_SERVICE";
+    }
+
+    /** Something the launcher observed that proves an earlier failure is over. */
+    enum Recovery { ACCOUNTS_LISTED, SERVICES_READY }
+
+    /**
+     * Whether the error shown for {@code code} no longer applies once {@code recovery} has happened, so it is taken
+     * off the screen instead of staying until the next tap. Only failures the observation actually disproves.
+     */
+    static boolean clearedBy(String code, Recovery recovery) {
+        if (code == null || recovery == null) return false;
+        switch (recovery) {
+            case ACCOUNTS_LISTED:
+                return "ACCOUNT_SYNC".equals(code);
+            case SERVICES_READY:
+                // Ports that answer do not prove Termux takes commands, nor that a dropped server will not drop again.
+                switch (code) {
+                    case "SERVER_START_TIMEOUT": case "SERVER_START_FAILED": case "MOD_SERVER":
+                        return true;
+                    default:
+                        return false;
+                }
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * The step a failed MOD apply stopped at, in words the user reads (setup.sh prints English phase names), or 0 for a
+     * phase that has no translation: the message then leaves the phase out, and the copied report still names it.
+     */
+    static int modPhase(String phase) {
+        if (phase == null) return 0;
+        switch (phase) {
+            case "Detecting client Lua bundle": return R.string.mod_phase_detect;
+            case "Staging original Lua bundle": return R.string.mod_phase_stage;
+            case "Building selected MODs": return R.string.mod_phase_build;
+            case "Installing selected MODs": return R.string.mod_phase_install;
+            default: return 0;
+        }
+    }
+
+    /** The resource id of the text that fills the message's placeholder, or 0 when the message has none. */
+    static int messageArgument(String code, String detail) {
+        return messageFor(code, detail) == R.string.err_mod_phase ? modPhase(phase(detail)) : 0;
     }
 
     /** The command that brings Termux's own packages back in step; copied for the user, never typed by them. */
@@ -163,7 +247,7 @@ final class ErrorHints {
         if (detail.contains("Termux is not allowed in Shizuku")) return R.string.err_mod_shizuku_auth;
         if (detail.contains("Server is not running") || detail.contains("Shizuku")) return R.string.err_mod_shizuku;
         if (detail.contains("Start Infinite Loop Server and VPN") || detail.contains("Start the server once")) return R.string.err_mod_server;
-        if (!phase(detail).isEmpty()) return R.string.err_mod_phase;
+        if (modPhase(phase(detail)) != 0) return R.string.err_mod_phase;
         return R.string.err_mod_generic;
     }
 

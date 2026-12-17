@@ -88,11 +88,12 @@ alive || { echo "the launcher died when turned after a restore"; exit 1; }
 # server, which then stops because the server needs a 64-bit ARM phone. This checks the launcher and Termux talk.
 screen_has() { grep -qF "$1" "$out/$2.xml" 2>/dev/null; }
 wait_for_text() {
-    local text=$1 name=$2 seconds=$3
-    for _ in $(seq 1 "$seconds"); do
+    local text=$1 name=$2 until=$((SECONDS + $3))
+    # A screen dump takes a few seconds itself, so the limit is on the clock, not on the number of looks.
+    while ((SECONDS < until)); do
         shot "$name" >/dev/null
         screen_has "$text" "$name" && { shot "$name"; return 0; }
-        sleep 1
+        sleep 2
     done
     shot "$name"
     return 1

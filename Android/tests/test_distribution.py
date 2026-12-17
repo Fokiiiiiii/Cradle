@@ -99,6 +99,24 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
         return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
 
+    def test_starting_needs_free_storage_and_says_how_much(self):
+        prelude = 'die() { echo "$*" >&2; exit 1; }\nbase=/data\n'
+        fake_df = 'df() {{ printf "%s\\n" "Filesystem 1024-blocks Used Available Capacity Mounted" "/dev/x 9999999 1 {kb} 1% /data"; }}\n'
+        low = self.run_setup_helper("need_free_space", prelude + fake_df.format(kb=100 * 1024) + "need_free_space\necho started")
+        self.assertNotEqual(0, low.returncode)
+        self.assertIn("No space left on device: 100 MB free, 256 MB needed to start the server.", low.stderr)
+        self.assertNotIn("started", low.stdout)
+        enough = self.run_setup_helper("need_free_space", prelude + fake_df.format(kb=300 * 1024) + "need_free_space\necho started")
+        self.assertEqual(0, enough.returncode, enough.stderr)
+        # Not knowing is no reason to refuse.
+        unknown = self.run_setup_helper("need_free_space", prelude + "df() { return 1; }\nneed_free_space\necho started")
+        self.assertEqual(0, unknown.returncode, unknown.stderr)
+        self.assertIn("started", unknown.stdout)
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        for name in ("guest_start() {", "guest_maintenance() ("):
+            body = setup[setup.index(name):]
+            self.assertLess(body.index("need_free_space"), body.index("start_database"))
+
     def test_relay_only_rejects_empty_server_before_starting(self):
         result = self.run_setup_helper("guest_relay_only", "die() { echo \"$*\" >&2; exit 1; }\nruntime_control() { echo started; }\nguest_relay_only ''")
         self.assertNotEqual(0, result.returncode)

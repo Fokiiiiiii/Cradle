@@ -594,10 +594,20 @@ reclaim_orphans() {
     done
 }
 
+# MongoDB stops when the storage fills up under it, and the game then loses its server mid-session: starting needs some room,
+# and a phone that has none is told so (with the figures) before anything starts.
+need_free_space() {
+    local free_mb minimum=${INFINITE_LOOP_START_FREE_MB:-256}
+    free_mb=$(df -Pk "$base" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }') || true
+    [[ $free_mb =~ ^[0-9]+$ ]] || return 0
+    (( free_mb >= minimum )) || die "No space left on device: ${free_mb} MB free, ${minimum} MB needed to start the server."
+}
+
 guest_start() {
     runtime_control
     [[ ! -e $control/stop ]] || return 0
     reclaim_orphans
+    need_free_space
     for port in 27017 8080 2335 18084; do
         if listening "$port"; then die "Port $port is already in use."; fi
     done
@@ -708,6 +718,7 @@ URL_CHECK
 guest_maintenance() (
     runtime_control
     reclaim_orphans
+    need_free_space
     for port in 27017 8080 2335 18084; do
         if listening "$port"; then die "Port $port is already in use."; fi
     done

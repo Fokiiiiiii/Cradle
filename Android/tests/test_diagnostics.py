@@ -114,7 +114,7 @@ sleep 30 & db_pid=$! relay_pid=$!
 PATH=
 tick_seen=$SECONDS health_due=0
 supervisor_tick
-SECONDS=700
+SECONDS=4000
 supervisor_tick
 kill $db_pid
 """)
@@ -144,6 +144,87 @@ kill $db_pid
                 calls = trace_file.read_text().splitlines()
                 # bash itself and the one background sleep; nothing for the three ticks.
                 self.assertEqual(1, sum("clone" in line or "fork" in line for line in calls), "\n".join(calls))
+
+    def test_the_health_lines_are_written_only_on_a_change_or_once_an_hour(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_bash(f"""
+trace_on=1 logs='{directory}'
+sleep 30 & db_pid=$! relay_pid=$!
+health_due=0 tick_seen=$SECONDS
+supervisor_tick                       # the first check writes
+SECONDS=600; supervisor_tick          # nothing changed: quiet
+SECONDS=1200; supervisor_tick         # still quiet
+relay_restarts_total=1
+SECONDS=1800; supervisor_tick         # a relay restart: written
+SECONDS=2400; supervisor_tick         # quiet again
+kill $db_pid; wait $db_pid || true
+SECONDS=3000; supervisor_tick         # MongoDB is gone: written
+SECONDS=3600; supervisor_tick         # quiet
+SECONDS=6000; supervisor_tick         # quiet: the last lines were written at 3000
+SECONDS=6600; supervisor_tick         # an hour after the last lines: written
+SECONDS=6700; supervisor_tick         # not due yet: nothing is even checked
+""")
+            self.assertEqual(0, result.returncode, result.stderr)
+            ups = [int(m) for m in re.findall(r"\[termux/health\] supervisor up (\d+)s", result.stderr)]
+            self.assertEqual([0, 1800, 3000, 6600], ups, result.stderr)
+            self.assertIn("relay restarts 1", result.stderr)
+            self.assertRegex(result.stderr, r"MongoDB pid \d+: state gone")
+        # The service logs are still checked against their cap on every check, written or not.
+        body = function("health_report")
+        self.assertLess(body.index("cap_service_logs"), body.index("health_signature=$signature"))
+
+    def test_addresses_are_logged_only_as_their_kind_and_port(self):
+        cases = {
+            "http://127.0.0.1:18087": "http://loopback:18087",
+            "socks5://user:secret@192.168.1.20:1080": "socks5://private:1080",
+            "http://10.0.0.5:3128/": "http://private:3128",
+            "http://172.20.1.1:8080": "http://private:8080",
+            "http://172.32.1.1:8080": "http://public:8080",
+            "socks5://100.72.3.4:1080": "socks5://private:1080",
+            "https://203.0.113.9:8443/path?token=abc#frag": "https://public:8443",
+            "https://game.example.com": "https://hostname",
+            "http://localhost:3128": "http://loopback:3128",
+            "http://[::1]:3128": "http://loopback:3128",
+            "http://[fd12:3456::1]:3128": "http://private:3128",
+            "http://[fe80::1]:3128": "http://private:3128",
+            "http://[2001:db8::1]:3128": "http://public:3128",
+            "http://[::ffff:192.168.0.2]:80": "http://private:80",
+            "192.168.0.1": "private",
+            "8.8.8.8": "public",
+            "proxy.lan:3128": "hostname:3128",
+            "0.0.0.0:80": "any:80",
+            "": "none",
+            "evil$(x)://h": "?://hostname",
+        }
+        body = "".join("describe_address '%s'; printf '%%s\\n' \"$described\"\n" % value for value in cases)
+        result = self.run_bash(body)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(list(cases.values()), result.stdout.splitlines())
+        sockets = {
+            "0100007F:4E21": "loopback:20001",
+            "00000000:0050": "any:80",
+            "0101A8C0:1F90": "private:8080",
+            "08080808:0035": "public:53",
+            "00000000000000000000000001000000:0CA7": "loopback:3239",
+            "00000000000000000000000000000000:4E24": "any:20004",
+            "0000000000000000FFFF00000100007F:4E21": "loopback:20001",
+            "0000000000000000FFFF00000202A8C0:0050": "private:80",
+            "000080FE00000000FF0000003412CDAB:0050": "private:80",
+            "B80D0120000000000000000001000000:01BB": "public:443",
+        }
+        body = "".join("describe_proc_address '%s'; printf '%%s\\n' \"$described\"\n" % value for value in sockets)
+        result = self.run_bash(body)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(list(sockets.values()), result.stdout.splitlines())
+        # The port owner report and the outbound proxy line go through them, not raw.
+        self.assertIn("describe_proc_address \"$local_address\"", function("port_owner"))
+        self.assertNotIn("$local_address state", function("port_owner"))
+        relay_spawn = function("relay_spawn")
+        self.assertIn('describe_address "$outbound_proxy"', relay_spawn)
+        self.assertIn("upstream $described", relay_spawn)
+        # Nothing in them starts a process: port_owner runs while a start is failing, the banners on every start.
+        for name in ("address_category", "describe_address", "describe_proc_address"):
+            self.assertNotRegex(function(name), r"\$\((?!\()|<\(|`")
 
     def test_a_failure_logs_where_it_happened_and_ends_with_the_lines_the_launcher_reads(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -211,20 +292,55 @@ outer
             self.run_bash(function("cap_command_log") + f"\nwork_log='{log}' command_log_cap=100000\ncap_command_log\n")
             self.assertEqual(before, log.read_bytes())
 
+    def test_a_command_log_cut_while_tee_appends_keeps_growing_in_the_same_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "start-cradle.log"
+            log.write_bytes(b"banner\n" + b"y" * 200_000 + b"\n")
+            result = self.run_bash(function("cap_command_log") + f"""
+work_log='{log}' command_log_cap=100000
+# What the wrapper does: tee -a keeps one descriptor, opened with O_APPEND, for the whole command.
+( for i in $(seq 1 400); do echo "line $i"; sleep .005; done ) | tee -a "$work_log" > /dev/null &
+writer=$!
+sleep .3
+cap_command_log
+wait $writer
+""")
+            self.assertEqual(0, result.returncode, result.stderr)
+            kept = log.read_bytes()
+            older = (Path(directory) / "start-cradle.log.1").read_bytes()
+            # Cut in place: the same file, short again, with no hole of zeros where the old end was, and tee's later lines
+            # are in it.
+            self.assertLess(len(kept), 80_000)
+            self.assertNotIn(b"\0", kept)
+            self.assertIn(b"line 400\n", kept)
+            self.assertIn(b"[termux/log] this log reached", kept)
+            self.assertTrue(older.startswith(b"banner\n"))
+            numbers = {int(n) for n in re.findall(rb"line (\d+)\n", older + kept)}
+            # At most the line or two written in the moment between the copy and the cut can be missing.
+            self.assertGreaterEqual(len(numbers), 398)
+        self.assertNotIn("mv ", function("cap_command_log"))
+
     def test_the_environment_banners_run_anywhere_and_hide_credentials(self):
         body = (function("termux_banner") + "\n" + function("guest_banner") + "\n"
                 + "trace_on=1 active=/nonexistent script_dir=/nonexistent app=/nonexistent\n"
-                + "termux_banner relay-only 'https://user:pw@example.com/?key=secret'\nguest_banner start\n")
+                + "termux_banner relay-only 'https://user:pw@example.com/?key=secret'\n"
+                + "guest_banner start 'socks5://bob:pw@192.168.1.5:1080'\n")
         result = self.run_bash(body)
         self.assertEqual(0, result.returncode, result.stderr)
         lines = result.stderr.splitlines()
         self.assertTrue(all(LINE.match(line) for line in lines), result.stderr)
-        for expected in ("[termux/env] setup.sh relay-only https://<user>@example.com/?<removed>", "[termux/env] Android:",
+        for expected in ("[termux/env] setup.sh relay-only https://hostname", "[termux/env] Android:",
                          "[termux/env] kernel:", "[termux/env] CPU:", "[termux/env] memory:", "[termux/env] storage:",
                          "[termux/env] limits:", "[termux/env] PATH=", "[termux/env] guest command: start"):
             self.assertIn(expected, result.stderr)
         self.assertNotIn("pw@", result.stderr)
         self.assertNotIn("secret", result.stderr)
+        self.assertNotIn("example.com", result.stderr)
+        self.assertIn("[termux/env] guest command: start socks5://private:1080", result.stderr)
+        # A stuck shared storage cannot hold a start up for long.
+        banner = function("termux_banner")
+        self.assertNotRegex(banner, r"timeout ([3-9]|\d\d)")
+        self.assertEqual(2, banner.count("timeout 2 df"))
         # The guest banner reads files only: under proot every program start is slow.
         self.assertNotRegex(function("guest_banner"), r"\$\((?!\s*\[\[)(?!ulimit)(?!umask)")
 

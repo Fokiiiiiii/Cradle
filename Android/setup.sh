@@ -84,6 +84,73 @@ redact_url() {
     [[ $redacted != *[?#]* ]] || redacted="${redacted%%[?#]*}?<removed>"
     return 0
 }
+# Proxy, server and socket addresses can tell who the user is or which network and servers they use, and the logs are shared
+# for support. So the logs say only what kind of address it was: its scheme, its port and one of loopback, private (RFC 1918,
+# carrier-grade NAT, link-local, IPv6 unique-local), any (the unspecified address), public (any other IP), hostname (a name,
+# which is not looked up) or none. Builtins only.
+# Sets category to that kind for the host $1 (an IPv4 or IPv6 address, or a name).
+address_category() {
+    local host=${1,,} first second
+    category=hostname
+    if [[ -z $host ]]; then
+        category=none
+    elif [[ $host == localhost || $host == localhost. ]]; then
+        category=loopback
+    elif [[ $host =~ ^([0-9]{1,3})\.([0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+        first=$(( 10#${BASH_REMATCH[1]} )) second=$(( 10#${BASH_REMATCH[2]} ))
+        if (( first == 127 )); then category=loopback
+        elif (( first == 0 )); then category=any
+        elif (( first == 10 || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168) \
+            || (first == 169 && second == 254) || (first == 100 && second >= 64 && second <= 127) )); then category=private
+        else category=public; fi
+    elif [[ $host == *:* ]]; then
+        if [[ $host =~ ^::ffff:([0-9.]+)$ ]]; then address_category "${BASH_REMATCH[1]}"
+        elif [[ $host == ::1 || $host == 0:0:0:0:0:0:0:1 ]]; then category=loopback
+        elif [[ $host == :: || $host == 0:0:0:0:0:0:0:0 ]]; then category=any
+        elif [[ $host =~ ^f[cd][0-9a-f]{2}: || $host =~ ^fe[89ab][0-9a-f]: ]]; then category=private
+        elif [[ $host =~ ^[0-9a-f:.]+$ ]]; then category=public
+        else category=invalid; fi
+    fi
+    return 0
+}
+# Sets described to "SCHEME://KIND:PORT" for a URL, "KIND:PORT" for HOST:PORT and "KIND" for a bare host, without the user,
+# password, host, path or query.
+describe_address() {
+    local value=$1 scheme= host port=
+    if [[ $value == *://* ]]; then
+        scheme=${value%%://*}
+        [[ $scheme =~ ^[A-Za-z][A-Za-z0-9+.-]{0,15}$ ]] || scheme='?'
+        scheme+=:// value=${value#*://}
+    fi
+    value=${value%%[/?#]*}
+    value=${value##*@}
+    if [[ $value =~ ^\[([^]]*)\](:([0-9]{1,5}))?$ ]]; then host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]}
+    elif [[ $value =~ ^([^:]*):([0-9]{1,5})$ ]]; then host=${BASH_REMATCH[1]} port=${BASH_REMATCH[2]}
+    else host=$value; fi
+    address_category "$host"
+    described=$scheme$category${port:+:$port}
+    return 0
+}
+# Sets described to "KIND:PORT" for an address of /proc/net/tcp or tcp6, such as 0100007F:4E21: the IP in hex, as 32-bit
+# words in the kernel's (little-endian) byte order, then the port in hex.
+describe_proc_address() {
+    local hex=${1%:*} port=${1##*:} host= word
+    hex=${hex^^}
+    if [[ $port =~ ^[0-9A-Fa-f]{1,4}$ ]]; then port=$(( 16#$port )); else port=?; fi
+    if [[ $hex =~ ^[0-9A-F]{8}$ ]]; then
+        host=$(( 16#${hex:6:2} )).$(( 16#${hex:4:2} )).$(( 16#${hex:2:2} )).$(( 16#${hex:0:2} ))
+    elif [[ $hex =~ ^[0-9A-F]{32}$ ]]; then
+        if [[ ${hex:0:24} == 0000000000000000FFFF0000 ]]; then
+            word=${hex:24:8}
+            host=$(( 16#${word:6:2} )).$(( 16#${word:4:2} )).$(( 16#${word:2:2} )).$(( 16#${word:0:2} ))
+        elif [[ $hex == 00000000000000000000000001000000 ]]; then host=::1
+        elif [[ $hex == 00000000000000000000000000000000 ]]; then host=::
+        else word=${hex:0:8} host=${word:6:2}${word:4:2}:${word:2:2}${word:0:2}::; fi
+    fi
+    address_category "$host"
+    described=$category:$port
+    return 0
+}
 # timed LABEL PROGRAM ARGS...: runs a program (never a shell function: inside `||` set -e would not apply to it) and logs when it
 # started, how long it ran and how it ended. Its exit status is returned unchanged.
 timed() {
@@ -149,10 +216,29 @@ services_snapshot() {
         [[ -z $pid ]] || service_line "$1" "$name" "$pid"
     done
 }
-# One line on the machine and one per service. Called by the supervisor every 10 minutes: builtins and /proc only.
+# One line on the machine and one per service. Called by the supervisor every 10 minutes: builtins and /proc only. Each line
+# written to start-cradle.log makes the wrapper copy the whole log to shared storage again, so the lines are written only
+# when what they report has changed (a service's pid, whether it still runs or is stopped or a zombie, the relay restarts)
+# or an hour after the last ones; the first call always writes them. The service logs are checked against their cap each time.
+health_quiet=3600
 health_report() {
-    local load1=? load5=? load15=? tasks=?
+    local load1=? load5=? load15=? tasks=? pid stat state signature=
     health_due=$(( SECONDS + 600 ))
+    cap_service_logs
+    for pid in "${db_pid:-}" "${game_pid:-}" "${relay_pid:-}" "${outbound_pid:-}"; do
+        [[ -n $pid ]] || continue
+        state=gone stat=
+        { read -r stat < "/proc/$pid/stat"; } 2>/dev/null || true
+        [[ -z $stat ]] || state=${stat##*) } state=${state:0:1}
+        # Running, sleeping and waiting on I/O flip from one moment to the next: all of them are "up".
+        case $state in [RSDI]) state=up ;; esac
+        signature+=" $pid:$state"
+    done
+    signature+=" restarts ${relay_restarts_total:-0}"
+    if [[ $signature == "${health_signature:-}" ]] && (( SECONDS < ${health_quiet_until:-0} )); then
+        return 0
+    fi
+    health_signature=$signature health_quiet_until=$(( SECONDS + health_quiet ))
     mem_info
     count_processes
     { read -r load1 load5 load15 tasks _ < /proc/loadavg; } 2>/dev/null || true
@@ -161,7 +247,6 @@ health_report() {
         "${relay_restarts_total:-0}"
     services_snapshot health
     service_line health supervisor "$BASHPID"
-    cap_service_logs
     return 0
 }
 # Logs that are appended to across starts (the services' logs) move to NAME.1, the one copy kept, once over 5 MiB.
@@ -220,7 +305,7 @@ log_tails() {
         done < <(tail -n 40 -- "$file" 2>/dev/null | sed -E \
             -e 's%(://)[^/@[:space:]"]+@%\1<user>@%g' \
             -e 's%((https?|wss?)://[^[:space:]"?#]*)[?#][^[:space:]"]*%\1?<removed>%g' \
-            -e 's%((pass(word)?|pwd|token|secret|cookie|authori[sz]ation|credential|session|signature|sig|key)"?[[:space:]]*[:=][[:space:]]*"?)[^"[:space:],;&}]+%\1<redacted>%Ig')
+            -e 's%((pass(word)?|pwd|token|secret|cookie|authori[sz]ation|credential|session|signature|sig|key)"?[[:space:]]*[:=][[:space:]]*"?)[^"[:space:],;&}]+%\1<redacted>%Ig' 2>/dev/null)
     done
     return 0
 }
@@ -250,14 +335,15 @@ crash_details() {
     log_tails
 }
 # Who holds a TCP port that should be free: the matching sockets in /proc/net/tcp and tcp6 with their state and uid, where Android
-# lets this user read them.
+# lets this user read them. Each socket's address is given only as its kind (loopback, private, any, ...) and port.
 port_owner() {
     local hex file local_address state uid found=
     printf -v hex '%04X' "$1"
     for file in /proc/net/tcp /proc/net/tcp6; do
         { while read -r _ local_address _ state _ _ _ uid _; do
             [[ $local_address == *:"$hex" ]] || continue
-            found+=" ${file##*/} $local_address state $state uid $uid;"
+            describe_proc_address "$local_address"
+            found+=" ${file##*/} $described state $state uid $uid;"
         done < "$file"; } 2>/dev/null || true
     done
     trace port "port $1 is in use:${found:- no socket for it visible in /proc/net (Android can hide the sockets of other apps)};" \
@@ -714,7 +800,7 @@ stop_child() {
             how='SIGTERM, then SIGKILL after 5 s'
             trace stop "$name (pid $pid) still runs 5 s after SIGTERM: sending SIGKILL"
             kill -KILL "$pid" 2>/dev/null || true
-            wait_until_stopped "$pid" 2 || printf 'Could not stop %s (PID %s)\n' "$name" "$pid" >&2
+            wait_until_stopped "$pid" 2 || printf 'Could not stop %s (PID %s)\n' "$name" "$pid" >&2 || true
         fi
     else
         how='nothing (it had already ended)'
@@ -919,8 +1005,8 @@ relay_spawn() {
         listening "$outbound_port" && die "Port $outbound_port is already in use."
         "$app/.venv/bin/python" "$helper" "$outbound_proxy" "$outbound_port" 3>&- 8>&- 9>&- >> "$logs/outbound-proxy.log" 2>&1 &
         outbound_pid=$!
-        redact_url "$outbound_proxy"
-        trace svc "Outbound proxy started: pid $outbound_pid (port $outbound_port, upstream $redacted, helper ${helper#"${app%/*}"/})"
+        describe_address "$outbound_proxy"
+        trace svc "Outbound proxy started: pid $outbound_pid (port $outbound_port, upstream $described, helper ${helper#"${app%/*}"/})"
         wait_listening 'Outbound proxy' "$outbound_pid" 60 "$outbound_port" || die 'Outbound proxy did not start.'
         process_alive "$outbound_pid" || service_exited 'Outbound proxy' "$outbound_pid"
         mode="upstream:http://127.0.0.1:$outbound_port"
@@ -979,11 +1065,13 @@ relay_start() {
     relay_wait
 }
 
+# Stopping the services comes first: the lines on why and how come after it, so that nothing in them can keep a service
+# running. (SIGPIPE is ignored, see supervise_services, so a log line whose reader has gone fails quietly.)
 cleanup_services() {
     local result=$?
     trap - EXIT INT TERM HUP
-    trap '' INT TERM HUP
-    local began request= reason
+    trap '' INT TERM HUP PIPE
+    local began request= reason console= stopping_at=$SECONDS
     trace_clock
     began=$trace_us
     if [[ -n ${stop_signal:-} ]]; then
@@ -998,17 +1086,18 @@ cleanup_services() {
         reason='the command ended'
     fi
     describe_exit "$result"
-    trace stop "shutting down after ${SECONDS}s because of $reason; supervisor $exit_text"
     rm -f -- "$control/runtime-state" || true
     if [[ -n $game_pid ]] && process_alive "$game_pid"; then
-        trace stop "asking AscNet (pid $game_pid) to shut down through its console"
-        timeout 1 bash -c 'printf "shutdown\n"' >&3 || trace stop "AscNet's console did not take the shutdown command"
-        wait_until_stopped "$game_pid" 5 || trace stop "AscNet did not shut down within 5 s of the command"
+        console="; AscNet (pid $game_pid) was asked to shut down through its console"
+        if ! timeout 1 bash -c 'printf "shutdown\n"' >&3; then console+=', which did not take the command'
+        elif ! wait_until_stopped "$game_pid" 5; then console+=' and did not shut down within 5 s'
+        else console+=' and shut down'; fi
     fi
     stop_child AscNet "$game_pid"
     stop_child Relay "$relay_pid"
     stop_child 'Outbound proxy' "$outbound_pid"
     stop_child MongoDB "$db_pid"
+    trace stop "shut down after ${stopping_at}s because of $reason; supervisor $exit_text$console"
     if [[ -n $fifo ]]; then
         exec 3>&-
         rm -f -- "$fifo/commands" || true
@@ -1025,6 +1114,11 @@ supervise_services() {
     relay_args=()
     relay_restarts_total=0 stop_signal= health_due=$(( SECONDS + 600 ))
     trap cleanup_services EXIT
+    # The supervisor's output and log lines go through a pipe (tee, then the launcher's reader). If the far end of it goes
+    # away, a write would kill the supervisor with SIGPIPE, without its EXIT trap, and leave the services running with
+    # nobody to stop them. Ignored, the write just fails. The services inherit this, which changes nothing for them:
+    # MongoDB, .NET and Python ignore SIGPIPE themselves.
+    trap '' PIPE
     trap 'stop_signal=SIGINT; exit 0' INT
     trap 'stop_signal=SIGTERM; exit 0' TERM
     trap 'stop_signal=SIGHUP; exit 0' HUP
@@ -1241,7 +1335,9 @@ guest_maintenance() (
 termux_banner() {
     local arg args=() revision value line key name props= wanted cpus=0 hardware= parts= frequency file zone kind level text
     local -a processes
-    for arg; do redact_url "$arg"; args+=("$redacted"); done
+    for arg; do
+        if [[ $arg == *://* ]]; then describe_address "$arg"; args+=("$described"); else redact_url "$arg"; args+=("$redacted"); fi
+    done
     revision=$(sha256sum -- "$0" 2>/dev/null) || revision=unknown
     trace env "setup.sh ${args[*]} (pid $$, parent $PPID, bash $BASH_VERSION, euid $EUID, script $0 sha256 ${revision:0:16})"
     text=
@@ -1276,7 +1372,10 @@ termux_banner() {
         [[ -r $file ]] || continue
         text=
         while read -r key value _; do
-            case $key in deb|nameserver) redact_url "$value"; text+=" $key $redacted;" ;; esac
+            case $key in
+                deb) redact_url "$value"; text+=" deb $redacted;" ;;
+                nameserver) describe_address "$value"; text+=" nameserver $described;" ;;
+            esac
         done < "$file"
         trace env "${file##*/}:${text:- nothing}"
     done
@@ -1316,8 +1415,12 @@ termux_banner() {
         { read -r kind < "$zone/type" && read -r level < "$zone/temp"; } 2>/dev/null && text+=" $kind=$level;"
     done
     trace env "battery and temperatures:${text:- not readable (Android restricts them)}"
-    text=$(timeout 10 df -Pk "$HOME" "${PREFIX:-/}" /sdcard/Download 2>/dev/null | awk 'NR > 1 { printf " %s: %d of %d MB free;", $6, $4 / 1024, $2 / 1024 }') || true
-    trace env "storage:${text:- df failed}"
+    # Shared storage is a FUSE mount that can be slow to answer, and this runs before every command starts: it gets its own
+    # df, and each df at most 2 seconds, so a stuck /sdcard neither holds the start up nor hides the other two.
+    text=$(timeout 2 df -Pk "$HOME" "${PREFIX:-/}" 2>/dev/null | awk 'NR > 1 { printf " %s: %d of %d MB free;", $6, $4 / 1024, $2 / 1024 }') || true
+    value=$(timeout 2 df -Pk /sdcard/Download 2>/dev/null | awk 'NR > 1 { printf " %s: %d of %d MB free;", $6, $4 / 1024, $2 / 1024 }') || true
+    text+=${value:- /sdcard/Download: no answer within 2 s;}
+    trace env "storage:$text"
     text=
     processes=(/proc/[0-9]*)
     for file in "${processes[@]}"; do
@@ -1343,7 +1446,9 @@ termux_banner() {
 # The same inside the guest, once per guest command: files and builtins only, as every program start is slow under proot.
 guest_banner() {
     local arg args=() key value pretty=unknown version=? tracer=? kernel=? limits mask zone mounts= dir
-    for arg; do redact_url "$arg"; args+=("$redacted"); done
+    for arg; do
+        if [[ $arg == *://* ]]; then describe_address "$arg"; args+=("$described"); else redact_url "$arg"; args+=("$redacted"); fi
+    done
     { while IFS='=' read -r key value; do
         value=${value#\"} value=${value%\"}
         case $key in PRETTY_NAME) pretty=$value ;; VERSION_ID) version=$value ;; esac
@@ -1376,21 +1481,28 @@ trace_filter() {
     if [[ $sample == phase=x ]]; then grep "${flags[@]}" || cat; else cat; fi
 }
 # A command log stays under 3 MiB, so the exported copy (4 MiB at most) holds all of it: past that, the log starts again with
-# its first 64 KiB (the environment and the start of the command), and the rest moves to NAME.1. The pipe that writes it
-# appends (tee -a), so it carries on at the new end.
+# its first 64 KiB (the environment and the start of the command), and the whole of it is copied to NAME.1 first.
+# The wrapper's tee keeps writing to the log meanwhile, so it is cut in place, never replaced. tee opened it with O_APPEND, and
+# each of its writes goes to the end of the file as it is at that moment, so once `cat > LOG` has truncated it and written the
+# new beginning, tee carries on after it. (A file moved into place with mv would be a new file: tee would go on writing to the
+# old, deleted one, and nothing more would reach the log.) The new beginning is made in a separate file before the copy, so
+# that only one quick cat runs between the end of the copy and the truncation: a line tee writes in that moment can be
+# missing, and one written while cat writes can come just before the new beginning instead of after it.
 command_log_cap=$(( 3 << 20 ))
 cap_command_log() {
-    local size
+    local size cut=$work_log.cut
     size=$(stat -c %s -- "$work_log" 2>/dev/null) || return 0
     [[ $size =~ ^[0-9]+$ ]] && (( size > command_log_cap )) || return 0
-    cp -f -- "$work_log" "$work_log.1" 2>/dev/null || return 0
-    : > "$work_log"
     {
-        head -c 65536 -- "$work_log.1"
+        head -c 65536 -- "$work_log"
         printf '\n'
         trace_on=1 trace log "this log reached $(( size >> 10 )) KiB and was trimmed: the lines after its first 64 KiB up to" \
             "here are in ${work_log##*/}.1 in Termux's cache" 2>&1
-    } >> "$work_log" 2>/dev/null || true
+    } > "$cut" 2>/dev/null || { rm -f -- "$cut" 2>/dev/null; return 0; }
+    if cp -f -- "$work_log" "$work_log.1" 2>/dev/null; then
+        cat -- "$cut" > "$work_log" 2>/dev/null || true
+    fi
+    rm -f -- "$cut" 2>/dev/null || true
 }
 
 if [[ ${1:-} == --guest ]]; then

@@ -40,6 +40,9 @@
     <string name="install_failed">설치 실패</string>
     <string name="notify_channel_relay">게임 연결</string>
     <string name="notify_relay_active">게임 연결 중 · 탭하여 열기</string>
+    <string name="notify_channel_alert">게임 서버 문제</string>
+    <string name="notify_server_stopped_title">게임 서버가 중지되었습니다</string>
+    <string name="notify_server_stopped">탭하여 Infinite Loop를 열고 다시 시작하세요.</string>
     <string name="notify_channel_installs">설치</string>
     <string name="notify_install_confirm">탭하여 설치 완료</string>
     <string name="install_failed_detail">설치 실패: %1$s</string>

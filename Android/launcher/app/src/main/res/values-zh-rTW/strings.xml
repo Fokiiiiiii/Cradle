@@ -40,6 +40,9 @@
     <string name="install_failed">安裝失敗</string>
     <string name="notify_channel_relay">遊戲連線</string>
     <string name="notify_relay_active">遊戲連線中 · 點按開啟</string>
+    <string name="notify_channel_alert">遊戲伺服器問題</string>
+    <string name="notify_server_stopped_title">遊戲伺服器已停止</string>
+    <string name="notify_server_stopped">點按開啟 Infinite Loop 並重新啟動。</string>
     <string name="notify_channel_installs">安裝</string>
     <string name="notify_install_confirm">點按以完成安裝</string>
     <string name="install_failed_detail">安裝失敗:%1$s</string>

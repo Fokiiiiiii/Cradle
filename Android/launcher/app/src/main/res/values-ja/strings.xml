@@ -40,6 +40,9 @@
     <string name="install_failed">インストールに失敗しました</string>
     <string name="notify_channel_relay">ゲーム接続</string>
     <string name="notify_relay_active">ゲーム接続中 · タップで開く</string>
+    <string name="notify_channel_alert">ゲームサーバーの問題</string>
+    <string name="notify_server_stopped_title">ゲームサーバーが停止しました</string>
+    <string name="notify_server_stopped">タップして Infinite Loop を開き、もう一度起動してください。</string>
     <string name="notify_channel_installs">インストール</string>
     <string name="notify_install_confirm">タップしてインストールを完了</string>
     <string name="install_failed_detail">インストールに失敗しました: %1$s</string>

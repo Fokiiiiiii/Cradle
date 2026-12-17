@@ -61,6 +61,14 @@ final class ClientPackages {
         return best != null ? best : canonical;
     }
 
+    /** Whether any build of {@code region} is installed. */
+    static boolean installedFor(String region, Collection<String> installed) {
+        for (String candidate : installed) {
+            if (region != null && region.equals(region(candidate))) return true;
+        }
+        return false;
+    }
+
     /** Index of the first region in {@code regions} that has an installed build, or -1. */
     static int detect(String[] regions, Collection<String> installed) {
         for (int index = 0; index < regions.length; index++) {

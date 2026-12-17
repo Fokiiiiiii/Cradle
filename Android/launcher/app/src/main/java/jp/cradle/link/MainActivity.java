@@ -272,6 +272,8 @@ public final class MainActivity extends Activity {
     private boolean accountDeleting;
     private boolean maintenanceRequested;
     private String maintenanceDelete;
+    /** The maintenance that runs now deletes an account (not only lists them): the account screen says which. */
+    private boolean maintenanceDeleting;
     private long maintenanceDeadline;
     private boolean restartStackAfterStop;
     /** A restart from the relay error's fix: once the server is up again, PLAY continues without another tap. */
@@ -642,6 +644,13 @@ public final class MainActivity extends Activity {
         int selectionEnd = typing == null ? 0 : typing.getSelectionEnd();
         if (renderedScreen == Screen.REGION && screen != Screen.REGION) {
             commitAddress();
+            SharedPreferences server = getSharedPreferences("public-server", MODE_PRIVATE);
+            if (AddressDraft.dropped(addressDraft, server.getString("address", ""),
+                    addressDraft != null && RuntimeState.origin(addressDraft.trim()) != null, server.getBoolean("enabled", false))) {
+                // Leaving keeps the saved address; say so instead of dropping the typed one silently.
+                LauncherLog.event("ui", "Typed server address not saved on leaving: not usable (" + addressDraft.trim().length() + " chars)");
+                Toast.makeText(this, R.string.public_address_not_saved, Toast.LENGTH_LONG).show();
+            }
             addressDraft = null;
             addressInsist = false;
         }
@@ -694,6 +703,23 @@ public final class MainActivity extends Activity {
 
     private void addSubScreenBar(CharSequence title) {
         content.addView(w.topBar(title, false, this::goBack, null, getString(R.string.back), null));
+        addScreenError();
+    }
+
+    /**
+     * The current error with its fix button, in one place for every sub-screen that does not draw it next to its own
+     * action (see ScreenErrors): a failed update or a Termux problem is never invisible, and never shown twice.
+     */
+    private void addScreenError() {
+        boolean addressError = errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText;
+        if (errorText == null || !ScreenErrors.shared(screen.name(), addressError)) return;
+        LinearLayout box = w.column();
+        box.setPadding(w.dp(20), w.dp(14), w.dp(20), w.dp(14));
+        TextView error = w.paragraph(errorText, pal.bad);
+        box.addView(error);
+        addErrorFix(box, error);
+        content.addView(box);
+        content.addView(w.divider());
     }
 
     private boolean groupUp(int group) {
@@ -1251,6 +1277,8 @@ public final class MainActivity extends Activity {
         RegionProfile region = selectedRegion();
         boolean installedGame = installed(clientPackage(region));
         boolean busy = clientCdnApplying != null || clientCdnWorking != null;
+        ClientFilesGate.Reason gate = clientFilesGate();
+        boolean ready = gate == ClientFilesGate.Reason.READY;
 
         content.addView(w.section(getString(R.string.client_manage_files)));
         LinearLayout files = padded(8);
@@ -1266,12 +1294,14 @@ public final class MainActivity extends Activity {
             }
             Button next = w.wide(UiKit.PRIMARY, getString(repair ? R.string.client_audit_repair : R.string.client_manage_quick),
                 () -> runClientCdn(region, repair ? "repair" : "quick"));
-            next.setEnabled(!busy);
+            next.setEnabled(ready);
             files.addView(next);
             if (!busy) {
-                files.addView(w.wide(UiKit.LINK, getString(R.string.client_manage_deep),
-                    () -> runClientCdn(region, "check")));
+                Button deep = w.wide(UiKit.LINK, getString(R.string.client_manage_deep), () -> runClientCdn(region, "check"));
+                deep.setEnabled(ready);
+                files.addView(deep);
             }
+            addClientFilesReason(files, gate);
         }
         Button download = w.wide(installedGame ? UiKit.LINK : UiKit.PRIMARY,
             distributionLoading ? getString(R.string.progress_check) : getString(R.string.client_cdn_open), () -> openClientDistribution(region));
@@ -1316,7 +1346,7 @@ public final class MainActivity extends Activity {
         int label = region.name.equals(clientCdnWorking)
             ? R.string.client_manage_preload_check : R.string.client_manage_preload_start;
         Button update = w.wide(UiKit.TONAL, getString(label), () -> fetchClientCdn(region));
-        update.setEnabled(!busy && officialApkState().getInt("session", -1) < 0 && !officialApkWorking && !modBusy);
+        update.setEnabled(ready && officialApkState().getInt("session", -1) < 0);
         updates.addView(update);
         content.addView(updates);
         scheduleClientCdnProgress();
@@ -1324,6 +1354,34 @@ public final class MainActivity extends Activity {
 
     private SharedPreferences officialApkState() {
         return getSharedPreferences("official-apk", MODE_PRIVATE);
+    }
+
+    /** Whether the game-files buttons can run now; the same answer enables them and guards the command. */
+    private ClientFilesGate.Reason clientFilesGate() {
+        boolean termuxInstalled = installed(TERMUX_PACKAGE);
+        return ClientFilesGate.check(clientCdnApplying != null || clientCdnWorking != null,
+            officialApkWorking || modBusy || updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0,
+            termuxInstalled, termuxInstalled && packageDisabled(TERMUX_PACKAGE), termuxStatusReady && runtimeStatusInstalled);
+    }
+
+    /** Why the game-files buttons are disabled, in one line under them, with the button that fixes it when there is one. */
+    private void addClientFilesReason(LinearLayout panel, ClientFilesGate.Reason gate) {
+        int message;
+        ErrorHints.Fix fix = ErrorHints.Fix.NONE;
+        switch (gate) {
+            case TERMUX_MISSING: message = R.string.err_termux_missing; fix = ErrorHints.Fix.SETUP; break;
+            case TERMUX_DISABLED: message = R.string.err_termux_disabled; fix = ErrorHints.Fix.TERMUX_SETTINGS; break;
+            case NO_RUNTIME: message = R.string.client_files_needs_setup; fix = ErrorHints.Fix.SETUP; break;
+            case BUSY: message = R.string.client_files_wait; break;
+            default: return;
+        }
+        TextView reason = w.paragraph(getString(message), fix == ErrorHints.Fix.NONE ? pal.sub : pal.bad);
+        reason.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(reason, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+        if (fix != ErrorHints.Fix.NONE) {
+            ErrorHints.Fix action = fix;
+            panel.addView(w.small(getString(fixLabel(action)), () -> runFix(action)), w.params(Widgets.WRAP, Widgets.WRAP, 8, 0));
+        }
     }
 
     private void chooseGameApks(String requestedPackage, boolean localPatch) {
@@ -1819,8 +1877,12 @@ public final class MainActivity extends Activity {
     }
 
     private void fetchClientCdn(RegionProfile region) {
-        if (clientCdnWorking != null || clientCdnApplying != null || officialApkWorking ||
-                modBusy || updatePhase != Phase.IDLE || startDeadline != 0) return;
+        ClientFilesGate.Reason gate = clientFilesGate();
+        if (gate != ClientFilesGate.Reason.READY) {
+            LauncherLog.event("client", "Update check for " + region.name + " not started: " + gate + busyFlags());
+            render();
+            return;
+        }
         String gamePackage = clientPackage(region);
         android.content.pm.PackageInfo installed;
         try {
@@ -1872,7 +1934,14 @@ public final class MainActivity extends Activity {
 
     private void runClientCdn(RegionProfile region, String operation) {
         if ("repair".equals(operation) && (!region.name.equals(clientAuditRegion) || clientAuditPlan == null)) return;
-        if (clientCdnApplying != null || officialApkWorking || modBusy || updatePhase != Phase.IDLE || !termuxReadyForCommand()) return;
+        ClientFilesGate.Reason gate = clientFilesGate();
+        if (gate != ClientFilesGate.Reason.READY) {
+            // The buttons are disabled with this reason under them; a tap that raced the state change only re-renders.
+            LauncherLog.event("client", "Client files " + (operation == null ? "update" : operation) + " for " + region.name
+                + " not started: " + gate + busyFlags());
+            render();
+            return;
+        }
         String gamePackage = clientPackage(region);
         if (!installed(gamePackage)) {
             setClientNotice(region.name, getString(R.string.client_cdn_install_first), true, operation != null);
@@ -1925,6 +1994,11 @@ public final class MainActivity extends Activity {
             clientCdnOperation = operation;
             clientCdnJob = job;
             clientFilesLastCheck = false;
+            // Kept with its deadline, so a launcher swiped away meanwhile still shows this job (restoreBusyOperations).
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit()
+                .putString(BUSY_CLIENT_FILES + ClientFilesJob.JOB, job)
+                .putString(BUSY_CLIENT_FILES + ClientFilesJob.REGION, region.name)
+                .putString(BUSY_CLIENT_FILES + ClientFilesJob.OPERATION, ClientFilesJob.stored(operation)).apply();
             armBusyDeadline(BUSY_CLIENT_FILES, BusyDeadline.CLIENT_FILES_MS);
             clientCdnProgressRequested = 0;
             clientCdnProgress = null;
@@ -2015,9 +2089,14 @@ public final class MainActivity extends Activity {
         addSubScreenBar(getString(R.string.settings_game_connection));
         content.addView(w.section(getString(R.string.region)));
         content.addView(w.divider());
+        // Each region says whether its game is on the phone, so picking one without it is not a surprise.
+        List<String> clients = installedClients();
         for (int index = 0; index < REGIONS.length; index++) {
             int position = index;
-            content.addView(w.radioRow(REGIONS[index].name, null, index == selectedRegionIndex, () -> chooseRegion(position)));
+            boolean gameInstalled = ClientPackages.installedFor(REGIONS[index].name, clients);
+            content.addView(w.radioRow(REGIONS[index].name,
+                getString(gameInstalled ? R.string.region_installed : R.string.region_not_installed),
+                index == selectedRegionIndex, () -> chooseRegion(position)));
             content.addView(w.divider());
         }
         SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
@@ -2051,9 +2130,8 @@ public final class MainActivity extends Activity {
         body.addView(address);
         hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
         body.addView(hint, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
-        // An invalid address reported by PLAY is the hint above; anything else shows here.
-        boolean addressError = errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText;
-        if (errorText != null && !addressError) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        // Only address problems show here (an invalid address reported by PLAY is the hint above); any other error is
+        // at the top of the screen with its fix button.
         content.addView(body);
         content.addView(w.divider());
         String proxy = outboundProxy();
@@ -2094,17 +2172,19 @@ public final class MainActivity extends Activity {
         addSubScreenBar(getString(R.string.set_account));
         content.addView(w.section(getString(R.string.player)));
         boolean databaseUp = runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null;
+        AccountScreen state = accountScreen(databaseUp);
         AccountGuard.Delete deletion = accountDeletion();
-        boolean canDelete = deletion == AccountGuard.Delete.ALLOWED;
+        boolean canDelete = deletion == AccountGuard.Delete.ALLOWED && !state.busy;
+        addAccountStatus(state);
         SwipeRow.Group group = new SwipeRow.Group();
         content.addView(w.divider());
         for (int index = 0; index < playerNames.size(); index++) {
             String name = playerNames.get(index);
             String label = playerLabels.get(index);
             boolean current = name.equals(playerCurrent);
-            LinearLayout row = w.radioRow(label, null, current, () -> {
-                if (!current) selectPlayer(name);
-            });
+            // A row switches only while the server's database answers; otherwise the status line says what to do.
+            LinearLayout row = w.radioRow(label, null, current, current || !state.rowsEnabled ? null : () -> selectPlayer(name));
+            if (!current && !state.rowsEnabled) row.setAlpha(0.6f);
             // The account in use cannot be deleted, so its row neither slides nor reacts to a long press.
             content.addView(current || !canDelete ? row
                 : new SwipeRow(this, pal, w, row, getString(R.string.un_delete), group, () -> confirmDeleteAccount(name, label)));
@@ -2119,11 +2199,13 @@ public final class MainActivity extends Activity {
         }
         int selected = playerNames.indexOf(playerCurrent);
         if (databaseUp && selected >= 0) {
-            content.addView(w.row(getString(R.string.account_edit), playerCurrent, pal.sub, w.chevronBox(), () -> {
+            LinearLayout edit = w.row(getString(R.string.account_edit), playerCurrent, pal.sub, w.chevronBox(), !state.rowsEnabled ? null : () -> {
                 if (!accountChanging && !playerSyncing && !maintenanceRequested) {
                     showEditAccountDialog(playerUids.get(selected), playerNames.get(selected));
                 }
-            }));
+            });
+            if (!state.rowsEnabled) edit.setAlpha(0.6f);
+            content.addView(edit);
             content.addView(w.divider());
         }
         // With the local server stopped, adding an account starts it: the database comes up with it.
@@ -2134,26 +2216,62 @@ public final class MainActivity extends Activity {
             remote.addView(w.paragraph(getString(R.string.account_remote_managed), pal.sub));
             content.addView(remote);
         } else {
-            content.addView(w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null, () -> {
-                if (databaseUp) showAddAccountDialog();
-                else if (startable) startServerForAccounts();
-            }));
+            boolean addable = !state.busy && (databaseUp || startable);
+            LinearLayout add = w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null,
+                !addable ? null : () -> {
+                    if (databaseUp) showAddAccountDialog();
+                    else if (startable) startServerForAccounts();
+                });
+            if (!addable) add.setAlpha(0.6f);
+            content.addView(add);
         }
         content.addView(w.divider());
         LinearLayout body = padded(14);
-        if (errorText != null) {
-            TextView error = w.paragraph(errorText, pal.bad);
-            body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-            addErrorFix(body, error);
+        // The new account is in the list now: say so here too, not only on the home screen.
+        if (notice != null && notice.equals(getString(R.string.account_created_select))) {
+            body.addView(w.paragraph(notice, pal.ink));
         }
         if (startable) {
             boolean idle = startDeadline == 0 && updatePhase == Phase.IDLE && !maintenanceRequested && !accountChanging && !accountDeleting;
             Button start = w.wide(UiKit.PRIMARY, getString(startDeadline != 0 ? (stopping ? R.string.stopping : R.string.starting)
                 : R.string.start_server), this::startServerForAccounts);
             start.setEnabled(idle);
-            body.addView(start, w.params(Widgets.MATCH, Widgets.WRAP, errorText != null ? 12 : 0, 0));
+            body.addView(start, w.params(Widgets.MATCH, Widgets.WRAP, body.getChildCount() > 0 ? 12 : 0, 0));
         }
         if (body.getChildCount() > 0) content.addView(body);
+    }
+
+    private AccountScreen accountScreen(boolean databaseUp) {
+        boolean creating = accountChanging && getSharedPreferences("account-operation", MODE_PRIVATE).contains("createExpires");
+        return AccountScreen.of(playerSyncing, maintenanceRequested || accountDeleting,
+            maintenanceRequested && maintenanceDelete != null || accountDeleting && maintenanceDeleting,
+            creating, accountChanging, databaseUp, customServer(), startDeadline != 0, playerNames.size() > 1);
+    }
+
+    /** What the account screen is waiting for, in one line with a slim progress bar while it waits. */
+    private void addAccountStatus(AccountScreen state) {
+        int message;
+        switch (state.status) {
+            case LOADING: message = R.string.account_status_loading; break;
+            case OPENING: message = R.string.account_status_opening; break;
+            case CREATING: message = R.string.account_status_creating; break;
+            case DELETING: message = R.string.account_status_deleting; break;
+            case CHANGING: message = R.string.account_status_changing; break;
+            case START_TO_SWITCH: message = R.string.account_start_to_switch; break;
+            default: return;
+        }
+        LinearLayout box = w.column();
+        box.setPadding(w.dp(20), w.dp(4), w.dp(20), w.dp(12));
+        TextView line = w.paragraph(getString(message), state.busy ? pal.ink : pal.sub);
+        line.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        box.addView(line);
+        if (state.busy) {
+            android.widget.ProgressBar progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setIndeterminate(true);
+            progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            box.addView(progress, w.params(Widgets.MATCH, w.dp(4), 8, 0));
+        }
+        content.addView(box);
     }
 
     /** The main screen's Start Server, from the account screen. */
@@ -3016,7 +3134,16 @@ public final class MainActivity extends Activity {
 
     private void selectPlayer(String username, boolean newlyCreated) {
         String password = runtimeState.databasePassword;
-        if (accountChanging || playerSyncing || password == null || runtimeState.mode != RuntimeState.Mode.LOCAL) return;
+        if (accountChanging || playerSyncing || password == null || runtimeState.mode != RuntimeState.Mode.LOCAL) {
+            LauncherLog.event("accounts", "Account switch not started: runtime " + runtimeState.mode + ", database "
+                + (password == null ? "closed" : "open") + (newlyCreated ? " (new account)" : "") + busyFlags());
+            if (newlyCreated) {
+                // The account exists: say so and where to pick it, instead of nothing at all.
+                notice = getString(R.string.account_created_select);
+                render();
+            }
+            return;
+        }
         accountChanging = true;
         render();
         executeIfActive(ACCOUNT_EXECUTOR, () -> {
@@ -3025,6 +3152,8 @@ public final class MainActivity extends Activity {
                 postIfActive(() -> {
                     accountChanging = false;
                     playerCurrent = username;
+                    // "Account created, select it" is done once an account is selected.
+                    if (getString(R.string.account_created_select).equals(notice)) notice = null;
                     record("Account selected");
                     syncPlayers();
                 });
@@ -3176,12 +3305,13 @@ public final class MainActivity extends Activity {
     }
 
     private void clearBusyDeadline(String key) {
-        getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().remove(key).apply();
+        getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().remove(key)
+            .remove(key + ClientFilesJob.JOB).remove(key + ClientFilesJob.REGION).remove(key + ClientFilesJob.OPERATION).apply();
     }
 
     /**
-     * A MOD command or uninstall step still awaited when the process was gone (no saved screen): busy again until its
-     * answer or its deadline, so that a second command cannot start over the first.
+     * A MOD command, game-files job or uninstall step still awaited when the process was gone (no saved screen): busy
+     * again until its answer or its deadline, so that a second command cannot start over the first.
      */
     private void restoreBusyOperations() {
         SharedPreferences deadlines = getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE);
@@ -3203,6 +3333,22 @@ public final class MainActivity extends Activity {
             unBusy = step;
             LauncherLog.event("uninstall", "Uninstall step " + step + " still awaited from an earlier screen: "
                 + seconds(uninstall - now) + " left");
+        }
+        long files = deadlines.getLong(BUSY_CLIENT_FILES, 0);
+        ClientFilesJob job = ClientFilesJob.restore(clientCdnApplying != null, operations.contains(CLIENT_CDN_APPLY_RESULT),
+            deadlines.getString(BUSY_CLIENT_FILES + ClientFilesJob.JOB, null),
+            deadlines.getString(BUSY_CLIENT_FILES + ClientFilesJob.REGION, null),
+            deadlines.getString(BUSY_CLIENT_FILES + ClientFilesJob.OPERATION, null), files, now);
+        if (job != null) {
+            clientCdnApplying = job.region;
+            clientCdnOperation = job.operation;
+            clientCdnJob = job.job;
+            clientCdnProgress = null;
+            clientCdnProgressRequested = 0;
+            clientFilesLastCheck = false;
+            LauncherLog.event("client", "Client files " + (job.operation == null ? "update" : job.operation) + " for " + job.region
+                + " still awaited from an earlier screen: " + seconds(files - now) + " left");
+            scheduleClientCdnProgress();
         }
         checkBusyDeadlines();
     }
@@ -3354,6 +3500,7 @@ public final class MainActivity extends Activity {
         maintenanceDelete = null;
         maintenanceRequested = false;
         accountChanging = accountDeleting = true;
+        maintenanceDeleting = username != null;
         if (maintenanceFlow == null) maintenanceFlow = LogFlow.start(automaticRecovery ? "account-recovery" : "account-delete",
             "maintenance mode reached without a flow of this screen");
         LogFlow.step(maintenanceFlow, "database open in maintenance mode: " + (username == null ? "listing" : "deleting, then listing"));
@@ -3378,6 +3525,7 @@ public final class MainActivity extends Activity {
             postIfActive(() -> {
                 runtimeState = RuntimeState.read("");
                 accountDeleting = accountChanging = false;
+                maintenanceDeleting = false;
                 if (shown != null) showAccounts(shown);
                 if (problem instanceof PlayerAccounts.Refused
                     && ((PlayerAccounts.Refused) problem).reason == PlayerAccounts.Refused.PENDING) {

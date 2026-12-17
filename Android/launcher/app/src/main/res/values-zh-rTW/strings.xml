@@ -195,7 +195,10 @@
     <string name="custom_server_note">開啟後，所選地區的登入會指向下方位址，只啟動中繼，不啟動本機遊戲伺服器。預設關閉。</string>
     <string name="public_address_hint">http://host:port</string>
     <string name="public_address_invalid">請輸入 https://host:port 或 http://[IPv6]:port 格式的位址。</string>
+    <string name="public_address_not_saved">新位址無效，未儲存。</string>
     <string name="region">區域</string>
+    <string name="region_installed">已安裝</string>
+    <string name="region_not_installed">未安裝</string>
     <string name="player">玩家</string>
     <string name="account_add">新增帳號</string>
     <string name="account_add_title">新增帳號</string>
@@ -213,6 +216,12 @@
     <string name="account_delete_busy">伺服器正在執行其他操作。請等完成後再刪除帳號。</string>
     <string name="account_delete_in_game">遊戲連線期間無法刪除帳號。請先停止伺服器。</string>
     <string name="account_remote_managed">帳號由你連線的伺服器管理。</string>
+    <string name="account_status_loading">正在載入帳號…</string>
+    <string name="account_status_opening">正在開啟帳號列表。伺服器未執行，可能需要幾分鐘。</string>
+    <string name="account_status_creating">正在建立帳號…</string>
+    <string name="account_status_deleting">正在刪除帳號…</string>
+    <string name="account_status_changing">正在儲存變更…</string>
+    <string name="account_start_to_switch">請啟動伺服器以切換帳號。</string>
     <string name="theme">主題</string>
     <string name="theme_system">跟隨裝置</string>
     <string name="theme_dark">深色</string>
@@ -353,6 +362,8 @@
     <string name="client_manage_title">遊戲管理</string>
     <string name="client_manage_files">修復官方檔案</string>
     <string name="client_manage_check_help">檢查缺少的檔案並從官方 CDN 補齊。</string>
+    <string name="client_files_needs_setup">請先完成安裝再檢查遊戲檔案。請點按「開始安裝」。</string>
+    <string name="client_files_wait">正在執行其他操作。完成後即可使用這些按鈕。</string>
     <string name="client_manage_updates">預更新後啟動 · %1$s</string>
     <string name="client_manage_update_help">準備預更新，然後啟動遊戲完成更新。</string>
     <string name="client_manage_quick">檢查缺少的檔案</string>

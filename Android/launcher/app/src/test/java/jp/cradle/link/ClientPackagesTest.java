@@ -1,7 +1,9 @@
 package jp.cradle.link;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -87,5 +89,17 @@ public final class ClientPackagesTest {
         assertEquals(-1, ClientPackages.reconcileRegion(REGIONS, Collections.emptyList(), -1));
         assertEquals(4, ClientPackages.reconcileRegion(REGIONS, Collections.singletonList("com.kurogame.haru.hero"), -1));
         assertEquals(0, ClientPackages.reconcileRegion(REGIONS, Collections.singletonList("com.kurogame.punishing.grayraven.en"), 9));
+    }
+
+    @Test
+    public void aRegionCountsAsInstalledWithAnyOfItsBuilds() {
+        java.util.List<String> installed = Arrays.asList("com.herogame.gplay.punishing.grayraven.jp", "com.kurogame.haru.hero",
+            "com.example.other");
+        assertTrue(ClientPackages.installedFor("JP", installed));
+        assertTrue(ClientPackages.installedFor("CN", installed));
+        assertFalse(ClientPackages.installedFor("EN", installed));
+        assertFalse(ClientPackages.installedFor("KR", installed));
+        assertFalse(ClientPackages.installedFor("JP", Collections.emptyList()));
+        assertFalse(ClientPackages.installedFor(null, installed));
     }
 }

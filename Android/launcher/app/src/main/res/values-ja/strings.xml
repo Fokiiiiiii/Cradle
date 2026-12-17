@@ -195,7 +195,10 @@
     <string name="custom_server_note">オンにすると、選んだリージョンのログインを下のアドレスに向け、リレーだけを起動します。ローカルのゲームサーバーは起動しません。初期設定はオフです。</string>
     <string name="public_address_hint">http://host:port</string>
     <string name="public_address_invalid">https://host:port または http://[IPv6]:port の形式で入力してください。</string>
+    <string name="public_address_not_saved">新しいアドレスは正しくないため、保存されませんでした。</string>
     <string name="region">リージョン</string>
+    <string name="region_installed">インストール済み</string>
+    <string name="region_not_installed">未インストール</string>
     <string name="player">プレイヤー</string>
     <string name="account_add">アカウントを追加</string>
     <string name="account_add_title">アカウントを追加</string>
@@ -213,6 +216,12 @@
     <string name="account_delete_busy">サーバーで別の処理が実行中です。終わってから、もう一度アカウントを削除してください。</string>
     <string name="account_delete_in_game">ゲームの接続中はアカウントを削除できません。先にサーバーを停止してください。</string>
     <string name="account_remote_managed">アカウントは接続先のサーバーで管理されます。</string>
+    <string name="account_status_loading">アカウントを読み込み中…</string>
+    <string name="account_status_opening">アカウント一覧を開いています。サーバーが止まっているため、数分かかることがあります。</string>
+    <string name="account_status_creating">アカウントを作成中…</string>
+    <string name="account_status_deleting">アカウントを削除中…</string>
+    <string name="account_status_changing">変更を保存中…</string>
+    <string name="account_start_to_switch">アカウントを切り替えるにはサーバーを起動してください。</string>
     <string name="theme">テーマ</string>
     <string name="theme_system">端末に合わせる</string>
     <string name="theme_dark">ダーク</string>
@@ -353,6 +362,8 @@
     <string name="client_manage_title">ゲーム管理</string>
     <string name="client_manage_files">公式ファイルの修復</string>
     <string name="client_manage_check_help">不足ファイルを調べ、公式CDNから補います。</string>
+    <string name="client_files_needs_setup">ゲームファイルを確認するには、先にセットアップを完了してください。「セットアップ」をタップしてください。</string>
+    <string name="client_files_wait">別の処理を実行中です。終わるとこのボタンを使えるようになります。</string>
     <string name="client_manage_updates">プレリリースで起動　%1$s</string>
     <string name="client_manage_update_help">事前更新を準備してから、ゲームを起動します。</string>
     <string name="client_manage_quick">不足を確認</string>

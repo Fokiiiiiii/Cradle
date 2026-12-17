@@ -206,7 +206,10 @@
     <string name="custom_server_note">When on, the selected region’s login points to the address below and only the relay starts. The local game server does not start. Off by default.</string>
     <string name="public_address_hint">http://host:port</string>
     <string name="public_address_invalid">Enter an address such as https://host:port or http://[IPv6]:port.</string>
+    <string name="public_address_not_saved">The new address wasn\'t saved because it isn\'t valid.</string>
     <string name="region">Region</string>
+    <string name="region_installed">Installed</string>
+    <string name="region_not_installed">Not installed</string>
     <string name="player">Player</string>
     <string name="account_add">Add account</string>
     <string name="account_add_title">Add account</string>
@@ -224,6 +227,12 @@
     <string name="account_delete_busy">Another server task is still running. Wait until it finishes, then delete the account again.</string>
     <string name="account_delete_in_game">Accounts can\'t be deleted while the game is connected. Stop the server first.</string>
     <string name="account_remote_managed">Accounts are managed on the server you connect to.</string>
+    <string name="account_status_loading">Loading accounts…</string>
+    <string name="account_status_opening">Opening the account list. With the server off, this can take a few minutes.</string>
+    <string name="account_status_creating">Creating the account…</string>
+    <string name="account_status_deleting">Deleting the account…</string>
+    <string name="account_status_changing">Saving the change…</string>
+    <string name="account_start_to_switch">Start the server to switch accounts.</string>
     <string name="theme">Theme</string>
     <string name="theme_system">Follow device</string>
     <string name="theme_dark">Dark</string>
@@ -353,6 +362,8 @@
     <string name="client_manage_title">Game management</string>
     <string name="client_manage_files">Official files</string>
     <string name="client_manage_check_help">Check which files are missing and restore them from the official CDN.</string>
+    <string name="client_files_needs_setup">Finish setup to check game files. Tap Set up.</string>
+    <string name="client_files_wait">Another task is running. These buttons work again when it finishes.</string>
     <string name="client_manage_updates">Prerelease · %1$s</string>
     <string name="client_manage_update_help">This prepares a prerelease and opens the game to finish its update.</string>
     <string name="client_manage_quick">Check missing files</string>

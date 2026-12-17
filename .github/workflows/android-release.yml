@@ -577,6 +577,16 @@ jobs:
           name: Infinite-Loop-apk
           path: apk
 
+      - name: Download Termux for the emulator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name=$(gh release view --repo termux/termux-app --json assets --jq '.assets[].name' \
+            | grep -E 'github-debug_x86_64\.apk$' | grep -v 'apt-android-5' | head -n 1)
+          echo "Termux: $name"
+          gh release download --repo termux/termux-app --pattern "$name" --output termux.apk
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -591,7 +601,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash Android/ci/emulator-smoke.sh apk/Infinite-Loop.apk emulator-out
+          script: bash Android/ci/emulator-smoke.sh apk/Infinite-Loop.apk emulator-out termux.apk
 
       - name: Keep the screenshots and log
         if: always()

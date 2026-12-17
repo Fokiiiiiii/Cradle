@@ -2,7 +2,7 @@
 # Launcher smoke test on an emulator: first start, rotation, and the process being killed in the background. There is no
 # Termux here, so the launcher stays on its first setup screen; what this checks is that it never crashes or loses its state.
 set -euo pipefail
-apk=$1 out=$2
+apk=$1 out=$2 termux=${3:-}
 package=jp.cradle.link
 mkdir -p "$out"
 adb install -r "$apk"
@@ -16,14 +16,27 @@ shot() {
     [[ -s $out/$1.xml ]] && grep -o 'text="[^"]\+"' "$out/$1.xml" | sed 's/^text="//; s/"$//' || true
 }
 alive() { adb shell pidof "$package" >/dev/null; }
-# Taps the middle of the element whose text is exactly $1 in a UI dump.
+# Taps the middle of the element whose text is $1 (or, failing that, starts with it) in a UI dump.
 tap_text() {
-    local bounds
-    bounds=$(grep -o "text=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" "$2" 2>/dev/null | head -n 1 \
-        | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]"/\1 \2 \3 \4/') || return 1
-    [[ -n $bounds ]] || return 1
-    set -- $bounds
-    adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+    local point
+    point=$(python3 - "$1" "$2" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+want, dump = sys.argv[1], sys.argv[2]
+try:
+    nodes = list(ET.parse(dump).iter("node"))
+except (OSError, ET.ParseError):
+    raise SystemExit(1)
+for match in (lambda t: t == want, lambda t: t.startswith(want)):
+    for node in nodes:
+        if match(node.get("text", "")):
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+    ) || return 1
+    adb shell input tap $point
 }
 
 launch
@@ -61,6 +74,51 @@ adb shell settings put system user_rotation 0
 sleep 3
 shot 5-rotated-after-restore
 alive || { echo "the launcher died when turned after a restore"; exit 1; }
+
+# With Termux (its x86_64 build, as this emulator runs x86_64): the setup steps a player takes, up to installing the
+# server, which then stops because the server needs a 64-bit ARM phone. This checks the launcher and Termux talk.
+screen_has() { grep -qF "$1" "$out/$2.xml" 2>/dev/null; }
+wait_for_text() {
+    local text=$1 name=$2 seconds=$3
+    for _ in $(seq 1 "$seconds"); do
+        shot "$name" >/dev/null
+        screen_has "$text" "$name" && { shot "$name"; return 0; }
+        sleep 1
+    done
+    shot "$name"
+    return 1
+}
+if [[ -n $termux ]]; then
+    adb install -r "$termux"
+    # Termux asks for storage itself in the pasted command; granting it here keeps the test to the launcher's steps.
+    adb shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE || true
+    adb shell pm grant com.termux android.permission.WRITE_EXTERNAL_STORAGE || true
+    launch
+    wait_for_text "2 · Allow Termux control" 6-termux-installed 20 || { echo "the launcher did not see Termux"; exit 1; }
+    tap_text "2 · Allow Termux control" "$out/6-termux-installed.xml"
+    wait_for_text "Allow" 7-permission-question 15 || { echo "no permission question for Termux control"; exit 1; }
+    tap_text "Allow" "$out/7-permission-question.xml"
+    wait_for_text "3 · Copy command and open Termux" 8-permission-given 20 || { echo "the launcher did not move on after Allow"; exit 1; }
+    tap_text "3 · Copy command and open Termux" "$out/8-permission-given.xml"
+    # Termux unpacks its own system on first start.
+    sleep 90
+    shot 9-termux
+    adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT KEYCODE_V
+    sleep 2
+    adb shell input keyevent KEYCODE_ENTER
+    sleep 15
+    adb exec-out screencap -p > "$out/10-pasted.png"
+    launch
+    shot 11-back-in-launcher
+    if screen_has "4 · I pasted it" 11-back-in-launcher; then
+        tap_text "4 · I pasted it" "$out/11-back-in-launcher.xml"
+    fi
+    # The launcher now asks Termux, installs the server, and is told this phone cannot run it.
+    if ! wait_for_text "64-bit ARM" 12-install-result 600; then
+        echo "the launcher did not reach the server install through Termux"
+        exit 1
+    fi
+fi
 
 adb logcat -d > "$out/logcat.txt"
 if grep -nE "FATAL EXCEPTION|ANR in $package|Process: $package" "$out/logcat.txt"; then

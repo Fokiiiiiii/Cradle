@@ -459,11 +459,19 @@ jobs:
             stop_server again
             # Android can kill the Termux session while the server runs; the next start must clear what was left behind.
             start_server "before the session is killed"
-            kill -KILL "$runner"
+            # Everything on the Termux side goes (the shells and the log pipe); what runs under proot is left behind.
+            pattern="setup.sh"" start"
+            for entry in /proc/[0-9]*; do
+              command=$(tr "\0" " " < "$entry/cmdline" 2>/dev/null) || continue
+              case $command in
+                *"$pattern"*|"tee "*start-cradle.log*) kill -KILL "${entry#/proc/}" 2>/dev/null || true ;;
+              esac
+            done
             sleep 2
+            [[ $(bash "$il" runtime-state | head -n 1) == stopped ]] || { echo "the closed session still holds the runtime"; exit 1; }
             start_server "after the session was killed"
             stop_server "after the session was killed"
-            grep -q "closed Termux session" "$HOME/start.log" || { echo "the second start did not take over"; exit 1; }
+            grep -Eq "closed Termux session|left from an earlier run" "$HOME/start.log" || { echo "the next start did not clear what was left behind"; exit 1; }
             begin=$SECONDS
             if ! timeout 3000 bash "$HOME/pkg/setup.sh" install "$HOME/pkg/server-arm64.tar.gz" "$version" > "$HOME/install.log" 2>&1; then
               echo "installing over an existing install failed"; exit 1

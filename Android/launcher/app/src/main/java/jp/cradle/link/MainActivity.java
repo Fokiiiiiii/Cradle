@@ -261,6 +261,11 @@ public final class MainActivity extends Activity {
     private String errorReport;
     /** The errorText whose entrance animation already played, so a re-render does not replay it. */
     private String errorAnimated;
+    /** The custom-server address as typed on the region screen; saved only once usable (see {@link #commitAddress}). */
+    private String addressDraft;
+    private EditText addressField;
+    /** The user tried to turn the custom server on without a usable address: the hint shows even for an empty field. */
+    private boolean addressInsist;
     private String notice;
     private ModSelection pendingModSelection;
     private boolean modBusy;
@@ -546,6 +551,17 @@ public final class MainActivity extends Activity {
         runtimePercent = null;
         runtimePhases = null;
         int offset = renderedScreen == screen ? scroll.getScrollY() : 0;
+        // A re-render of the region screen keeps the address being typed where it was: text, cursor and focus.
+        EditText typing = renderedScreen == Screen.REGION && screen == Screen.REGION ? addressField : null;
+        boolean refocus = typing != null && typing.hasFocus();
+        int selectionStart = typing == null ? 0 : typing.getSelectionStart();
+        int selectionEnd = typing == null ? 0 : typing.getSelectionEnd();
+        if (renderedScreen == Screen.REGION && screen != Screen.REGION) {
+            commitAddress();
+            addressDraft = null;
+            addressInsist = false;
+        }
+        addressField = null;
         content.removeAllViews();
         switch (screen) {
             case SETTINGS: renderSettings(); break;
@@ -563,6 +579,11 @@ public final class MainActivity extends Activity {
             default:
                 if (fullScreenWizard) renderWizard();
                 else renderMain();
+        }
+        if (refocus && addressField != null) {
+            int length = addressField.length();
+            addressField.requestFocus();
+            addressField.setSelection(Math.min(Math.max(selectionStart, 0), length), Math.min(Math.max(selectionEnd, 0), length));
         }
         if (renderedScreen != screen && UiKit.animationsEnabled(this)) {
             // Forward slides in from the right, back from the left, anything else only fades: the motion says which way
@@ -1958,10 +1979,12 @@ public final class MainActivity extends Activity {
         for (int index = 0; index < REGIONS.length; index++) {
             int position = index;
             content.addView(w.radioRow(REGIONS[index].name, null, index == selectedRegionIndex, () -> {
+                if (position == selectedRegionIndex) return;
                 stopRelayVpn();
                 selectedRegionIndex = position;
                 getPreferences(MODE_PRIVATE).edit().putString("regionPackage", REGIONS[position].packageName).apply();
                 refreshWizard();
+                if (typingAddress()) render();
             }));
             content.addView(w.divider());
         }
@@ -1969,17 +1992,42 @@ public final class MainActivity extends Activity {
         boolean enabled = prefs.getBoolean("enabled", false);
         LinearLayout body = padded(18);
         EditText address = accountField(getString(R.string.public_address_hint));
-        address.setText(prefs.getString("address", ""));
-        address.setEnabled(enabled);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        address.setText(typedAddress());
+        TextView hint = w.paragraph(getString(R.string.public_address_invalid), pal.bad);
+        hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         address.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
             @Override public void afterTextChanged(android.text.Editable text) {
-                prefs.edit().putString("address", text.toString().trim()).apply();
-                stopRelayVpn();
+                // Nothing is saved or stopped per keystroke: the address is committed when typing ends.
+                addressDraft = text.toString();
+                hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
             }
         });
+        address.setOnEditorActionListener((view, action, event) -> {
+            if (view == addressField) commitAddress();
+            return false;
+        });
+        address.setOnFocusChangeListener((view, focused) -> {
+            if (!focused && view == addressField) commitAddress();
+        });
+        addressField = address;
         content.addView(w.toggleRow(getString(R.string.custom_server), getString(R.string.custom_server_note), enabled, checked -> {
+            commitAddress();
+            if (checked && RuntimeState.origin(typedAddress().trim()) == null) {
+                // Never on without a usable address: PLAY would only fail. The toggle stays off and the field asks.
+                addressInsist = true;
+                render();
+                EditText field = addressField;
+                if (field != null) {
+                    field.requestFocus();
+                    field.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                        .showSoftInput(field, 0));
+                }
+                return;
+            }
             prefs.edit().putBoolean("enabled", checked).apply();
             stopRelayVpn();
             errorText = null;
@@ -1987,7 +2035,11 @@ public final class MainActivity extends Activity {
         }));
         content.addView(w.divider());
         body.addView(address);
-        if (errorText != null) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
+        body.addView(hint, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
+        // An invalid address reported by PLAY is the hint above; anything else shows here.
+        boolean addressError = errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText;
+        if (errorText != null && !addressError) body.addView(w.paragraph(errorText, pal.bad), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
         content.addView(body);
         content.addView(w.divider());
         String proxy = outboundProxy();
@@ -2229,6 +2281,37 @@ public final class MainActivity extends Activity {
     private String customAddress() {
         String value = getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "").trim();
         return RuntimeState.origin(value);
+    }
+
+    /** The address the region screen shows: what is being typed, else the saved one. */
+    private String typedAddress() {
+        return addressDraft != null ? addressDraft
+            : getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "");
+    }
+
+    private boolean addressHintShown() {
+        String text = typedAddress().trim();
+        return RuntimeState.origin(text) == null && (!text.isEmpty() || addressInsist || customServer());
+    }
+
+    /**
+     * Saves the typed address once typing ends (done, focus leaving, leaving the screen or the app), and only if it is
+     * usable, or empty while the custom server is off. A running relay stops only when the address it serves changed.
+     */
+    private void commitAddress() {
+        if (addressDraft == null) return;
+        String text = addressDraft.trim();
+        SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean("enabled", false);
+        if (RuntimeState.origin(text) == null && !(text.isEmpty() && !enabled)) return;
+        if (text.equals(prefs.getString("address", "").trim())) return;
+        String before = customAddress();
+        prefs.edit().putString("address", text).apply();
+        if (errorFix == ErrorHints.Fix.SERVER_ADDRESS && errorText != null && errorText == errorFixText) errorText = null;
+        if (enabled && !java.util.Objects.equals(before, customAddress())) {
+            record("Custom server address changed");
+            stopRelayVpn();
+        }
     }
 
     // Counts the server as ready when the services this mode needs are up.
@@ -3161,7 +3244,13 @@ public final class MainActivity extends Activity {
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
         fullScreenWizard = ApkResourceSwap.get(this) == null && (pending || noClient || setupFinished);
         if (dependencyBusy) wizardStep = SetupFlow.Step.BUSY;
-        render();
+        // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
+        // keyboard; taps on that screen still render themselves.
+        if (!typingAddress()) render();
+    }
+
+    private boolean typingAddress() {
+        return screen == Screen.REGION && renderedScreen == Screen.REGION && addressField != null && addressField.hasFocus();
     }
 
     private void checkTermuxStatus() {
@@ -3355,8 +3444,7 @@ public final class MainActivity extends Activity {
     private boolean beginPlay() {
         if (updatePhase != Phase.IDLE || startDeadline != 0 || accountDeleting || maintenanceRequested || accountChanging) return false;
         if (!servicesReady() && customServer() && customAddress() == null) {
-            errorText = getString(R.string.public_address_invalid);
-            render();
+            reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return false;
         }
         if (preloadPlayRegion != null && !servicesReady()
@@ -3591,8 +3679,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!stopRequested && customServer() && customAddress() == null) {
-            errorText = getString(R.string.public_address_invalid);
-            render();
+            reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return;
         }
         boolean replace = !stopRequested && onlineServices > 0 && !servicesReady() && !remoteStopped();
@@ -3619,9 +3706,8 @@ public final class MainActivity extends Activity {
         }
         String target = customAddress();
         if (!stopRequested && customServer() && target == null) {
-            errorText = getString(R.string.public_address_invalid);
             playStep = 0;
-            render();
+            reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return;
         }
         String proxy = outboundProxy();
@@ -3821,7 +3907,7 @@ public final class MainActivity extends Activity {
     private void addErrorFix(LinearLayout parent, TextView message) {
         // On the MOD screen the button that applies them is already there.
         ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
-            ? ErrorHints.Fix.NONE : errorFix;
+            || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION ? ErrorHints.Fix.NONE : errorFix;
         View button = null;
         if (errorText != null && errorText == errorFixText && errorReport != null) {
             String report = errorReport;
@@ -3842,6 +3928,7 @@ public final class MainActivity extends Activity {
                 : fix == ErrorHints.Fix.TERMUX_BATTERY ? R.string.fix_termux_battery
                 : fix == ErrorHints.Fix.RESTART_SERVER ? R.string.fix_restart_server
                 : fix == ErrorHints.Fix.MODS ? R.string.fix_open_mods
+                : fix == ErrorHints.Fix.SERVER_ADDRESS ? R.string.fix_server_address
                 : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
@@ -3920,6 +4007,10 @@ public final class MainActivity extends Activity {
                 case MODS:
                     errorText = null;
                     go(Screen.MOD);
+                    break;
+                case SERVER_ADDRESS:
+                    errorText = null;
+                    go(Screen.REGION);
                     break;
                 case SETUP:
                     // Back to the guided setup, even after "Skip setup": it shows the one step that is missing.
@@ -4826,6 +4917,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        commitAddress();
         getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
         visible = false;
         lastServiceCheckAt = 0;

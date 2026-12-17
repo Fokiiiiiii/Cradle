@@ -82,6 +82,7 @@
     <string name="err_generic">問題が発生しました。もう一度お試しください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
     <string name="fix_restart_server">サーバーを再起動</string>
     <string name="fix_open_mods">MOD設定を開く</string>
+    <string name="fix_server_address">サーバーアドレスを直す</string>
     <string name="err_vpn_denied">Androidがゲーム接続を許可しませんでした。「プレイ」をタップして「OK」を選んでください。ダイアログが出ない場合は他アプリの常時接続VPNが妨げています。「VPN設定」をタップしてオフにしてください。</string>
     <string name="err_vpn_revoked">別のVPNアプリが接続を奪いました。「VPN設定」でそのVPNをオフにしてから「プレイ」をタップしてください。</string>
     <string name="err_server_dropped">プレイ中にゲームサーバーが止まりました。Android が電池節約のために Termux を閉じた可能性があります。Termux をバックグラウンドで動かせるようにしてから「サーバーを起動」をタップしてください。</string>

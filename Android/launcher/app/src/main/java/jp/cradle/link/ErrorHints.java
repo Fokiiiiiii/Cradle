@@ -42,13 +42,14 @@ final class ErrorHints {
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
     enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY,
-        RESTART_SERVER, MODS }
+        RESTART_SERVER, MODS, SERVER_ADDRESS }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
         int hint = messageFor(code, detail);
         if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
         if (hint == R.string.err_mod_gate) return Fix.MODS;
+        if (hint == R.string.public_address_invalid) return Fix.SERVER_ADDRESS;
         if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
         if (hint == R.string.err_termux_blocked) return Fix.OPEN_TERMUX;

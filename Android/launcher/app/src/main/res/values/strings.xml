@@ -90,6 +90,7 @@
     <string name="err_generic">Something went wrong. Try again. If it happens again, tap Export Logs and send the file.</string>
     <string name="fix_restart_server">Restart Server</string>
     <string name="fix_open_mods">Open MOD settings</string>
+    <string name="fix_server_address">Edit server address</string>
     <string name="err_vpn_denied">Android did not allow the game connection. Tap Play and choose OK. If no dialog appears, another app\'s always-on VPN is blocking it: tap VPN settings and turn it off.</string>
     <string name="err_vpn_revoked">Another VPN app took over the connection. Turn that VPN off in VPN settings, then tap Play.</string>
     <string name="err_server_dropped">The game server stopped while you played. Android likely closed Termux to save battery. Let Termux run in the background, then tap Start Server.</string>

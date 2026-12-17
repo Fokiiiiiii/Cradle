@@ -82,6 +82,7 @@
     <string name="err_generic">문제가 발생했습니다. 다시 시도하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
     <string name="fix_restart_server">서버 다시 시작</string>
     <string name="fix_open_mods">모드 설정 열기</string>
+    <string name="fix_server_address">서버 주소 수정</string>
     <string name="err_vpn_denied">Android가 게임 연결을 허용하지 않았습니다. 플레이를 탭하고 확인을 선택하세요. 대화상자가 나오지 않으면 다른 앱의 상시 VPN이 막고 있습니다. VPN 설정을 탭해 끄세요.</string>
     <string name="err_vpn_revoked">다른 VPN 앱이 연결을 가져갔습니다. VPN 설정에서 그 VPN을 끈 뒤 플레이를 탭하세요.</string>
     <string name="err_server_dropped">플레이 중에 게임 서버가 멈췄습니다. Android가 배터리를 아끼려고 Termux를 닫았을 수 있습니다. Termux가 백그라운드에서 실행되도록 허용한 뒤 서버 시작을 탭하세요.</string>

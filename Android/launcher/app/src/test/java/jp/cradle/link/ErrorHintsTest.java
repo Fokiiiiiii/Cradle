@@ -102,6 +102,12 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void anUnusableCustomServerAddressOffersTheServerSettings() {
+        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
+        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("PUBLIC_ADDRESS", null));
+    }
+
+    @Test
     public void anUpdateWithNoPublishedBuildInformationSaysSo() {
         assertEquals(R.string.server_update_unavailable, ErrorHints.messageFor("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE));
         assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("UPDATE_FAILED", ErrorHints.UPDATE_INFO_UNAVAILABLE));

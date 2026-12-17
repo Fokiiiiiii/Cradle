@@ -82,6 +82,7 @@
     <string name="err_generic">出现了问题。请再试一次。如果再次发生，请点按“导出日志”并发送文件。</string>
     <string name="fix_restart_server">重新启动服务器</string>
     <string name="fix_open_mods">打开模组设置</string>
+    <string name="fix_server_address">修改服务器地址</string>
     <string name="err_vpn_denied">Android 未允许游戏连接。请点按“开始游戏”并选择“确定”。如果没有弹出对话框，说明其他应用的始终开启 VPN 在阻止：请点按“VPN 设置”将其关闭。</string>
     <string name="err_vpn_revoked">另一个 VPN 应用接管了连接。请在“VPN 设置”中关闭该 VPN，然后点按“开始游戏”。</string>
     <string name="err_server_dropped">游戏时游戏服务器停止了。Android 可能为了省电关闭了 Termux。请允许 Termux 在后台运行，然后点按“启动服务器”。</string>

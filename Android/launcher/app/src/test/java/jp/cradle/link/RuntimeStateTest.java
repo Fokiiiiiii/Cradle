@@ -33,7 +33,9 @@ public class RuntimeStateTest {
         assertTrue(RuntimeState.read("remote\nhttps://example.org/\n").matches(true, RuntimeState.origin("https://example.org")));
         assertTrue(ModSelection.gateMatches("remote|https://example.org", true, true, RuntimeState.origin("https://example.org/")));
         for (String invalid : new String[] {"http://a:65536", "http://a:0", "http://a:", "http://a:443//", "http://a:443/path",
-            "http://[2001:::1]", "http://[fe80::1%eth0]", "http://a?key=1", "http://user@a", "file://a"}) {
+            "http://[2001:::1]", "http://[fe80::1%eth0]", "http://a?key=1", "http://user@a", "file://a",
+            // What the address field holds part-way through typing: never saved, never turns the custom server on.
+            "", "h", "http", "http:", "http://", "example.org", "example.org:8080", "http://[::1"}) {
             assertNull(invalid, RuntimeState.origin(invalid));
         }
     }

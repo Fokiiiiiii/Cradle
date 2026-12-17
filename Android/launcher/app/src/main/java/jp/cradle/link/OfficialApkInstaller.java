@@ -55,6 +55,26 @@ final class OfficialApkInstaller {
         return "com.herogame.gplay.punishing.grayraven.jp".equals(packageName) ? JAPAN_PLAY_SIGNER : "";
     }
 
+    /**
+     * The certificate of the build Google Play installed, or "" when the game is missing, came from elsewhere or has
+     * more than one signer. Play installs only the publisher's build, so APKs from that publisher must match it.
+     */
+    static String storeSigner(Context context, String packageName) {
+        PackageInfo info = installed(context, packageName);
+        if (info == null || info.signingInfo == null || info.signingInfo.hasMultipleSigners()
+                || info.signingInfo.getApkContentsSigners().length != 1) return "";
+        try {
+            PackageManager manager = context.getPackageManager();
+            String installer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? manager.getInstallSourceInfo(packageName).getInstallingPackageName()
+                : manager.getInstallerPackageName(packageName);
+            if (!"com.android.vending".equals(installer)) return "";
+            return hexDigest(info.signingInfo.getApkContentsSigners()[0].toByteArray());
+        } catch (PackageManager.NameNotFoundException | GeneralSecurityException | RuntimeException unknown) {
+            return "";
+        }
+    }
+
     static PackageInfo installed(Context context, String name) {
         try {
             return context.getPackageManager().getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES);
@@ -86,13 +106,19 @@ final class OfficialApkInstaller {
             sessionId = AppUpdater.createInstallSession(context, packageName, true);
             try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                 for (Uri uri : inputs) {
-                    FreeSpace.require(declaredLength(context, uri), context.getCacheDir().getUsableSpace());
-                    File selected = File.createTempFile("official-", ".apk", context.getCacheDir());
+                    // The installed game's own files (file:// from its ApplicationInfo) are read in place, never
+                    // copied or deleted; anything picked is copied first, as a provider may hand it out only once.
+                    boolean borrowed = "file".equals(uri.getScheme()) && uri.getPath() != null;
+                    File selected = borrowed ? new File(uri.getPath()) : null;
                     try {
-                        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                            if (input == null) throw new IOException("Cannot open APK");
-                            try (OutputStream output = Files.newOutputStream(selected.toPath())) {
-                                copy(input, output);
+                        if (!borrowed) {
+                            FreeSpace.require(declaredLength(context, uri), context.getCacheDir().getUsableSpace());
+                            selected = File.createTempFile("official-", ".apk", context.getCacheDir());
+                            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                                if (input == null) throw new IOException("Cannot open APK");
+                                try (OutputStream output = Files.newOutputStream(selected.toPath())) {
+                                    copy(input, output);
+                                }
                             }
                         }
                         // An .xapk/.apks bundle (what APK sites hand out) holds the split APKs: stage each, one at a time.
@@ -126,13 +152,13 @@ final class OfficialApkInstaller {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
                                     LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(), nativeMain ? router : null);
-                                    deleteWorkFile(source);
+                                    if (!(borrowed && source == selected)) deleteWorkFile(source);
                                     input = patchedBase;
                                 }
                                 FreeSpace.require(input.length(), context.getCacheDir().getUsableSpace());
                                 signed = File.createTempFile("local-signed-", ".apk", context.getCacheDir());
                                 LocalSdkApk.sign(input, signed, localKey);
-                                deleteWorkFile(input);
+                                if (!(borrowed && input == selected)) deleteWorkFile(input);
                                 Part verified = inspect(signed, installSigner, Build.VERSION.SDK_INT);
                                 if (!part.packageName().equals(verified.packageName()) ||
                                         !part.split().equals(verified.split()) || part.version() != verified.version()) {
@@ -140,13 +166,13 @@ final class OfficialApkInstaller {
                                 }
                                 writePart(session, verified);
                             } finally {
-                                source.delete();
+                                if (!(borrowed && source == selected)) source.delete();
                                 if (patchedBase != null) patchedBase.delete();
                                 if (signed != null) signed.delete();
                             }
                         }
                     } finally {
-                        selected.delete();
+                        if (!borrowed && selected != null) selected.delete();
                     }
                 }
             }

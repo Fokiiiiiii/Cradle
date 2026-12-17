@@ -30,6 +30,7 @@
     <string name="downloading_dep_mb">正在下载 %1$s · %2$d MB</string>
     <string name="download_failed">下载失败。将打开 %1$s 的下载页面</string>
     <string name="allow_install">请允许从 Infinite Loop 安装应用,然后再点一次</string>
+    <string name="allow_install_return">请允许从 Infinite Loop 安装应用,然后回到这里,之后会自动继续。</string>
     <string name="copied_paste">已复制。请粘贴到 Termux 并按回车</string>
     <string name="error_copied">已复制错误详情。请粘贴到求助消息中。</string>
     <string name="client_not_found">未找到 %1$s 客户端</string>

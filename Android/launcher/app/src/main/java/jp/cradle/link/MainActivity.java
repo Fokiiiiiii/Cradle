@@ -1240,12 +1240,25 @@ public final class MainActivity extends Activity {
         }
         officialApkState().edit().remove("staged").apply();
         if (!getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
+            getSharedPreferences("setup", MODE_PRIVATE).edit()
+                .putString("installAfterAllow", (localPatch ? "local-apk:" : "official-apk:") + requestedPackage).apply();
             openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
         String signer = OfficialApkInstaller.knownSigner(packageName);
+        // No certificate to type when Google Play installed the game (Play only installs the publisher's build),
+        // or when this phone already prepared that game with a certificate the user gave once.
+        if (signer.isEmpty()) signer = OfficialApkInstaller.storeSigner(this, packageName);
+        if (signer.isEmpty()) signer = officialSigners().getString(packageName, "");
         if (!signer.isEmpty()) {
+            // The official game is already on the phone: patch its own APK files, nothing to find or pick.
+            List<Uri> own = localPatch ? installedOfficialApks(packageName, signer) : List.of();
+            if (!own.isEmpty()) {
+                record("Local APK from the installed game: " + own.size() + " file(s)");
+                stageGameApks(packageName, signer, true, own);
+                return;
+            }
             openOfficialApkPicker(packageName, signer, localPatch);
             return;
         }
@@ -1294,6 +1307,33 @@ public final class MainActivity extends Activity {
             files.add(result.getData());
         }
         if (files.isEmpty()) return;
+        stageGameApks(packageName, signer, localPatch, files);
+    }
+
+    /** The installed game's base and split APK files, when that copy is signed with {@code signer}; else empty. */
+    private List<Uri> installedOfficialApks(String packageName, String signer) {
+        android.content.pm.PackageInfo current = OfficialApkInstaller.installed(this, packageName);
+        try {
+            if (current == null || current.applicationInfo == null || !OfficialApkInstaller.hasSigner(current, signer)) {
+                return List.of();
+            }
+        } catch (IOException unreadable) {
+            return List.of();
+        }
+        List<Uri> files = new ArrayList<>();
+        android.content.pm.ApplicationInfo app = current.applicationInfo;
+        if (app.sourceDir == null || !new java.io.File(app.sourceDir).canRead()) return List.of();
+        files.add(Uri.fromFile(new java.io.File(app.sourceDir)));
+        if (app.splitSourceDirs != null) {
+            for (String split : app.splitSourceDirs) {
+                if (split == null || !new java.io.File(split).canRead()) return List.of();
+                files.add(Uri.fromFile(new java.io.File(split)));
+            }
+        }
+        return files;
+    }
+
+    private void stageGameApks(String packageName, String signer, boolean localPatch, List<Uri> files) {
         officialApkWorking = true;
         localApkWorking = localPatch;
         render();
@@ -1316,8 +1356,14 @@ public final class MainActivity extends Activity {
                 });
                 return;
             }
+            officialSigners().edit().putString(packageName, signer).apply();
             offerOfficialInstall(plan);
         });
+    }
+
+    /** The official certificate per game package, kept once an APK set signed with it was prepared. */
+    private SharedPreferences officialSigners() {
+        return getSharedPreferences("official-apk-signers", MODE_PRIVATE);
     }
 
     private synchronized void offerOfficialInstall(OfficialApkInstaller.Plan plan) {
@@ -2898,7 +2944,8 @@ public final class MainActivity extends Activity {
         String tag = availableTag;
         if (tag == null || !canInstallAppUpdate()) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
+            getSharedPreferences("setup", MODE_PRIVATE).edit().putString("installAfterAllow", "app-update").apply();
             openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
@@ -2986,7 +3033,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
             // Coming back with the switch on carries on by itself (onStart); coming back without it asks nothing again.
             getSharedPreferences("setup", MODE_PRIVATE).edit().putString("installAfterAllow", kind.name()).apply();
             openSafely(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
@@ -3055,13 +3102,23 @@ public final class MainActivity extends Activity {
         return directory.getUsableSpace();
     }
 
-    /** Back from "Install unknown apps": carry on with the download the user asked for, once, if the switch is now on. */
+    /** Back from "Install unknown apps": carry on with the install the user asked for, once, if the switch is now on. */
     private void resumeInstallAfterAllow() {
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         String pending = setup.getString("installAfterAllow", null);
         if (pending == null) return;
         setup.edit().remove("installAfterAllow").apply();
         if (!getPackageManager().canRequestPackageInstalls()) return;
+        if (pending.equals("app-update")) {
+            installAppUpdate();
+            return;
+        }
+        for (String prefix : new String[] {"local-apk:", "official-apk:"}) {
+            if (pending.startsWith(prefix) && ClientPackages.region(pending.substring(prefix.length())) != null) {
+                chooseGameApks(pending.substring(prefix.length()), prefix.equals("local-apk:"));
+                return;
+            }
+        }
         for (Dependencies.Kind kind : Dependencies.Kind.values()) {
             if (kind.name().equals(pending) && !installed(kind.packageName)) installDependency(kind);
         }

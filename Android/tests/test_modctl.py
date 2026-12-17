@@ -531,7 +531,7 @@ system_bind=()
         with self.assertRaises(ValueError):
             detected_bundle("../bad.uab\n")
 
-    @unittest.skipUnless(os.name == "posix" and Path("/bin/sleep").is_file(), "Requires a POSIX executable")
+    @unittest.skipUnless(os.name == "posix" and Path("/bin/sleep").is_file() and Path("/proc/self/exe").exists(), "Requires Linux process inspection")
     def test_detector_replaces_a_running_binary_without_truncating_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -540,12 +540,10 @@ system_bind=()
             (matrix / "index").write_bytes(b"index")
             shared = root / "detector-source"
             shared.write_text("#!/bin/sh\nprintf 'e6b53fac297abd1a.uab\\n'\n")
-            executable = root / "detector"
-            # A copy of the shell blocked on stdin; coreutils such as sleep can be one
-            # multi-call binary (uutils on Ubuntu 26.04) that refuses to run under another path.
-            executable.write_bytes(Path(os.path.realpath("/bin/sh")).read_bytes())
+            executable = root / "sleep"
+            executable.write_bytes(Path("/bin/sleep").read_bytes())
             executable.chmod(0o755)
-            process = subprocess.Popen([str(executable), "-c", "read line"], stdin=subprocess.PIPE)
+            process = subprocess.Popen(["sleep", "30"], executable=str(executable))
             try:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
@@ -568,7 +566,6 @@ system_bind=()
                 self.assertIsNone(process.poll())
             finally:
                 process.terminate()
-                process.stdin.close()
                 process.wait()
 
     def test_detector_failure_reports_stderr_and_exit(self):

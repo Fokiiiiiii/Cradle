@@ -4712,6 +4712,7 @@ public final class MainActivity extends Activity {
             }
             text.append(customServer() ? "; custom server" : "").append(")");
         }
+        text.append('\n').append(SystemSnapshot.text(this));
         return text.toString();
     }
 

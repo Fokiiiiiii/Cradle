@@ -95,6 +95,8 @@ bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> <gm:0|1> <lua:0|1
 
 The first time, the app asks you to pick `Download/InfiniteLoop`, where the server writes its logs. By hand, find the same files in that folder, or run `bash ~/.local/share/infinite-loop/setup.sh client-log <package>` to write `client.log`.
 
+The app's own part of the export also holds a snapshot of the phone's state (Android and app versions, memory, storage, battery and power limits, network kind, Termux and game packages and their installers) and the launcher's log from earlier runs: why Android ended earlier processes (Android 11+), crashes, freezes of the screen, memory and heat warnings, network changes and changes to Termux, Shizuku or the game. It holds no account names, phone numbers, device serials, network names or addresses.
+
 ## Publishing a release
 
 Releases are built by the **Android release** workflow, which signs the APK, tags the release `android-v<version>` and attaches `Infinite-Loop.apk`, `SHA256SUMS` and `Infinite-Loop-Android.zip`. The app's updater only offers releases with that tag and those assets.

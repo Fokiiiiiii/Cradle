@@ -201,6 +201,8 @@ public final class MainActivity extends Activity {
     /** Back from Termux with the command copied and Termux not yet ready: a status answer then starts the install. */
     private boolean installWhenTermuxAnswers;
     private final Runnable bootstrapCheckTimeout = () -> {
+        LauncherLog.event("timer", "Bootstrap check fired after " + timerAge("bootstrap")
+            + (installAfterStatus ? ": Termux has not answered the status check" : ": Termux already answered"));
         if (!installAfterStatus) return;
         installAfterStatus = false;
         errorText = getString(R.string.err_bootstrap_not_run);
@@ -305,6 +307,9 @@ public final class MainActivity extends Activity {
             if (destroyed || updatePhase != Phase.INSTALLING) return;
             long expires = runtimeUpdate.expires();
             if (expires <= System.currentTimeMillis()) {
+                LauncherLog.event("timer", "Runtime update deadline passed after "
+                    + seconds(SystemClock.elapsedRealtime() - updateStartedAt) + " (step: " + clip(updateDetail, 120)
+                    + ", install phase " + installPhase + ")");
                 finishRuntimeUpdate(false, "Runtime update timed out");
                 return;
             }
@@ -361,13 +366,17 @@ public final class MainActivity extends Activity {
     }
 
     private final Runnable accountCreateTimeout = () -> {
+        LauncherLog.event("timer", "Account creation got no answer after " + timerAge("accountCreate"));
         finishAccountCreate();
         playerSynced = false;
         reportError("ACCOUNT_ADD", "Account creation result timed out");
         if (runtimeState.mode == RuntimeState.Mode.LOCAL) syncPlayers();
     };
 
-    private final Runnable clientLogTimeout = () -> finishClientLog("Client log timed out");
+    private final Runnable clientLogTimeout = () -> {
+        LauncherLog.event("timer", "Client log command got no answer after " + timerAge("clientLog"));
+        finishClientLog("Client log timed out");
+    };
 
     private static final class RegionProfile {
         final String name;
@@ -439,7 +448,10 @@ public final class MainActivity extends Activity {
                 executeIfActive(executor, () -> {
                     byte[] restored = null;
                     try { restored = ExportCapture.load(getCacheDir(), cacheName); }
-                    catch (IOException error) { record("Client log restore failed: " + error.getClass().getSimpleName()); }
+                    catch (IOException error) {
+                        record("Client log restore failed: " + error.getClass().getSimpleName());
+                        logThrowable("export", "Kept client log could not be restored", error);
+                    }
                     byte[] result = restored;
                     postIfActive(() -> {
                         inAppLogcat = result;
@@ -507,6 +519,10 @@ public final class MainActivity extends Activity {
         host.requestApplyInsets();
         getSharedPreferences("apk-resource-swap", MODE_PRIVATE).edit().clear().apply();
         TermuxResultReceiver.clear(this, "jp.cradle.link.APK_RESOURCE_RESULT");
+        LauncherLog.event("life", "onCreate " + (savedInstanceState == null ? "fresh" : "restored") + " "
+            + describeIntent(getIntent()) + " screen=" + screen + " stack=" + backStack + " region=" + selectedRegion().name
+            + " theme=" + Palette.theme(this) + " lang=" + Palette.prefs(this).getString("lang", "") + " runtimeUpdateExpires="
+            + (expires > 0 ? seconds(expires - System.currentTimeMillis()) : "none") + " taskRoot=" + isTaskRoot() + heapNow());
         showAvailableUpdate();
         refreshWizard();
     }
@@ -525,7 +541,10 @@ public final class MainActivity extends Activity {
     }
 
     private void goBack() {
-        if (backStack.isEmpty()) return;
+        if (backStack.isEmpty()) {
+            LauncherLog.event("nav", "back ignored on " + screen + ": nothing to go back to");
+            return;
+        }
         screen = backStack.removeLast();
         render();
         scroll.scrollTo(0, 0);
@@ -533,12 +552,19 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        LauncherLog.event("nav", "system back on " + screen + " depth=" + backStack.size()
+            + (backStack.isEmpty() ? ": leaves the launcher" : "") + busyFlags());
         if (!backStack.isEmpty()) goBack();
         else super.onBackPressed();
     }
 
     private void render() {
         if (content == null) return;
+        if (renderedScreen != screen) {
+            LauncherLog.event("nav", (renderedScreen == null ? "first screen " : renderedScreen + " -> ") + screen
+                + " depth " + renderedDepth + " -> " + backStack.size()
+                + (screen == Screen.MAIN ? (fullScreenWizard ? " (setup wizard, step " + wizardStep + ")" : " (home)") : ""));
+        }
         appProgress = null;
         dependencyProgress = null;
         dependencyButton = null;
@@ -595,6 +621,7 @@ public final class MainActivity extends Activity {
         renderedScreen = screen;
         renderedDepth = backStack.size();
         scroll.post(() -> { if (!destroyed) scroll.scrollTo(0, offset); });
+        trackState();
     }
 
     private LinearLayout padded(float top) {
@@ -1528,6 +1555,7 @@ public final class MainActivity extends Activity {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(source.toString())));
                 } catch (android.content.ActivityNotFoundException error) {
+                    logThrowable("client", "No app opens the download page", error);
                     setClientAuditNotice(region.name, getString(R.string.client_cdn_open_failed), true);
                 }
             });
@@ -1603,13 +1631,21 @@ public final class MainActivity extends Activity {
             return;
         }
         Intent callback = new Intent(CLIENT_CDN_PROGRESS_RESULT).putExtra("cdnJob", clientCdnJob);
-        if (ClientCdnCommand.progress(this, clientCdnJob, callback)) clientCdnProgressRequested = now;
-        else TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
+        if (ClientCdnCommand.progress(this, clientCdnJob, callback)) {
+            clientCdnProgressRequested = now;
+            logDispatch(CLIENT_CDN_PROGRESS_RESULT, new String[] {"clientcdn-progress", clientCdnJob}, true, null);
+        } else {
+            logDispatch(CLIENT_CDN_PROGRESS_RESULT, new String[] {"clientcdn-progress", clientCdnJob}, false, termuxRefusal());
+            TermuxResultReceiver.clear(this, CLIENT_CDN_PROGRESS_RESULT);
+        }
         scheduleClientCdnProgress();
     }
 
     private void handleClientCdnProgress(Intent intent) {
-        if (clientCdnJob == null || !clientCdnJob.equals(intent.getStringExtra("cdnJob"))) return;
+        if (clientCdnJob == null || !clientCdnJob.equals(intent.getStringExtra("cdnJob"))) {
+            ignoredResult(CLIENT_CDN_PROGRESS_RESULT, clientCdnJob == null ? "no client files job runs" : "answer for another job");
+            return;
+        }
         clientCdnProgressRequested = 0;
         Bundle result = intent.getBundleExtra("result");
         if (result == null || result.getInt("exitCode", -1) != 0) return;
@@ -1639,6 +1675,11 @@ public final class MainActivity extends Activity {
             clientCdnProgress = progress;
             clientCdnProgressUpdated = now;
             clientCdnRateStale = false;
+            if (!report.group(1).equals(cdnPhaseSeen)) {
+                LauncherLog.event("client", "Client files " + clientCdnOperation + " now " + report.group(1) + " "
+                    + progress.done() + "/" + total + (bytes > 0 ? ", " + received + "/" + bytes + " bytes" : ""));
+                cdnPhaseSeen = report.group(1);
+            }
         }
         if (screen == Screen.CLIENT_CHECK || screen == Screen.CLIENT_CDN) render();
     }
@@ -1652,6 +1693,10 @@ public final class MainActivity extends Activity {
     }
 
     private void setClientNotice(String region, String message, boolean error, boolean audit) {
+        if (message != null) {
+            LauncherLog.event("client", (audit ? "check" : "update") + " notice for " + region + (error ? " (error)" : "")
+                + ": " + clip(message, 200));
+        }
         ClientNotice notice = message == null ? null : new ClientNotice(region, message, error);
         if (audit) clientAuditNotice = notice;
         else clientCdnNotice = notice;
@@ -1666,6 +1711,7 @@ public final class MainActivity extends Activity {
         try {
             installed = getPackageManager().getPackageInfo(gamePackage, 0);
         } catch (PackageManager.NameNotFoundException missing) {
+            LauncherLog.event("client", "Update check: " + gamePackage + " is not installed");
             setClientCdnNotice(region.name, getString(R.string.client_cdn_install_first), true);
             return;
         }
@@ -1700,6 +1746,7 @@ public final class MainActivity extends Activity {
                     runClientCdn(region, null);
                 });
             } catch (java.io.IOException error) {
+                logThrowable("client", "Client update metadata for " + region.name + " could not be fetched", error);
                 postIfActive(() -> {
                     clientCdnWorking = null;
                     setClientCdnNotice(region.name, getString(R.string.client_cdn_failed, region.name), true);
@@ -1734,6 +1781,7 @@ public final class MainActivity extends Activity {
                     version = name.replaceFirst("^([0-9]+[.][0-9]+[.][0-9]+).*", "$1");
                 }
             } catch (PackageManager.NameNotFoundException ignored) {
+                LauncherLog.event("client", "Files check: " + gamePackage + " vanished before its version was read");
             }
         }
         if (version.isEmpty() || (operation == null && (build.isEmpty() || sha.isEmpty()))) {
@@ -1756,15 +1804,18 @@ public final class MainActivity extends Activity {
         Intent result = new Intent(CLIENT_CDN_APPLY_RESULT).putExtra("cdnRegion", region.name)
             .putExtra("cdnOperation", operation).putExtra("cdnBuild", build).putExtra("cdnPackage", gamePackage);
         try {
-            if (!ClientCdnCommand.run(this, job, args, result)) throw new IllegalStateException();
+            if (!ClientCdnCommand.run(this, job, args, result)) throw new IllegalStateException("ClientCdnCommand.run returned false: " + termuxRefusal());
+            logDispatch(CLIENT_CDN_APPLY_RESULT, args, true, null);
             clientCdnApplying = region.name;
             clientCdnOperation = operation;
             clientCdnJob = job;
             clientCdnProgressRequested = 0;
             clientCdnProgress = null;
+            cdnPhaseSeen = null;
             setClientNotice(region.name, null, false, operation != null);
             scheduleClientCdnProgress();
         } catch (IOException | IllegalStateException | SecurityException error) {
+            logThrowable("termux", "Client files command not sent (" + describeCommand(args) + ")", error);
             TermuxResultReceiver.clear(this, CLIENT_CDN_APPLY_RESULT);
             setClientNotice(region.name, getString(operation == null ? R.string.client_cdn_apply_failed : R.string.client_audit_failed), true, operation != null);
         }
@@ -2403,14 +2454,21 @@ public final class MainActivity extends Activity {
         box.addView(body);
         LinearLayout buttons = new LinearLayout(this);
         buttons.setGravity(Gravity.END);
+        boolean logged = !apkFlowText(title);
+        String named = clip(String.valueOf(title), 60);
         if (cancellable) {
-            Button cancel = w.button(UiKit.LINK, getString(R.string.cancel), dialog::dismiss);
+            Button cancel = w.button(UiKit.LINK, getString(R.string.cancel), () -> {
+                if (logged) LauncherLog.event("ui", "dialog '" + named + "': cancel");
+                dialog.dismiss();
+            });
             cancel.setTextColor(pal.sub);
             cancel.setPaintFlags(cancel.getPaintFlags() & ~Paint.UNDERLINE_TEXT_FLAG);
             buttons.addView(cancel, w.params(Widgets.WRAP, w.dp(48)));
         }
         Button confirm = w.button(UiKit.LINK, positive, () -> {
+            if (logged) LauncherLog.event("ui", "dialog '" + named + "': '" + clip(String.valueOf(positive), 40) + "'" + busyFlags());
             if (yes.getAsBoolean()) dialog.dismiss();
+            else if (logged) LauncherLog.event("ui", "dialog '" + named + "' stays open: the input was refused");
         });
         confirm.setTextColor(positiveColor);
         confirm.setPaintFlags(confirm.getPaintFlags() & ~Paint.UNDERLINE_TEXT_FLAG);
@@ -2422,6 +2480,7 @@ public final class MainActivity extends Activity {
             ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
             : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.show();
+        if (logged) LauncherLog.event("ui", "dialog '" + named + "' shown on " + screen);
         fitDialog(dialog);
         shownDialogs.add(new java.lang.ref.WeakReference<>(dialog));
         return dialog;
@@ -2439,6 +2498,12 @@ public final class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        LauncherLog.event("life", "configuration: orientation=" + (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+                ? "landscape" : newConfig.orientation == Configuration.ORIENTATION_PORTRAIT ? "portrait" : "undefined")
+            + " night=" + ((newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+            + " fontScale=" + newConfig.fontScale + " locales=" + newConfig.getLocales().toLanguageTags()
+            + " size=" + newConfig.screenWidthDp + "x" + newConfig.screenHeightDp + "dp smallest="
+            + newConfig.smallestScreenWidthDp + "dp density=" + newConfig.densityDpi + " screen=" + screen);
         if (destroyed) return;
         shownDialogs.removeIf(reference -> {
             Dialog dialog = reference.get();
@@ -2455,7 +2520,10 @@ public final class MainActivity extends Activity {
             togglePlay();
             return;
         }
-        if (startDeadline != 0 || updatePhase != Phase.IDLE || maintenanceRequested || accountChanging) return;
+        if (startDeadline != 0 || updatePhase != Phase.IDLE || maintenanceRequested || accountChanging) {
+            LauncherLog.event("play", "Main button ignored: busy" + busyFlags());
+            return;
+        }
         if (servicesReady()) {
             togglePlay();
         } else {
@@ -2480,6 +2548,7 @@ public final class MainActivity extends Activity {
         }
         probing = true;
         executeIfActive(executor, () -> {
+            long probeStarted = SystemClock.elapsedRealtime();
             boolean[] up = new boolean[SERVICE_PORTS.length];
             int online = 0;
             StringBuilder details = new StringBuilder();
@@ -2490,7 +2559,9 @@ public final class MainActivity extends Activity {
                 details.append(SERVICE_PORTS[i]).append(up[i] ? " online" : " offline");
             }
             int count = online;
+            long probeTook = SystemClock.elapsedRealtime() - probeStarted;
             postIfActive(() -> {
+                probeMillis = probeTook;
                 System.arraycopy(up, 0, serviceUp, 0, up.length);
                 showProgress(count, details.toString());
             });
@@ -2505,6 +2576,12 @@ public final class MainActivity extends Activity {
         lastServiceCheckAt = SystemClock.elapsedRealtime();
         ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? ACTIVE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
         if (onlineServices != online) record("Services: " + online + "/" + SERVICE_PORTS.length + " online");
+        if (!details.equals(probeSeen)) {
+            LauncherLog.event("probe", details + " (was " + (probeSeen == null ? "unknown" : probeSeen) + ", probe took "
+                + probeMillis + " ms, runtime " + runtimeState.mode + ")");
+            probeSeen = details;
+        }
+        heartbeat();
         onlineServices = online;
         if (servicesReady()) {
             if (runningSince == 0) runningSince = SystemClock.elapsedRealtime();
@@ -2516,6 +2593,8 @@ public final class MainActivity extends Activity {
             syncPlayers();
         }
         if (maintenanceRequested && SystemClock.elapsedRealtime() >= maintenanceDeadline) {
+            LauncherLog.event("timer", "Maintenance did not start within " + seconds(2 * START_TIMEOUT_MS)
+                + " (runtime " + runtimeState.mode + ", " + online + " services online)");
             maintenanceRequested = accountDeleting = false;
             maintenanceDelete = null;
             reportError("ACCOUNT_DELETE", "Database maintenance did not start");
@@ -2534,13 +2613,22 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!stopping) {
+            long deadlineBefore = startDeadline;
             startDeadline = RuntimeState.startDeadline(startDeadline, SystemClock.elapsedRealtime(), startProgress, online, START_TIMEOUT_MS);
+            if (startDeadline != deadlineBefore) {
+                LauncherLog.event("timer", "Start made progress (" + startProgress + " -> " + online
+                    + " services): deadline now " + deadline(startDeadline, SystemClock.elapsedRealtime()));
+            }
             startProgress = Math.max(startProgress, online);
         }
         boolean ready = servicesReady();
         boolean finished = startDeadline != 0 && (stopping ? runtimeState.stopComplete(stoppingRemote, serviceUp[SERVICE_PORTS.length - 1], online) : ready);
         boolean timedOut = startDeadline != 0 && !finished && SystemClock.elapsedRealtime() >= startDeadline;
         if (timedOut) {
+            LauncherLog.event("timer", (stopping ? "Stop" : "Start") + " timed out after "
+                + (startRequestedAt == 0 ? "an unknown time (requested by an earlier screen)" : seconds(SystemClock.elapsedRealtime() - startRequestedAt))
+                + ": " + online + " services online, best " + startProgress + ", runtime " + runtimeState.mode
+                + (stopping ? " stoppingRemote=" + stoppingRemote : ""));
             lastTimedOut = true;
             reportError(stopping ? "SERVER_STOP_TIMEOUT" : "SERVER_START_TIMEOUT", details);
             // A start that never became ready may still hold the ports and the runtime lock, and the next PLAY would then
@@ -2550,7 +2638,12 @@ public final class MainActivity extends Activity {
                 record("Server start timed out; stop requested");
             }
         }
-        if (finished) lastTimedOut = false;
+        if (finished) {
+            LauncherLog.event("server", (stopping ? "Stop" : "Start") + " finished after "
+                + (startRequestedAt == 0 ? "an unknown time" : seconds(SystemClock.elapsedRealtime() - startRequestedAt))
+                + " (runtime " + runtimeState.mode + ", " + online + " services online)");
+            lastTimedOut = false;
+        }
         if (finished || timedOut) startDeadline = 0;
         if (finished && stopping) {
             stopRelayVpn();
@@ -2591,6 +2684,9 @@ public final class MainActivity extends Activity {
                 listing = PlayerAccounts.list(password, false);
             } catch (IOException | RuntimeException error) {
                 failure = String.valueOf(error.getMessage());
+                // A failing list is retried with every service check: its stack is noted once per distinct failure.
+                if (!String.valueOf(error).equals(accountFailureSeen)) logThrowable("account", "Account list could not be read", error);
+                accountFailureSeen = String.valueOf(error);
             } finally {
                 PlayerAccounts.Listing shown = listing;
                 String problem = failure;
@@ -2644,6 +2740,7 @@ public final class MainActivity extends Activity {
                     syncPlayers();
                 });
             } catch (IOException error) {
+                logThrowable("account", "Account could not be selected (new=" + newlyCreated + ")", error);
                 postIfActive(() -> {
                     accountChanging = false;
                     playStep = 0;
@@ -2697,9 +2794,11 @@ public final class MainActivity extends Activity {
             try {
                 PlayerAccounts.editCredentials(databasePassword, uid, oldLoginId, loginId, secret);
             } catch (PlayerAccounts.Refused error) {
+                LauncherLog.event("account", "Account edit refused: reason " + error.reason);
                 message = error.reason == PlayerAccounts.Refused.NAME_IN_USE
                     ? R.string.account_name_taken : R.string.account_edit_failed;
             } catch (IOException error) {
+                logThrowable("account", "Account edit failed", error);
                 message = R.string.account_edit_failed;
             } finally {
                 java.util.Arrays.fill(secret, '\0');
@@ -2748,6 +2847,7 @@ public final class MainActivity extends Activity {
         getSharedPreferences("account-operation", MODE_PRIVATE).edit().putLong("createExpires", expires).commit();
         accountChanging = runSetupCommand(new String[] {"account-create", username}, result);
         if (accountChanging) {
+            armTimer("accountCreate");
             ui.postAtTime(accountCreateTimeout, SystemClock.uptimeMillis() + ACCOUNT_CREATE_TIMEOUT_MS);
         } else {
             finishAccountCreate();
@@ -2765,6 +2865,8 @@ public final class MainActivity extends Activity {
     private void restoreAccountCreation() {
         long expires = getSharedPreferences("account-operation", MODE_PRIVATE).getLong("createExpires", 0);
         if (expires == 0 || accountChanging) return;
+        LauncherLog.event("account", "Account creation still awaited from an earlier screen: "
+            + seconds(Math.max(0, expires - SystemClock.elapsedRealtime())) + " left");
         accountChanging = true;
         ui.postDelayed(accountCreateTimeout, Math.min(ACCOUNT_CREATE_TIMEOUT_MS,
             Math.max(0, expires - SystemClock.elapsedRealtime())));
@@ -2786,7 +2888,14 @@ public final class MainActivity extends Activity {
 
     private boolean requestMaintenance(String username) {
         if (accountChanging || playerSyncing || maintenanceRequested || startDeadline != 0 || updatePhase != Phase.IDLE
-            || !runtimeStatusInstalled || onlineServices < 0) return false;
+            || !runtimeStatusInstalled || onlineServices < 0) {
+            LauncherLog.event("account", "Maintenance not started (" + (username == null ? "listing" : "deletion")
+                + "): playerSyncing=" + playerSyncing + " runtimeInstalled=" + runtimeStatusInstalled
+                + " services=" + onlineServices + busyFlags());
+            return false;
+        }
+        LauncherLog.event("account", "Maintenance requested for " + (username == null ? "listing accounts" : "a deletion")
+            + " with " + onlineServices + " services online");
         maintenanceDelete = username;
         maintenanceRequested = true;
         accountMaintenanceAttempted = true;
@@ -2822,6 +2931,7 @@ public final class MainActivity extends Activity {
                 listing = PlayerAccounts.list(password, true);
             } catch (IOException | RuntimeException error) {
                 failure = error;
+                logThrowable("account", automaticRecovery ? "Account recovery failed" : "Account deletion failed", error);
             }
             PlayerAccounts.Listing shown = listing;
             Exception problem = failure;
@@ -2852,6 +2962,8 @@ public final class MainActivity extends Activity {
             vpnStartDeadline = 0;
         } else if (failure == null && vpnStartDeadline != 0 && SystemClock.elapsedRealtime() >= vpnStartDeadline) {
             failure = "RELAY_START_TIMEOUT";
+            LauncherLog.event("timer", "Relay did not connect within 30 s (relayRetried=" + relayRetried + ", vpn up="
+                + GameProxyVpnService.isConnected() + ")");
         }
         // Another VPN taking over or the VPN consent being gone are the user's choices: never undone behind their back.
         if (failure != null && playStep == 2 && !relayRetried
@@ -2877,6 +2989,7 @@ public final class MainActivity extends Activity {
         if (vpnConnected != connected) record(connected ? "Relay connected" : "Relay stopped");
         vpnConnected = connected;
         advancePlay();
+        trackState();
         if (visible) ui.postDelayed(updateVpnButton, 500);
     }
 
@@ -2956,6 +3069,7 @@ public final class MainActivity extends Activity {
                 } catch (Exception error) {
                     appFailed = true;
                     record("Update check failed: " + error.getClass().getSimpleName());
+                    logThrowable("update", "App update check failed", error);
                 }
             }
             boolean serverFailed = false;
@@ -2970,6 +3084,7 @@ public final class MainActivity extends Activity {
                 Throwable cause = error instanceof ExecutionException && error.getCause() != null ? error.getCause() : error;
                 serverFailed = true;
                 record("Server update check failed: " + cause.getClass().getSimpleName());
+                logThrowable("update", "Server update check failed", cause);
             }
             boolean appFailure = appFailed;
             boolean success = !appFailure && !serverFailed;
@@ -3013,6 +3128,7 @@ public final class MainActivity extends Activity {
             } catch (Exception error) {
                 choice = cached;
                 record("Server update metadata unavailable: " + error.getClass().getSimpleName());
+                logThrowable("update", "Server update metadata unavailable (cached " + (cached == null ? "none" : "build") + ")", error);
             }
             if (!installed.isEmpty() && choice == null && cached != null && installed.equals(cached.commit)) choice = cached;
             if (!installed.isEmpty() && choice == null) {
@@ -3124,11 +3240,15 @@ public final class MainActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(kind.releasesPage())));
             } catch (ActivityNotFoundException ignored) {
                 // No browser: the error above still says what to do.
+                logThrowable("ui", "No browser for the " + kind.title + " release page", ignored);
             }
         }
     }
 
     private void refreshWizard() {
+        SetupFlow.Step oldStep = wizardStep;
+        SetupFlow.Step oldBase = wizardBase;
+        boolean oldFull = fullScreenWizard;
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         SetupFlow.State current = new SetupFlow.State();
         current.termuxInstalled = installed(TERMUX_PACKAGE);
@@ -3152,6 +3272,17 @@ public final class MainActivity extends Activity {
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
         fullScreenWizard = pending || noClient || setupFinished;
         if (dependencyBusy) wizardStep = SetupFlow.Step.BUSY;
+        if (oldStep != wizardStep || oldBase != wizardBase || oldFull != fullScreenWizard) {
+            LauncherLog.event("wizard", "step " + oldStep + " -> " + wizardStep + ", base " + oldBase + " -> " + wizardBase
+                + ", full screen " + oldFull + " -> " + fullScreenWizard + "; termuxInstalled=" + current.termuxInstalled
+                + " permission=" + current.termuxPermission + " termuxReady=" + current.termuxReady
+                + (termuxStatusAssumed ? "(assumed)" : "") + " bootstrapOpened=" + current.bootstrapOpened
+                + " runtimeInstalled=" + current.runtimeInstalled + " clientInstalled=" + current.clientInstalled
+                + " busy=" + current.busy + " playing=" + current.playing + " pending=" + pending
+                + " skipped=" + setup.getBoolean("setupSkipped", false) + " noClient=" + noClient
+                + " setupFinished=" + setupFinished + " setupFailed=" + setupFailed + " dependencyBusy=" + dependencyBusy
+                + " region=" + selectedRegion().name);
+        }
         // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
         // keyboard; taps on that screen still render themselves.
         if (!typingAddress()) render();
@@ -3177,7 +3308,9 @@ public final class MainActivity extends Activity {
     }
 
     private boolean runTermuxCommand(String[] args, Intent result) {
-        return TermuxCommands.run(this, args, result);
+        boolean sent = TermuxCommands.run(this, args, result);
+        logDispatch(result == null ? null : result.getAction(), args, sent, sent ? null : termuxRefusal());
+        return sent;
     }
 
     private void installDependency(Dependencies.Kind kind) {
@@ -3220,6 +3353,7 @@ public final class MainActivity extends Activity {
             if (storage != null) return storage.getAllocatableBytes(storage.getUuidForPath(directory));
         } catch (IOException | RuntimeException ignored) {
             // Unknown volume or a vendor that refuses: the plain figure below is still honest, only more cautious.
+            logThrowable("app", "Allocatable space unknown; using usable space", ignored);
         }
         return directory.getUsableSpace();
     }
@@ -3273,6 +3407,7 @@ public final class MainActivity extends Activity {
                 errorText = null;
                 installAfterStatus = true;
                 ui.removeCallbacks(bootstrapCheckTimeout);
+                armTimer("bootstrap");
                 ui.postDelayed(bootstrapCheckTimeout, BOOTSTRAP_CHECK_MS);
                 checkTermuxStatus();
                 refreshWizard();
@@ -3296,6 +3431,7 @@ public final class MainActivity extends Activity {
 
     private void togglePlay() {
         if (playStep != 0) {
+            LauncherLog.event("play", "Play cancelled at step " + playStep);
             playStep = 0;
             preloadPlayRegion = null;
             preloadWaitingForProbe = false;
@@ -3304,6 +3440,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if (serviceProbeStale()) {
+            LauncherLog.event("play", "Play waits for a fresh service check (last one "
+                + (lastServiceCheckAt == 0 ? "never" : seconds(SystemClock.elapsedRealtime() - lastServiceCheckAt) + " ago") + ")");
             playWaitingForProbe = true;
             checkServices();
             return;
@@ -3317,7 +3455,10 @@ public final class MainActivity extends Activity {
     }
 
     private boolean beginPlay() {
-        if (updatePhase != Phase.IDLE || startDeadline != 0 || accountDeleting || maintenanceRequested || accountChanging) return false;
+        if (updatePhase != Phase.IDLE || startDeadline != 0 || accountDeleting || maintenanceRequested || accountChanging) {
+            LauncherLog.event("play", "Play not started: busy" + busyFlags());
+            return false;
+        }
         if (!servicesReady() && customServer() && customAddress() == null) {
             reportError("PUBLIC_ADDRESS", "Custom server address is invalid");
             return false;
@@ -3325,6 +3466,7 @@ public final class MainActivity extends Activity {
         if (preloadPlayRegion != null && !servicesReady()
                 && ((onlineServices > 0 && !remoteStopped())
                     || "legacy".equals(getSharedPreferences("setup", MODE_PRIVATE).getString("runtimeVersion", "")))) {
+            LauncherLog.event("play", "Preload play not started: the server is partly up or too old (" + onlineServices + " services)");
             return false;
         }
         // Before the server or the VPN starts: a game that would open with stale MOD settings is stopped here.
@@ -3332,6 +3474,8 @@ public final class MainActivity extends Activity {
         playStep = 1;
         playSawStart = false;
         errorText = null;
+        LauncherLog.event("play", "Play started: servicesReady=" + servicesReady() + " customServer=" + customServer()
+            + " playerSynced=" + playerSynced + " preload=" + preloadPlayRegion + " region=" + selectedRegion().name);
         if (!servicesReady()) runTermuxStack(false);
         if (serviceUp[0] && !playerSynced && !playerSyncing && !accountChanging) syncPlayers();
         refreshWizard();
@@ -3420,12 +3564,17 @@ public final class MainActivity extends Activity {
         if (plan == null) return true;
         if (!region.equals(plan.region())) return false;
         Intent callback = new Intent(PRELOAD_COMPAT_RESULT).putExtra("region", region);
+        String[] compat = {"compat", gamePackage, region.toLowerCase(java.util.Locale.ROOT), plan.version(),
+            plan.build(), plan.matrixHash()};
         try {
-            if (ClientCdnCommand.run(this, java.util.UUID.randomUUID().toString().replace("-", ""),
-                    new String[] {"compat", gamePackage, region.toLowerCase(java.util.Locale.ROOT), plan.version(),
-                        plan.build(), plan.matrixHash()}, callback)) return true;
+            if (ClientCdnCommand.run(this, java.util.UUID.randomUUID().toString().replace("-", ""), compat, callback)) {
+                logDispatch(PRELOAD_COMPAT_RESULT, compat, true, null);
+                return true;
+            }
+            logDispatch(PRELOAD_COMPAT_RESULT, compat, false, termuxRefusal());
         } catch (IOException error) {
             android.util.Log.w("CradleApkSwap", "Could not start preload compatibility", error);
+            logThrowable("termux", "Preload compatibility check not sent", error);
         }
         TermuxResultReceiver.clear(this, PRELOAD_COMPAT_RESULT);
         return false;
@@ -3478,6 +3627,7 @@ public final class MainActivity extends Activity {
         try {
             startActivity(launch);
         } catch (ActivityNotFoundException | SecurityException error) {
+            logThrowable("play", "Game could not be opened", error);
             reportError("LAUNCH", ErrorHints.describe(error));
             return false;
         }
@@ -3514,6 +3664,8 @@ public final class MainActivity extends Activity {
         termuxStatusReady = true;
         termuxStatusAssumed = true;
         runtimeStatusInstalled = setup.getBoolean("runtimeInstalled", false);
+        LauncherLog.event("termux", "Termux status assumed from the last answer until Termux answers: runtimeInstalled="
+            + runtimeStatusInstalled + " runtimeVersion=" + setup.getString("runtimeVersion", "none"));
     }
 
     private boolean installed(String packageName) {
@@ -3538,7 +3690,10 @@ public final class MainActivity extends Activity {
     }
 
     private void runTermuxStack(boolean stopRequested) {
-        if (startDeadline != 0 || accountDeleting || maintenanceRequested || accountChanging) return;
+        if (startDeadline != 0 || accountDeleting || maintenanceRequested || accountChanging) {
+            LauncherLog.event("server", (stopRequested ? "Stop" : "Start") + " not requested: busy" + busyFlags());
+            return;
+        }
         if (!stopRequested && "legacy".equals(getSharedPreferences("setup", MODE_PRIVATE).getString("runtimeVersion", ""))) {
             playStep = 0;
             requestRuntimeUpdate();
@@ -3549,6 +3704,8 @@ public final class MainActivity extends Activity {
             return;
         }
         boolean replace = !stopRequested && onlineServices > 0 && !servicesReady() && !remoteStopped();
+        LauncherLog.event("server", (stopRequested ? "Stop" : replace ? "Restart (partly up: " + onlineServices + " services)" : "Start")
+            + " requested; customServer=" + customServer() + " runtime=" + runtimeState.mode);
         dispatchStack(stopRequested || replace, replace);
     }
 
@@ -3591,6 +3748,7 @@ public final class MainActivity extends Activity {
         }
         if (!stopRequested) getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("applied", proxy).apply();
         restartStackAfterStop = restart;
+        startRequestedAt = SystemClock.elapsedRealtime();
         startDeadline = SystemClock.elapsedRealtime() + START_TIMEOUT_MS;
         startProgress = onlineServices;
         stopping = stopRequested;
@@ -3603,7 +3761,10 @@ public final class MainActivity extends Activity {
     }
 
     private void requestRuntimeUpdate() {
-        if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging) return;
+        if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging) {
+            LauncherLog.event("update", "Runtime update not started: busy" + busyFlags());
+            return;
+        }
         if (!termuxReadyForCommand()) return;
         if (checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_UPDATE_PERMISSION_REQUEST);
@@ -3625,6 +3786,7 @@ public final class MainActivity extends Activity {
         try (InputStream script = getAssets().open("update-runtime.sh")) {
             arguments = runtimeUpdate.prepare(script, repository, tag, selectedServerBuild);
         } catch (IOException exception) {
+            logThrowable("update", "Runtime update script could not be prepared", exception);
             updatePhase = Phase.INSTALLING;
             finishRuntimeUpdate(false, exception.getMessage());
             return;
@@ -3648,6 +3810,10 @@ public final class MainActivity extends Activity {
     }
 
     private void finishRuntimeUpdate(boolean success, String detail) {
+        LauncherLog.event("update", "Runtime update " + (success ? "succeeded" : "failed") + " after "
+            + (updateStartedAt == 0 ? "?" : seconds(SystemClock.elapsedRealtime() - updateStartedAt)) + " in phase " + updatePhase
+            + ", install phase " + installPhase + ", progress " + (updateFraction < 0 ? "unknown" : Math.round(updateFraction * 100) + "%") + ", wizard=" + fullScreenWizard
+            + (success ? "" : ", detail: " + clip(detail, 300)));
         boolean wasWizard = fullScreenWizard;
         String installedRevision = runtimeUpdate.serverRevision();
         updatePhase = Phase.IDLE;
@@ -3709,10 +3875,13 @@ public final class MainActivity extends Activity {
                 return;
             }
             command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
+            String[] modArguments = command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS");
             if (startForegroundService(command) == null) {
+                logDispatch("jp.cradle.link.MOD_RESULT", modArguments, false, "startForegroundService returned null");
                 reportError("TERMUX_SERVICE", "Termux service not found");
                 return;
             }
+            logDispatch("jp.cradle.link.MOD_RESULT", modArguments, true, null);
             modBusy = true;
             modRestoring = restoring;
             errorText = null;
@@ -3720,10 +3889,13 @@ public final class MainActivity extends Activity {
             record("Client MOD command requested");
             render();
         } catch (SecurityException exception) {
+            logThrowable("termux", "MOD command not sent", exception);
             reportError("TERMUX_PERMISSION", ErrorHints.describe(exception));
         } catch (IllegalStateException exception) {
+            logThrowable("termux", "MOD command not sent", exception);
             reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
         } catch (PackageManager.NameNotFoundException exception) {
+            logThrowable("termux", "MOD command not sent", exception);
             reportError("MOD_CLIENT", exception.getClass().getSimpleName());
         }
     }
@@ -3744,11 +3916,13 @@ public final class MainActivity extends Activity {
             return true;
         } catch (ActivityNotFoundException | SecurityException error) {
             record("Cannot open " + intent.getAction() + ": " + error.getClass().getSimpleName());
+            logThrowable("ui", "Cannot open " + intent.getAction(), error);
         }
         try {
             if (!Settings.ACTION_SETTINGS.equals(intent.getAction())) startActivity(new Intent(Settings.ACTION_SETTINGS));
         } catch (ActivityNotFoundException | SecurityException ignored) {
             // Nothing to open: the message below is all that can be done.
+            logThrowable("ui", "Cannot open Android settings either", ignored);
         }
         Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
         return false;
@@ -3889,6 +4063,7 @@ public final class MainActivity extends Activity {
             }
         } catch (ActivityNotFoundException | SecurityException error) {
             record("Fix " + fix + " could not open: " + error.getClass().getSimpleName());
+            logThrowable("ui", "Fix " + fix + " could not open", error);
             Toast.makeText(this, R.string.fix_open_failed, Toast.LENGTH_LONG).show();
         }
     }
@@ -3951,13 +4126,20 @@ public final class MainActivity extends Activity {
         result.putExtra("operationId", operationId);
         command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
         try {
-            if (startForegroundService(command) == null) return;
+            if (startForegroundService(command) == null) {
+                logDispatch(SHIZUKU_ACTION, command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS"), false,
+                    "startForegroundService returned null");
+                return;
+            }
+            logDispatch(SHIZUKU_ACTION, command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS"), true, null);
+            armTimer("shizuku");
             shizukuChecking = true;
             shizukuCheckedAt = SystemClock.elapsedRealtime();
             shizukuOperationId = operationId;
             shizukuRunning = null;
             ui.postDelayed(() -> {
                 if (shizukuChecking && shizukuOperationId == operationId) {
+                    LauncherLog.event("timer", "Shizuku check got no answer after " + timerAge("shizuku"));
                     shizukuChecking = false;
                     shizukuRunning = null;
                     if (screen == Screen.MOD) render();
@@ -3966,6 +4148,7 @@ public final class MainActivity extends Activity {
             if (screen == Screen.MOD) render();
         } catch (RuntimeException ignored) {
             // Not being able to ask is not an error: the MOD button still reports a stopped Shizuku when it is pressed.
+            logThrowable("termux", "Shizuku check not sent", ignored);
         }
     }
 
@@ -3987,11 +4170,15 @@ public final class MainActivity extends Activity {
         command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
         try {
             if (startForegroundService(command) == null) {
+                logDispatch(UNINSTALL_ACTION, new String[] {"-c", script, "uninstall-step-" + step}, false,
+                    "startForegroundService returned null");
                 reportError("TERMUX_SERVICE", "Termux service not found");
                 return false;
             }
+            logDispatch(UNINSTALL_ACTION, new String[] {"-c", script, "uninstall-step-" + step}, true, null);
             return true;
         } catch (SecurityException | IllegalStateException exception) {
+            logThrowable("termux", "Uninstall step " + step + " not sent", exception);
             reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
             return false;
         }
@@ -4056,7 +4243,16 @@ public final class MainActivity extends Activity {
 
     void handleTermuxResult(Intent intent) {
         if (intent == null) return;
+        try {
+            logTermuxResult(intent);
+        } catch (RuntimeException error) {
+            logThrowable("termux", "Answer could not be noted", error);
+        }
         if (STACK_START_ACTION.equals(intent.getAction())) {
+            if (!RuntimeState.startEndedDuringStartup(startDeadline != 0, stopping)) {
+                ignoredResult(STACK_START_ACTION, "the start command ended while no start was awaited (startDeadline="
+                    + deadline(startDeadline, SystemClock.elapsedRealtime()) + " stopping=" + stopping + ")");
+            }
             if (RuntimeState.startEndedDuringStartup(startDeadline != 0, stopping)) {
                 startDeadline = 0;
                 lastTimedOut = true;
@@ -4124,7 +4320,13 @@ public final class MainActivity extends Activity {
                 if (runtimeStatusInstalled && revision.matches("[0-9a-f]{40}")) setup.putString("serverRevision", revision);
                 else setup.remove("serverRevision");
                 setup.apply();
-            } catch (org.json.JSONException ignored) { }
+            } catch (org.json.JSONException ignored) {
+                LauncherLog.event("termux", "Status answer is not the expected JSON (" + (result == null ? "no result" : "exit "
+                    + result.getInt("exitCode", -1) + ", " + output.length() + " chars") + "): " + ignored.getClass().getSimpleName());
+            }
+            LauncherLog.event("termux", "Status: answered=" + answered + " installed=" + runtimeStatusInstalled
+                + " wasAssumed=" + termuxStatusAssumed + " installAfterStatus=" + installAfterStatus
+                + " installWhenTermuxAnswers=" + installWhenTermuxAnswers + " setupFailed=" + setupFailed);
             // Termux answered, but not with the status: its setup is gone (its data was cleared, say), so the steps show again.
             if (!answered && termuxStatusAssumed && result != null) termuxStatusReady = runtimeStatusInstalled = false;
             if (result != null) termuxStatusAssumed = false;
@@ -4150,7 +4352,11 @@ public final class MainActivity extends Activity {
             return;
         }
         if (UPDATE_STATUS_ACTION.equals(intent.getAction())) {
-            if (updatePhase != Phase.INSTALLING || !runtimeUpdate.operation().equals(intent.getStringExtra("operation"))) return;
+            if (updatePhase != Phase.INSTALLING || !runtimeUpdate.operation().equals(intent.getStringExtra("operation"))) {
+                ignoredResult(UPDATE_STATUS_ACTION, "phase=" + updatePhase + ", operation "
+                    + (runtimeUpdate.operation().equals(intent.getStringExtra("operation")) ? "matches" : "is another update's"));
+                return;
+            }
             Bundle result = intent.getBundleExtra("result");
             UpdateStatus status = UpdateStatus.parse(result == null ? "" : result.getString("stdout", ""));
             if (status.result != null) {
@@ -4192,6 +4398,7 @@ public final class MainActivity extends Activity {
                     if (detail.length() > 400) detail = detail.substring(0, 160) + " … " + detail.substring(detail.length() - 200);
                 }
             }
+            if (!collectingClientLog) ignoredResult("jp.cradle.link.CLIENT_LOG_RESULT", "the export no longer waits for it");
             if (collectingClientLog) {
                 freshClientLog = success;
                 finishClientLog(success ? "Client log collected" : "Client log failed: " + detail.replace("\n", " "));
@@ -4200,7 +4407,10 @@ public final class MainActivity extends Activity {
             return;
         }
         if (SHIZUKU_ACTION.equals(intent.getAction())) {
-            if (!shizukuChecking || intent.getLongExtra("operationId", 0) != shizukuOperationId) return;
+            if (!shizukuChecking || intent.getLongExtra("operationId", 0) != shizukuOperationId) {
+                ignoredResult(SHIZUKU_ACTION, shizukuChecking ? "answer to an older check" : "no check is waiting (it timed out)");
+                return;
+            }
             intent.setAction(null);
             Bundle result = intent.getBundleExtra("result");
             shizukuChecking = false;
@@ -4308,7 +4518,10 @@ public final class MainActivity extends Activity {
             }
             return;
         }
-        if (!"jp.cradle.link.MOD_RESULT".equals(intent.getAction())) return;
+        if (!"jp.cradle.link.MOD_RESULT".equals(intent.getAction())) {
+            if (intent.getAction() != null) ignoredResult(intent.getAction(), "nothing waits for it now (phase=" + updatePhase + ")");
+            return;
+        }
         intent.setAction(null);
         modBusy = false;
         Bundle result = intent.getBundleExtra("result");
@@ -4333,7 +4546,11 @@ public final class MainActivity extends Activity {
                     if (info.getLongVersionCode() == modCommandVersion && info.firstInstallTime == modCommandInstallTime)
                         committed = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit().putString(modCommandPackage, modCommandGateState)
                             .putLong(modCommandPackage + ".version", modCommandVersion).putLong(modCommandPackage + ".installed", modCommandInstallTime).commit();
-                } catch (PackageManager.NameNotFoundException ignored) { }
+                    else LauncherLog.event("mod", "Game changed while MODs applied: version " + modCommandVersion + " -> "
+                        + info.getLongVersionCode() + ", install time " + modCommandInstallTime + " -> " + info.firstInstallTime);
+                } catch (PackageManager.NameNotFoundException ignored) {
+                    LauncherLog.event("mod", "Game " + modCommandPackage + " was removed while MODs applied");
+                }
             }
             if (!committed) {
                 modLabelRes = R.string.apply_mods;
@@ -4358,12 +4575,22 @@ public final class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        LauncherLog.event("life", "onNewIntent " + describeIntent(intent) + " screen=" + screen);
         setIntent(intent);
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        StringBuilder answers = new StringBuilder();
+        for (int index = 0; index < permissions.length; index++) {
+            boolean grant = index < grantResults.length && grantResults[index] == PackageManager.PERMISSION_GRANTED;
+            if (answers.length() > 0) answers.append(", ");
+            answers.append(permissions[index]).append('=').append(grant ? "granted" : "denied");
+            if (!grant) answers.append(shouldShowRequestPermissionRationale(permissions[index]) ? " (may ask again)" : " (not asked again)");
+        }
+        LauncherLog.event("perm", requestName(requestCode) + "(" + requestCode + ") answered: "
+            + (answers.length() == 0 ? "cancelled, no answer" : answers) + " screen=" + screen);
         if (requestCode == NOTIFICATION_PERMISSION_REQUEST) return;
         if (requestCode == WIZARD_PERMISSION_REQUEST) {
             boolean allowed = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
@@ -4410,6 +4637,7 @@ public final class MainActivity extends Activity {
             return;
         }
         Intent prepare = VpnService.prepare(this);
+        LauncherLog.event("vpn", prepare != null ? "VPN consent needed: asking" : "VPN consent already given: starting relay");
         if (prepare != null) {
             startActivityForResult(prepare, VPN_REQUEST);
         } else {
@@ -4420,6 +4648,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != OFFICIAL_APK_REQUEST && requestCode != OFFICIAL_UNINSTALL_REQUEST) {
+            LauncherLog.event("life", "result " + requestName(requestCode) + "(" + requestCode + "): "
+                + (resultCode == RESULT_OK ? "OK" : resultCode == RESULT_CANCELED ? "CANCELED" : String.valueOf(resultCode))
+                + " data=" + (data != null) + " playStep=" + playStep);
+        }
         if (requestCode == OFFICIAL_APK_REQUEST) {
             prepareOfficialApks(resultCode == RESULT_OK ? data : null);
         } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
@@ -4436,7 +4669,9 @@ public final class MainActivity extends Activity {
                 try {
                     getContentResolver().takePersistableUriPermission(logFolder, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     getPreferences(MODE_PRIVATE).edit().putString("serverLogFolder", logFolder.toString()).apply();
-                } catch (SecurityException ignored) { }
+                } catch (SecurityException ignored) {
+                    logThrowable("export", "Log folder permission could not be kept", ignored);
+                }
             }
             if (restoringExportCapture) exportAfterRestore = true;
             else buildZip();
@@ -4491,6 +4726,534 @@ public final class MainActivity extends Activity {
         LauncherLog.event("app", event);
     }
 
+    // What the launcher did and why, for the exported log: screens, taps, state changes, Termux commands and their answers.
+    // Never the value of a secret: command arguments and outputs that can carry one are reduced to their size.
+
+    /** A Termux command sent and not yet answered, by the action its answer comes back as. */
+    private record Dispatch(int id, String what, long sentAt) { }
+    private static final Map<String, Dispatch> DISPATCHES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.atomic.AtomicInteger DISPATCH_IDS = new java.util.concurrent.atomic.AtomicInteger();
+    /** Answers polled every few seconds: logged when their outcome changes, otherwise only counted in the heartbeat. */
+    private static final java.util.Set<String> POLLED_RESULTS =
+        java.util.Set.of(RUNTIME_STATE_ACTION, UPDATE_STATUS_ACTION, CLIENT_CDN_PROGRESS_RESULT);
+    /** Answers whose output can hold the database credential or account names: only their sizes are logged. */
+    private static final java.util.Set<String> PRIVATE_OUTPUT = java.util.Set.of(RUNTIME_STATE_ACTION, ACCOUNT_CREATE_ACTION);
+    private static final java.util.regex.Pattern PLAIN_ARGUMENT = java.util.regex.Pattern.compile("[A-Za-z0-9._,:=+/-]{1,96}");
+    private static final long HEARTBEAT_MS = 5 * 60_000;
+    private static final int TAIL_LINES = 20;
+    private static final int TAIL_CHARS = 2048;
+    private final Map<String, String> polledOutcome = new java.util.HashMap<>();
+    private int polledSent;
+    private int polledAnswered;
+    private long heartbeatAt;
+    private String probeSeen;
+    private long probeMillis = -1;
+    private final Map<String, String[]> stateSeen = new java.util.HashMap<>();
+    private final Map<String, Long> timersArmed = new java.util.HashMap<>();
+    private long startRequestedAt;
+    private float tapDownX;
+    private float tapDownY;
+    private long tapDownAt;
+    private long tapAcceptedAt = Long.MIN_VALUE;
+    private String cdnPhaseSeen;
+    private volatile String accountFailureSeen;
+
+    private static String clip(String text, int max) {
+        if (text == null) return "null";
+        String flat = text.replace('\n', ' ').replace('\r', ' ');
+        return flat.length() <= max ? flat : flat.substring(0, max) + "…(" + flat.length() + " chars)";
+    }
+
+    /** The end of a command's output: at most TAIL_LINES lines and TAIL_CHARS characters. */
+    private static String tail(String text) {
+        if (text == null || text.trim().isEmpty()) return "";
+        String kept = lastLines(text.trim(), TAIL_LINES);
+        return kept.length() > TAIL_CHARS ? "…" + kept.substring(kept.length() - TAIL_CHARS) : kept;
+    }
+
+    private static String shortAction(String action) {
+        if (action == null) return "no result";
+        return action.startsWith("jp.cradle.link.") ? action.substring("jp.cradle.link.".length()) : action;
+    }
+
+    private static String seconds(long millis) {
+        return String.format(Locale.ROOT, "%.1fs", millis / 1000.0);
+    }
+
+    private static String deadline(long at, long now) {
+        return at == 0 ? "off" : "in " + seconds(at - now);
+    }
+
+    /** Class, message, cause chain and the first frames of each: enough to place a swallowed failure. */
+    private static void logThrowable(String tag, String what, Throwable error) {
+        StringBuilder text = new StringBuilder(what);
+        int depth = 0;
+        for (Throwable cause = error; cause != null && depth < 4; cause = cause.getCause(), depth++) {
+            text.append(depth == 0 ? ": " : "\ncaused by: ").append(cause.getClass().getName());
+            if (cause.getMessage() != null) text.append(": ").append(clip(cause.getMessage(), 300));
+            StackTraceElement[] frames = cause.getStackTrace();
+            for (int index = 0; index < Math.min(8, frames.length); index++) text.append("\n  at ").append(frames[index]);
+            if (frames.length > 8) text.append("\n  … ").append(frames.length - 8).append(" more");
+            if (cause.getCause() == cause) break;
+        }
+        LauncherLog.event(tag, text.toString());
+    }
+
+    /**
+     * A Termux command in words: the setup.sh subcommand and its arguments, a script only by size. Arguments that may be
+     * secret (account names, anything that is not a plain word, a validated address or a hash) are reduced to their size.
+     */
+    static String describeCommand(String[] args) {
+        if (args == null || args.length == 0) return "(no arguments)";
+        StringBuilder text = new StringBuilder();
+        int next = 0;
+        if (args.length >= 2 && "-c".equals(args[0])) {
+            String name = args.length >= 3 ? args[2] : null;
+            if ("infinite-loop".equals(name)) text.append("setup.sh");
+            else {
+                text.append("bash -c <script ").append(args[1] == null ? 0 : args[1].length()).append(" chars #")
+                    .append(Integer.toHexString(String.valueOf(args[1]).hashCode())).append('>');
+                if (name != null) text.append(' ').append(argument(name));
+            }
+            next = Math.min(args.length, 3);
+        } else if (args[0] != null && args[0].endsWith("/setup.sh")) {
+            text.append("setup.sh");
+            next = 1;
+        }
+        String command = next < args.length && args[next] != null ? args[next] : "";
+        boolean privateArguments = command.startsWith("account");
+        for (int index = next; index < args.length; index++) {
+            if (text.length() > 0) text.append(' ');
+            String value = args[index] == null ? "" : args[index];
+            text.append(index > next && privateArguments ? "<" + value.length() + " chars>" : argument(value));
+        }
+        return text.toString();
+    }
+
+    private static String argument(String value) {
+        if (value == null) return "null";
+        if (value.isEmpty()) return "''";
+        if (value.contains("://")) {
+            // Only an address the launcher validated, which carries no user, password, query or fragment.
+            return value.equals(RuntimeState.origin(value)) || value.equals(OutboundProxy.normalize(value))
+                ? value : "<address " + value.length() + " chars>";
+        }
+        if (value.matches("[0-9a-fA-F]{32,}")) return value.substring(0, 12) + "…";
+        return PLAIN_ARGUMENT.matcher(value).matches() ? value : "<" + value.length() + " chars>";
+    }
+
+    /** Why a Termux command could not be sent, from what this side can see. */
+    private String termuxRefusal() {
+        if (!installed(TERMUX_PACKAGE)) return "Termux not installed";
+        if (packageDisabled(TERMUX_PACKAGE)) return "Termux disabled";
+        if (checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) return "run permission not granted";
+        return "Termux refused the command: service missing, start blocked or SecurityException";
+    }
+
+    /** Notes a Termux command that was sent, or could not be; result is the action its answer comes back as. */
+    private void logDispatch(String result, String[] args, boolean sent, String failure) {
+        long now = SystemClock.elapsedRealtime();
+        int id = DISPATCH_IDS.incrementAndGet();
+        boolean polled = result != null && POLLED_RESULTS.contains(result);
+        String what = describeCommand(args);
+        if (sent && result != null) {
+            Dispatch earlier = DISPATCHES.put(result, new Dispatch(id, what, now));
+            if (earlier != null && !polled) {
+                LauncherLog.event("termux", "#" + earlier.id() + " " + shortAction(result) + " replaced by #" + id
+                    + " before it answered (" + (now - earlier.sentAt()) + " ms); its answer will be dropped");
+            }
+        }
+        if (polled && sent) {
+            polledSent++;
+            return;
+        }
+        LauncherLog.event("termux", "#" + id + (sent ? " sent " : " NOT SENT ") + what + " -> " + shortAction(result)
+            + (sent ? "" : " (" + failure + ")") + " [screen=" + screen + " phase=" + updatePhase + " play=" + playStep + "]");
+    }
+
+    private String polledSummary(String action, String stdout) {
+        if (RUNTIME_STATE_ACTION.equals(action)) {
+            RuntimeState state = RuntimeState.read(stdout);
+            return "mode=" + state.mode + (state.address == null ? "" : " address=" + state.address)
+                + (state.databasePassword == null ? "" : " credential=present");
+        }
+        String last = lastLines(stdout.trim(), 1);
+        return last.isEmpty() ? "(empty)" : clip(last, 160);
+    }
+
+    /** Notes a Termux answer: what came back, how long it took, and the end of its output when that holds no secret. */
+    private void logTermuxResult(Intent intent) {
+        String action = intent.getAction();
+        if (action == null) return;
+        Bundle result = intent.getBundleExtra("result");
+        Dispatch sent = DISPATCHES.remove(action);
+        long took = sent == null ? -1 : SystemClock.elapsedRealtime() - sent.sentAt();
+        String head = (sent == null ? "#?" : "#" + sent.id()) + " " + shortAction(action) + " answered"
+            + (took < 0 ? " (no command known in this process: sent before a restart or a repeat)" : " in " + took + " ms");
+        if (result == null) {
+            LauncherLog.event("termux", head + ": no result bundle");
+            return;
+        }
+        int exit = result.getInt("exitCode", -1);
+        int err = result.getInt("err", Activity.RESULT_OK);
+        String errmsg = result.getString("errmsg", "");
+        String stdout = result.getString("stdout", "");
+        String stderr = result.getString("stderr", "");
+        String codes = "exit=" + exit + " err=" + (err == Activity.RESULT_OK ? "OK" : String.valueOf(err));
+        if (POLLED_RESULTS.contains(action)) {
+            polledAnswered++;
+            String summary = polledSummary(action, stdout == null ? "" : stdout);
+            String outcome = codes + " " + summary;
+            String before = polledOutcome.put(action, outcome.replaceAll("[0-9]+", "#"));
+            boolean slow = took > 15_000;
+            if (outcome.replaceAll("[0-9]+", "#").equals(before) && !slow) return;
+            LauncherLog.event("termux", head + ": " + outcome + (slow ? " (slow)" : "")
+                + (errmsg == null || errmsg.isEmpty() ? "" : " errmsg=" + clip(errmsg, 300)));
+            return;
+        }
+        StringBuilder text = new StringBuilder(head).append(": ").append(codes)
+            .append(" stdout=").append(stdout == null ? 0 : stdout.length())
+            .append(" chars stderr=").append(stderr == null ? 0 : stderr.length()).append(" chars");
+        if (errmsg != null && !errmsg.isEmpty()) text.append(" errmsg=").append(clip(errmsg, 300));
+        if (sent != null) text.append(" for ").append(sent.what());
+        if (PRIVATE_OUTPUT.contains(action)) {
+            text.append(" (output not logged: it can hold credentials or account names)");
+        } else {
+            String out = tail(stdout);
+            String errors = tail(stderr);
+            if (!out.isEmpty()) text.append("\nstdout tail:\n").append(out);
+            if (!errors.isEmpty()) text.append("\nstderr tail:\n").append(errors);
+        }
+        LauncherLog.event("termux", text.toString());
+    }
+
+    private void ignoredResult(String action, String why) {
+        LauncherLog.event("termux", shortAction(action) + " answer ignored: " + why);
+    }
+
+    private void armTimer(String name) {
+        timersArmed.put(name, SystemClock.elapsedRealtime());
+    }
+
+    private String timerAge(String name) {
+        Long armed = timersArmed.remove(name);
+        return armed == null ? "an unknown time (armed by an earlier screen)" : (SystemClock.elapsedRealtime() - armed) + " ms";
+    }
+
+    /** One line, at most every five minutes while the screen shows: where things stand, for logs with long quiet stretches. */
+    private void heartbeat() {
+        long now = SystemClock.elapsedRealtime();
+        if (heartbeatAt != 0 && now - heartbeatAt < HEARTBEAT_MS) return;
+        heartbeatAt = now;
+        Runtime heap = Runtime.getRuntime();
+        StringBuilder pending = new StringBuilder();
+        for (Map.Entry<String, Dispatch> entry : DISPATCHES.entrySet()) {
+            if (pending.length() > 0) pending.append(',');
+            pending.append(shortAction(entry.getKey())).append('#').append(entry.getValue().id())
+                .append('@').append((now - entry.getValue().sentAt()) / 1000).append('s');
+        }
+        LauncherLog.event("heartbeat", "screen=" + screen + " depth=" + backStack.size()
+            + " wizard=" + (fullScreenWizard ? "full:" : "") + wizardStep + "/" + wizardBase
+            + " phase=" + updatePhase + " play=" + playStep + " start=" + deadline(startDeadline, now)
+            + " services=" + (probeSeen == null ? "unknown" : probeSeen) + " probe=" + probeMillis + "ms"
+            + " runtime=" + runtimeState.mode + " vpn=" + vpnConnected
+            + " termuxReady=" + termuxStatusReady + (termuxStatusAssumed ? "(assumed)" : "")
+            + " runtimeInstalled=" + runtimeStatusInstalled
+            + " running=" + (runningSince == 0 ? "no" : seconds(now - runningSince))
+            + " polled sent/answered=" + polledSent + "/" + polledAnswered
+            + " waiting=[" + pending + "]"
+            + " heap=" + ((heap.totalMemory() - heap.freeMemory()) >> 20) + "/" + (heap.maxMemory() >> 20) + "MB");
+        polledSent = 0;
+        polledAnswered = 0;
+    }
+
+    private void track(StringBuilder changes, String name, Object key, String shown) {
+        String value = String.valueOf(key);
+        String display = shown == null ? value : shown;
+        String[] before = stateSeen.put(name, new String[] {value, display});
+        if (before != null && before[0].equals(value)) return;
+        if (changes.length() > 0) changes.append(", ");
+        changes.append(name).append(before == null ? "=" + display : " " + before[1] + " -> " + display);
+    }
+
+    /** Logs the fields that decide what the launcher does next, when any of them changed since the last look. */
+    private void trackState() {
+        long now = SystemClock.elapsedRealtime();
+        StringBuilder changes = new StringBuilder();
+        track(changes, "phase", updatePhase, null);
+        track(changes, "playStep", playStep, null);
+        track(changes, "startDeadline", startDeadline, deadline(startDeadline, now));
+        track(changes, "stopping", stopping, null);
+        track(changes, "stoppingRemote", stoppingRemote, null);
+        track(changes, "restartAfterStop", restartStackAfterStop, null);
+        track(changes, "lastTimedOut", lastTimedOut, null);
+        track(changes, "maintenance", maintenanceRequested, null);
+        track(changes, "maintenanceDeadline", maintenanceDeadline, deadline(maintenanceDeadline, now));
+        track(changes, "accountChanging", accountChanging, null);
+        track(changes, "accountDeleting", accountDeleting, null);
+        track(changes, "playerSyncing", playerSyncing, null);
+        track(changes, "playerSynced", playerSynced, null);
+        track(changes, "players", playerNames.size(), null);
+        track(changes, "runtime", runtimeState.mode + (runtimeState.address == null ? "" : " " + runtimeState.address)
+            + (runtimeState.databasePassword == null ? "" : " credential=present"), null);
+        track(changes, "termuxReady", termuxStatusReady, null);
+        track(changes, "termuxAssumed", termuxStatusAssumed, null);
+        track(changes, "runtimeInstalled", runtimeStatusInstalled, null);
+        track(changes, "installAfterStatus", installAfterStatus, null);
+        track(changes, "installWhenTermuxAnswers", installWhenTermuxAnswers, null);
+        track(changes, "setupFailed", setupFailed, null);
+        track(changes, "setupFinished", setupFinished, null);
+        track(changes, "noClientDismissed", noClientDismissed, null);
+        track(changes, "region", selectedRegion().name, null);
+        track(changes, "vpnConnected", vpnConnected, null);
+        track(changes, "vpnStartDeadline", vpnStartDeadline, deadline(vpnStartDeadline, now));
+        track(changes, "relayRetried", relayRetried, null);
+        track(changes, "playWaitingForProbe", playWaitingForProbe, null);
+        track(changes, "preloadPlayRegion", preloadPlayRegion, null);
+        track(changes, "preloadWaitingForProbe", preloadWaitingForProbe, null);
+        track(changes, "appUpdating", appUpdating, null);
+        track(changes, "availableTag", availableTag, null);
+        track(changes, "updateChecking", updateChecking, null);
+        track(changes, "updateCheckFailed", updateCheckFailed, null);
+        track(changes, "runtimeMetadataChecking", runtimeMetadataChecking, null);
+        track(changes, "dependencyBusy", dependencyBusy, null);
+        track(changes, "dependencyFailures", dependencyFailures, null);
+        track(changes, "modBusy", modBusy, null);
+        track(changes, "modRestoring", modRestoring, null);
+        track(changes, "uninstallBusy", unBusy, null);
+        track(changes, "uninstallDone", (unModDone ? "mod " : "") + (unDataDone ? "data " : "") + (unFilesDone ? "files" : ""), null);
+        track(changes, "clientCdnApplying", clientCdnApplying == null ? null : clientCdnApplying + "/" + clientCdnOperation, null);
+        track(changes, "clientCdnWorking", clientCdnWorking, null);
+        track(changes, "distributionLoading", distributionLoading, null);
+        track(changes, "shizuku", (shizukuChecking ? "checking " : "") + shizukuRunning + (shizukuUnauthorized ? " unauthorized" : ""), null);
+        track(changes, "collectingClientLog", collectingClientLog, null);
+        track(changes, "export", exportPhase + "/" + exportStep, null);
+        track(changes, "notice", notice, notice == null ? "none" : "'" + clip(notice, 160) + "'");
+        track(changes, "error", errorText, errorText == null ? "none" : "'" + clip(errorText, 160) + "'");
+        track(changes, "errorFix", errorText != null && errorText == errorFixText ? errorFix : ErrorHints.Fix.NONE, null);
+        if (changes.length() > 0) LauncherLog.event("state", changes + " [screen=" + screen + "]");
+    }
+
+    /** The parts of the state that explain an error, in one bracket. */
+    private String errorContext() {
+        return " [screen=" + screen + (fullScreenWizard ? "/wizard" : "") + " step=" + wizardStep + "/" + wizardBase
+            + " phase=" + updatePhase + " play=" + playStep + " start=" + deadline(startDeadline, SystemClock.elapsedRealtime())
+            + (stopping ? " stopping" : "") + " runtime=" + runtimeState.mode
+            + " services=" + (onlineServices < 0 ? "unknown" : onlineServices + "/" + SERVICE_PORTS.length)
+            + " termuxReady=" + termuxStatusReady + (termuxStatusAssumed ? "(assumed)" : "")
+            + " runtimeInstalled=" + runtimeStatusInstalled + "]";
+    }
+
+    /** What is busy right now, for a tap that may be refused because of it; empty when nothing is. */
+    private String busyFlags() {
+        List<String> busy = new ArrayList<>();
+        if (startDeadline != 0) busy.add(stopping ? "stopping" : "starting");
+        if (updatePhase != Phase.IDLE) busy.add("update " + updatePhase);
+        if (playStep != 0) busy.add("play " + playStep);
+        if (modBusy) busy.add("mod");
+        if (dependencyBusy) busy.add("dependency");
+        if (appUpdating) busy.add("app update");
+        if (accountChanging) busy.add("account");
+        if (maintenanceRequested) busy.add("maintenance");
+        if (unBusy != 0) busy.add("uninstall " + unBusy);
+        if (clientCdnApplying != null) busy.add("client files");
+        if (exportPhase == 1) busy.add("export");
+        return busy.isEmpty() ? "" : " [busy: " + String.join(", ", busy) + "]";
+    }
+
+    private static String describeIntent(Intent intent) {
+        if (intent == null) return "intent=none";
+        StringBuilder text = new StringBuilder("action=").append(intent.getAction())
+            .append(" flags=0x").append(Integer.toHexString(intent.getFlags()));
+        if (intent.getCategories() != null) text.append(" categories=").append(intent.getCategories());
+        if (intent.getData() != null) text.append(" data=").append(intent.getData().getScheme()).append(":…");
+        try {
+            Bundle extras = intent.getExtras();
+            if (extras != null) text.append(" extras=").append(new java.util.TreeSet<>(extras.keySet()));
+        } catch (RuntimeException unreadable) {
+            text.append(" extras=unreadable (").append(unreadable.getClass().getSimpleName()).append(')');
+        }
+        return text.toString();
+    }
+
+    private static String requestName(int code) {
+        switch (code) {
+            case VPN_REQUEST: return "VPN";
+            case TERMUX_PERMISSION_REQUEST: return "TERMUX_PERMISSION";
+            case TERMUX_STOP_PERMISSION_REQUEST: return "TERMUX_STOP_PERMISSION";
+            case LOG_FOLDER_REQUEST: return "LOG_FOLDER";
+            case TERMUX_MOD_PERMISSION_REQUEST: return "TERMUX_MOD_PERMISSION";
+            case TERMUX_UPDATE_PERMISSION_REQUEST: return "TERMUX_UPDATE_PERMISSION";
+            case WIZARD_PERMISSION_REQUEST: return "WIZARD_PERMISSION";
+            case CLIENT_CDN_PERMISSION_REQUEST: return "CLIENT_CDN_PERMISSION";
+            case NOTIFICATION_PERMISSION_REQUEST: return "NOTIFICATION_PERMISSION";
+            default: return "request";
+        }
+    }
+
+    private static String trimLevel(int level) {
+        switch (level) {
+            case 80: return "COMPLETE";
+            case 60: return "MODERATE";
+            case 40: return "BACKGROUND";
+            case 20: return "UI_HIDDEN";
+            case 15: return "RUNNING_CRITICAL";
+            case 10: return "RUNNING_LOW";
+            case 5: return "RUNNING_MODERATE";
+            default: return "level";
+        }
+    }
+
+    private static String heapNow() {
+        Runtime heap = Runtime.getRuntime();
+        return " heap=" + ((heap.totalMemory() - heap.freeMemory()) >> 20) + "/" + (heap.maxMemory() >> 20) + "MB";
+    }
+
+    /** Controls of the game APK flow are left out of the tap log. */
+    private boolean apkFlowText(CharSequence text) {
+        if (text == null) return false;
+        String value = text.toString();
+        return value.equals(getString(R.string.local_apk_patch)) || value.equals(getString(R.string.local_apk_preparing))
+            || value.equals(getString(R.string.official_apk_restore)) || value.equals(getString(R.string.official_apk_verify_title))
+            || value.equals(getString(R.string.official_apk_failed_title));
+    }
+
+    private static View tapTarget(View view, int x, int y) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return null;
+        int[] at = new int[2];
+        view.getLocationOnScreen(at);
+        if (x < at[0] || y < at[1] || x >= at[0] + view.getWidth() || y >= at[1] + view.getHeight()) return null;
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int index = group.getChildCount() - 1; index >= 0; index--) {
+                View found = tapTarget(group.getChildAt(index), x, y);
+                if (found != null) return found;
+            }
+        }
+        return view.isClickable() || view.isLongClickable() ? view : null;
+    }
+
+    private static CharSequence firstText(View view) {
+        if (view instanceof EditText) return null;
+        if (view instanceof TextView) {
+            CharSequence text = ((TextView) view).getText();
+            return text == null || text.length() == 0 ? null : text;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                CharSequence text = firstText(group.getChildAt(index));
+                if (text != null) return text;
+            }
+        }
+        return null;
+    }
+
+    /** What a tapped control says; never what is typed in a field or which account a row names. Null: not logged. */
+    private String tapLabel(View target) {
+        if (target instanceof EditText) {
+            CharSequence hint = ((EditText) target).getHint();
+            return "text field" + (hint == null ? "" : " '" + clip(hint.toString(), 40) + "'");
+        }
+        CharSequence text = target instanceof TextView ? ((TextView) target).getText() : null;
+        if (text == null || text.length() == 0) text = target.getContentDescription();
+        if (text == null || text.length() == 0) text = firstText(target);
+        if (text == null || text.length() == 0) return target.getClass().getSimpleName() + " (no label)";
+        if (apkFlowText(text)) return null;
+        String label = text.toString();
+        int player = playerLabels.indexOf(label);
+        if (player >= 0) {
+            boolean current = player < playerNames.size() && playerNames.get(player).equals(playerCurrent);
+            return "player account #" + (player + 1) + (current ? " (in use)" : "");
+        }
+        return "'" + clip(label, 60) + "' (" + target.getClass().getSimpleName() + ")";
+    }
+
+    /**
+     * Every tap on this window, with the control it landed on: one place instead of a line in each of the many click
+     * handlers. Dialogs are other windows; showDialog notes their buttons.
+     */
+    private void noteTouch(android.view.MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            tapDownX = event.getRawX();
+            tapDownY = event.getRawY();
+            tapDownAt = event.getEventTime();
+            return;
+        }
+        if (action != android.view.MotionEvent.ACTION_UP) return;
+        float slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        float dx = event.getRawX() - tapDownX;
+        float dy = event.getRawY() - tapDownY;
+        if (dx * dx + dy * dy > slop * slop) return;
+        View target = tapTarget(getWindow().getDecorView(), Math.round(event.getRawX()), Math.round(event.getRawY()));
+        if (target == null) return;
+        String label = tapLabel(target);
+        if (label == null) return;
+        long now = event.getEventTime();
+        long held = now - tapDownAt;
+        String note = "";
+        if (!target.isEnabled()) note = " (disabled: does nothing)";
+        else if (target.isClickable() && !(target instanceof EditText)) {
+            // The same rule as Widgets.TAPS, so the log says when a second tap was dropped as a double tap.
+            if (tapAcceptedAt != Long.MIN_VALUE && now >= tapAcceptedAt && now - tapAcceptedAt < TapGuard.WINDOW_MS) {
+                note = " (repeat after " + (now - tapAcceptedAt) + " ms: dropped as a double tap)";
+            } else {
+                tapAcceptedAt = now;
+            }
+        }
+        if (held >= android.view.ViewConfiguration.getLongPressTimeout()) note += " (long press " + held + " ms)";
+        LauncherLog.event("tap", screen + (screen == Screen.MAIN && fullScreenWizard ? "/wizard:" + wizardStep : "") + " "
+            + label + note + busyFlags());
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        try {
+            noteTouch(event);
+        } catch (RuntimeException error) {
+            logThrowable("ui", "Tap could not be noted", error);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        LauncherLog.event("life", "onResume screen=" + screen + heapNow());
+    }
+
+    @Override
+    protected void onPause() {
+        LauncherLog.event("life", "onPause screen=" + screen + " finishing=" + isFinishing());
+        trackState();
+        super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        LauncherLog.event("life", "window focus " + (hasFocus ? "gained" : "lost") + " screen=" + screen);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        LauncherLog.event("life", "onTrimMemory " + trimLevel(level) + " (" + level + ")" + heapNow());
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        LauncherLog.event("life", "onLowMemory" + heapNow());
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        LauncherLog.event("life", "user left the launcher (home or recents) from " + screen + busyFlags());
+    }
+
     /** The launcher's log from disk, earlier runs included; read off the UI thread. */
     private static String launcherLogText() {
         return "\n=== launcher log (newest last) ===\n" + LauncherLog.read(LAUNCHER_LOG_EXPORT);
@@ -4503,7 +5266,7 @@ public final class MainActivity extends Activity {
      * (exported with Export Logs) and to the report a long press on the message copies.
      */
     private void reportError(String code, String detail) {
-        record("ERROR " + code + " · " + ErrorHints.display(code, detail));
+        record("ERROR " + code + " · " + ErrorHints.display(code, detail) + errorContext());
         errorText = getString(ErrorHints.messageFor(code, detail), ErrorHints.phase(detail));
         errorFix = ErrorHints.fixFor(code, detail);
         errorFixText = errorText;
@@ -4561,6 +5324,7 @@ public final class MainActivity extends Activity {
                     if (collected.length == 0) throw new java.io.IOException("logcat returned no client entries");
                 } catch (Exception exception) {
                     collected = null;
+                    logThrowable("export", "In-app client log could not be read", exception);
                 }
                 byte[] result = collected;
                 postIfActive(() -> {
@@ -4601,10 +5365,13 @@ public final class MainActivity extends Activity {
                 record("Client log skipped: Termux service not found");
                 return false;
             }
+            logDispatch("jp.cradle.link.CLIENT_LOG_RESULT", command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS"), true, null);
             collectingClientLog = true;
+            armTimer("clientLog");
             ui.postDelayed(clientLogTimeout, CLIENT_LOG_TIMEOUT_MS);
             return true;
         } catch (SecurityException | IllegalStateException exception) {
+            logThrowable("termux", "Client log command not sent", exception);
             TermuxResultReceiver.clear(this, "jp.cradle.link.CLIENT_LOG_RESULT");
             record("Client log skipped: " + exception.getClass().getSimpleName());
             return false;
@@ -4627,7 +5394,10 @@ public final class MainActivity extends Activity {
                 executeIfActive(executor, () -> {
                     String cacheName = null;
                     try { cacheName = ExportCapture.save(getCacheDir(), capture); }
-                    catch (IOException error) { record("Client log save failed: " + error.getClass().getSimpleName()); }
+                    catch (IOException error) {
+                        record("Client log save failed: " + error.getClass().getSimpleName());
+                        logThrowable("export", "Client log could not be kept for the folder picker", error);
+                    }
                     String saved = cacheName;
                     postIfActive(() -> {
                         exportCaptureCache = saved;
@@ -4654,6 +5424,7 @@ public final class MainActivity extends Activity {
         } catch (ActivityNotFoundException | SecurityException missing) {
             // A phone without the folder picker still gets a zip: the app's own logs and diagnostics, as after a cancel.
             record("Log folder picker unavailable: " + missing.getClass().getSimpleName());
+            logThrowable("export", "Log folder picker unavailable", missing);
             logFolder = null;
             if (restoringExportCapture) exportAfterRestore = true;
             else buildZip();
@@ -4686,6 +5457,7 @@ public final class MainActivity extends Activity {
                     render();
                 });
             } catch (Exception exception) {
+                logThrowable("export", "Logs zip failed", exception);
                 postIfActive(() -> {
                     exportPhase = 3;
                     record("Logs zip failed: " + exception.getClass().getSimpleName());
@@ -4712,15 +5484,18 @@ public final class MainActivity extends Activity {
         try {
             startActivity(view);
         } catch (ActivityNotFoundException exception) {
+            logThrowable("ui", "No app opens the folder " + path, exception);
             try {
                 startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
             } catch (ActivityNotFoundException ignored) {
+                logThrowable("ui", "No downloads app either", ignored);
                 Toast.makeText(this, path, Toast.LENGTH_LONG).show();
             }
         }
     }
 
     private void stopRelayVpn() {
+        LauncherLog.event("vpn", "Relay stop requested (connected=" + vpnConnected + ", playStep=" + playStep + ", screen=" + screen + ")");
         GameProxyVpnService.disconnect();
         stopService(new Intent(this, GameProxyVpnService.class));
     }
@@ -4732,6 +5507,7 @@ public final class MainActivity extends Activity {
             vpnStartDeadline = SystemClock.elapsedRealtime() + 30_000;
             record("Relay start requested");
         } catch (RuntimeException exception) {
+            logThrowable("vpn", "Relay VPN service could not start", exception);
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
             reportError("RELAY_DISPATCH", ErrorHints.describe(exception));
             refreshWizard();
@@ -4741,6 +5517,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        LauncherLog.event("life", "onStart screen=" + screen + " depth=" + backStack.size() + " phase=" + updatePhase
+            + " play=" + playStep + " start=" + deadline(startDeadline, SystemClock.elapsedRealtime())
+            + " waiting=" + DISPATCHES.keySet().size() + busyFlags());
         visible = true;
         foreground = true;
         TermuxResultReceiver.attach(this);
@@ -4779,6 +5558,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        LauncherLog.event("life", "onStop screen=" + screen + " finishing=" + isFinishing()
+            + " changingConfigurations=" + isChangingConfigurations() + busyFlags());
         commitAddress();
         getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
         visible = false;
@@ -4794,6 +5575,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
+        LauncherLog.event("life", "saving state: screen=" + screen + " stack=" + backStack + " phase=" + updatePhase
+            + " play=" + playStep + " start=" + deadline(startDeadline, SystemClock.elapsedRealtime())
+            + " maintenance=" + maintenanceRequested + " mod=" + modBusy + " export=" + exportPhase);
         outState.putInt("region", selectedRegionIndex);
         outState.putString("pendingCdnApply", pendingCdnApply);
         outState.putString("clientCdnApplying", clientCdnApplying);
@@ -4857,6 +5641,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected synchronized void onDestroy() {
+        LauncherLog.event("life", "onDestroy finishing=" + isFinishing() + " changingConfigurations=" + isChangingConfigurations()
+            + " screen=" + screen + busyFlags());
         destroyed = true;
         if (officialPreparedSession >= 0) {
             OfficialApkInstaller.abandon(this, officialPreparedSession);

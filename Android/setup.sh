@@ -808,6 +808,9 @@ case ${1:-} in
             exec 8>"$lock"
         fi
         flock -w 10 8 || die 'Another runtime operation is active.'
+        # Nothing else runs under this lock, so a runtime state left here belongs to a server whose session was closed:
+        # it would show that server as online while this start is still taking over from it.
+        [[ $1 == install ]] || rm -f -- "$control/runtime-state"
         ;;
 esac
 
@@ -1141,9 +1144,7 @@ case ${1:-} in
         else
             rm -f -- "$probe"
         fi
-        # Nothing else runs under this lock, so a runtime state left here belongs to a server whose session was closed:
-        # it would show that server as online while this start is still taking over from it.
-        rm -f -- "$control/stop" "$control/runtime-state"
+        rm -f -- "$control/stop"
         runtime_command=$1
         shift
         proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" --bind "$control:/mnt/infinite-loop-control" \

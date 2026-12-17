@@ -78,6 +78,7 @@ final class OfficialApkInstaller {
         try {
             var localKey = localPatch ? LocalSdkApk.key() : null;
             byte[] router = localPatch ? LocalSdkApk.router(context) : null;
+            byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             PackageInfo current = installed(context, packageName);
@@ -111,7 +112,8 @@ final class OfficialApkInstaller {
                         File input = source;
                         if (part.split().isEmpty() || nativeMain) {
                             patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                            LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(), nativeMain ? router : null);
+                            LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
+                                nativeMain ? router : null, nativeMain ? shield : null);
                             deleteWorkFile(source);
                             input = patchedBase;
                         }

@@ -78,6 +78,26 @@ public final class LocalSdkApkTest {
         assertThrows(IOException.class, () -> LocalSdkApk.patch(result, original, false, newLoader));
     }
 
+    @Test
+    public void replacesShieldLibrariesAndKeepsTheirOriginals() throws Exception {
+        File original = files.newFile("shield.apk");
+        File result = files.newFile("shield-patched.apk");
+        byte[] anogs = {1, 2, 3};
+        byte[] tersafe = {4, 5, 6};
+        byte[] shield = {7, 8, 9};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, RedTidePatcher.LIB_ANOGS, anogs);
+            entry(zip, RedTidePatcher.LIB_TERSAFE, tersafe);
+        }
+        LocalSdkApk.patch(original, result, false, null, shield);
+        try (ZipFile patched = new ZipFile(result)) {
+            assertArrayEquals(anogs, read(patched, RedTidePatcher.LIB_ANOGS_ORIG));
+            assertArrayEquals(tersafe, read(patched, RedTidePatcher.LIB_TERSAFE_ORIG));
+            assertArrayEquals(shield, read(patched, RedTidePatcher.LIB_ANOGS));
+            assertArrayEquals(shield, read(patched, RedTidePatcher.LIB_TERSAFE));
+        }
+    }
+
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content);

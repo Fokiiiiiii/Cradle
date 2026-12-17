@@ -31,6 +31,7 @@ final class LocalSdkApk {
     static final String NATIVE_MAIN = "lib/arm64-v8a/libmain.so";
     static final String ORIGINAL_MAIN = "lib/arm64-v8a/libmain_orig.so";
     private static final String NATIVE_ASSET = "local-router/arm64-v8a/libred_tide.so";
+    private static final String SHIELD_ASSET = "local-router/arm64-v8a/libred_tide_shield.so";
     private static final String KEY_ALIAS = "cradle-local-game-apk";
     private static final String LOCAL_ORIGIN = "http://127.0.0.1:8080";
 
@@ -56,7 +57,15 @@ final class LocalSdkApk {
     }
 
     static byte[] router(Context context) throws IOException {
-        try (InputStream input = context.getAssets().open(NATIVE_ASSET)) {
+        return asset(context, NATIVE_ASSET, "Local ARM64 router");
+    }
+
+    static byte[] shield(Context context) throws IOException {
+        return asset(context, SHIELD_ASSET, "Local ARM64 shield");
+    }
+
+    private static byte[] asset(Context context, String name, String label) throws IOException {
+        try (InputStream input = context.getAssets().open(name)) {
             ByteArrayOutputStream content = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             for (int count; (count = input.read(buffer)) != -1; ) {
@@ -67,7 +76,7 @@ final class LocalSdkApk {
             if (data.length < 64 || data[0] != 0x7f ||
                     data[1] != 'E' || data[2] != 'L' || data[3] != 'F' || data[4] != 2 ||
                     data[5] != 1 || (data[18] & 0xff) != 183 || data[19] != 0) {
-                throw new IOException("Local ARM64 router is invalid");
+                throw new IOException(label + " is invalid");
             }
             return data;
         }
@@ -80,8 +89,12 @@ final class LocalSdkApk {
     }
 
     static void patch(File source, File target, boolean base, byte[] router) throws IOException {
+        patch(source, target, base, router, null);
+    }
+
+    static void patch(File source, File target, boolean base, byte[] router, byte[] shield) throws IOException {
         try (ZipFile zip = new ZipFile(source)) {
-            rewrite(zip, target, base ? revisedConfig(zip) : null, router);
+            rewrite(zip, target, base ? revisedConfig(zip) : null, router, shield);
         }
     }
 
@@ -111,13 +124,21 @@ final class LocalSdkApk {
     }
 
     static void rewriteBase(ZipFile source, File target, byte[] config) throws IOException {
-        rewrite(source, target, config, null);
+        rewrite(source, target, config, null, null);
     }
 
     static void rewrite(ZipFile source, File target, byte[] config, byte[] router) throws IOException {
+        rewrite(source, target, config, router, null);
+    }
+
+    static void rewrite(ZipFile source, File target, byte[] config, byte[] router, byte[] shield) throws IOException {
         if (config != null && source.getEntry(SDK_CONFIG) == null) throw new IOException("Base APK has no SDK configuration");
         if (router != null && (source.getEntry(NATIVE_MAIN) == null || source.getEntry(ORIGINAL_MAIN) != null)) {
             throw new IOException("Clean ARM64 game loader is required");
+        }
+        if (shield != null && (shield.length == 0 ||
+                (source.getEntry(RedTidePatcher.LIB_ANOGS) == null && source.getEntry(RedTidePatcher.LIB_TERSAFE) == null))) {
+            throw new IOException("Clean anti-tamper libraries are required");
         }
         byte[] buffer = new byte[64 * 1024];
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
@@ -126,12 +147,17 @@ final class LocalSdkApk {
                 ZipEntry original = entries.nextElement();
                 String name = original.getName();
                 boolean nativeMain = router != null && NATIVE_MAIN.equals(name);
-                ZipEntry entry = new ZipEntry(nativeMain ? ORIGINAL_MAIN : name);
+                boolean anogs = shield != null && RedTidePatcher.LIB_ANOGS.equals(name);
+                boolean tersafe = shield != null && RedTidePatcher.LIB_TERSAFE.equals(name);
+                String outputName = nativeMain ? ORIGINAL_MAIN
+                    : anogs ? RedTidePatcher.LIB_ANOGS_ORIG
+                    : tersafe ? RedTidePatcher.LIB_TERSAFE_ORIG : name;
+                ZipEntry entry = new ZipEntry(outputName);
                 if (config != null && SDK_CONFIG.equals(name)) {
                     output.putNextEntry(entry);
                     output.write(config);
                 } else {
-                    if (nativeMain || original.getMethod() == ZipEntry.STORED || name.startsWith("res/raw/") ||
+                    if (nativeMain || anogs || tersafe || original.getMethod() == ZipEntry.STORED || name.startsWith("res/raw/") ||
                         (name.startsWith("res/raw-") && name.indexOf('/', 8) >= 0)) {
                         entry.setMethod(ZipEntry.STORED);
                         entry.setSize(original.getSize());
@@ -150,19 +176,29 @@ final class LocalSdkApk {
                 }
                 output.closeEntry();
                 if (nativeMain) {
-                    CRC32 crc = new CRC32();
-                    crc.update(router);
-                    ZipEntry loader = new ZipEntry(NATIVE_MAIN);
-                    loader.setMethod(ZipEntry.STORED);
-                    loader.setSize(router.length);
-                    loader.setCompressedSize(router.length);
-                    loader.setCrc(crc.getValue());
-                    output.putNextEntry(loader);
-                    output.write(router);
-                    output.closeEntry();
+                    writeStored(output, NATIVE_MAIN, router);
+                }
+                if (anogs) {
+                    writeStored(output, RedTidePatcher.LIB_ANOGS, shield);
+                }
+                if (tersafe) {
+                    writeStored(output, RedTidePatcher.LIB_TERSAFE, shield);
                 }
             }
         }
+    }
+
+    private static void writeStored(ZipOutputStream output, String name, byte[] content) throws IOException {
+        CRC32 crc = new CRC32();
+        crc.update(content);
+        ZipEntry entry = new ZipEntry(name);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(content.length);
+        entry.setCompressedSize(content.length);
+        entry.setCrc(crc.getValue());
+        output.putNextEntry(entry);
+        output.write(content);
+        output.closeEntry();
     }
 
     static X509Certificate certificate(KeyStore.PrivateKeyEntry key) {

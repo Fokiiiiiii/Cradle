@@ -341,8 +341,11 @@ runtime_control() {
         printf 'Stopping the server left running by a closed Termux session.\n' >&2
         printf 'takeover\n' > "$control/stop"
         flock -w "${INFINITE_LOOP_TAKEOVER_SECONDS:-60}" 9 || die 'Already running.'
-        # A stop the player asked for meanwhile empties the file: it stays, and this start then ends at once.
-        [[ $(< "$control/stop") != takeover ]] 2>/dev/null || rm -f -- "$control/stop"
+        # A stop the player asked for meanwhile empties the file: it stays, and this start then ends at once. The old server
+        # usually removes the file as it exits, so it may be gone (and reading a missing file would end this start).
+        local request=
+        [[ ! -s $control/stop ]] || read -r request < "$control/stop" || true
+        [[ $request != takeover ]] || rm -f -- "$control/stop"
     fi
     rm -f -- "$control/runtime-state" "$control/account-recovered"
     if [[ -s $app/.runtime-verified ]]; then

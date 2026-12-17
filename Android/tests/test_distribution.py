@@ -149,8 +149,8 @@ die() {{ echo "$*" >&2; exit 1; }}
 verify_runtime() {{ :; }}
 base=$root/base app=$root/app
 mkdir -p "$root/mnt/infinite-loop-control" "$base"
-# The server left running: it holds run.lock until it sees the stop request.
-( exec 9>"$base/run.lock"; flock 9; while [[ ! -e $root/mnt/infinite-loop-control/stop ]]; do sleep .1; done ) &
+# The server left running: it holds run.lock until it sees the stop request, and removes the request as it exits.
+( exec 9>"$base/run.lock"; flock 9; while [[ ! -e $root/mnt/infinite-loop-control/stop ]]; do sleep .1; done; rm -f "$root/mnt/infinite-loop-control/stop" ) &
 orphan=$!
 sleep .3
 runtime_control
@@ -158,7 +158,7 @@ echo "took over"
 kill -0 "$orphan" 2>/dev/null && echo "orphan still running" || true
 [[ ! -e $root/mnt/infinite-loop-control/stop ]] && echo "stop request cleared"
 """
-            result = self.run_setup_helper("runtime_control", body)
+            result = self.run_setup_helper("runtime_control", "trap 'echo failed at $LINENO >&2' ERR\n" + body)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("took over", result.stdout)
             self.assertNotIn("orphan still running", result.stdout)

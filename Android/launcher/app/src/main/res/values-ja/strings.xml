@@ -20,6 +20,12 @@
     <string name="restoring">復元中…</string>
     <string name="applied_restart">適用しました · ゲームを再起動してください</string>
     <string name="mods_not_applied">まだ適用されていません</string>
+    <string name="mod_wait_server_update">サーバーを更新中です。終わるとMODを適用できます。</string>
+    <string name="mod_wait_uninstall">ファイルを削除中です。終わるとMODを適用できます。</string>
+    <string name="mod_wait_game_files">ゲームファイルを確認・更新中です。終わるとMODを適用できます。</string>
+    <string name="mod_wait_game_install">ゲームをインストール中です。終わるとMODを適用できます。</string>
+    <string name="mod_wait_other">別の処理を実行中です。終わるとMODを適用できます。</string>
+    <string name="mod_wait_region">MODを変更中です。終わってから地域を変更してください。</string>
     <string name="install_shizuku">Shizukuをインストール（MODに必要）</string>
     <string name="export_logs">ログを書き出す</string>
     <string name="diagnostics">診断</string>

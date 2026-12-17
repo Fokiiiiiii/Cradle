@@ -352,10 +352,12 @@ public class ErrorHintsTest {
     }
 
     @Test
-    public void modsBeforeTheFirstServerStartOfferToStartTheServer() {
+    public void modsWithoutTheServersPythonEnvironmentOfferToInstallTheServerAgain() {
+        // The environment is made when the server is installed (setup.sh install_python_runtime), and a start checks it
+        // first: starting the server cannot bring it back, installing the server again does.
         String venv = "Start the server once before applying MODs.\nphase=Building selected MODs status=failed exit=1";
-        assertEquals(R.string.err_mod_server, ErrorHints.messageFor("MOD_APPLY", venv));
-        assertEquals(ErrorHints.Fix.START_SERVER, ErrorHints.fixFor("MOD_APPLY", venv));
+        assertEquals(R.string.err_server_files, ErrorHints.messageFor("MOD_APPLY", venv));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("MOD_APPLY", venv));
         assertEquals(ErrorHints.Fix.START_SERVER, ErrorHints.fixFor("MOD_SERVER", "x"));
         assertEquals(ErrorHints.Fix.START_SERVER, ErrorHints.fixFor("MOD_APPLY", "Start Infinite Loop Server and VPN first."));
     }
@@ -382,8 +384,10 @@ public class ErrorHintsTest {
     @Test
     public void anErrorIsClearedOnlyByWhatProvesItIsOver() {
         assertEquals(true, ErrorHints.clearedBy("ACCOUNT_SYNC", ErrorHints.Recovery.ACCOUNTS_LISTED));
-        assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Start the server once", ErrorHints.Recovery.SERVICES_READY));
-        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Start the server once", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Start Infinite Loop Server and VPN first.", ErrorHints.Recovery.SERVICES_READY));
+        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Start Infinite Loop Server and VPN first.", ErrorHints.Recovery.ACCOUNTS_LISTED));
+        // Missing server files are not fixed by a server that answers.
+        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Start the server once before applying MODs.", ErrorHints.Recovery.SERVICES_READY));
         assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "something else", ErrorHints.Recovery.SERVICES_READY));
         assertEquals(false, ErrorHints.clearedBy("ACCOUNT_SELECT", ErrorHints.Recovery.ACCOUNTS_LISTED));
         assertEquals(false, ErrorHints.clearedBy("ACCOUNT_ADD", ErrorHints.Recovery.ACCOUNTS_LISTED));
@@ -429,5 +433,45 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.REPLACE_TERMUX, ErrorHints.fixFor("INSTALL_FAILED", conflict));
         // The installer's English never reaches the screen, only the report.
         assertEquals(true, ErrorHints.report("INSTALL_FAILED", conflict, "1.6.1", 34).contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"));
+    }
+
+    @Test
+    public void modFailuresNameTheirOwnCauseAndFix() {
+        String trailer = "\nphase=Installing selected MODs status=failed exit=1 line=1790 command=python3";
+        // A full phone: free space first, never "send the logs".
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("MOD_APPLY", "cp: write error: No space left on device" + trailer));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("MOD_APPLY", "OSError: [Errno 28] ENOSPC" + trailer));
+        // The server's own files: the MOD detector, rish or a Python package is missing.
+        assertEquals(R.string.err_server_files, ErrorHints.messageFor("MOD_APPLY", "{\"ok\": false, \"error\": \"MOD detector missing: /x\"}" + trailer));
+        assertEquals(R.string.err_server_files, ErrorHints.messageFor("MOD_APPLY",
+            "{\"ok\": false, \"unavailable\": true, \"error\": \"rish cannot run: No such file or directory\"}" + trailer));
+        assertEquals(R.string.err_server_files, ErrorHints.messageFor("MOD_APPLY", "ModuleNotFoundError: No module named 'UnityPy'" + trailer));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("MOD_APPLY", "Server runtime is incomplete." + trailer));
+        // Termux's own packages out of step.
+        assertEquals(ErrorHints.Fix.UPGRADE_TERMUX, ErrorHints.fixFor("MOD_APPLY", "CANNOT LINK EXECUTABLE \"python3\"" + trailer));
+        // The custom server address saved for the gate.
+        assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("MOD_APPLY", "Invalid gate address" + trailer));
+        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("MOD_APPLY", "Invalid gate address" + trailer));
+        // Shizuku that stopped answering under rish.
+        assertEquals(R.string.err_mod_shizuku, ErrorHints.messageFor("MOD_APPLY", "rish timed out after 300s; stdout: ''" + trailer));
+        assertEquals(R.string.err_mod_shizuku, ErrorHints.messageFor("MOD_APPLY",
+            "{\"ok\": false, \"unavailable\": true, \"error\": \"Shizuku is not running; open Shizuku and start it\"}" + trailer));
+        assertEquals(R.string.err_mod_shizuku_auth, ErrorHints.messageFor("MOD_APPLY",
+            "{\"ok\": false, \"unavailable\": true, \"error\": \"Termux is not allowed in Shizuku; authorize Termux in the Shizuku app\"}" + trailer));
+        // Another MOD or game-files job holds the lock: wait, then try again.
+        assertEquals(R.string.err_busy_retry, ErrorHints.messageFor("MOD_APPLY", "Another MOD operation is active.\nphase= status=failed exit=1"));
+        // Unknown output never shows: the generic message with Export Logs.
+        assertEquals(R.string.err_mod_generic, ErrorHints.messageFor("MOD_APPLY", "Traceback (most recent call last):\nKeyError: 'x'"));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("MOD_APPLY", "Traceback (most recent call last):\nKeyError: 'x'"));
+    }
+
+    @Test
+    public void aShizukuErrorOfAModChangeGoesOnceShizukuRuns() {
+        assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Shizuku is not running; open Shizuku and start it", ErrorHints.Recovery.SHIZUKU_RUNNING));
+        assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Termux is not allowed in Shizuku; authorize Termux", ErrorHints.Recovery.SHIZUKU_RUNNING));
+        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Close PGR before changing MODs.", ErrorHints.Recovery.SHIZUKU_RUNNING));
+        assertEquals(false, ErrorHints.clearedBy("MOD_GATE_UNFINISHED", "x", ErrorHints.Recovery.SHIZUKU_RUNNING));
+        assertEquals(false, ErrorHints.clearedBy(null, "Shizuku", ErrorHints.Recovery.SHIZUKU_RUNNING));
+        assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Shizuku is not running", ErrorHints.Recovery.SERVICES_READY));
     }
 }

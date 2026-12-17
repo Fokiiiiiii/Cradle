@@ -110,6 +110,8 @@ public final class MainActivity extends Activity {
     private static final String UPDATE_ACTION = "jp.cradle.link.UPDATE_RESULT";
     private static final String STATUS_ACTION = "jp.cradle.link.TERMUX_STATUS";
     private static final long SHIZUKU_CHECK_TIMEOUT_MS = 30_000;
+    /** How old a "Shizuku is running" answer may be when the MOD screen shows again before it is asked again. */
+    private static final long SHIZUKU_RECHECK_MS = 30_000;
     // The guest gives each service up to three minutes while its process lives and reports a failure at once; this window is
     // the backstop for a start that stops making progress, and every service that comes online renews it.
     private static final long START_TIMEOUT_MS = 200_000;
@@ -1462,7 +1464,9 @@ public final class MainActivity extends Activity {
         if (appUpdating) content.addView(thinBar("app", appFraction));
         if (runtimeOutdated() && updatePhase == Phase.IDLE) {
             Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdateByUser);
-            action.setEnabled(startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging);
+            // A MOD change builds with the server's files: the update waits for its answer.
+            action.setEnabled(startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging
+                && !modBusy);
             UpdateChecker.ServerBuild build = cachedServerBuild();
             String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
             content.addView(w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null));
@@ -2413,6 +2417,14 @@ public final class MainActivity extends Activity {
 
     private void chooseRegion(int position) {
         if (position == selectedRegionIndex) return;
+        if (modBusy) {
+            // The MOD screen and its answer belong to the game of the region it started for: switch once it has answered.
+            LauncherLog.event("region", "Region change to " + REGIONS[position].name + " refused: a MOD "
+                + (modRestoring ? "restore" : "apply") + " is still running");
+            Toast.makeText(this, R.string.mod_wait_region, Toast.LENGTH_LONG).show();
+            render();
+            return;
+        }
         if (askBeforeClosingGame(GameGuard.Action.REGION, () -> chooseRegion(position))) return;
         stopRelayVpn();
         selectedRegionIndex = position;
@@ -2721,9 +2733,16 @@ public final class MainActivity extends Activity {
         }
 
         String primaryLabel;
-        boolean primaryEnabled = updatePhase == Phase.IDLE && !modBusy && !dependencyBusy && !runtimeMetadataChecking;
+        // Another job that changes the same files, or holds the same lock, comes first; the line under the button says which.
+        ModFlow.Wait wait = modWait();
+        boolean primaryEnabled = wait == ModFlow.Wait.NONE;
         Runnable primaryAction;
-        if (!termuxInstalled) {
+        int waitLine = 0;
+        if (modBusy) {
+            // The running command's own progress, whatever Termux or Shizuku report meanwhile: its answer decides.
+            primaryLabel = getString(modLabelRes);
+            primaryAction = () -> { };
+        } else if (!termuxInstalled) {
             primaryLabel = stripNumber(getString(R.string.step_termux_missing));
             primaryEnabled &= canInstallAppUpdate();
             primaryAction = () -> installDependency(Dependencies.Kind.TERMUX);
@@ -2757,20 +2776,41 @@ public final class MainActivity extends Activity {
             primaryLabel = getString(shizukuState == ShizukuState.STOPPED ? R.string.mod_step_shizuku_open : R.string.mod_step_shizuku_allow);
             primaryAction = this::launchShizuku;
         } else {
-            if (!modBusy && modLabelRes == R.string.apply_mods && appliedMods().notApplied) {
+            if (modLabelRes == R.string.apply_mods && appliedMods().notApplied) {
                 body.addView(w.paragraph(getString(R.string.mods_not_applied), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
             }
-            primaryLabel = getString(modLabelRes);
-            primaryAction = () -> {
-                String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
-                String origin = mode.equals("local") ? "http://127.0.0.1:8080" : mode.equals("remote") ? customAddress() : "";
-                if (origin == null) { reportError("PUBLIC_ADDRESS", "Custom server address is invalid"); return; }
-                runTermuxMods(new ModSelection(prefs.getBoolean("gm", false), prefs.getBoolean("lua", false), mode, origin));
-            };
+            waitLine = ModFlow.waitMessage(wait);
+            // A failure whose fix must come first (start Shizuku, free space, install the server again...): that fix is the
+            // one button, since applying again before it would fail the same way. Tapping it takes the error away, so the
+            // button reads "Try again" once the user is back.
+            ErrorHints.Fix leading = errorText != null && errorText == errorFixText && ModFlow.fixLeads(errorFix)
+                ? errorFix : ErrorHints.Fix.NONE;
+            if (leading != ErrorHints.Fix.NONE) {
+                primaryLabel = getString(fixLabel(leading));
+                primaryAction = () -> {
+                    LauncherLog.event("mod", "MOD screen main button runs the fix " + leading + " of error " + lastErrorCode);
+                    errorText = null;
+                    render();
+                    runFix(leading);
+                };
+            } else {
+                primaryLabel = getString(modLabelRes);
+                primaryAction = () -> {
+                    String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
+                    String origin = mode.equals("local") ? "http://127.0.0.1:8080" : mode.equals("remote") ? customAddress() : "";
+                    if (origin == null) { reportError("PUBLIC_ADDRESS", "Custom server address is invalid"); return; }
+                    runTermuxMods(new ModSelection(prefs.getBoolean("gm", false), prefs.getBoolean("lua", false), mode, origin));
+                };
+            }
         }
         Button apply = w.wide(UiKit.PRIMARY, primaryLabel, primaryAction);
         apply.setEnabled(primaryEnabled);
         body.addView(apply);
+        if (waitLine != 0) {
+            TextView reason = w.paragraph(getString(waitLine), pal.sub);
+            reason.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            body.addView(reason, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+        }
         content.addView(body);
     }
 
@@ -2809,13 +2849,39 @@ public final class MainActivity extends Activity {
             buildChanged = true;
         }
         String appliedMods = state.getString(gamePackage + ".mods", null);
-        ModSelection.Applied applied = ModSelection.applied(state.getString(gamePackage, null), appliedMods, buildChanged,
+        String appliedGate = state.getString(gamePackage, null);
+        if (pendingFromEarlierInstall(gamePackage, state)) {
+            appliedGate = null;
+            buildChanged = true;
+        }
+        ModSelection.Applied applied = ModSelection.applied(appliedGate, appliedMods, buildChanged,
             switches.getBoolean("gm", false), switches.getBoolean("lua", false), switches.getBoolean("gate", false),
             customServer(), customAddress());
         LogDetail.changed("mod", "mods-applied", applied.gm + "|" + applied.lua + "|" + applied.notApplied,
             "MODs applied per record: GM " + applied.gm + ", Lua " + applied.lua + (appliedMods == null ? " (MOD record unknown)" : "")
                 + (buildChanged ? " (game changed since)" : "") + (applied.notApplied ? "; the switches are NOT applied yet" : "; matches the switches"));
         return applied;
+    }
+
+    /** What a MOD apply or restore waits for before it may start (the same answer disables its buttons and guards the command). */
+    private ModFlow.Wait modWait() {
+        return ModFlow.waitFor(modBusy, updatePhase != Phase.IDLE, unBusy != 0, clientCdnApplying != null || clientCdnWorking != null,
+            officialApkWorking, dependencyBusy || runtimeMetadataChecking);
+    }
+
+    /**
+     * The saved gate state is "pending" for an earlier install of the game: it was uninstalled and installed again since,
+     * which deleted the files the unfinished MOD change may have left half changed.
+     */
+    private boolean pendingFromEarlierInstall(String gamePackage, SharedPreferences state) {
+        String saved = state.getString(gamePackage, null);
+        if (!ModSelection.GATE_PENDING.equals(saved)) return false;
+        try {
+            long installed = getPackageManager().getPackageInfo(gamePackage, 0).firstInstallTime;
+            return ModFlow.effectiveGate(saved, state.getLong(gamePackage + ".pendingInstalled", -1), installed) == null;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return false;
+        }
     }
 
     /** The Shizuku row's status line; "no answer" stays apart from "Termux not allowed". */
@@ -3099,8 +3165,10 @@ public final class MainActivity extends Activity {
     private UninstallState.Restore restoreModsState() {
         String gamePackage = clientPackage(selectedRegion());
         SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
-        UninstallState.Restore restore = UninstallState.restore(installed(gamePackage), state.getString(gamePackage, null),
-            state.getString(gamePackage + ".mods", null), !serverDataGone(), Boolean.TRUE.equals(shizukuRunning));
+        // Installed again since an unfinished MOD change: nothing of it is left to restore.
+        boolean reinstalled = pendingFromEarlierInstall(gamePackage, state);
+        UninstallState.Restore restore = UninstallState.restore(installed(gamePackage), reinstalled ? null : state.getString(gamePackage, null),
+            reinstalled ? "" : state.getString(gamePackage + ".mods", null), !serverDataGone(), Boolean.TRUE.equals(shizukuRunning));
         LogDetail.changed("uninstall", "restore-mods", restore.name(), "Restore MODs on the uninstall screen: " + restore);
         return restore;
     }
@@ -3112,7 +3180,7 @@ public final class MainActivity extends Activity {
     private View restoreModsRow() {
         UninstallState.Restore restore = restoreModsState();
         shownRestore = restore;
-        boolean idle = !modBusy && updatePhase == Phase.IDLE && unBusy == 0;
+        boolean idle = modWait() == ModFlow.Wait.NONE;
         String title = getString(R.string.un_mod);
         switch (restore) {
             case DONE: return unRow(title, null, true, null, false, null);
@@ -3892,13 +3960,16 @@ public final class MainActivity extends Activity {
         SharedPreferences operations = getSharedPreferences("termux-operations", MODE_PRIVATE);
         long now = SystemClock.elapsedRealtime();
         long mod = deadlines.getLong(BUSY_MOD, 0);
+        BusyDeadline.State modState = BusyDeadline.state(true, mod, now, BusyDeadline.MOD_MS);
+        // Overdue too: busy again for a moment, so that checkBusyDeadlines below says it got no answer and offers
+        // "Try again", instead of a silent button over a pending gate state.
         if (!modBusy && operations.contains(MOD_RESULT_ACTION)
-                && BusyDeadline.state(true, mod, now, BusyDeadline.MOD_MS) == BusyDeadline.State.WAITING) {
+                && (modState == BusyDeadline.State.WAITING || modState == BusyDeadline.State.EXPIRED)) {
             modBusy = true;
             modRestoring = deadlines.getBoolean(BUSY_MOD + ".restoring", false);
             modLabelRes = modRestoring ? R.string.restoring : R.string.building;
             LauncherLog.event("mod", "MOD " + (modRestoring ? "restore" : "apply") + " still awaited from an earlier screen: "
-                + seconds(mod - now) + " left");
+                + (modState == BusyDeadline.State.EXPIRED ? "overdue" : seconds(mod - now) + " left"));
         }
         long uninstall = deadlines.getLong(BUSY_UNINSTALL, 0);
         int step = deadlines.getInt(BUSY_UNINSTALL + ".step", 0);
@@ -5035,7 +5106,9 @@ public final class MainActivity extends Activity {
     private boolean gateReady(String gamePackage, android.content.pm.PackageInfo info) {
         boolean enabled = getSharedPreferences("client-mods", MODE_PRIVATE).getBoolean("gate", false);
         SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
-        ModSelection.Gate gate = ModSelection.gate(state.getString(gamePackage, "off|"), enabled, customServer(), customAddress(),
+        // An unfinished MOD change on an earlier install of the game left nothing behind: the game's files are original.
+        String applied = pendingFromEarlierInstall(gamePackage, state) ? "off|" : state.getString(gamePackage, "off|");
+        ModSelection.Gate gate = ModSelection.gate(applied, enabled, customServer(), customAddress(),
             state.getLong(gamePackage + ".version", -1), info.getLongVersionCode(),
             state.getLong(gamePackage + ".installed", -1), info.firstInstallTime);
         if (gate == ModSelection.Gate.UNFINISHED) reportError("MOD_GATE_UNFINISHED", GATE_UNFINISHED);
@@ -5232,7 +5305,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestRuntimeUpdate() {
-        if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging) {
+        if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging || modBusy) {
             LauncherLog.event("update", "Runtime update not started: busy" + busyFlags());
             return;
         }
@@ -5353,6 +5426,14 @@ public final class MainActivity extends Activity {
     private void runTermuxMods(ModSelection selection) {
         if (modBusy) return;
         boolean restoring = selection.restoring();
+        // The button is disabled meanwhile; this also stops a tap that came in before it re-rendered, and a permission
+        // answer that arrives while another job started.
+        ModFlow.Wait wait = modWait();
+        if (wait != ModFlow.Wait.NONE) {
+            LauncherLog.event("mod", "MOD " + (restoring ? "restore" : "apply") + " not started: waiting for " + wait + busyFlags());
+            render();
+            return;
+        }
         RegionProfile region = selectedRegion();
         String gamePackage = clientPackage(region);
         if (!installed(gamePackage)) {
@@ -5376,15 +5457,20 @@ public final class MainActivity extends Activity {
         command.putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Builds and applies the selected client MODs.");
         // The gate state before this command: put back when the command never reaches Termux, since nothing changed.
         SharedPreferences gateState = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
-        String previousGate = gateState.getString(gamePackage, null);
+        // A pending state from an earlier install of the game describes nothing now: the game has its original files.
+        String previousGate = pendingFromEarlierInstall(gamePackage, gateState) ? null : gateState.getString(gamePackage, null);
         boolean markedPending = false;
         try {
             android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(gamePackage, 0);
             Intent result = new Intent("jp.cradle.link.MOD_RESULT").putExtra("modCommandPackage", gamePackage)
                 .putExtra("modCommandGateState", selection.gateState()).putExtra("modCommandVersion", info.getLongVersionCode())
                 .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring)
-                .putExtra("modCommandMods", selection.modsState());
-            if (!gateState.edit().putString(gamePackage, ModSelection.GATE_PENDING).commit()) {
+                .putExtra("modCommandMods", selection.modsState())
+                // Put back when the command fails before it touched the game's files (ModFlow.failedBeforeChange).
+                .putExtra("modPreviousGate", previousGate);
+            // The install it is pending for: a game installed again since has its original files (ModFlow.effectiveGate).
+            if (!gateState.edit().putString(gamePackage, ModSelection.GATE_PENDING)
+                    .putLong(gamePackage + ".pendingInstalled", info.firstInstallTime).commit()) {
                 reportError("MOD_GATE", "Could not save the pending MOD state");
                 return;
             }
@@ -5393,7 +5479,7 @@ public final class MainActivity extends Activity {
             String[] modArguments = command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS");
             if (startForegroundService(command) == null) {
                 logDispatch("jp.cradle.link.MOD_RESULT", modArguments, false, "startForegroundService returned null");
-                restoreGateState(gamePackage, previousGate);
+                restoreGateState(gamePackage, previousGate, "MOD command not sent");
                 reportError("TERMUX_SERVICE", "Termux service not found");
                 return;
             }
@@ -5408,27 +5494,30 @@ public final class MainActivity extends Activity {
             render();
         } catch (SecurityException exception) {
             logThrowable("termux", "MOD command not sent", exception);
-            if (markedPending) restoreGateState(gamePackage, previousGate);
+            if (markedPending) restoreGateState(gamePackage, previousGate, "MOD command not sent");
             reportError("TERMUX_PERMISSION", ErrorHints.describe(exception));
         } catch (IllegalStateException exception) {
             logThrowable("termux", "MOD command not sent", exception);
-            if (markedPending) restoreGateState(gamePackage, previousGate);
+            if (markedPending) restoreGateState(gamePackage, previousGate, "MOD command not sent");
             reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
         } catch (PackageManager.NameNotFoundException exception) {
             logThrowable("termux", "MOD command not sent", exception);
-            if (markedPending) restoreGateState(gamePackage, previousGate);
+            if (markedPending) restoreGateState(gamePackage, previousGate, "MOD command not sent");
             reportError("MOD_CLIENT", exception.getClass().getSimpleName());
         }
     }
 
-    /** Puts back the gate state saved before a MOD command that never reached Termux (none saved: removes it). */
-    private void restoreGateState(String gamePackage, String previous) {
+    /**
+     * Puts back the gate state saved before a MOD command that never reached Termux, or that stopped before it changed the
+     * game's files (none saved: removes it).
+     */
+    private void restoreGateState(String gamePackage, String previous, String why) {
         SharedPreferences.Editor edit = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit();
         if (previous == null) edit.remove(gamePackage);
         else edit.putString(gamePackage, previous);
         boolean saved = edit.commit();
         TermuxResultReceiver.clear(this, MOD_RESULT_ACTION);
-        LauncherLog.event("mod", "MOD command not sent; gate state put back to " + (previous == null ? "none"
+        LauncherLog.event("mod", why + "; gate state put back to " + (previous == null ? "none"
             : ModSelection.GATE_PENDING.equals(previous) ? "pending" : "the applied one") + (saved ? "" : " (SAVE FAILED)"));
     }
 
@@ -5478,6 +5567,8 @@ public final class MainActivity extends Activity {
     private void addErrorFix(LinearLayout parent, TextView message) {
         // On the MOD screen the button that applies them is already there, and so is the setup's install button.
         ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
+            // A fix that must come before applying again is the MOD screen's main button itself (or the setup step before it).
+            || screen == Screen.MOD && ModFlow.fixLeads(errorFix)
             || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION
             || errorFix == ErrorHints.Fix.EXPORT_LOGS && screen == Screen.EXPORT
             // The setup's failed-install screen has its own Export Logs button.
@@ -6079,6 +6170,8 @@ public final class MainActivity extends Activity {
                 shizukuUnauthorized = false;
             }
             intent.removeExtra("result");
+            // A MOD change that failed because Shizuku was stopped or refused Termux can run now: its error goes.
+            if (Boolean.TRUE.equals(shizukuRunning)) clearRecoveredError(ErrorHints.Recovery.SHIZUKU_RUNNING);
             boolean ask = shizukuPrompt && !Boolean.TRUE.equals(shizukuRunning);
             shizukuPrompt = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
@@ -6184,10 +6277,18 @@ public final class MainActivity extends Activity {
         intent.setAction(null);
         modBusy = false;
         clearBusyDeadline(BUSY_MOD);
+        boolean restoringResult = intent.getBooleanExtra("modRestoring", false);
+        String modCommandPackage = intent.getStringExtra("modCommandPackage");
+        // "Applied" on the MOD screen only for the game it shows (the region cannot change while a command runs).
+        boolean forShownGame = modCommandPackage == null || modCommandPackage.equals(clientPackage(selectedRegion()));
+        // After a failure the button retries the same change; a restore is retried from the uninstall screen.
+        int retryLabel = restoringResult ? R.string.apply_mods : R.string.ex_retry;
         Bundle result = intent.getBundleExtra("result");
+        intent.removeExtra("result");
         if (result == null) {
-            modLabelRes = R.string.apply_mods;
-            render();
+            // Termux answered without saying how the command ended: the gate state stays pending, as for no answer.
+            modLabelRes = retryLabel;
+            reportError("TERMUX_NO_ANSWER", "MOD " + (restoringResult ? "restore" : "apply") + " answer had no result");
             return;
         }
         int exitCode = result.getInt("exitCode", -1);
@@ -6195,48 +6296,76 @@ public final class MainActivity extends Activity {
         String stderr = lastLines(termuxOutput(result), 3);
         String errorMessage = result.getString("errmsg", "").trim();
         if (exitCode == 0 && errorCode == Activity.RESULT_OK) {
-            boolean committed = false;
-            String modCommandPackage = intent.getStringExtra("modCommandPackage");
             String modCommandGateState = intent.getStringExtra("modCommandGateState");
             long modCommandVersion = intent.getLongExtra("modCommandVersion", -1);
             long modCommandInstallTime = intent.getLongExtra("modCommandInstallTime", -1);
             String modCommandMods = intent.getStringExtra("modCommandMods");
-            if (modCommandPackage != null && modCommandGateState != null) {
+            android.content.pm.PackageInfo info = null;
+            if (modCommandPackage != null) {
                 try {
-                    android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(modCommandPackage, 0);
-                    if (info.getLongVersionCode() == modCommandVersion && info.firstInstallTime == modCommandInstallTime) {
-                        SharedPreferences.Editor applied = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit()
-                            .putString(modCommandPackage, modCommandGateState)
-                            .putLong(modCommandPackage + ".version", modCommandVersion).putLong(modCommandPackage + ".installed", modCommandInstallTime);
-                        // A result sent by an older version names no MODs: what is applied is then unknown, not the old record.
-                        if (modCommandMods != null) applied.putString(modCommandPackage + ".mods", modCommandMods);
-                        else applied.remove(modCommandPackage + ".mods");
-                        committed = applied.commit();
-                        LauncherLog.event("mod", "applied MODs recorded: " + (modCommandMods == null ? "unknown" : modCommandMods.isEmpty() ? "none" : modCommandMods));
-                    }
-                    else LauncherLog.event("mod", "Game changed while MODs applied: version " + modCommandVersion + " -> "
-                        + info.getLongVersionCode() + ", install time " + modCommandInstallTime + " -> " + info.firstInstallTime);
-                } catch (PackageManager.NameNotFoundException ignored) {
-                    LauncherLog.event("mod", "Game " + modCommandPackage + " was removed while MODs applied");
+                    info = getPackageManager().getPackageInfo(modCommandPackage, 0);
+                } catch (PackageManager.NameNotFoundException removed) {
+                    info = null;
                 }
+            }
+            ModFlow.Result outcome = ModFlow.result(modCommandGateState == null ? null : modCommandPackage, info != null,
+                modCommandVersion, info == null ? -1 : info.getLongVersionCode(), modCommandInstallTime, info == null ? -1 : info.firstInstallTime);
+            if (outcome == ModFlow.Result.GAME_REMOVED) {
+                LauncherLog.event("mod", "Game " + modCommandPackage + " was removed while MODs applied");
+                modLabelRes = R.string.apply_mods;
+                reportError("MOD_CLIENT", "The game was uninstalled while the MODs were changed");
+                return;
+            }
+            if (outcome == ModFlow.Result.GAME_CHANGED) {
+                LauncherLog.event("mod", "Game changed while MODs applied: version " + modCommandVersion + " -> "
+                    + info.getLongVersionCode() + ", install time " + modCommandInstallTime + " -> " + info.firstInstallTime);
+                modLabelRes = R.string.apply_mods;
+                reportError("MOD_GATE", "The game was updated or installed again while the MODs were changed");
+                return;
+            }
+            boolean committed = false;
+            if (outcome == ModFlow.Result.RECORD) {
+                SharedPreferences.Editor applied = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit()
+                    .putString(modCommandPackage, modCommandGateState)
+                    .putLong(modCommandPackage + ".version", modCommandVersion).putLong(modCommandPackage + ".installed", modCommandInstallTime)
+                    .remove(modCommandPackage + ".pendingInstalled");
+                // A result sent by an older version names no MODs: what is applied is then unknown, not the old record.
+                if (modCommandMods != null) applied.putString(modCommandPackage + ".mods", modCommandMods);
+                else applied.remove(modCommandPackage + ".mods");
+                committed = applied.commit();
+                LauncherLog.event("mod", "applied MODs recorded: " + (modCommandMods == null ? "unknown" : modCommandMods.isEmpty() ? "none" : modCommandMods)
+                    + (committed ? "" : " (SAVE FAILED)"));
             }
             if (!committed) {
                 modLabelRes = R.string.apply_mods;
-                reportError("MOD_GATE", "Could not save the applied MOD state");
-                intent.removeExtra("result");
+                reportError("MOD_GATE", outcome == ModFlow.Result.RECORD ? "Could not save the applied MOD state"
+                    : "The MOD answer does not name its game");
                 return;
             }
             errorText = null;
-            modLabelRes = R.string.applied_restart;
+            modLabelRes = forShownGame ? R.string.applied_restart : R.string.apply_mods;
             record("Client MOD command completed");
             render();
         } else {
-            modLabelRes = R.string.apply_mods;
             String detail = !stderr.isEmpty() ? stderr : (!errorMessage.isEmpty() ? errorMessage : "exit " + exitCode);
+            // Stopped before it touched the game (Shizuku not reached, the game still running, another job's lock...): what
+            // was applied before is still applied, so PLAY need not ask for a new apply or restore because of this.
+            if (modCommandPackage != null && intent.hasExtra("modPreviousGate") && ModFlow.failedBeforeChange(detail, restoringResult)
+                    && ModSelection.GATE_PENDING.equals(getSharedPreferences("gate-mod-state", MODE_PRIVATE).getString(modCommandPackage, null))) {
+                restoreGateState(modCommandPackage, intent.getStringExtra("modPreviousGate"),
+                    "MOD command stopped before it changed the game's files");
+            }
+            // Shizuku was not reached: the screen shows the Shizuku step (one button) instead of the last "running".
+            ModFlow.Shizuku seen = ModFlow.shizukuAfterFailure(detail);
+            if (seen != ModFlow.Shizuku.UNCHANGED && !shizukuChecking) {
+                shizukuRunning = seen == ModFlow.Shizuku.STOPPED ? Boolean.FALSE : null;
+                shizukuUnauthorized = seen == ModFlow.Shizuku.UNAUTHORIZED;
+                LauncherLog.event("mod", "MOD command could not reach Shizuku: shown as " + seen + " until the next check");
+            }
+            modLabelRes = retryLabel;
             // The whole tail, not the last line: that is always the "phase=... failed" trailer, and the reason is above it.
             reportError("MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
         }
-        intent.removeExtra("result");
     }
 
     @Override
@@ -6326,7 +6455,9 @@ public final class MainActivity extends Activity {
             ModSelection selection = pendingModSelection;
             pendingModSelection = null;
             if (granted && selection != null) runTermuxMods(selection);
-            else reportError("TERMUX_PERMISSION", "Permission not granted");
+            // A dialog closed without an answer says nothing; a "Deny" says once why the permission is needed.
+            else if (!granted && grantResults.length > 0) reportError("TERMUX_PERMISSION", ErrorHints.TERMUX_PERMISSION_DENIED);
+            else render();
         }
     }
 
@@ -7455,7 +7586,10 @@ public final class MainActivity extends Activity {
         checkServices();
         checkUpdates(false);
         resumeProgressPolls();
-        if (shizukuRecheck || (screen == Screen.MOD && !Boolean.TRUE.equals(shizukuRunning))) {
+        // Shizuku stops with a reboot or by hand while the launcher is away: an old "running" is asked again, so the MOD
+        // button shows the Shizuku step before a command is sent rather than failing after it.
+        boolean shizukuStale = SystemClock.elapsedRealtime() - shizukuCheckedAt > SHIZUKU_RECHECK_MS;
+        if (shizukuRecheck || (screen == Screen.MOD && (!Boolean.TRUE.equals(shizukuRunning) || shizukuStale))) {
             shizukuRecheck = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) checkShizuku();
         }

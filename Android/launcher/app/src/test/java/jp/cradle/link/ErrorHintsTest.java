@@ -77,6 +77,65 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void aFailedFirstInstallIsNotCalledAFailedUpdate() {
+        assertEquals(R.string.err_install_failed, ErrorHints.messageFor("SERVER_INSTALL_FAILED", "Runtime update exit 1"));
+        assertEquals(R.string.err_install_failed, ErrorHints.messageFor("SERVER_INSTALL_FAILED", null));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SERVER_INSTALL_FAILED", "Runtime update exit 1"));
+        // A known cause keeps its own message and fix, as for an update.
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("SERVER_INSTALL_FAILED",
+            "Runtime update exit 1: No space left on device: 900 MB free, 1536 MB needed for the update."));
+        assertEquals(ErrorHints.Fix.STORAGE, ErrorHints.fixFor("SERVER_INSTALL_FAILED", "tar: write error: No space left on device"));
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("SERVER_INSTALL_FAILED", "Install requires an ARM64 device."));
+        assertEquals(ErrorHints.Fix.UPGRADE_TERMUX, ErrorHints.fixFor("SERVER_INSTALL_FAILED",
+            "Runtime update exit 1: curl does not work. Open Termux and run: apt update && apt full-upgrade -y"));
+    }
+
+    @Test
+    public void theJournalsReasonDecidesTheMessageWhenTermuxsResultNeverCame() {
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("UPDATE_FAILED",
+            UpdateStatus.parse("1\nreason=No space left on device: 900 MB free, 1536 MB needed for the update.").failureDetail()));
+        assertEquals(R.string.err_update_corrupt, ErrorHints.messageFor("UPDATE_FAILED",
+            UpdateStatus.parse("1\nreason=Checksum mismatch; the update was not installed.").failureDetail()));
+        assertEquals(R.string.err_device_abi, ErrorHints.messageFor("UPDATE_FAILED",
+            UpdateStatus.parse("1\nreason=Install requires an ARM64 device. This Termux runs on armv7l.").failureDetail()));
+        assertEquals(R.string.err_update_failed, ErrorHints.messageFor("UPDATE_FAILED", UpdateStatus.parse("1").failureDetail()));
+    }
+
+    @Test
+    public void aLockAnotherTaskStillHoldsSaysToWaitAndRetry() {
+        String[][] cases = {
+            {"UPDATE_FAILED", "Another runtime update is still active."},
+            {"UPDATE_FAILED", "Runtime update exit 1: Another runtime operation is active."},
+            {"SERVER_INSTALL_FAILED", "Another runtime operation is active."},
+            {"UPDATE_FAILED", "The server is running or being installed.\nphase=Installing status=failed exit=1"},
+            {"MOD_APPLY", "Another MOD operation is active."},
+            {"MOD_APPLY", "Another runtime operation is active."},
+            {"MOD_APPLY", "Another operation is using the runtime files."},
+            {"SERVER_START_FAILED", "Stopping the server left running by a closed Termux session.\nAlready running."},
+            {"SERVER_START_FAILED", "The server is running or being installed."},
+        };
+        for (String[] item : cases) {
+            assertEquals(item[1], R.string.err_busy_retry, ErrorHints.messageFor(item[0], item[1]));
+            // Waiting is the fix: no button, and never "send the logs".
+            assertEquals(item[1], ErrorHints.Fix.NONE, ErrorHints.fixFor(item[0], item[1]));
+        }
+        // Only the scripts' own lock messages: an app download already running is not one of them.
+        assertEquals(R.string.err_download, ErrorHints.messageFor("APP_UPDATE", "IOException: Download already running"));
+        assertEquals(R.string.err_server_start, ErrorHints.messageFor("SERVER_START_FAILED", "MongoDB did not start."));
+    }
+
+    @Test
+    public void startFailuresThatARetryCannotFixSayWhatWill() {
+        assertEquals(R.string.err_server_files, ErrorHints.messageFor("SERVER_START_FAILED", "Server runtime is incomplete."));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("SERVER_START_FAILED", "Server runtime is incomplete."));
+        String proxy = "Update the server before enabling the outbound proxy.";
+        assertEquals(R.string.err_proxy_needs_update, ErrorHints.messageFor("SERVER_START_FAILED", proxy));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("SERVER_START_FAILED", proxy));
+        assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("SERVER_START_FAILED", "Invalid public server address."));
+        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("SERVER_START_FAILED", "Invalid public server address."));
+    }
+
+    @Test
     public void unknownCodesGetTheGenericMessageAndTheLogExport() {
         assertEquals(R.string.err_generic, ErrorHints.messageFor("SOMETHING_NEW", "x"));
         assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SOMETHING_NEW", "x"));
@@ -87,7 +146,8 @@ public class ErrorHintsTest {
         String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
             "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
             "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
-            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED"};
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
+            "SERVER_INSTALL_FAILED"};
         for (String code : codes) {
             assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
             assertEquals(code, true, ErrorHints.messageFor(code, null) != R.string.err_generic);

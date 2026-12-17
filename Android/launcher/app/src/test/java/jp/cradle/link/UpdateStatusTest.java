@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -24,6 +25,26 @@ public class UpdateStatusTest {
         assertEquals("Installing", status.step);
         assertEquals(Arrays.asList("phase=prepare status=ok", "phase=ubuntu status=running"), status.phases);
         assertEquals("Downloading Infinite-Loop-Server.zip 40%", UpdateStatus.parse("step=Downloading Infinite-Loop-Server.zip 40%").step);
+    }
+
+    @Test
+    public void aFailedUpdateCarriesTheReasonItGaveAndWaitsForTermuxsResult() {
+        UpdateStatus failed = UpdateStatus.parse("1\nreason=No space left on device: 900 MB free, 1536 MB needed.");
+        assertEquals("1", failed.result);
+        assertEquals("No space left on device: 900 MB free, 1536 MB needed.", failed.reason);
+        assertTrue(failed.awaitsTermuxResult());
+        assertEquals("Runtime update exit 1: No space left on device: 900 MB free, 1536 MB needed.", failed.failureDetail());
+        // An older script's journal has no reason: the exit code alone, as before.
+        UpdateStatus bare = UpdateStatus.parse("143");
+        assertNull(bare.reason);
+        assertTrue(bare.awaitsTermuxResult());
+        assertEquals("Runtime update exit 143", bare.failureDetail());
+        // Success and an abandoned update need no output from Termux.
+        assertFalse(UpdateStatus.parse("0").awaitsTermuxResult());
+        assertFalse(UpdateStatus.parse("interrupted").awaitsTermuxResult());
+        assertEquals("Runtime update interrupted", UpdateStatus.parse("interrupted").failureDetail());
+        assertFalse(UpdateStatus.parse("step=Installing").awaitsTermuxResult());
+        assertNull(UpdateStatus.parse("1\nreason=").reason);
     }
 
     @Test

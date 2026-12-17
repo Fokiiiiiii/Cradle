@@ -82,6 +82,8 @@
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 上次使用</string>
     <string name="err_server_start">伺服器在啟動時停止了。請點按「重試」。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
+    <string name="err_server_files">部分伺服器檔案遺失。請點按「更新」重新下載伺服器。</string>
+    <string name="err_proxy_needs_update">外部連線代理需要較新的伺服器。請點按「更新」，或在「設定」›「遊戲連線」›「外部連線代理」中清除位址。</string>
     <string name="err_port_busy">上次執行殘留的程序仍在佔用伺服器的連線。請重新啟動手機，然後開啟本應用程式並點按「啟動伺服器」。</string>
     <string name="err_server_timeout">伺服器未在時限內回應。請點按「重試」。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
     <string name="err_termux_no_answer">Termux 停止回應，操作未完成。請再試一次。如果再次發生，請點按「匯出記錄」並傳送檔案。</string>
@@ -93,8 +95,10 @@
     <string name="err_mod_server">伺服器還從未啟動過。請點按「啟動伺服器」，等伺服器執行後再套用模組。</string>
     <string name="err_mod_gate">套用模組後，遊戲或伺服器設定已變更。請重新套用模組，然後再開始遊戲。</string>
     <string name="err_mod_gate_unfinished">上次的模組變更沒有完成。請重新套用或還原模組，然後再開始遊戲。</string>
-    <string name="err_mod_client">此手機上未安裝遊戲用戶端。</string>
+    <string name="err_mod_client">未安裝遊戲。請點按「取得遊戲」。</string>
     <string name="err_update_failed">伺服器更新失敗。請檢查網路連線後再試一次,或匯出記錄並傳送檔案。</string>
+    <string name="err_install_failed">無法安裝伺服器。請檢查網路連線，然後點按「重試」。如果再次失敗，請點按「匯出記錄」並傳送檔案。</string>
+    <string name="err_busy_retry">另一項工作仍在執行。請等待一分鐘左右，然後重試。</string>
     <string name="err_download">下載失敗。請檢查網路連線後再試一次。</string>
     <string name="err_device_abi">此手機無法執行伺服器：需要 64 位元 ARM 處理器（arm64-v8a）。請改用其他手機。</string>
     <string name="err_download_corrupt">下載的檔案已損壞。請再次點按按鈕重新下載。</string>
@@ -256,6 +260,7 @@
     <string name="ex_where">儲存位置：Download/InfiniteLoop</string>
     <string name="ex_includes">所有記錄將打包為一個 zip。</string>
     <string name="ex_done">已匯出</string>
+    <string name="ex_send_hint">請將此 zip 檔傳送給正在協助你的人。</string>
     <string name="ex_share">分享</string>
     <string name="ex_open">開啟資料夾</string>
     <string name="ex_failed">無法匯出 zip，請重試。</string>

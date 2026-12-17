@@ -10,6 +10,8 @@ final class ErrorHints {
      */
     static int messageFor(String code, String detail) {
         String text = detail == null ? "" : detail;
+        // A lock another task still holds: waiting fixes it, so neither "check your connection" nor "send the logs".
+        if (BUSY_CODES.contains(code) && busy(text)) return R.string.err_busy_retry;
         switch (code) {
             case "SERVER_START_TIMEOUT": case "SERVER_STOP_TIMEOUT": return R.string.err_server_timeout;
             case "SERVER_START_FAILED": return serverStart(text);
@@ -26,6 +28,11 @@ final class ErrorHints {
             case "MOD_GATE_UNFINISHED": return R.string.err_mod_gate_unfinished;
             case "TERMUX_NO_ANSWER": return R.string.err_termux_no_answer;
             case "UPDATE_FAILED": return updateFailed(text);
+            case "SERVER_INSTALL_FAILED": {
+                // The first install: "the server update failed" would name something the player never started.
+                int hint = updateFailed(text);
+                return hint == R.string.err_update_failed ? R.string.err_install_failed : hint;
+            }
             case "APP_UPDATE": case "DEPENDENCY": return download(text);
             case "RELAY": case "RELAY_DISPATCH":
                 if (text.contains("RELAY_REVOKED")) return R.string.err_vpn_revoked;
@@ -48,7 +55,7 @@ final class ErrorHints {
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
     enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY,
-        RESTART_SERVER, MODS, SERVER_ADDRESS, START_SERVER, REPLACE_TERMUX, REPLACE_SHIZUKU, INSTALL_AGAIN, GET_GAME }
+        RESTART_SERVER, MODS, SERVER_ADDRESS, START_SERVER, REPLACE_TERMUX, REPLACE_SHIZUKU, INSTALL_AGAIN, GET_GAME, UPDATE_SERVER }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
@@ -72,8 +79,11 @@ final class ErrorHints {
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
         if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
         if (hint == R.string.err_mod_client) return Fix.GET_GAME;
+        // Installing the server again puts the missing files (or the proxy helper of a newer server) back.
+        if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update) return Fix.UPDATE_SERVER;
         if (hint == R.string.err_server_timeout || hint == R.string.err_termux_no_answer || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
-            || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
+            || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_install_failed
+            || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
         return Fix.NONE;
     }
 
@@ -223,7 +233,29 @@ final class ErrorHints {
         if (lower.contains("is already in use")) return R.string.err_port_busy;
         if (lower.contains("no space left") || lower.contains("disk quota")) return R.string.err_no_space;
         if (lower.contains("run install first")) return R.string.err_run_install;
+        // A retry cannot fix these: the server files are incomplete, or too old for the outbound proxy now saved.
+        if (lower.contains("server runtime is incomplete")) return R.string.err_server_files;
+        if (lower.contains("update the server before enabling the outbound proxy")) return R.string.err_proxy_needs_update;
+        if (lower.contains("invalid public server address")) return R.string.public_address_invalid;
         return R.string.err_server_start;
+    }
+
+    /** The codes whose detail is what setup.sh or update-runtime.sh printed, where a held lock means "wait, then retry". */
+    private static final java.util.Set<String> BUSY_CODES = new java.util.HashSet<>(java.util.Arrays.asList(
+        "UPDATE_FAILED", "SERVER_INSTALL_FAILED", "SERVER_START_FAILED", "MOD_APPLY"));
+
+    /** What the scripts print when another update, start, install or MOD change still holds the lock this one needs. */
+    private static final String[] BUSY_MESSAGES = {
+        "another runtime update is still active", "another runtime operation is active", "another mod operation is active",
+        "another operation is using the runtime files", "the server is running or being installed", "already running."};
+
+    static boolean busy(String detail) {
+        if (detail == null) return false;
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        for (String message : BUSY_MESSAGES) {
+            if (lower.contains(message)) return true;
+        }
+        return false;
     }
 
     /** The detail of an update that cannot start because the published server build could not be looked up. */

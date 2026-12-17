@@ -93,6 +93,8 @@
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · last used</string>
     <string name="err_server_start">The server stopped while starting. Tap Try again. If it happens again, tap Export Logs and send the file.</string>
+    <string name="err_server_files">Some server files are missing. Tap Update to download the server again.</string>
+    <string name="err_proxy_needs_update">The outbound proxy needs a newer server. Tap Update, or clear the address in Settings › Game connection › Outbound proxy.</string>
     <string name="err_port_busy">Something left over from an earlier run is still using the server\'s connection. Restart your phone, then open this app and tap Start Server.</string>
     <string name="err_server_timeout">The server did not respond in time. Tap Try again. If it happens again, tap Export Logs and send the file.</string>
     <string name="err_termux_no_answer">Termux stopped answering, so this did not finish. Try it again. If it happens again, tap Export Logs and send the file.</string>
@@ -104,8 +106,10 @@
     <string name="err_mod_server">The server has never been started. Tap Start Server, wait until it is running, then apply MODs.</string>
     <string name="err_mod_gate">The game or its server setting changed after the MODs were applied. Apply the MODs again, then play.</string>
     <string name="err_mod_gate_unfinished">The last MOD change did not finish. Apply the MODs again or restore them, then play.</string>
-    <string name="err_mod_client">The game client is not installed on this phone.</string>
+    <string name="err_mod_client">The game is not installed. Tap Get the game.</string>
     <string name="err_update_failed">The server update failed. Check your connection, then try again, or tap Export Logs and send the file.</string>
+    <string name="err_install_failed">The server could not be installed. Check your connection, then tap Try again. If it fails again, tap Export Logs and send the file.</string>
+    <string name="err_busy_retry">Another task is still running. Wait a minute, then try again.</string>
     <string name="err_download">Download failed. Check your connection and try again.</string>
     <string name="err_device_abi">This phone cannot run the server: it needs a 64-bit ARM processor (arm64-v8a). Use another phone.</string>
     <string name="err_download_corrupt">The download was damaged. Tap the button again to download it again.</string>
@@ -267,6 +271,7 @@
     <string name="ex_where">Saved to Download/InfiniteLoop</string>
     <string name="ex_includes">Everything below goes into one zip.</string>
     <string name="ex_done">Exported</string>
+    <string name="ex_send_hint">Send this zip to the person helping you.</string>
     <string name="ex_share">Share</string>
     <string name="ex_open">Open folder</string>
     <string name="ex_failed">Could not write the zip. Try again.</string>

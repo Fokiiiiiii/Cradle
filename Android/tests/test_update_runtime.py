@@ -233,10 +233,14 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         result = self.run_script(operation=operation)
         self.assertNotEqual(0, result.returncode)
         status = self.home / ".cache" / "infinite-loop-updates" / operation
-        phase, seconds, code = status.read_text(encoding="utf-8").split()
+        first, reason = status.read_text(encoding="utf-8").splitlines()
+        phase, seconds, code = first.split()
         self.assertEqual("finished", phase)
         self.assertGreater(int(seconds), 0)
         self.assertEqual(result.returncode, int(code))
+        # The reason it stopped is kept beside the code, for a status probe that reads the journal before the result.
+        self.assertIn(reason, result.stderr)
+        self.assertIn("Checksum mismatch", reason)
 
     def test_busy_runtime_does_not_start_a_download(self):
         self.publish()
@@ -249,8 +253,10 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         self.assertEqual([], self.urls())
         self.assertFalse(self.marker.exists())
         self.assertEqual("Downloading 80%", progress.read_text(encoding="utf-8"))
-        phase, _, status = (self.home / ".cache/infinite-loop-updates" / operation).read_text(encoding="utf-8").split()
+        first, reason = (self.home / ".cache/infinite-loop-updates" / operation).read_text(encoding="utf-8").splitlines()
+        phase, _, status = first.split()
         self.assertEqual(("finished", str(result.returncode)), (phase, status))
+        self.assertEqual("Another runtime operation is active.", reason)
 
     def test_abandoned_work_is_removed_only_after_lock_acquisition(self):
         cache = self.home / ".cache"

@@ -62,9 +62,14 @@ space_note() {
     return 0
 }
 # --- diagnostics end ---
+# Why the update stopped, in one line: cleanup writes it into the journal beside "finished", so the launcher's status
+# probe shows the real cause even when it reads the journal before Termux returns the update's output.
+die_reason=
 die() {
     elapsed_since "${update_began:-0}"
     trace fail "stopped: $* (line ${BASH_LINENO[0]}, ${elapsed_ms} ms into the update)"
+    die_reason=${*//[$'\r\n']/ }
+    die_reason=${die_reason:0:300}
     printf '%s\n' "$*" >&2; exit 1;
 }
 
@@ -98,9 +103,10 @@ owns_progress=0
 # The log goes beside the progress file, where the launcher's log export finds it.
 publish_update_log() { [[ -z ${update_log:-} ]] || cp -f -- "$update_log" "${progress%/*}/update-runtime.log" 2>/dev/null || true; }
 work=
+# journal STATUS [CODE [REASON]]: "STATUS SECONDS CODE", then REASON on a second line when there is one.
 journal() {
     [[ -n $operation ]] || return 0
-    (umask 077; printf '%s %s %s\n' "$1" "$(date +%s)" "${2:--}" > "$operations/$operation.tmp")
+    (umask 077; { printf '%s %s %s\n' "$1" "$(date +%s)" "${2:--}"; [[ -z ${3:-} ]] || printf '%s\n' "$3"; } > "$operations/$operation.tmp")
     mv -Tf -- "$operations/$operation.tmp" "$operations/$operation"
 }
 cleanup() {
@@ -113,7 +119,7 @@ cleanup() {
         kill $running 2>/dev/null || true
         wait $running 2>/dev/null || true
     fi
-    journal finished "$code" || true
+    journal finished "$code" "$( (( code == 0 )) || printf '%s' "$die_reason")" || true
     elapsed_since "$update_began"
     trace end "the update ended with exit $code after ${elapsed_ms} ms${running:+ (stopped background jobs: ${running//$'\n'/ })}"
     space_note 'free space at the end'

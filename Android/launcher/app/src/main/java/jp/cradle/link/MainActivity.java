@@ -301,6 +301,12 @@ public final class MainActivity extends Activity {
     private float dependencyFraction = -1f;
     private long updateStartedAt;
     private long updateStatusProbeAt;
+    /**
+     * A failure the status probe read from the update's journal while Termux's own result (with the whole output) was
+     * still on its way, and when (elapsedRealtime). Used only if that result does not come within RESULT_GRACE_MS.
+     */
+    private String updateExitDetail;
+    private long updateExitSeenAt;
     /** When the update's progress was last read from the log folder (elapsedRealtime); the poll itself ticks every second. */
     private long updateFolderReadAt;
     /** The update's current step in the user's language, once known: the shown elapsed time is rebuilt from it every second. */
@@ -422,7 +428,13 @@ public final class MainActivity extends Activity {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
-            if (updateStatusProbeAt == 0 || now - updateStatusProbeAt >= 5_000) {
+            if (updateExitDetail != null && now - updateExitSeenAt >= UpdateStatus.RESULT_GRACE_MS) {
+                LauncherLog.event("update", "Termux's result did not come " + seconds(now - updateExitSeenAt)
+                    + " after the journal said the update failed: using the journal's reason");
+                finishRuntimeUpdate(false, updateExitDetail);
+                return;
+            }
+            if (updateExitDetail == null && (updateStatusProbeAt == 0 || now - updateStatusProbeAt >= 5_000)) {
                 updateStatusProbeAt = now;
                 queryUpdateStatus();
             }
@@ -1218,6 +1230,8 @@ public final class MainActivity extends Activity {
                 if (home.playsOnGetStarted() && screen == Screen.MAIN && !fullScreenWizard) onPrimary();
             }));
         } else if (setupFailed) {
+            // The fix the message names (Free up space, Fix in Termux, Allow...), and a long press copies the error.
+            addErrorFix(body, hintView);
             // A phone that cannot run the server gets no "Try again": it would only fail the same way.
             if (errorText == null || !errorText.startsWith(getString(R.string.err_device_abi))) {
                 body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
@@ -2963,6 +2977,8 @@ public final class MainActivity extends Activity {
             band.addView(w.mono(exportResult.name, 12, pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 14, 0));
             if (exportResult.failures > 0) band.addView(w.text(getString(R.string.ex_partial, exportResult.failures), 13, pal.sub));
             band.addView(w.text(LogZip.size(exportResult.size) + " · Download/InfiniteLoop", 13, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
+            // Many errors say "send the file": this says to whom.
+            band.addView(w.paragraph(getString(R.string.ex_send_hint), pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
             content.addView(band, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
             LinearLayout body = padded(14);
             body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_share), this::shareZip));
@@ -5119,8 +5135,9 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(updateProgressPoll);
         ui.postDelayed(updateProgressPoll, 2000);
         refreshServerButton();
+        // Nothing reached Termux: its own fix (install, enable, allow, open Termux), never "check your connection".
         if (!runTermuxCommand(arguments, new Intent(UPDATE_ACTION)))
-            finishRuntimeUpdate(false, "Termux service not found");
+            finishRuntimeUpdate(false, termuxSendFailureCode(), "Runtime update could not be sent to Termux: " + termuxRefusal());
     }
 
     private void queryUpdateStatus() {
@@ -5130,6 +5147,12 @@ public final class MainActivity extends Activity {
     }
 
     private void finishRuntimeUpdate(boolean success, String detail) {
+        finishRuntimeUpdate(success, null, detail);
+    }
+
+    /** Ends the update; a failure is reported as {@code failureCode}, or as an update or first-install failure if null. */
+    private void finishRuntimeUpdate(boolean success, String failureCode, String detail) {
+        updateExitDetail = null;
         runtimeFlow = LogFlow.end(runtimeFlow, success ? "succeeded" : "failed: " + LogDetail.withoutAddresses(clip(detail, 300)));
         LauncherLog.event("update", "Runtime update " + (success ? "succeeded" : "failed") + " after "
             + (updateStartedAt == 0 ? "?" : seconds(SystemClock.elapsedRealtime() - updateStartedAt)) + " in phase " + updatePhase
@@ -5157,7 +5180,8 @@ public final class MainActivity extends Activity {
             if (!setup.getBoolean("termuxReady", false)) setup.edit().putBoolean("bootstrapOpened", false).apply();
             setupFailed = wasWizard;
         }
-        if (!success) reportError("UPDATE_FAILED", detail);
+        // The setup's install screen has "Try again" under its message: a first install is not called a failed update.
+        if (!success) reportError(failureCode != null ? failureCode : wasWizard ? "SERVER_INSTALL_FAILED" : "UPDATE_FAILED", detail);
         checkTermuxStatus();
         refreshServerButton();
         boolean playAfter = ServerUpdateFlow.playAfterUpdate(success, visible, playUpdateAskedAt, updateStartedAt);
@@ -5306,6 +5330,8 @@ public final class MainActivity extends Activity {
         ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
             || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION
             || errorFix == ErrorHints.Fix.EXPORT_LOGS && screen == Screen.EXPORT
+            // The setup's failed-install screen has its own Export Logs button.
+            || errorFix == ErrorHints.Fix.EXPORT_LOGS && screen == Screen.MAIN && fullScreenWizard && setupFailed
             || errorFix == ErrorHints.Fix.INSTALL_AGAIN && screen == Screen.MAIN && fullScreenWizard ? ErrorHints.Fix.NONE : errorFix;
         View button = null;
         if (errorText != null && errorText == errorFixText && errorReport != null) {
@@ -5382,6 +5408,7 @@ public final class MainActivity extends Activity {
             case SERVER_ADDRESS: return R.string.fix_server_address;
             case SETUP: return R.string.fix_setup;
             case GET_GAME: return R.string.home_get_game;
+            case UPDATE_SERVER: return R.string.update_action;
             case REPLACE_TERMUX: case REPLACE_SHIZUKU: return R.string.fix_replace_app;
             case INSTALL_AGAIN: return R.string.ex_retry;
             default: return R.string.export_logs;
@@ -5425,6 +5452,12 @@ public final class MainActivity extends Activity {
                     restartServer(ErrorHints.messageFor(lastErrorCode, lastErrorDetail) == R.string.err_relay);
                     break;
                 case GET_GAME: openGameDownload(); break;
+                case UPDATE_SERVER:
+                    // Installs the server again: the missing files, or a server new enough for the outbound proxy.
+                    errorText = null;
+                    requestRuntimeUpdateByUser();
+                    render();
+                    break;
                 case START_SERVER:
                     errorText = null;
                     runTermuxStack(false);
@@ -5461,6 +5494,8 @@ public final class MainActivity extends Activity {
                     // Back to the guided setup, even after "Skip setup": it shows the one step that is missing.
                     getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", false).apply();
                     errorText = null;
+                    // From the failed-install screen too: back to the step that installs, not the same failure again.
+                    setupFailed = false;
                     backStack.clear();
                     screen = Screen.MAIN;
                     refreshWizard();
@@ -5782,9 +5817,17 @@ public final class MainActivity extends Activity {
             }
             Bundle result = intent.getBundleExtra("result");
             UpdateStatus status = UpdateStatus.parse(result == null ? "" : result.getString("stdout", ""));
-            if (status.result != null) {
-                finishRuntimeUpdate(status.result.equals("0"),
-                    status.result.equals("interrupted") ? "Runtime update interrupted" : "Runtime update exit " + status.result);
+            if (status.awaitsTermuxResult()) {
+                // The script writes "finished" before its cleanup ends, so Termux's result, with the whole output, usually
+                // follows within seconds: wait for it, and fall back to the journal's own reason only if it never comes.
+                if (updateExitDetail == null) {
+                    updateExitDetail = status.failureDetail();
+                    updateExitSeenAt = SystemClock.elapsedRealtime();
+                    LauncherLog.event("update", "Journal says the update failed (" + clip(updateExitDetail, 200)
+                        + "); waiting up to " + seconds(UpdateStatus.RESULT_GRACE_MS) + " for Termux's result");
+                }
+            } else if (status.result != null) {
+                finishRuntimeUpdate(status.result.equals("0"), status.failureDetail());
             } else if (status.step != null && LogFolder.progressFromStatus(savedLogFolder() != null, logFolderReadable)) {
                 showUpdateProgress(status.step, status.phases);
             }

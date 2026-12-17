@@ -59,6 +59,13 @@ class UpdateStatusCommandTests(unittest.TestCase):
         self.journal.write_text(f"running {int(time.time()) - 60} -\n")
         self.assertEqual("interrupted", self.run_status(hold_lock=False))
 
+    def test_a_failed_update_prints_the_reason_it_gave_after_its_code(self):
+        self.journal.write_text(f"finished {int(time.time())} 1\nNo space left on device: 900 MB free, 1536 MB needed.\n")
+        self.assertEqual("1\nreason=No space left on device: 900 MB free, 1536 MB needed.", self.run_status())
+        # A journal written by an older script has no reason line: the code alone, as before.
+        self.journal.write_text(f"finished {int(time.time())} 1\n")
+        self.assertEqual("1", self.run_status())
+
     def test_nothing_is_printed_before_the_update_has_written_its_journal(self):
         self.assertEqual("", self.run_status())
 

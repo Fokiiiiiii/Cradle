@@ -96,6 +96,9 @@ final class ClientCdn {
     static URI fetchDownloadPage(String code, String cached, Fetcher fetcher) {
         Region region = REGIONS.get(code);
         byte[] catalog = optional(fetcher, region.origin() + "client/patch/config.js", TEXT_LIMIT);
+        LogDetail.event("net", "client CDN " + code + ": download page from " + (catalog == null
+            ? "the cached address (store catalog unavailable, cached " + (cached == null ? "none" : LogDetail.url(cached)) + ")"
+            : "the store catalog (" + catalog.length + " bytes)"));
         return catalog == null ? validatedDownload(region, cached) : androidSource(region, catalog);
     }
 
@@ -113,7 +116,13 @@ final class ClientCdn {
 
     private static Result fetch(String code, String installedVersion, Fetcher fetcher, boolean verifyIndexes) throws IOException {
         Region region = REGIONS.get(code);
-        if (region == null) throw new IOException("Unsupported client region");
+        if (region == null) {
+            LogDetail.event("net", "client CDN: unsupported region " + code);
+            throw new IOException("Unsupported client region");
+        }
+        long started = LogDetail.now();
+        LogDetail.event("net", "client CDN " + code + ": " + (verifyIndexes ? "full check" : "metadata") + " for installed version "
+            + installedVersion + ", config versions to try " + configVersions(installedVersion));
         byte[] config = null;
         String route = null;
         String appVersion = null;
@@ -121,15 +130,23 @@ final class ClientCdn {
             String candidate = region.key + "/" + region.identifier + "/" + version + "/android/";
             try {
                 byte[] body = fetcher.read(region.origin() + "client/config/" + candidate + "config.tab", TEXT_LIMIT);
-                if (build(rows(body).get("LeastVersionFile")) == null) continue;
+                if (build(rows(body).get("LeastVersionFile")) == null) {
+                    LogDetail.event("net", "client CDN " + code + ": config " + version + " (" + body.length + " bytes, "
+                        + rows(body).size() + " rows) has no valid LeastVersionFile");
+                    continue;
+                }
                 config = body;
                 appVersion = version;
                 route = region.origin() + "client/patch/" + candidate + "Release/";
                 break;
             } catch (IOException ignored) {
+                LogDetail.event("net", "client CDN " + code + ": config " + version + " unavailable: " + LogDetail.brief(ignored));
             }
         }
-        if (config == null) throw new IOException("Official Android configuration could not be read");
+        if (config == null) {
+            LogDetail.event("net", "client CDN " + code + ": no official Android configuration after " + (LogDetail.now() - started) + " ms");
+            throw new IOException("Official Android configuration could not be read");
+        }
 
         Map<String, String> fields = rows(config);
         String live = build(fields.get("LeastVersionFile"));
@@ -141,9 +158,17 @@ final class ClientCdn {
         if (sha == null || !sha.matches("(?i)[a-f0-9]{40}")) throw new IOException("Matrix SHA-1 missing");
         sha = sha.toLowerCase(Locale.ROOT);
         int size = preloading ? positiveSize(fields.get("PreloadSize")) : INDEX_LIMIT;
+        LogDetail.event("net", "client CDN " + code + ": config " + appVersion + " live build " + live + ", preload build " + target
+            + " (enabled " + fields.get("PreloadEnable") + ") -> " + (preloading ? "preloading " + target : "live " + live)
+            + ", matrix sha1 " + LogDetail.prefix(sha) + ", index limit " + LogDetail.bytes(size));
         if (verifyIndexes) {
             byte[] matrix = fetcher.read(route + matrixBuild + "/matrix/index", size);
-            if (!sha.equals(sha1(matrix)) || (preloading && size != matrix.length)) {
+            String actual = sha1(matrix);
+            boolean good = sha.equals(actual) && !(preloading && size != matrix.length);
+            LogDetail.event("net", "client CDN " + code + ": matrix index " + LogDetail.bytes(matrix.length)
+                + (preloading ? " (expected " + size + ")" : "") + ", sha1 expected " + LogDetail.prefix(sha) + ", actual "
+                + LogDetail.prefix(actual) + " -> " + (good ? "verified" : "FAILED"));
+            if (!sha.equals(actual) || (preloading && size != matrix.length)) {
                 throw new IOException("Matrix index failed official integrity verification");
             }
         }
@@ -165,14 +190,21 @@ final class ClientCdn {
                 if (launch.find()) launchBuild = build(launch.group(1));
             }
         }
+        String launchSource = launchBuild == null ? "none" : "config or LastBuildVersion.json";
         if (launchBuild != null && verifyIndexes) {
             byte[] launch = optional(fetcher, route + launchBuild + "/launch/index", TEXT_LIMIT);
             if (launch == null || !new String(launch, StandardCharsets.US_ASCII).startsWith("UnityFS\0")) {
+                LogDetail.event("net", "client CDN " + code + ": launch index of build " + launchBuild + " is "
+                    + (launch == null ? "unavailable" : "not a UnityFS bundle (" + launch.length + " bytes)") + "; launch build dropped");
                 launchBuild = null;
             }
         }
 
-        return new Result(appVersion, live, preloading ? target : null, sha, launchBuild, androidSource(region, store));
+        URI source = androidSource(region, store);
+        LogDetail.event("net", "client CDN " + code + ": done in " + (LogDetail.now() - started) + " ms; app version " + appVersion
+            + ", launch build " + launchBuild + " (" + launchSource + "), store catalog " + (store == null ? "unavailable" : store.length + " bytes")
+            + ", Android source " + LogDetail.url(source.toString()));
+        return new Result(appVersion, live, preloading ? target : null, sha, launchBuild, source);
     }
 
     private static Set<String> configVersions(String installedVersion) {
@@ -215,6 +247,7 @@ final class ClientCdn {
             if (entry.find()) {
                 return validatedDownload(region, entry.group(1));
             }
+            LogDetail.event("net", "client CDN: store catalog has no entry for channel " + region.channel);
         }
         return validatedDownload(region, null);
     }
@@ -231,7 +264,9 @@ final class ClientCdn {
                             && offered.getRawQuery() != null
                             && Set.of(offered.getRawQuery().split("&")).contains("id=" + region.playPackage)) return offered;
                 }
+                LogDetail.event("net", "client CDN: offered download " + LogDetail.url(offeredUrl) + " is not an accepted APK or store page; using the default");
             } catch (IllegalArgumentException ignored) {
+                LogDetail.event("net", "client CDN: offered download address is malformed (" + offeredUrl.length() + " chars); using the default");
             }
         }
         if (region.playPackage.isEmpty()) return URI.create("https://pns.kurogame.com/");
@@ -253,6 +288,7 @@ final class ClientCdn {
             URI source = URI.create(url);
             String mirror = MIRRORS.get(source.getHost());
             if (mirror == null) throw primary;
+            LogDetail.event("net", "client CDN: " + source.getHost() + " failed (" + primary.getClass().getSimpleName() + "), trying mirror " + mirror);
             try {
                 return read("https://" + mirror + source.getRawPath(), limit);
             } catch (IOException alternate) {
@@ -267,18 +303,46 @@ final class ClientCdn {
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(12000);
+        long started = LogDetail.now();
+        String request = "GET " + LogDetail.url(url);
+        int status = -1;
+        long received = 0;
+        boolean logged = false;
         try {
-            int status = connection.getResponseCode();
-            if (status != 200) throw new IOException("CDN HTTP " + status);
-            if (connection.getContentLengthLong() > limit) throw new IOException("CDN response too large");
+            status = connection.getResponseCode();
+            String headers = "type " + connection.getHeaderField("Content-Type") + ", length " + connection.getHeaderField("Content-Length")
+                + ", etag " + (connection.getHeaderField("ETag") == null ? "no" : "yes")
+                + ", last-modified " + (connection.getHeaderField("Last-Modified") == null ? "no" : "yes");
+            if (status != 200) {
+                String location = connection.getHeaderField("Location");
+                LogDetail.event("net", request + " -> HTTP " + status + " in " + (LogDetail.now() - started) + " ms; " + headers
+                    + (location == null ? "" : ", redirect to " + LogDetail.url(location) + " (not followed)"));
+                logged = true;
+                throw new IOException("CDN HTTP " + status);
+            }
+            if (connection.getContentLengthLong() > limit) {
+                LogDetail.event("net", request + " -> 200 but " + headers + " exceeds the limit " + LogDetail.bytes(limit));
+                logged = true;
+                throw new IOException("CDN response too large");
+            }
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream result = new ByteArrayOutputStream()) {
                 byte[] block = new byte[16384];
                 for (int count; (count = in.read(block)) != -1;) {
                     if (count > limit - result.size()) throw new IOException("CDN response too large");
                     result.write(block, 0, count);
+                    received += count;
                 }
+                long elapsed = LogDetail.now() - started;
+                LogDetail.event("net", request + " -> 200, " + LogDetail.bytes(result.size()) + " in " + elapsed + " ms ("
+                    + LogDetail.rate(result.size(), elapsed) + "); " + headers);
                 return result.toByteArray();
             }
+        } catch (IOException | RuntimeException failure) {
+            if (!logged) {
+                LogDetail.event("net", request + (status == -1 ? " -> no response" : " -> 200, body failed after " + LogDetail.bytes(received))
+                    + " after " + (LogDetail.now() - started) + " ms (connect timeout 5000 ms, read timeout 12000 ms): " + LogDetail.brief(failure));
+            }
+            throw failure;
         } finally {
             connection.disconnect();
         }

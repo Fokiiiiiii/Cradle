@@ -15,8 +15,15 @@ final class FreeSpace {
      * instead of a half-written file and a full disk under the running server. An unknown size or free space passes.
      */
     static void require(long needed, long usable) throws IOException {
-        if (needed <= 0 || usable < 0 || needed + MARGIN <= usable) return;
+        if (needed <= 0 || usable < 0 || needed + MARGIN <= usable) {
+            LogDetail.event("net", "free space: needed " + LogDetail.bytes(needed) + " + margin " + LogDetail.bytes(MARGIN)
+                + ", usable " + LogDetail.bytes(usable) + " -> "
+                + (needed <= 0 ? "pass (size unknown)" : usable < 0 ? "pass (free space unknown)" : "pass"));
+            return;
+        }
         long missing = needed + MARGIN - usable;
+        LogDetail.event("net", "free space: needed " + LogDetail.bytes(needed) + " + margin " + LogDetail.bytes(MARGIN)
+            + ", usable " + LogDetail.bytes(usable) + " -> FAIL, missing " + LogDetail.bytes(missing));
         throw new IOException(String.format(Locale.ROOT, "%d MB more free storage is required", (missing + (1 << 20) - 1) >> 20));
     }
 }

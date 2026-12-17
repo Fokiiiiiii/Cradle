@@ -42,16 +42,36 @@ final class Retry {
 
     /** Runs {@code attempt} up to {@code attempts} times, waiting {@code delayMillis} times the attempt number between tries. */
     static <T> T run(int attempts, long delayMillis, Attempt<T> attempt) throws IOException {
+        return run(attempts, delayMillis, "operation", attempt);
+    }
+
+    /** As {@link #run(int, long, Attempt)}; {@code label} names the operation in the launcher log (an address without its query). */
+    static <T> T run(int attempts, long delayMillis, String label, Attempt<T> attempt) throws IOException {
+        long started = LogDetail.now();
         for (int number = 1; ; number++) {
             try {
-                return attempt.run();
+                T result = attempt.run();
+                if (number > 1) {
+                    LogDetail.event("net", "retry: " + label + " succeeded on attempt " + number + "/" + attempts
+                        + " after " + (LogDetail.now() - started) + " ms");
+                }
+                return result;
             } catch (IOException failure) {
-                if (number >= attempts || !transientFailure(failure)) throw failure;
+                boolean transientFailure = transientFailure(failure);
+                if (number >= attempts || !transientFailure) {
+                    LogDetail.event("net", "retry: " + label + " failed on attempt " + number + "/" + attempts
+                        + (transientFailure ? " (no attempts left)" : " (not transient, no retry)") + " after "
+                        + (LogDetail.now() - started) + " ms: " + LogDetail.brief(failure));
+                    throw failure;
+                }
+                LogDetail.event("net", "retry: " + label + " attempt " + number + "/" + attempts + " failed (transient): "
+                    + LogDetail.brief(failure) + "; next attempt in " + delayMillis * number + " ms");
             }
             try {
                 Thread.sleep(delayMillis * number);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+                LogDetail.event("net", "retry: " + label + " interrupted while waiting for attempt " + (number + 1));
                 throw new InterruptedIOException("Interrupted");
             }
         }

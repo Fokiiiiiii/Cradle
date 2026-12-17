@@ -47,13 +47,16 @@ final class Dependencies {
     private Dependencies() { }
 
     static String deviceIssue(String[] supportedAbis, long availableBytes, Kind kind) {
+        String issue = null;
         if (kind == Kind.TERMUX && !arm64(supportedAbis))
-            return "Termux requires an ARM64 (arm64-v8a) device. This phone's supported ABIs: " + String.join(", ", supportedAbis);
-        if (availableBytes < MINIMUM_FREE_BYTES) {
-            return String.format(Locale.ROOT, "At least 512 MB of free storage is required before downloading %s; available: %d MB.",
+            issue = "Termux requires an ARM64 (arm64-v8a) device. This phone's supported ABIs: " + String.join(", ", supportedAbis);
+        else if (availableBytes < MINIMUM_FREE_BYTES) {
+            issue = String.format(Locale.ROOT, "At least 512 MB of free storage is required before downloading %s; available: %d MB.",
                 kind.title, availableBytes / (1 << 20));
         }
-        return null;
+        LogDetail.event("net", "dependency preflight: " + kind.title + ", ABIs " + String.join(",", supportedAbis) + ", available "
+            + LogDetail.bytes(availableBytes) + " (minimum " + LogDetail.bytes(MINIMUM_FREE_BYTES) + ") -> " + (issue == null ? "ok" : issue));
+        return issue;
     }
 
     /**
@@ -61,8 +64,11 @@ final class Dependencies {
      * the server install would download first and only then fail; this is known before anything is downloaded.
      */
     static String serverIssue(String[] supportedAbis) {
-        return arm64(supportedAbis) ? null
+        String issue = arm64(supportedAbis) ? null
             : "Install requires an ARM64 (arm64-v8a) device. This phone's supported ABIs: " + String.join(", ", supportedAbis);
+        LogDetail.changed("state", "server-abi", String.join(",", supportedAbis),
+            "server preflight: ABIs " + String.join(",", supportedAbis) + " -> " + (issue == null ? "ok" : "unsupported"));
+        return issue;
     }
 
     private static boolean arm64(String[] supportedAbis) {
@@ -87,15 +93,31 @@ final class Dependencies {
      */
     static Download pick(Kind kind, List<UpdateChecker.ReleaseInfo> releases) {
         String prefix = "https://github.com/" + kind.repository + "/releases/download/";
+        int unpublished = 0, withoutApk = 0, withoutChecksum = 0;
         for (UpdateChecker.ReleaseInfo release : releases) {
-            if (release.draft || release.prerelease) continue;
+            if (release.draft || release.prerelease) {
+                unpublished++;
+                continue;
+            }
             UpdateChecker.Asset apk = find(release, kind.asset, prefix);
-            if (apk == null) continue;
-            if (kind.checksum == null) return new Download(apk, null);
+            if (apk == null) {
+                withoutApk++;
+                continue;
+            }
+            if (kind.checksum == null) return picked(kind, release, apk, null, unpublished, withoutApk, withoutChecksum);
             UpdateChecker.Asset checksum = find(release, kind.checksum, prefix);
-            if (checksum != null) return new Download(apk, checksum);
+            if (checksum != null) return picked(kind, release, apk, checksum, unpublished, withoutApk, withoutChecksum);
+            withoutChecksum++;
         }
         return null;
+    }
+
+    private static Download picked(Kind kind, UpdateChecker.ReleaseInfo release, UpdateChecker.Asset apk, UpdateChecker.Asset checksum,
+                                   int unpublished, int withoutApk, int withoutChecksum) {
+        LogDetail.event("net", "dependency release: " + kind.title + " " + release.tag + " (" + release.assets.size() + " assets) -> "
+            + apk.name + (checksum == null ? "" : " + " + checksum.name) + "; skipped " + unpublished + " draft/prerelease, "
+            + withoutApk + " without a matching APK, " + withoutChecksum + " without a checksum file");
+        return new Download(apk, checksum);
     }
 
     private static UpdateChecker.Asset find(UpdateChecker.ReleaseInfo release, Pattern name, String prefix) {

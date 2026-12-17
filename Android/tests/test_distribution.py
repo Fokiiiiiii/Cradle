@@ -99,6 +99,23 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
         return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
 
+    def test_a_dead_child_is_not_alive_without_ps(self):
+        result = self.run_setup_helper("process_alive", """
+ps() { echo "ps is not installed in the guest" >&2; return 127; }
+sleep 5 >/dev/null 2>&1 &
+live=$!
+( exit 3 ) &
+dead=$!
+sleep .5
+process_alive "$live" && echo live-alive
+process_alive "$dead" || echo dead-gone
+kill "$live"
+""")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("live-alive", result.stdout)
+        self.assertIn("dead-gone", result.stdout)
+        self.assertNotIn("not installed", result.stderr)
+
     def test_a_slow_service_is_waited_for_while_it_lives(self):
         prelude = """
 die() { echo "$*" >&2; exit 1; }

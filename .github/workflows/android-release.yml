@@ -454,6 +454,20 @@ jobs:
             }
             start_server first
             bash "$il" status
+            # The relay is restarted when it dies while the server runs.
+            relay=
+            for entry in /proc/[0-9]*; do
+              command=$(tr "\0" " " < "$entry/cmdline" 2>/dev/null) || continue
+              [[ $command == *relay.py*18084* || $command == *18084*relay.py* ]] && relay=${entry#/proc/}
+            done
+            [[ -n $relay ]] || { echo "relay process not found"; exit 1; }
+            kill -KILL "$relay"
+            begin=$SECONDS
+            sleep 1
+            for _ in $(seq 1 120); do timeout 1 bash -c ": </dev/tcp/127.0.0.1/18084" 2>/dev/null && break; sleep 1; done
+            timeout 1 bash -c ": </dev/tcp/127.0.0.1/18084" 2>/dev/null || { echo "relay not restarted"; exit 1; }
+            kill -0 "$runner" 2>/dev/null || { echo "the server stopped when the relay died"; exit 1; }
+            echo "relay back after seconds: $((SECONDS - begin))"
             stop_server first
             start_server again
             stop_server again

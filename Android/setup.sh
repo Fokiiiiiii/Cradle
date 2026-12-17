@@ -8,11 +8,13 @@ failure() {
 }
 die() { printf '%s\n' "$*" >&2; failure 1 "${BASH_LINENO[0]}" die; exit 1; }
 listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
+# A child that died stays a zombie until bash reaps it, and kill -0 still succeeds on it. The Ubuntu guest has no ps (procps is
+# not installed), so the state comes from /proc: without it a crashed service looked alive until its wait ran out.
 process_alive() {
-    local state
+    local stat
     kill -0 "$1" 2>/dev/null || return 1
-    state=$(ps -o stat= -p "$1" 2>/dev/null | awk '{print $1}') || return 0
-    [[ $state != Z* ]]
+    read -r stat < "/proc/$1/stat" 2>/dev/null || return 0
+    [[ ${stat##*) } != Z* ]]
 }
 service_exited() {
     local name=$1 pid=$2 code=0

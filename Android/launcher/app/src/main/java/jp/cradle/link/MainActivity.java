@@ -80,7 +80,6 @@ public final class MainActivity extends Activity {
     private static final int TERMUX_PERMISSION_REQUEST = 11;
     private static final int TERMUX_STOP_PERMISSION_REQUEST = 12;
     private static final int LOG_FOLDER_REQUEST = 13;
-    private static final int PROGRESS_FOLDER_REQUEST = 14;
     private static final int TERMUX_MOD_PERMISSION_REQUEST = 15;
     private static final int TERMUX_UPDATE_PERMISSION_REQUEST = 16;
     private static final int WIZARD_PERMISSION_REQUEST = 17;
@@ -214,7 +213,6 @@ public final class MainActivity extends Activity {
     private String updateDetail = "";
     private int installPhase = -1;
     private float updateFraction = -1f;
-    private boolean progressFolderAsked;
     private int updateStage = -1;
     private float updateInStage = -1f;
     private float appFraction = -1f;
@@ -298,44 +296,52 @@ public final class MainActivity extends Activity {
                 updateStatusProbeAt = now;
                 queryUpdateStatus();
             }
+            // With a granted folder the progress is read from it every two seconds; without one, Termux's status answer
+            // (every five seconds above) carries it, so the update never has to ask for a folder first.
             Uri folder = savedLogFolder();
-            long seconds = (SystemClock.elapsedRealtime() - updateStartedAt) / 1000;
-            String elapsed = String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
-            executeIfActive(executor, () -> {
+            if (folder != null) executeIfActive(executor, () -> {
                 String step = LogExport.lastLine(getContentResolver(), folder, "update-progress.txt", "");
-                String label;
-                int index = -1;
-                if ("Installing".equals(step)) {
-                    // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
-                    List<String> phases = LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144);
-                    label = getString(R.string.progress_install);
-                    if (!phases.isEmpty()) {
-                        label += " · " + localizedStep(ProgressSteps.phaseName(phases.get(phases.size() - 1)));
-                        index = ProgressSteps.furthestInstallPhase(phases);
-                    }
-                } else {
-                    label = localizedStep(step);
-                }
-                String text = getString(R.string.updating_server_step, label, elapsed);
-                int phaseIndex = index;
-                postIfActive(() -> {
-                    if (updatePhase != Phase.INSTALLING) return;
-                    updateDetail = text;
-                    // Progress never goes backwards: an empty or buried line in the logs keeps what was shown.
-                    installPhase = ProgressSteps.advance(installPhase, phaseIndex);
-                    updateFraction = ProgressSteps.advance(updateFraction, ProgressSteps.fraction(step, installPhase));
-                    int stage = ProgressSteps.stage(step);
-                    if (stage >= updateStage) {
-                        float inStage = ProgressSteps.inStage(step, installPhase);
-                        updateInStage = stage == updateStage && inStage < 0 ? updateInStage : inStage;
-                        updateStage = stage;
-                    }
-                    updateRuntimeProgress();
-                });
+                // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
+                List<String> phases = "Installing".equals(step)
+                    ? LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144) : new ArrayList<>();
+                showUpdateProgress(step, phases);
             });
             ui.postDelayed(this, 2000);
         }
     };
+
+    /** Shows the update's step and install phases; may be called from any thread. */
+    private void showUpdateProgress(String step, List<String> phases) {
+        long seconds = (SystemClock.elapsedRealtime() - updateStartedAt) / 1000;
+        String elapsed = String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+        String label;
+        int index = -1;
+        if ("Installing".equals(step)) {
+            label = getString(R.string.progress_install);
+            if (!phases.isEmpty()) {
+                label += " · " + localizedStep(ProgressSteps.phaseName(phases.get(phases.size() - 1)));
+                index = ProgressSteps.furthestInstallPhase(phases);
+            }
+        } else {
+            label = localizedStep(step);
+        }
+        String text = getString(R.string.updating_server_step, label, elapsed);
+        int phaseIndex = index;
+        postIfActive(() -> {
+            if (updatePhase != Phase.INSTALLING) return;
+            updateDetail = text;
+            // Progress never goes backwards: an empty or buried line in the logs keeps what was shown.
+            installPhase = ProgressSteps.advance(installPhase, phaseIndex);
+            updateFraction = ProgressSteps.advance(updateFraction, ProgressSteps.fraction(step, installPhase));
+            int stage = ProgressSteps.stage(step);
+            if (stage >= updateStage) {
+                float inStage = ProgressSteps.inStage(step, installPhase);
+                updateInStage = stage == updateStage && inStage < 0 ? updateInStage : inStage;
+                updateStage = stage;
+            }
+            updateRuntimeProgress();
+        });
+    }
 
     private final Runnable accountCreateTimeout = () -> {
         finishAccountCreate();
@@ -3385,16 +3391,6 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_UPDATE_PERMISSION_REQUEST);
             return;
         }
-        if (savedLogFolder() == null && !progressFolderAsked) {
-            // The update's progress is read from the shared Download folder, which only a granted folder lets the launcher see.
-            progressFolderAsked = true;
-            Toast.makeText(this, R.string.select_progress_folder, Toast.LENGTH_LONG).show();
-            Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            choose.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
-            choose.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(choose, PROGRESS_FOLDER_REQUEST);
-            return;
-        }
         selectRuntimeUpdate();
     }
 
@@ -3878,9 +3874,13 @@ public final class MainActivity extends Activity {
         if (UPDATE_STATUS_ACTION.equals(intent.getAction())) {
             if (updatePhase != Phase.INSTALLING || !runtimeUpdate.operation().equals(intent.getStringExtra("operation"))) return;
             Bundle result = intent.getBundleExtra("result");
-            String status = result == null ? "" : result.getString("stdout", "").trim();
-            if (!status.isEmpty()) finishRuntimeUpdate(status.equals("0"),
-                status.equals("interrupted") ? "Runtime update interrupted" : "Runtime update exit " + status);
+            UpdateStatus status = UpdateStatus.parse(result == null ? "" : result.getString("stdout", ""));
+            if (status.result != null) {
+                finishRuntimeUpdate(status.result.equals("0"),
+                    status.result.equals("interrupted") ? "Runtime update interrupted" : "Runtime update exit " + status.result);
+            } else if (status.step != null && savedLogFolder() == null) {
+                showUpdateProgress(status.step, status.phases);
+            }
             return;
         }
         if (UPDATE_ACTION.equals(intent.getAction()) && updatePhase == Phase.INSTALLING) {
@@ -4151,16 +4151,6 @@ public final class MainActivity extends Activity {
             playStep = 0;
             reportError("VPN_DENIED", "VPN consent not granted");
             refreshWizard();
-        } else if (requestCode == PROGRESS_FOLDER_REQUEST) {
-            Uri chosen = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            if (chosen != null) {
-                try {
-                    getContentResolver().takePersistableUriPermission(chosen, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    getPreferences(MODE_PRIVATE).edit().putString("serverLogFolder", chosen.toString()).apply();
-                } catch (SecurityException ignored) { }
-            }
-            // Updating goes on without the folder too: the bars then only show that it is working.
-            requestRuntimeUpdate();
         } else if (requestCode == LOG_FOLDER_REQUEST) {
             logFolder = resultCode == RESULT_OK && data != null ? data.getData() : null;
             if (logFolder != null) {

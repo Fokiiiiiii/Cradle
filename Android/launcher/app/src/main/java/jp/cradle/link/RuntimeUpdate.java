@@ -49,11 +49,17 @@ final class RuntimeUpdate {
     }
 
     String[] statusCommand() {
+        // While the update runs it also prints the step it is on and the install phases (UpdateStatus), read by Termux
+        // from its own files, so progress shows without the launcher being granted the shared Download folder. Phases
+        // count only when the install log is newer than the step, so a failed earlier install's log is not shown.
         String script = "cache=\"$HOME/.cache\"; state=\"$cache/infinite-loop-updates/$1\"; "
             + "[ -r \"$state\" ] || exit 0; read -r status tick code < \"$state\" || exit 0; "
-            + "if [ \"$status\" = finished ]; then printf '%s' \"$code\"; "
-            + "elif flock -n \"$cache/infinite-loop-update-serial.lock\" true && flock -n \"$cache/infinite-loop-runtime.lock\" true && "
-            + "[ $(( $(date +%s) - tick )) -gt 10 ]; then printf interrupted; fi";
+            + "if [ \"$status\" = finished ]; then printf '%s' \"$code\"; exit 0; fi; "
+            + "if flock -n \"$cache/infinite-loop-update-serial.lock\" true && flock -n \"$cache/infinite-loop-runtime.lock\" true && "
+            + "[ $(( $(date +%s) - tick )) -gt 10 ]; then printf interrupted; exit 0; fi; "
+            + "p=/sdcard/Download/InfiniteLoop/update-progress.txt; l=\"$cache/infinite-loop-logs/install.log\"; "
+            + "[ -r \"$p\" ] && printf 'step=%s\\n' \"$(tail -n 1 \"$p\")\"; "
+            + "[ -r \"$l\" ] && [ \"$l\" -nt \"$p\" ] && grep -a '^phase=' \"$l\" | tail -n 40; exit 0";
         return new String[] {"-c", script, "update-status", operation()};
     }
 

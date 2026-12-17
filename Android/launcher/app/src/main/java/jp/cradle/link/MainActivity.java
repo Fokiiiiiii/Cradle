@@ -147,7 +147,6 @@ public final class MainActivity extends Activity {
     private boolean destroyed;
     private final Runnable probe = this::checkServices;
     private final Runnable updateVpnButton = this::refreshVpnButton;
-    private final ArrayDeque<String> recentLog = new ArrayDeque<>();
     private final ArrayDeque<Screen> backStack = new ArrayDeque<>();
     private final List<String> playerNames = new ArrayList<>();
     private final List<String> playerLabels = new ArrayList<>();
@@ -395,6 +394,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        LauncherLog.init(this);
         runtimeUpdate = new RuntimeUpdate(this);
         AppUpdater.sweepOrphanSessions(getApplicationContext());
         pal = Palette.of(this);
@@ -2267,8 +2267,9 @@ public final class MainActivity extends Activity {
         exportSizes = null;
         Uri folder = savedLogFolder();
         if (folder == null) return;
-        String appText = diagnosticsText() + "\n" + recentLogSnapshot();
+        String diagnostics = diagnosticsText();
         executeIfActive(executor, () -> {
+            String appText = diagnostics + launcherLogText();
             long[] sizes = LogZip.sizes(getContentResolver(), folder, appText);
             postIfActive(() -> {
                 exportSizes = sizes;
@@ -4487,17 +4488,15 @@ public final class MainActivity extends Activity {
     }
 
     private void record(String event) {
-        synchronized (recentLog) {
-            if (recentLog.size() >= 500) recentLog.removeFirst();
-            recentLog.addLast(new Date() + "  " + event);
-        }
+        LauncherLog.event("app", event);
     }
 
-    private String recentLogSnapshot() {
-        synchronized (recentLog) {
-            return String.join("\n", recentLog);
-        }
+    /** The launcher's log from disk, earlier runs included; read off the UI thread. */
+    private static String launcherLogText() {
+        return "\n=== launcher log (newest last) ===\n" + LauncherLog.read(LAUNCHER_LOG_EXPORT);
     }
+
+    private static final int LAUNCHER_LOG_EXPORT = (int) (LauncherLog.FILES * LauncherLog.FILE_LIMIT);
 
     /**
      * Shows the localized explanation of an error and nothing else: the code and the raw detail go to the launcher log
@@ -4671,8 +4670,9 @@ public final class MainActivity extends Activity {
         String captureName = clientLogCaptureName;
         String cacheName = exportCaptureCache;
         exportCaptureCache = null;
-        String appText = diagnosticsText() + "\n" + recentLogSnapshot();
+        String diagnostics = diagnosticsText();
         executeIfActive(executor, () -> {
+            String appText = diagnostics + launcherLogText();
             ExportCapture.delete(getCacheDir(), cacheName);
             try {
                 LogZip.Result saved = LogZip.save(getContentResolver(), folder, appText, client, freshClient, captureName, group -> postIfActive(() -> {

@@ -67,6 +67,7 @@ public final class GameProxyVpnService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        LauncherLog.init(this);
         try {
             String gamePackage = intent == null ? "" : intent.getStringExtra("gamePackage");
             if (gamePackage == null || gamePackage.isBlank()) throw new IllegalArgumentException("Game package missing");

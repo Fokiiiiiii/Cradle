@@ -16,7 +16,7 @@ shot() {
     [[ -s $out/$1.xml ]] && grep -o 'text="[^"]\+"' "$out/$1.xml" | sed 's/^text="//; s/"$//' || true
 }
 alive() { adb shell pidof "$package" >/dev/null; }
-# Taps the middle of the element whose text is $1 (or, failing that, starts with it) in a UI dump.
+# Taps the middle of the element whose text is $1 (or, failing that, starts with it) in a UI dump, buttons first.
 tap_text() {
     local point
     point=$(python3 - "$1" "$2" <<'PY'
@@ -24,11 +24,20 @@ import re, sys
 import xml.etree.ElementTree as ET
 want, dump = sys.argv[1], sys.argv[2]
 try:
-    nodes = list(ET.parse(dump).iter("node"))
+    tree = ET.parse(dump)
 except (OSError, ET.ParseError):
     raise SystemExit(1)
+parent = {child: node for node in tree.iter() for child in node}
+def clickable(node):
+    while node is not None:
+        if node.get("clickable") == "true":
+            return True
+        node = parent.get(node)
+    return False
+nodes = list(tree.iter("node"))
+# A button can share its words with the screen's title, so a match inside something clickable comes first.
 for match in (lambda t: t == want, lambda t: t.startswith(want)):
-    for node in nodes:
+    for node in sorted(nodes, key=lambda n: not clickable(n)):
         if match(node.get("text", "")):
             x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
             print((x1 + x2) // 2, (y1 + y2) // 2)
@@ -94,12 +103,12 @@ if [[ -n $termux ]]; then
     adb shell pm grant com.termux android.permission.READ_EXTERNAL_STORAGE || true
     adb shell pm grant com.termux android.permission.WRITE_EXTERNAL_STORAGE || true
     launch
-    wait_for_text "2 · Allow Termux control" 6-termux-installed 20 || { echo "the launcher did not see Termux"; exit 1; }
-    tap_text "2 · Allow Termux control" "$out/6-termux-installed.xml"
+    wait_for_text "Allow Termux control" 6-termux-installed 20 || { echo "the launcher did not see Termux"; exit 1; }
+    tap_text "Allow Termux control" "$out/6-termux-installed.xml"
     wait_for_text "Allow" 7-permission-question 15 || { echo "no permission question for Termux control"; exit 1; }
     tap_text "Allow" "$out/7-permission-question.xml"
-    wait_for_text "3 · Copy command and open Termux" 8-permission-given 20 || { echo "the launcher did not move on after Allow"; exit 1; }
-    tap_text "3 · Copy command and open Termux" "$out/8-permission-given.xml"
+    wait_for_text "Copy command and open Termux" 8-permission-given 20 || { echo "the launcher did not move on after Allow"; exit 1; }
+    tap_text "Copy command and open Termux" "$out/8-permission-given.xml"
     # Termux unpacks its own system on first start.
     sleep 90
     shot 9-termux
@@ -110,8 +119,8 @@ if [[ -n $termux ]]; then
     adb exec-out screencap -p > "$out/10-pasted.png"
     launch
     shot 11-back-in-launcher
-    if screen_has "4 · I pasted it" 11-back-in-launcher; then
-        tap_text "4 · I pasted it" "$out/11-back-in-launcher.xml"
+    if screen_has "I pasted it" 11-back-in-launcher; then
+        tap_text "I pasted it" "$out/11-back-in-launcher.xml"
     fi
     # The launcher now asks Termux, installs the server, and is told this phone cannot run it.
     if ! wait_for_text "64-bit ARM" 12-install-result 600; then

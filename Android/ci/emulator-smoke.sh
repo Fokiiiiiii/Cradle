@@ -113,6 +113,12 @@ if [[ -n $termux ]]; then
     # Termux unpacks its own system on first start.
     sleep 90
     shot 9-termux
+    # Termux asks for notifications on its first start; a player taps Allow, as the step's hint says.
+    if screen_has "Allow" 9-termux; then
+        tap_text "Allow" "$out/9-termux.xml"
+        sleep 3
+        shot 9-termux-answered
+    fi
     adb shell input keycombination KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT KEYCODE_V
     sleep 2
     adb shell input keyevent KEYCODE_ENTER

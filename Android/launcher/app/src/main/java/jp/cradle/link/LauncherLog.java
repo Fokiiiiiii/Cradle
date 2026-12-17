@@ -11,32 +11,45 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The launcher's own log, kept on disk so that it survives the process: before it, everything the launcher noted lived in
  * memory and was gone after Android killed the app, which is exactly when a log is needed. Every line is redacted before it is
  * written, and the files rotate, so the log never holds more than {@link #FILES} times {@link #FILE_LIMIT} bytes.
  *
- * <p>Lines are written on one background thread so that a slow disk never holds up the screen. Lines noted before {@link #init}
- * wait in memory (at most {@link #EARLY_LIMIT}) and are written once the folder is known.
+ * <p>{@link #event} never waits for the disk: it hands the line to a lock-free queue that one background thread writes out.
+ * Only that thread and {@link #read} take the file lock. Lines noted before {@link #init} wait in memory (at most
+ * {@link #EARLY_LIMIT}) and are written once the folder is known. When the disk falls far behind, the oldest waiting lines
+ * are dropped and the log says how many.
  */
 final class LauncherLog {
     static final long FILE_LIMIT = 1 << 20;
     static final int FILES = 4;
     static final String NAME = "launcher.log";
+    static final int PENDING_LIMIT = 5000;
     private static final int EARLY_LIMIT = 500;
-    private static final Object LOCK = new Object();
+    private static final int BATCH_CHARS = 64 * 1024;
+    /** Held only while the early buffer is used or handed over; never during I/O. */
+    private static final Object EARLY_LOCK = new Object();
+    /** Held by the writer thread and by readers of the files; never by {@link #event}. */
+    private static final Object FILE_LOCK = new Object();
     private static final ArrayDeque<String> early = new ArrayDeque<>();
+    private static final LineQueue pending = new LineQueue(PENDING_LIMIT);
+    private static final AtomicBoolean drainScheduled = new AtomicBoolean();
+    private static final AtomicLong sequence = new AtomicLong();
     private static final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "launcher-log");
         thread.setDaemon(true);
         return thread;
     });
-    private static File folder;
-    private static long sequence;
+    private static volatile File folder;
 
     private LauncherLog() { }
 
@@ -45,35 +58,34 @@ final class LauncherLog {
     }
 
     static void init(File logs) {
-        synchronized (LOCK) {
+        synchronized (EARLY_LOCK) {
             if (folder != null) return;
+            while (!early.isEmpty()) pending.offer(early.removeFirst());
             folder = logs;
-            StringBuilder pending = new StringBuilder();
-            while (!early.isEmpty()) pending.append(early.removeFirst());
-            if (pending.length() > 0) enqueue(pending.toString());
         }
+        scheduleDrain();
     }
 
     /** Notes one event. tag says where it comes from (app, termux, vpn, net...), message what happened. */
     static void event(String tag, String message) {
         String line = line(new Date(), android.os.SystemClock.elapsedRealtime(), android.os.Process.myPid(),
             Thread.currentThread().getName(), tag, message);
-        synchronized (LOCK) {
-            if (folder == null) {
-                if (early.size() >= EARLY_LIMIT) early.removeFirst();
-                early.addLast(line);
-                return;
+        if (folder == null) {
+            synchronized (EARLY_LOCK) {
+                if (folder == null) {
+                    if (early.size() >= EARLY_LIMIT) early.removeFirst();
+                    early.addLast(line);
+                    return;
+                }
             }
-            enqueue(line);
         }
+        pending.offer(line);
+        scheduleDrain();
     }
 
     /** Builds one log line: local time with milliseconds and zone, time since boot, process, thread, sequence and tag. */
     static String line(Date now, long sinceBoot, int pid, String thread, String tag, String message) {
-        long number;
-        synchronized (LOCK) {
-            number = ++sequence;
-        }
+        long number = sequence.incrementAndGet();
         String text = LogRedaction.text(message == null ? "null" : message);
         // A message of several lines stays one entry: the continuation lines are indented under it.
         text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\n    ");
@@ -81,13 +93,44 @@ final class LauncherLog {
             + " +" + sinceBoot + "ms pid=" + pid + " [" + thread + "] #" + number + " " + tag + ": " + text + "\n";
     }
 
-    private static void enqueue(String text) {
-        File target = folder;
+    private static void scheduleDrain() {
+        if (!drainScheduled.compareAndSet(false, true)) return;
         try {
-            writer.execute(() -> append(target, text));
+            writer.execute(LauncherLog::drain);
         } catch (RuntimeException rejected) {
-            append(target, text);
+            drainScheduled.set(false);
+            drain();
         }
+    }
+
+    /** Runs on the writer thread: writes every waiting line, in batches, oldest first. */
+    private static void drain() {
+        // Cleared before taking lines, so that a line queued after the last poll schedules another drain.
+        drainScheduled.set(false);
+        File logs = folder;
+        if (logs == null) return;
+        StringBuilder batch = new StringBuilder();
+        while (true) {
+            batch.setLength(0);
+            int dropped = pending.drainTo(batch, BATCH_CHARS);
+            if (dropped > 0) batch.insert(0, droppedLine(dropped));
+            if (batch.length() == 0) return;
+            append(logs, batch.toString());
+        }
+    }
+
+    private static String droppedLine(int dropped) {
+        long sinceBoot;
+        int pid;
+        try {
+            sinceBoot = android.os.SystemClock.elapsedRealtime();
+            pid = android.os.Process.myPid();
+        } catch (RuntimeException | LinkageError unavailable) {
+            sinceBoot = -1;
+            pid = -1;
+        }
+        return line(new Date(), sinceBoot, pid, Thread.currentThread().getName(), "log",
+            "dropped " + dropped + " lines: more than " + PENDING_LIMIT + " were waiting for the disk");
     }
 
     /** Waits briefly for lines still being written: for a crash, which ends the process right after its last line. */
@@ -100,13 +143,14 @@ final class LauncherLog {
     }
 
     static void append(File logs, String text) {
-        synchronized (LOCK) {
+        byte[] data = text.getBytes(StandardCharsets.UTF_8);
+        synchronized (FILE_LOCK) {
             try {
                 if (!logs.isDirectory() && !logs.mkdirs()) return;
                 File current = new File(logs, NAME);
-                if (current.length() + text.length() > FILE_LIMIT) rotate(logs);
+                if (current.length() + data.length > FILE_LIMIT) rotate(logs);
                 try (FileOutputStream out = new FileOutputStream(current, true)) {
-                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    out.write(data);
                 }
             } catch (IOException ignored) {
                 // A full disk must not stop the launcher; the export says how much of the log it found.
@@ -123,19 +167,16 @@ final class LauncherLog {
         new File(logs, NAME).renameTo(new File(logs, NAME + ".1"));
     }
 
-    /** The whole log, oldest line first, at most maxBytes of its newest part. */
+    /** The whole log, oldest line first, at most maxBytes of its newest part. Not for the UI thread: it reads the disk. */
     static String read(int maxBytes) {
-        File logs;
-        synchronized (LOCK) {
-            logs = folder;
-        }
+        File logs = folder;
         if (logs == null) return "";
         flush(2000);
         return read(logs, maxBytes);
     }
 
     static String read(File logs, int maxBytes) {
-        synchronized (LOCK) {
+        synchronized (FILE_LOCK) {
             StringBuilder text = new StringBuilder();
             long total = 0;
             java.util.List<File> files = new java.util.ArrayList<>();
@@ -161,6 +202,44 @@ final class LauncherLog {
                 skip = 0;
             }
             return text.toString();
+        }
+    }
+
+    /**
+     * Lines waiting for the writer: any thread offers without blocking, the writer takes them in order. Past {@code limit}
+     * waiting lines the oldest are dropped and counted, so a stalled disk cannot grow memory without bound.
+     */
+    static final class LineQueue {
+        private final int limit;
+        private final ConcurrentLinkedQueue<String> lines = new ConcurrentLinkedQueue<>();
+        private final AtomicInteger size = new AtomicInteger();
+        private final AtomicInteger dropped = new AtomicInteger();
+
+        LineQueue(int limit) {
+            this.limit = limit;
+        }
+
+        void offer(String line) {
+            lines.add(line);
+            if (size.incrementAndGet() <= limit) return;
+            while (size.get() > limit && lines.poll() != null) {
+                size.decrementAndGet();
+                dropped.incrementAndGet();
+            }
+        }
+
+        /** Moves waiting lines into {@code into} until about {@code maxChars}; returns how many were dropped since the last call. */
+        int drainTo(StringBuilder into, int maxChars) {
+            String line;
+            while (into.length() < maxChars && (line = lines.poll()) != null) {
+                size.decrementAndGet();
+                into.append(line);
+            }
+            return dropped.getAndSet(0);
+        }
+
+        int size() {
+            return Math.max(0, size.get());
         }
     }
 }

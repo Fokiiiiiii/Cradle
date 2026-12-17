@@ -50,4 +50,48 @@ public class LauncherLogTest {
         assertEquals("", LauncherLog.read(logs, 1000));
         logs.delete();
     }
+
+    @Test
+    public void waitingLinesKeepTheirOrderAndTheOldestAreDroppedPastTheLimit() {
+        LauncherLog.LineQueue queue = new LauncherLog.LineQueue(5);
+        for (int index = 0; index < 3; index++) queue.offer(index + "\n");
+        StringBuilder out = new StringBuilder();
+        assertEquals(0, queue.drainTo(out, 1 << 16));
+        assertEquals("0\n1\n2\n", out.toString());
+        assertEquals(0, queue.size());
+
+        for (int index = 0; index < 12; index++) queue.offer(index + "\n");
+        assertEquals(5, queue.size());
+        out.setLength(0);
+        assertEquals(7, queue.drainTo(out, 1 << 16));
+        assertEquals("7\n8\n9\n10\n11\n", out.toString());
+        assertEquals(0, queue.drainTo(new StringBuilder(), 1 << 16));
+    }
+
+    @Test
+    public void aBatchStopsNearItsSize() {
+        LauncherLog.LineQueue queue = new LauncherLog.LineQueue(100);
+        for (int index = 0; index < 10; index++) queue.offer("0123456789\n");
+        StringBuilder out = new StringBuilder();
+        queue.drainTo(out, 30);
+        assertEquals(33, out.length());
+        assertEquals(7, queue.size());
+    }
+
+    @Test
+    public void manyThreadsCanOfferWhileTheWriterDrains() throws Exception {
+        LauncherLog.LineQueue queue = new LauncherLog.LineQueue(LauncherLog.PENDING_LIMIT);
+        Thread[] threads = new Thread[4];
+        for (int number = 0; number < threads.length; number++) {
+            threads[number] = new Thread(() -> {
+                for (int index = 0; index < 1000; index++) queue.offer("x\n");
+            });
+            threads[number].start();
+        }
+        StringBuilder out = new StringBuilder();
+        int dropped = 0;
+        for (Thread thread : threads) thread.join();
+        dropped += queue.drainTo(out, Integer.MAX_VALUE);
+        assertEquals(4000, out.length() / 2 + dropped);
+    }
 }

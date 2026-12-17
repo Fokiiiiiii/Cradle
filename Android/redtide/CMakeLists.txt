@@ -18,6 +18,15 @@ if(ANDROID)
     target_link_options(red_tide PRIVATE -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map -Wl,--strip-all)
     target_link_libraries(red_tide PRIVATE log dl)
 
+    add_library(red_tide_shield SHARED
+        src/shield.cpp
+        src/arm64_hook.cpp
+        src/arm64_reloc.cpp
+    )
+    target_compile_options(red_tide_shield PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti)
+    target_link_options(red_tide_shield PRIVATE -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/shield_exports.map -Wl,--strip-all)
+    target_link_libraries(red_tide_shield PRIVATE log dl)
+
 else()
     add_executable(redtide_tests
         src/routing.cpp

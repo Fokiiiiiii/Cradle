@@ -34,6 +34,14 @@ final class ScreenRefresh {
     }
 
     /**
+     * Whether a rebuild shows something new: another screen, or other values on it. Only then is the next kept periodic
+     * refresh noted in the log again; the rebuild every {@link #MAX_UNCHANGED_MS} of an unchanged screen is not news.
+     */
+    static boolean shownChanged(boolean sameScreen, String previous, String current) {
+        return !sameScreen || previous == null || current == null || !previous.equals(current);
+    }
+
+    /**
      * Whether a periodic refresh (a service probe, not a user's action or a state change that renders on its own) may keep
      * the screen as it is: the same screen, nothing in its signature changed, and the last full rebuild was recent.
      */

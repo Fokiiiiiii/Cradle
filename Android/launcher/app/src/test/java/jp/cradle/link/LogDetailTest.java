@@ -106,11 +106,11 @@ public class LogDetailTest {
         long minute = 60_000L;
         assertTrue(LogDetail.polled("test", "poll-a", "mode=running", "first", 0));
         assertFalse(LogDetail.polled("test", "poll-a", "mode=running", "same", minute));
-        assertFalse(LogDetail.polled("test", "poll-a", "mode=running", "same", 4 * minute));
-        assertTrue(LogDetail.polled("test", "poll-a", "mode=running", "same", 5 * minute));
-        assertFalse(LogDetail.polled("test", "poll-a", "mode=running", "same", 6 * minute));
-        assertTrue(LogDetail.polled("test", "poll-a", "mode=stopped", "changed", 6 * minute + 1));
-        assertTrue(LogDetail.polled("test", "poll-b", "mode=stopped", "other channel", 6 * minute + 2));
+        assertFalse(LogDetail.polled("test", "poll-a", "mode=running", "same", 14 * minute));
+        assertTrue(LogDetail.polled("test", "poll-a", "mode=running", "same", 15 * minute));
+        assertFalse(LogDetail.polled("test", "poll-a", "mode=running", "same", 16 * minute));
+        assertTrue(LogDetail.polled("test", "poll-a", "mode=stopped", "changed", 16 * minute + 1));
+        assertTrue(LogDetail.polled("test", "poll-b", "mode=stopped", "other channel", 16 * minute + 2));
         assertTrue(LogDetail.isPolled("jp.cradle.link.RUNTIME_STATE"));
         assertFalse(LogDetail.isPolled("jp.cradle.link.STACK_START_RESULT"));
         assertFalse(LogDetail.isPolled(null));

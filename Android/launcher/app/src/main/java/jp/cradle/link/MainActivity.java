@@ -200,6 +200,11 @@ public final class MainActivity extends Activity {
 
     private boolean updateChecking;
     private long lastUpdateCheckAt;
+    /** When the published server build last answered in this screen (elapsedRealtime, 0: not yet; see PollPlan). */
+    private long lastServerCheckAt;
+    /** The installed games while the package watch runs (see installedClients); null: look them up again. */
+    private List<String> installedClientsCache;
+    private android.content.BroadcastReceiver clientWatch;
     /**
      * Watches the recorded install session while the launcher is in front: shows its confirmation again, or abandons a
      * session nobody will finish so the install and update buttons never stay disabled.
@@ -309,6 +314,8 @@ public final class MainActivity extends Activity {
     private long updateExitSeenAt;
     /** When the update's progress was last read from the log folder (elapsedRealtime); the poll itself ticks every second. */
     private long updateFolderReadAt;
+    /** A read of the update's progress from the log folder is running on the executor (set on the UI thread). */
+    private final java.util.concurrent.atomic.AtomicBoolean updateFolderReading = new java.util.concurrent.atomic.AtomicBoolean();
     /** The update's current step in the user's language, once known: the shown elapsed time is rebuilt from it every second. */
     private String updateStepLabel;
     /** When PLAY asked for a server update first (elapsedRealtime, 0 for none): it opens the game once that update is done. */
@@ -419,6 +426,9 @@ public final class MainActivity extends Activity {
         @Override
         public void run() {
             if (destroyed || updatePhase != Phase.INSTALLING) return;
+            // In the background nothing here can be shown and Termux's answers wait for the screen anyway: onStart starts
+            // this again, and its first run checks the deadline and asks for the status at once.
+            if (!visible) return;
             long expires = runtimeUpdate.expires();
             if (expires <= System.currentTimeMillis()) {
                 LauncherLog.event("timer", "Runtime update deadline passed after "
@@ -443,19 +453,28 @@ public final class MainActivity extends Activity {
             // With a granted folder the progress is read from it every two seconds; without one, or while it has nothing to
             // read, Termux's status answer (every five seconds above) carries it, so the update never has to ask for a folder.
             Uri folder = savedLogFolder();
-            boolean readFolder = folder != null && now - updateFolderReadAt >= 2_000;
-            if (readFolder) updateFolderReadAt = now;
+            // One read at a time: a slow storage provider must not pile reads up in front of the service probes.
+            boolean readFolder = folder != null
+                && PollPlan.readMayStart(updateFolderReading.get(), now, updateFolderReadAt, 2_000);
+            if (readFolder) {
+                updateFolderReadAt = now;
+                updateFolderReading.set(true);
+            }
             if (readFolder) executeIfActive(executor, () -> {
-                String step = LogExport.lastLine(getContentResolver(), folder, "update-progress.txt", "");
-                boolean readable = step != null;
-                if (readable != logFolderReadable) LauncherLog.event("update", "Update progress now comes from "
-                    + (readable ? "the log folder" : "Termux's status answer: the log folder has no progress to read"));
-                logFolderReadable = readable;
-                if (!readable) return;
-                // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
-                List<String> phases = "Installing".equals(step)
-                    ? LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144) : new ArrayList<>();
-                showUpdateProgress(step, phases);
+                try {
+                    String step = LogExport.lastLine(getContentResolver(), folder, "update-progress.txt", "");
+                    boolean readable = step != null;
+                    if (readable != logFolderReadable) LauncherLog.event("update", "Update progress now comes from "
+                        + (readable ? "the log folder" : "Termux's status answer: the log folder has no progress to read"));
+                    logFolderReadable = readable;
+                    if (!readable) return;
+                    // apt and pip print far more than 16 KB between two phases, so look further back for the last one.
+                    List<String> phases = "Installing".equals(step)
+                        ? LogExport.lines(getContentResolver(), folder, "install.log.tmp", "phase=", 262144) : new ArrayList<>();
+                    showUpdateProgress(step, phases);
+                } finally {
+                    updateFolderReading.set(false);
+                }
             });
             ui.postDelayed(this, 1000);
         }
@@ -669,8 +688,9 @@ public final class MainActivity extends Activity {
             + (expires > 0 ? seconds(expires - System.currentTimeMillis()) : "none") + " taskRoot=" + isTaskRoot() + heapNow());
         // A restored activity gets its original launch intent back: the alert was already handled the first time.
         if (savedInstanceState == null) openMainIfFromAlert(getIntent(), "onCreate");
-        showAvailableUpdate();
-        refreshWizard();
+        // The state only: onStart, which always comes next, builds the screen, so it is not built twice before it shows.
+        readAvailableUpdate();
+        updateWizardState();
     }
 
     private void go(Screen target) {
@@ -718,9 +738,9 @@ public final class MainActivity extends Activity {
             trackState();
             return;
         }
+        if (ScreenRefresh.shownChanged(renderedScreen == screen, renderedSignature, signature)) refreshSkipLogged = false;
         renderedSignature = signature;
         renderedAt = renderNow;
-        refreshSkipLogged = false;
         boolean exploring = touchExploring();
         if (exploring) rememberReadingPosition();
         if (screen != Screen.MAIN || fullScreenWizard) shownHeadlineRes = 0;
@@ -2075,13 +2095,15 @@ public final class MainActivity extends Activity {
     }
 
     private void scheduleClientCdnProgress() {
-        if (clientCdnJob != null && clientCdnApplying != null && !ui.hasCallbacks(clientCdnProgressPoll)) {
+        if (visible && clientCdnJob != null && clientCdnApplying != null && !ui.hasCallbacks(clientCdnProgressPoll)) {
             ui.postDelayed(clientCdnProgressPoll, 2200);
         }
     }
 
     private void pollClientCdnProgress() {
-        if (destroyed || clientCdnJob == null || clientCdnApplying == null
+        // Not in the background: each look is a Termux command, and its answer would only wait for the screen (onStart
+        // starts the looks again).
+        if (destroyed || !visible || clientCdnJob == null || clientCdnApplying == null
                 || (screen != Screen.CLIENT_CHECK && screen != Screen.CLIENT_CDN)) return;
         long now = SystemClock.elapsedRealtime();
         if (clientCdnProgressRequested > 0 && now - clientCdnProgressRequested < 6000) {
@@ -3478,6 +3500,7 @@ public final class MainActivity extends Activity {
         playWaitingForProbe = false;
         if (!visible) return;
         lastServiceCheckAt = SystemClock.elapsedRealtime();
+        ui.removeCallbacks(probe);
         ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? ACTIVE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
         if (onlineServices != online) record("Services: " + online + "/" + SERVICE_PORTS.length + " online");
         if (!details.equals(probeSeen)) {
@@ -4121,7 +4144,9 @@ public final class MainActivity extends Activity {
         vpnConnected = connected;
         advancePlay();
         trackState();
-        if (visible) ui.postDelayed(updateVpnButton, 500);
+        // One chain only, however often this runs; fast only while PLAY or a relay start waits for the relay.
+        ui.removeCallbacks(updateVpnButton);
+        if (visible) ui.postDelayed(updateVpnButton, PollPlan.vpnRefreshMs(playStep, vpnStartDeadline));
     }
 
     private RegionProfile selectedRegion() {
@@ -4137,7 +4162,73 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Starts the polls onStop paused, for work still under way: the server update's progress (its first run checks the
+     * deadline and asks Termux at once) and the game files' progress.
+     */
+    private void resumeProgressPolls() {
+        if (updatePhase == Phase.INSTALLING && !ui.hasCallbacks(updateProgressPoll)) {
+            LauncherLog.event("update", "Server update still under way: progress polls resumed");
+            ui.post(updateProgressPoll);
+        }
+        scheduleClientCdnProgress();
+    }
+
+    /**
+     * Watches for a game being installed, updated, enabled or removed while the launcher shows: the cached list of
+     * installed games is dropped and the screen built again. Other apps' changes are ignored.
+     */
+    private void registerClientWatch() {
+        if (clientWatch != null) return;
+        clientWatch = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                String name = intent.getData() == null ? null : intent.getData().getSchemeSpecificPart();
+                if (destroyed || !ClientPackages.isClient(name)) return;
+                LauncherLog.event("client", "Game package " + name + ": " + intent.getAction() + "; installed games looked up again");
+                installedClientsCache = null;
+                if (visible) refreshWizard();
+            }
+        };
+        android.content.IntentFilter filter = new android.content.IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        filter.addDataScheme("package");
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(clientWatch, filter, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(clientWatch, filter);
+        } catch (RuntimeException error) {
+            // Without the watch every look asks Android again, as before the cache.
+            clientWatch = null;
+            logThrowable("client", "Game package watch not registered; installed games are looked up each time", error);
+        }
+    }
+
+    private void unregisterClientWatch() {
+        if (clientWatch == null) return;
+        try {
+            unregisterReceiver(clientWatch);
+        } catch (RuntimeException ignored) {
+            // Already gone with the screen.
+        }
+        clientWatch = null;
+        installedClientsCache = null;
+    }
+
+    /**
+     * The installed games, looked up once while the screen shows (a launcher-app query and one package lookup per known
+     * build, on the UI thread) and then kept until a game package changes (see registerClientWatch). A copy each time.
+     */
     private List<String> installedClients() {
+        List<String> cached = installedClientsCache;
+        if (cached != null && clientWatch != null) return new ArrayList<>(cached);
+        List<String> found = lookUpInstalledClients();
+        installedClientsCache = clientWatch == null ? null : java.util.Collections.unmodifiableList(new ArrayList<>(found));
+        return found;
+    }
+
+    private List<String> lookUpInstalledClients() {
         List<String> found = new ArrayList<>();
         Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         for (ResolveInfo info : getPackageManager().queryIntentActivities(launcher, 0)) {
@@ -4164,11 +4255,15 @@ public final class MainActivity extends Activity {
     }
 
     private void showAvailableUpdate() {
+        readAvailableUpdate();
+        render();
+    }
+
+    private void readAvailableUpdate() {
         String tag = getSharedPreferences("app-update", MODE_PRIVATE).getString("availableTag", null);
         String version = UpdateChecker.versionOfTag(tag);
         boolean newer = version != null && UpdateChecker.compare(version, currentVersion()) > 0;
         availableTag = newer ? tag : null;
-        render();
     }
 
     private void checkUpdates(boolean manual) {
@@ -4180,6 +4275,14 @@ public final class MainActivity extends Activity {
         boolean recentlyChecked = lastUpdateCheckAt != 0 && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS;
         boolean fresh = lastSuccess > 0 && age >= 0 && age < UPDATE_CHECK_INTERVAL_MS;
         boolean checkApp = manual || (!recentlyChecked && !fresh);
+        // Coming back from a dialog, a picker, Termux or the game is not a reason to ask GitHub again within minutes.
+        boolean checkServer = PollPlan.serverCheckDue(manual, now, lastServerCheckAt);
+        if (!checkApp && !checkServer) {
+            LauncherLog.event("update", "Update check skipped: the release list was "
+                + (recentlyChecked ? "asked " + seconds(now - lastUpdateCheckAt) + " ago by this screen" : "read " + seconds(age) + " ago")
+                + ", the server build " + seconds(now - lastServerCheckAt) + " ago");
+            return;
+        }
         if (checkApp) lastUpdateCheckAt = now;
         boolean previousAppFailure = appCheckFailed;
         updateChecking = true;
@@ -4189,8 +4292,8 @@ public final class MainActivity extends Activity {
         executeIfActive(updateExecutor, () -> {
             // The server manifest and the release list are independent requests: fetch them side by side.
             FutureTask<UpdateChecker.ServerBuild> serverCheck = new FutureTask<>(() -> AppUpdater.checkServer(repository));
-            if (checkApp) new Thread(serverCheck, "server-update-check").start();
-            else serverCheck.run();
+            if (checkServer && checkApp) new Thread(serverCheck, "server-update-check").start();
+            else if (checkServer) serverCheck.run();
             boolean appFailed = previousAppFailure;
             if (checkApp) {
                 try {
@@ -4204,23 +4307,29 @@ public final class MainActivity extends Activity {
                 }
             }
             boolean serverFailed = false;
-            try {
-                cacheServerBuild(serverCheck.get());
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                serverCheck.cancel(true);
-                serverFailed = true;
-                record("Server update check failed: " + error.getClass().getSimpleName());
-            } catch (Exception error) {
-                Throwable cause = error instanceof ExecutionException && error.getCause() != null ? error.getCause() : error;
-                serverFailed = true;
-                record("Server update check failed: " + cause.getClass().getSimpleName());
-                logThrowable("update", "Server update check failed", cause);
+            boolean serverAnswered = false;
+            if (checkServer) {
+                try {
+                    cacheServerBuild(serverCheck.get());
+                    serverAnswered = true;
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    serverCheck.cancel(true);
+                    serverFailed = true;
+                    record("Server update check failed: " + error.getClass().getSimpleName());
+                } catch (Exception error) {
+                    Throwable cause = error instanceof ExecutionException && error.getCause() != null ? error.getCause() : error;
+                    serverFailed = true;
+                    record("Server update check failed: " + cause.getClass().getSimpleName());
+                    logThrowable("update", "Server update check failed", cause);
+                }
             }
             boolean appFailure = appFailed;
             boolean success = !appFailure && !serverFailed;
             if (success) preferences.edit().putLong("lastSuccess", preferences.getLong("lastAppCheck", lastSuccess)).apply();
+            boolean serverFresh = serverAnswered;
             postIfActive(() -> {
+                if (serverFresh) lastServerCheckAt = SystemClock.elapsedRealtime();
                 appCheckFailed = appFailure;
                 updateChecking = false;
                 updateChecked = success;
@@ -4407,6 +4516,14 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshWizard() {
+        updateWizardState();
+        // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
+        // keyboard; taps on that screen still render themselves.
+        if (!typingAddress()) render();
+    }
+
+    /** Works out the setup step and whether the setup wizard fills the screen, without building the screen. */
+    private void updateWizardState() {
         SetupFlow.Step oldStep = wizardStep;
         SetupFlow.Step oldBase = wizardBase;
         boolean oldFull = fullScreenWizard;
@@ -4448,9 +4565,6 @@ public final class MainActivity extends Activity {
                 + " setupFinished=" + setupFinished + " setupFailed=" + setupFailed + " dependencyBusy=" + dependencyBusy
                 + " region=" + selectedRegion().name);
         }
-        // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
-        // keyboard; taps on that screen still render themselves.
-        if (!typingAddress()) render();
     }
 
     /**
@@ -7211,6 +7325,9 @@ public final class MainActivity extends Activity {
             if (startForegroundService(service) == null) throw new IllegalStateException("VPN service unavailable");
             vpnStartDeadline = SystemClock.elapsedRealtime() + 30_000;
             record("Relay start requested");
+            // The relay check may be on its slow idle pace: look again soon, so the game opens as soon as the relay is up.
+            ui.removeCallbacks(updateVpnButton);
+            if (visible) ui.postDelayed(updateVpnButton, PollPlan.vpnRefreshMs(playStep, vpnStartDeadline));
         } catch (RuntimeException exception) {
             logThrowable("vpn", "Relay VPN service could not start", exception);
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
@@ -7227,6 +7344,9 @@ public final class MainActivity extends Activity {
             + " waiting=" + DISPATCHES.keySet().size() + busyFlags());
         visible = true;
         foreground = true;
+        // Games installed or removed while the launcher was away are looked up again; while it shows, a broadcast says so.
+        installedClientsCache = null;
+        registerClientWatch();
         TermuxResultReceiver.attach(this);
         BackgroundJobs.watch(jobWatcher);
         syncJobs();
@@ -7260,6 +7380,7 @@ public final class MainActivity extends Activity {
         refreshWizard();
         checkServices();
         checkUpdates(false);
+        resumeProgressPolls();
         if (shizukuRecheck || (screen == Screen.MOD && !Boolean.TRUE.equals(shizukuRunning))) {
             shizukuRecheck = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) checkShizuku();
@@ -7281,6 +7402,16 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(apkInstallPoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);
+        // These two send Termux commands or read the log folder: nothing of that is needed while nobody looks.
+        boolean updatePolled = ui.hasCallbacks(updateProgressPoll);
+        boolean filesPolled = ui.hasCallbacks(clientCdnProgressPoll);
+        ui.removeCallbacks(updateProgressPoll);
+        ui.removeCallbacks(clientCdnProgressPoll);
+        if (updatePolled || filesPolled) {
+            LauncherLog.event("life", "background: " + (updatePolled ? "server update" : "") + (updatePolled && filesPolled ? " and " : "")
+                + (filesPolled ? "game files" : "") + " progress polls paused until the launcher shows again");
+        }
+        unregisterClientWatch();
         super.onStop();
     }
 

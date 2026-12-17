@@ -34,6 +34,11 @@ final class ClientPackages {
 
     private ClientPackages() { }
 
+    /** Whether {@code packageName} is a build of the game (any region or store); a change to it changes the installed games. */
+    static boolean isClient(String packageName) {
+        return region(packageName) != null;
+    }
+
     /** "EN", "JP", "TW", "KR" or "CN", or null when the id is not a PGR client. */
     static String region(String packageName) {
         if (packageName == null) return null;

@@ -107,7 +107,7 @@ public final class TermuxResultReceiver extends BroadcastReceiver {
 
     /**
      * Results polled every few seconds (runtime state, update status, download progress) are noted only when their summary
-     * changes, with a count of unchanged ones at most every five minutes; every other result is noted each time.
+     * changes, with a count of unchanged ones at most every LogDetail.UNCHANGED_SUMMARY_MS; every other result is noted each time.
      */
     private static void note(String action, String stage, String key, String message) {
         if (LogDetail.isPolled(action)) LogDetail.polled("termux", stage + " " + shortAction(action), key, message);

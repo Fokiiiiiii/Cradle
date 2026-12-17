@@ -358,7 +358,7 @@ final class UiKit {
         }
 
         private void startFrames() {
-            if (running || !isAttachedToWindow() || !animationsEnabled(getContext())) return;
+            if (running || !isAttachedToWindow() || getWindowVisibility() != VISIBLE || !animationsEnabled(getContext())) return;
             running = true;
             postOnAnimation(frame);
         }
@@ -382,6 +382,17 @@ final class UiKit {
             removeCallbacks(frame);
             running = false;
             super.onDetachedFromWindow();
+        }
+
+        /** No frames while the launcher is in the background (a server update can run there for minutes). */
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility == VISIBLE) {
+                startFrames();
+            } else {
+                removeCallbacks(frame);
+                running = false;
+            }
         }
 
         @Override
@@ -510,7 +521,8 @@ final class UiKit {
         }
 
         private void startFrames() {
-            if (framing || active < 0 || !isAttachedToWindow() || !animationsEnabled(getContext())) return;
+            if (framing || active < 0 || !isAttachedToWindow() || getWindowVisibility() != VISIBLE
+                    || !animationsEnabled(getContext())) return;
             framing = true;
             postOnAnimation(frame);
         }
@@ -525,7 +537,7 @@ final class UiKit {
         };
 
         private void startTick() {
-            if (ticking || !isAttachedToWindow() || !animationsEnabled(getContext())) return;
+            if (ticking || !isAttachedToWindow() || getWindowVisibility() != VISIBLE || !animationsEnabled(getContext())) return;
             for (int index = 0; index < states.length; index++) {
                 if (states[index] == STATE_BOOT && fills[index] < 0) {
                     ticking = true;
@@ -555,6 +567,20 @@ final class UiKit {
             ticking = false;
             framing = false;
             super.onDetachedFromWindow();
+        }
+
+        /** No frames or blink ticks while the launcher is in the background; they start again when it shows. */
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility == VISIBLE) {
+                startTick();
+                startFrames();
+            } else {
+                removeCallbacks(tick);
+                removeCallbacks(frame);
+                ticking = false;
+                framing = false;
+            }
         }
 
         /** The width a label may use: its segment and half the gap to the next one. */

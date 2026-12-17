@@ -46,6 +46,7 @@ final class SystemEvents implements Application.ActivityLifecycleCallbacks, Comp
     private final MainThreadWatch watch = new MainThreadWatch();
     private Map<String, String> configuration;
     private String batteryKey;
+    private int temperatureBand = SystemNames.NO_BAND;
     private volatile long clockOffset;
 
     private SystemEvents(Application app, Handler handler) {
@@ -314,9 +315,10 @@ final class SystemEvents implements Application.ActivityLifecycleCallbacks, Comp
             case Intent.ACTION_BATTERY_CHANGED: {
                 int percent = SystemNames.percent(intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
                     intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1));
-                String key = SystemNames.batteryKey(percent, intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
+                temperatureBand = SystemNames.temperatureBand(temperatureBand, intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0));
+                String key = SystemNames.batteryKeyInBand(percent, intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
                     intent.getIntExtra(BatteryManager.EXTRA_STATUS, 1), intent.getIntExtra(BatteryManager.EXTRA_HEALTH, 1),
-                    intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0));
+                    temperatureBand);
                 if (key.equals(batteryKey)) return;
                 batteryKey = key;
                 LauncherLog.event("battery", SystemSnapshot.describeBattery(intent));

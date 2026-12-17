@@ -38,6 +38,10 @@ public final class GameProxyVpnService extends VpnService {
     private volatile String lastProbeFailure;
     private volatile long lastProbeMillis;
     private long checks, answeredChecks, probeMillisTotal, probeMillisMax, statsSince, firstMissAt, downAt, tunnelAt;
+    /** The last summary written (see RelayWatch.summaryDue), when, and how many like it were left out since. */
+    private String summaryKind;
+    private long summaryAt;
+    private int summariesLeftOut;
     private static final long STATS_INTERVAL_MS = 5 * 60_000L;
     private static final String TUNNEL_ADDRESS = "10.18.0.2";
     private static final String PROXY_HOST = "127.0.0.1";
@@ -58,7 +62,7 @@ public final class GameProxyVpnService extends VpnService {
                 LogDetail.event("relay", "relay checks stopped: the checker is shut down");
                 return;
             }
-            handler.postDelayed(this, RelayWatch.INTERVAL_MS);
+            handler.postDelayed(this, RelayWatch.nextCheckMs(watch.down(), downAt == 0 ? 0 : LogDetail.now() - downAt));
         }
     };
 
@@ -213,6 +217,9 @@ public final class GameProxyVpnService extends VpnService {
         checks = answeredChecks = probeMillisTotal = probeMillisMax = 0;
         statsSince = LogDetail.now();
         firstMissAt = downAt = 0;
+        summaryKind = null;
+        summaryAt = 0;
+        summariesLeftOut = 0;
     }
 
     /** Counts the check; once every {@link #STATS_INTERVAL_MS} writes how the relay answered meanwhile. */
@@ -224,9 +231,19 @@ public final class GameProxyVpnService extends VpnService {
         probeMillisMax = Math.max(probeMillisMax, probe);
         long now = LogDetail.now();
         if (now - statsSince < STATS_INTERVAL_MS) return;
-        LogDetail.event("relay", "relay checks for " + appliedPackage + " over the last " + (now - statsSince) / 1000 + " s: " + checks
-            + " checks, " + answeredChecks + " answered, " + (checks - answeredChecks) + " missed, connect avg " + (checks == 0 ? 0 : probeMillisTotal / checks)
-            + " ms, max " + probeMillisMax + " ms; tunnel up " + (now - tunnelAt) / 1000 + " s, relay " + (watch.down() ? "DOWN" : "up"));
+        // A game played for hours, or a connection left on after the server stopped, says the same every five minutes.
+        String kind = RelayWatch.summaryKind(checks, answeredChecks, watch.down(), probeMillisMax);
+        if (RelayWatch.summaryDue(kind, summaryKind, now, summaryAt)) {
+            LogDetail.event("relay", "relay checks for " + appliedPackage + " over the last " + (now - statsSince) / 1000 + " s: " + checks
+                + " checks, " + answeredChecks + " answered, " + (checks - answeredChecks) + " missed, connect avg " + (checks == 0 ? 0 : probeMillisTotal / checks)
+                + " ms, max " + probeMillisMax + " ms; tunnel up " + (now - tunnelAt) / 1000 + " s, relay " + (watch.down() ? "DOWN" : "up")
+                + (summariesLeftOut == 0 ? "" : " (" + summariesLeftOut + " earlier summaries like the last one written were left out)"));
+            summaryKind = kind;
+            summaryAt = now;
+            summariesLeftOut = 0;
+        } else {
+            summariesLeftOut++;
+        }
         checks = answeredChecks = probeMillisTotal = probeMillisMax = 0;
         statsSince = now;
     }
@@ -249,7 +266,8 @@ public final class GameProxyVpnService extends VpnService {
             case DOWN: {
                 downAt = now;
                 LogDetail.event("relay", "relay DOWN: " + RelayWatch.MISSES + " checks missed in a row over " + (firstMissAt == 0 ? 0 : now - firstMissAt)
-                    + " ms (last: " + lastProbeFailure + "); server-drop flag set, notification posted");
+                    + " ms (last: " + lastProbeFailure + "); server-drop flag set, notification posted; checks every "
+                    + RelayWatch.DOWN_INTERVAL_MS / 1000 + " s once down for " + RelayWatch.DOWN_SLOWDOWN_AFTER_MS / 1000 + " s");
                 // The launcher, opened again, says why and offers the one setting that keeps Termux running.
                 getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().putBoolean(DROPPED_KEY, true).apply();
                 postAlert(NotificationIds.SERVER_STOPPED, R.string.notify_server_stopped_title, R.string.notify_server_stopped, 1);

@@ -244,8 +244,27 @@ final class SystemNames {
      * temperature in 5 °C steps. The battery broadcast fires every few seconds; a line is written only when this changes.
      */
     static String batteryKey(int levelPercent, int plugged, int status, int health, int tenthsCelsius) {
-        return (levelPercent < 0 ? -1 : levelPercent / 5) + "|" + plugged + "|" + status + "|" + health + "|"
-            + Math.floorDiv(tenthsCelsius, 50);
+        return batteryKeyInBand(levelPercent, plugged, status, health, Math.floorDiv(tenthsCelsius, 50));
+    }
+
+    /** {@link #batteryKey} with the temperature already in its 5 °C step (see {@link #temperatureBand}). */
+    static String batteryKeyInBand(int levelPercent, int plugged, int status, int health, int temperatureBand) {
+        return (levelPercent < 0 ? -1 : levelPercent / 5) + "|" + plugged + "|" + status + "|" + health + "|" + temperatureBand;
+    }
+
+    /** No temperature step known yet. */
+    static final int NO_BAND = Integer.MIN_VALUE;
+
+    /**
+     * The temperature's 5 °C step, kept at {@code previousBand} until the temperature is 1 °C past that step's edges: a phone
+     * resting at 29.9-30.0 °C would otherwise write a battery line at every broadcast, all day long.
+     */
+    static int temperatureBand(int previousBand, int tenthsCelsius) {
+        int band = Math.floorDiv(tenthsCelsius, 50);
+        if (previousBand == NO_BAND || band == previousBand) return band;
+        long low = (long) previousBand * 50 - 10;
+        long high = (long) (previousBand + 1) * 50 + 10;
+        return tenthsCelsius >= low && tenthsCelsius < high ? previousBand : band;
     }
 
     /** Percent from BatteryManager's level and scale, -1 when unknown. */

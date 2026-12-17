@@ -109,8 +109,11 @@ final class LogDetail {
      */
     static final Set<String> POLLED_ACTIONS = Set.of("jp.cradle.link.RUNTIME_STATE", "jp.cradle.link.UPDATE_STATUS",
         "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT");
-    /** How long a polled result that stays the same is only counted before a summary line says so. */
-    static final long UNCHANGED_SUMMARY_MS = 5 * 60_000L;
+    /**
+     * How long a polled result that stays the same is only counted before a summary line says so. The launcher's own
+     * heartbeat already counts the polls every five minutes, so an idle home screen needs this line rarely.
+     */
+    static final long UNCHANGED_SUMMARY_MS = 15 * 60_000L;
     private static final Map<String, Poll> polls = new HashMap<>();
 
     static boolean isPolled(String action) {

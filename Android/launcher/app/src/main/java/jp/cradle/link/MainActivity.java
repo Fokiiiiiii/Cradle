@@ -139,6 +139,7 @@ public final class MainActivity extends Activity {
         }
     };
     private int officialPreparedSession = -1;
+    private final List<java.lang.ref.WeakReference<Dialog>> shownDialogs = new ArrayList<>();
     private boolean uninstallPromptActive;
     private final ExecutorService accountExecutor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -2389,9 +2390,32 @@ public final class MainActivity extends Activity {
             ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
             : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.show();
+        fitDialog(dialog);
+        shownDialogs.add(new java.lang.ref.WeakReference<>(dialog));
+        return dialog;
+    }
+
+    private void fitDialog(Dialog dialog) {
         int width = Math.min(getResources().getDisplayMetrics().widthPixels - w.dp(40), w.dp(360));
         dialog.getWindow().setLayout(width, Widgets.WRAP);
-        return dialog;
+    }
+
+    /**
+     * Turning the phone or resizing the window keeps this activity (see configChanges in the manifest): a recreated
+     * activity would close every open question and drop work that was about to report back, like a prepared APK.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (destroyed) return;
+        shownDialogs.removeIf(reference -> {
+            Dialog dialog = reference.get();
+            if (dialog == null || !dialog.isShowing()) return true;
+            fitDialog(dialog);
+            return false;
+        });
+        render();
+        host.requestApplyInsets();
     }
 
     private void onPrimary() {

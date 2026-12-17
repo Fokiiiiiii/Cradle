@@ -10,7 +10,7 @@ class MongoCredentialRecoveryTests(unittest.TestCase):
     def run_database(self, root, fail_bootstrap=False, crash_bootstrap=False):
         setup = (Path(__file__).parents[1] / 'setup.sh').read_text()
         function = "\n".join(re.search(r'(?ms)^' + name + r'\(\) \{\n.*?^\}', setup).group()
-                             for name in ('start_database', 'wait_listening'))
+                             for name in ('start_database', 'wait_listening', 'nap'))
         env = os.environ | {'FAIL_BOOTSTRAP': '1' if fail_bootstrap else '0',
                             'CRASH_BOOTSTRAP': '1' if crash_bootstrap else '0'}
         script = f'''set -e

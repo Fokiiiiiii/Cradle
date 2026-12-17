@@ -93,6 +93,8 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         match = re.search(r"(?ms)^" + name + r"\(\) " + delimiters, setup)
         self.assertIsNotNone(match, f"missing {name} helper")
         helpers = match.group()
+        if name == "wait_listening":
+            helpers += "\n" + re.search(r"(?ms)^nap\(\) \{\n.*?^\}", setup).group()
         if name in ("guest_install", "runtime_control"):
             helpers = helpers.replace("/mnt/", "$root/mnt/")
         if name == "install_guest_packages":
@@ -115,6 +117,30 @@ kill "$live"
         self.assertIn("live-alive", result.stdout)
         self.assertIn("dead-gone", result.stdout)
         self.assertNotIn("not installed", result.stderr)
+
+    def test_the_supervisor_waits_without_starting_processes(self):
+        # Under proot every new process is slow and costs the phone CPU time; the supervisor waits twice a second for hours.
+        result = self.run_setup_helper("open_nap", r"""
+base=$(mktemp -d)
+""" + re.search(r"(?ms)^nap\(\) \{\n.*?^\}", (ANDROID / "setup.sh").read_text(encoding="utf-8")).group() + r"""
+sleep() { echo "sleep started" >&2; command sleep "$@"; }
+open_nap
+[[ -n $nap_fd ]] && echo opened
+start=$EPOCHREALTIME
+nap .3; nap .3
+awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN { exit !(b - a >= 0.55 && b - a < 2) }' && echo waited
+[[ -z $(ls -A "$base") ]] && echo clean
+""")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("opened", result.stdout)
+        self.assertIn("waited", result.stdout)
+        self.assertIn("clean", result.stdout)
+        self.assertNotIn("sleep started", result.stderr)
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        for loop in ("guest_start", "guest_relay_only", "guest_maintenance", "wait_listening"):
+            body = re.search(r"(?ms)^" + loop + r"\(\) [({]\n.*?^[)}]", setup).group()
+            self.assertNotRegex(body, r"\bsleep\b", loop)
+        self.assertIn("open_nap", re.search(r"(?ms)^supervise_services\(\) \{\n.*?^\}", setup).group())
 
     def test_a_slow_service_is_waited_for_while_it_lives(self):
         prelude = """

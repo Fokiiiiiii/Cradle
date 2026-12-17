@@ -30,9 +30,26 @@ wait_listening() {
         until listening "$port"; do
             process_alive "$pid" || service_exited "$name" "$pid"
             (( SECONDS < deadline )) || return 1
-            sleep 0.2
+            nap 0.2
         done
     done
+}
+# Waits $1 seconds without starting a process. The supervisor checks its services twice a second for hours, and under proot
+# every new process (sleep included) is slow to start and costs the phone CPU time, so once open_nap has run the wait is a
+# read, with a timeout, from a pipe that nobody writes to. Before that, or where the pipe could not be made, it is sleep.
+nap() {
+    if [[ -n ${nap_fd:-} ]]; then
+        read -r -t "$1" -u "$nap_fd" _ || true
+    else
+        sleep "$1"
+    fi
+}
+open_nap() {
+    local dir
+    nap_fd=
+    dir=$(mktemp -d "$base/.nap.XXXXXXXX") || return 0
+    if mkfifo -m 600 "$dir/nap" 2>/dev/null; then exec {nap_fd}<> "$dir/nap" || nap_fd=; fi
+    rm -rf -- "$dir"
 }
 phase() { current_phase=$1; printf 'phase=%s status=%s\n' "$1" "${2:-ok}"; }
 trap 'code=$?; failure "$code" "$LINENO" "$BASH_COMMAND"' ERR
@@ -310,7 +327,7 @@ wait_until_stopped() {
     local pid=$1 deadline=$((SECONDS + $2))
     while process_alive "$pid"; do
         (( SECONDS < deadline )) || return 1
-        sleep .2
+        nap .2
     done
     wait "$pid" || true
 }
@@ -462,7 +479,7 @@ MONGO_BOOTSTRAP
         local stop_deadline=$((SECONDS + 30))
         while process_alive "$db_pid"; do
             (( SECONDS < stop_deadline )) || die 'MongoDB authentication setup did not stop cleanly.'
-            sleep .2
+            nap .2
         done
         if ! wait "$db_pid"; then
             db_pid=
@@ -571,6 +588,7 @@ supervise_services() {
     relay_args=()
     trap cleanup_services EXIT
     trap 'exit 0' INT TERM HUP
+    open_nap
 }
 
 # A supervisor that was killed (Termux swiped away or stopped by Android) can leave its services running and holding the
@@ -642,7 +660,7 @@ guest_start() {
             [[ ! -e $control/stop ]] || return 0
             (( SECONDS < recovery_deadline )) || die 'Pending account deletion recovery timed out.'
             process_alive "$db_pid" || service_exited MongoDB "$db_pid"
-            sleep .5
+            nap .5
         done
         (cd "$app" && dotnet ./AscNet.dll --android-check-account-deletions) || die 'Pending account deletion was not completed.'
     elif (( deletion_status != 0 )); then
@@ -664,8 +682,8 @@ guest_start() {
         relay_check "$tick"
         for service in "MongoDB:$db_pid:27017" "AscNet:$game_pid:8080"; do
             IFS=: read -r name pid port <<< "$service"
-            # The server idles here for hours. kill -0 is a builtin; process_alive also runs ps (a process of its own, and
-            # a slow one under proot) to rule out a zombie, so that stricter check only runs every 5 seconds.
+            # The server idles here for hours. kill -0 is a builtin; process_alive also reads /proc to rule out a zombie,
+            # so that stricter check only runs every 5 seconds.
             kill -0 "$pid" 2>/dev/null || service_exited "$name" "$pid"
             (( tick % 10 )) || process_alive "$pid" || service_exited "$name" "$pid"
             # Each port check is a connection the server logs, so check them every 10 seconds, not every half second.
@@ -678,7 +696,7 @@ guest_start() {
         fi
         (( tick % 20 )) || listening 2335 || die 'AscNet port 2335 stopped listening.'
         tick=$((tick + 1))
-        sleep .5
+        nap .5
     done
 }
 
@@ -720,7 +738,7 @@ URL_CHECK
             (( tick % 20 )) || listening "$outbound_port" || die 'Outbound proxy stopped listening.'
         fi
         tick=$((tick + 1))
-        sleep .5
+        nap .5
     done
 )
 
@@ -740,7 +758,7 @@ guest_maintenance() (
         kill -0 "$db_pid" 2>/dev/null || service_exited MongoDB "$db_pid"
         (( tick % 10 )) || process_alive "$db_pid" || service_exited MongoDB "$db_pid"
         tick=$((tick + 1))
-        sleep .5
+        nap .5
     done
 )
 

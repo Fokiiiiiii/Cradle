@@ -4534,7 +4534,6 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseLogFolder() {
-        Toast.makeText(this, R.string.select_log_folder, Toast.LENGTH_LONG).show();
         Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         choose.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
         // Android does not let the launcher read Termux's files without this one grant, but it can open the picker
@@ -4542,7 +4541,16 @@ public final class MainActivity extends Activity {
         choose.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
             DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/InfiniteLoop"));
         choose.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(choose, LOG_FOLDER_REQUEST);
+        try {
+            startActivityForResult(choose, LOG_FOLDER_REQUEST);
+            Toast.makeText(this, R.string.select_log_folder, Toast.LENGTH_LONG).show();
+        } catch (ActivityNotFoundException | SecurityException missing) {
+            // A phone without the folder picker still gets a zip: the app's own logs and diagnostics, as after a cancel.
+            record("Log folder picker unavailable: " + missing.getClass().getSimpleName());
+            logFolder = null;
+            if (restoringExportCapture) exportAfterRestore = true;
+            else buildZip();
+        }
     }
 
     private void buildZip() {

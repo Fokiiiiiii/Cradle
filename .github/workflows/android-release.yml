@@ -485,6 +485,13 @@ jobs:
             sleep 60
             after=$(( $(cpu_ticks "$proot_pid") + $(cpu_ticks "$guest_pid") ))
             echo "idle CPU ticks in one minute (proot and the guest supervisor): $((after - before))"
+            # The same 30 seconds of waiting in the guest, once with sleep (as the supervisor waited before) and once
+            # with a read that times out (as it waits now), with the CPU time of proot and everything under it.
+            TIMEFORMAT="%U s user, %S s system"
+            echo "30 s of half-second waits in the guest with sleep:"
+            time proot-distro login infinite-loop -- /bin/bash -c "for i in {1..60}; do sleep .5; done"
+            echo "30 s of half-second waits in the guest with a timed read:"
+            time proot-distro login infinite-loop -- /bin/bash -c "mkfifo /tmp/nap.\$\$; exec {nap}<> /tmp/nap.\$\$; rm /tmp/nap.\$\$; for i in {1..60}; do read -t .5 -u \$nap _ || true; done"
             # The relay is restarted when it dies while the server runs.
             relay=
             for entry in /proc/[0-9]*; do

@@ -182,7 +182,7 @@ final class LogExport {
 
     static byte[] compose(String appEvents, List<Section> sections) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        write(out, "Infinite Loop diagnostics\n\nApp events\n" + LogRedaction.text(appEvents) + "\n");
+        write(out, "Infinite Loop diagnostics\n\nApp events\n" + LogRedaction.appText(appEvents) + "\n");
         for (Section section : sections) {
             write(out, "\n" + section.title + "\n");
             if (section.body == null) {

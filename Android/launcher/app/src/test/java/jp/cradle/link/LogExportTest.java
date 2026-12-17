@@ -179,4 +179,26 @@ public final class LogExportTest {
         assertEquals(java.util.Arrays.asList("phase=A status=ok", "phase=B status=ok"),
                 LogExport.matchingLines("phase=A status=ok\nnoise\n  phase=B status=ok  \n", "phase="));
     }
+
+    @Test
+    public void launcherAndRuntimeTraceRecordsEndAFollowOnRedaction() {
+        String input = "password:\n    hunter2-continued\n"
+            + "2026-12-17 23:34:45.123+0900 +12ms pid=42 [main] #7 nav: Opened play screen\n"
+            + "token=abc\n"
+            + "2026-12-17T23:34:46.007+0900 [guest/relay] started pid 99\n";
+        String safe = LogRedaction.text(input, "start-cradle.log");
+        assertTrue(!safe.contains("hunter2-continued"));
+        assertTrue(safe.contains("nav: Opened play screen"));
+        assertTrue(safe.contains("[guest/relay] started pid 99"));
+        assertTrue(!safe.contains("abc"));
+    }
+
+    @Test
+    public void appTextLeavesTheAlreadyRedactedLauncherLogAlone() {
+        String launcher = "2026-12-17 23:34:45.123+0900 +12ms pid=42 [main] #7 accounts: Account edit failed\n"
+            + "2026-12-17 23:34:45.200+0900 +89ms pid=42 [main] #8 state: runtime ready mongo=locked\n";
+        String safe = LogRedaction.appText("Device: test\npassword: hunter2\n" + LogRedaction.LAUNCHER_LOG_MARKER + launcher);
+        assertTrue(!safe.contains("hunter2"));
+        assertTrue(safe.endsWith(LogRedaction.LAUNCHER_LOG_MARKER + launcher));
+    }
 }

@@ -20,6 +20,11 @@ final class LogRedaction {
     private static final Pattern LOGCAT_HEADER = Pattern.compile("^\\s*\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+(\\d+\\s+\\d+\\s+[VDIWEF]\\s+[^:\\r\\n]+:)");
     private static final Pattern UNICODE_ESCAPE = Pattern.compile("\\\\+u([0-9a-fA-F]{4})");
     private static final Pattern LOG_BOUNDARY = Pattern.compile("^\\s*(?:\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+\\d+\\s+\\d+\\s+[VDIWEF]\\s+[^:\\r\\n]+:|\\[\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?\\]\\[(?:DEBUG|INFO|WARN|ERROR|TRACE|FATAL)\\])");
+    // Launcher log ("2026-12-17 23:34:45.123+0900 +5ms pid=1 [main] #7 tag: ...") and runtime trace
+    // ("2026-12-17T23:34:45.123+0900 [guest/topic] ...") records each start a new line of their own.
+    private static final Pattern TRACE_RECORD = Pattern.compile(
+        "^(?:\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4} \\+\\d+ms pid=\\d+ \\[|\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4} \\[[^\\]/\\s]+/[^\\]\\s]+\\] )");
+    static final String LAUNCHER_LOG_MARKER = "\n=== launcher log (newest last) ===\n";
     private static final Pattern MONGO_RECORD = Pattern.compile("^\\s*\\{\\s*\"t\"\\s*:\\s*\\{\\s*\"\\$date\"\\s*:\\s*\"[^\"\\r\\n]+\"\\s*\\}\\s*,\\s*\"s\"\\s*:\\s*\"[A-Z]\"\\s*,.*\\}\\s*$");
     private static final Pattern SETUP_RECORD = Pattern.compile("^(?:phase=(?:Checking network|Installing Ubuntu|Installing system packages|System packages already installed|Reusing Python runtime|Installing Python packages|Dependencies installed|Runtime verified|Starting MongoDB|MongoDB online|Relay online|Starting relay|Starting AscNet|AscNet online|Detecting client Lua bundle|Staging original Lua bundle|Building selected MODs|Installing selected MODs|Runtime rolled back|Preparing Termux|Setup complete) status=(?:running|ok)|Repairing Termux packages|Checking release|Downloading [0-9]+(?:%| MB)|Verifying|Unpacking|Installing)\\s*$");
     private static final Pattern EMAIL = Pattern.compile("\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b");
@@ -33,7 +38,7 @@ final class LogRedaction {
     }
 
     static boolean isRecordBoundary(String line, String source) {
-        return LOG_BOUNDARY.matcher(line).find()
+        return LOG_BOUNDARY.matcher(line).find() || TRACE_RECORD.matcher(line).find()
             || (source.equals("mongodb.log") && MONGO_RECORD.matcher(line).matches())
             || (isSetupSource(source) && SETUP_RECORD.matcher(line).matches());
     }
@@ -41,6 +46,13 @@ final class LogRedaction {
     private static boolean isSetupSource(String source) {
         return source.equals("update-progress.txt") || source.startsWith("install.log") || source.startsWith("update-")
             || source.startsWith("mod-") || source.startsWith("start-cradle.log") || source.startsWith("maintenance.log");
+    }
+
+    /** Redacts the diagnostics part; the launcher log after the marker was redacted line by line when written. */
+    static String appText(String input) {
+        int marker = input.indexOf(LAUNCHER_LOG_MARKER);
+        if (marker < 0) return text(input);
+        return text(input.substring(0, marker)) + input.substring(marker);
     }
 
     static String text(String input) {

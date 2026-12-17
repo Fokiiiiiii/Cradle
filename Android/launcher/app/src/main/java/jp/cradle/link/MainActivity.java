@@ -2685,7 +2685,7 @@ public final class MainActivity extends Activity {
             } catch (IOException | RuntimeException error) {
                 failure = String.valueOf(error.getMessage());
                 // A failing list is retried with every service check: its stack is noted once per distinct failure.
-                if (!String.valueOf(error).equals(accountFailureSeen)) logThrowable("account", "Account list could not be read", error);
+                if (!String.valueOf(error).equals(accountFailureSeen)) logThrowable("accounts", "Account list could not be read", error);
                 accountFailureSeen = String.valueOf(error);
             } finally {
                 PlayerAccounts.Listing shown = listing;
@@ -2740,7 +2740,7 @@ public final class MainActivity extends Activity {
                     syncPlayers();
                 });
             } catch (IOException error) {
-                logThrowable("account", "Account could not be selected (new=" + newlyCreated + ")", error);
+                logThrowable("accounts", "Account could not be selected (new=" + newlyCreated + ")", error);
                 postIfActive(() -> {
                     accountChanging = false;
                     playStep = 0;
@@ -2794,11 +2794,11 @@ public final class MainActivity extends Activity {
             try {
                 PlayerAccounts.editCredentials(databasePassword, uid, oldLoginId, loginId, secret);
             } catch (PlayerAccounts.Refused error) {
-                LauncherLog.event("account", "Account edit refused: reason " + error.reason);
+                LauncherLog.event("accounts", "Account edit refused: reason " + error.reason);
                 message = error.reason == PlayerAccounts.Refused.NAME_IN_USE
                     ? R.string.account_name_taken : R.string.account_edit_failed;
             } catch (IOException error) {
-                logThrowable("account", "Account edit failed", error);
+                logThrowable("accounts", "Account edit failed", error);
                 message = R.string.account_edit_failed;
             } finally {
                 java.util.Arrays.fill(secret, '\0');
@@ -2865,7 +2865,7 @@ public final class MainActivity extends Activity {
     private void restoreAccountCreation() {
         long expires = getSharedPreferences("account-operation", MODE_PRIVATE).getLong("createExpires", 0);
         if (expires == 0 || accountChanging) return;
-        LauncherLog.event("account", "Account creation still awaited from an earlier screen: "
+        LauncherLog.event("accounts", "Account creation still awaited from an earlier screen: "
             + seconds(Math.max(0, expires - SystemClock.elapsedRealtime())) + " left");
         accountChanging = true;
         ui.postDelayed(accountCreateTimeout, Math.min(ACCOUNT_CREATE_TIMEOUT_MS,
@@ -2889,12 +2889,12 @@ public final class MainActivity extends Activity {
     private boolean requestMaintenance(String username) {
         if (accountChanging || playerSyncing || maintenanceRequested || startDeadline != 0 || updatePhase != Phase.IDLE
             || !runtimeStatusInstalled || onlineServices < 0) {
-            LauncherLog.event("account", "Maintenance not started (" + (username == null ? "listing" : "deletion")
+            LauncherLog.event("accounts", "Maintenance not started (" + (username == null ? "listing" : "deletion")
                 + "): playerSyncing=" + playerSyncing + " runtimeInstalled=" + runtimeStatusInstalled
                 + " services=" + onlineServices + busyFlags());
             return false;
         }
-        LauncherLog.event("account", "Maintenance requested for " + (username == null ? "listing accounts" : "a deletion")
+        LauncherLog.event("accounts", "Maintenance requested for " + (username == null ? "listing accounts" : "a deletion")
             + " with " + onlineServices + " services online");
         maintenanceDelete = username;
         maintenanceRequested = true;
@@ -2931,7 +2931,7 @@ public final class MainActivity extends Activity {
                 listing = PlayerAccounts.list(password, true);
             } catch (IOException | RuntimeException error) {
                 failure = error;
-                logThrowable("account", automaticRecovery ? "Account recovery failed" : "Account deletion failed", error);
+                logThrowable("accounts", automaticRecovery ? "Account recovery failed" : "Account deletion failed", error);
             }
             PlayerAccounts.Listing shown = listing;
             Exception problem = failure;
@@ -4876,7 +4876,7 @@ public final class MainActivity extends Activity {
         if (RUNTIME_STATE_ACTION.equals(action)) {
             RuntimeState state = RuntimeState.read(stdout);
             return "mode=" + state.mode + (state.address == null ? "" : " address=" + state.address)
-                + (state.databasePassword == null ? "" : " credential=present");
+                + (state.databasePassword == null ? "" : " mongo=locked");
         }
         String last = lastLines(stdout.trim(), 1);
         return last.isEmpty() ? "(empty)" : clip(last, 160);
@@ -4996,7 +4996,7 @@ public final class MainActivity extends Activity {
         track(changes, "playerSynced", playerSynced, null);
         track(changes, "players", playerNames.size(), null);
         track(changes, "runtime", runtimeState.mode + (runtimeState.address == null ? "" : " " + runtimeState.address)
-            + (runtimeState.databasePassword == null ? "" : " credential=present"), null);
+            + (runtimeState.databasePassword == null ? "" : " mongo=locked"), null);
         track(changes, "termuxReady", termuxStatusReady, null);
         track(changes, "termuxAssumed", termuxStatusAssumed, null);
         track(changes, "runtimeInstalled", runtimeStatusInstalled, null);
@@ -5257,7 +5257,7 @@ public final class MainActivity extends Activity {
 
     /** The launcher's log from disk, earlier runs included; read off the UI thread. */
     private static String launcherLogText() {
-        return "\n=== launcher log (newest last) ===\n" + LauncherLog.read(LAUNCHER_LOG_EXPORT);
+        return LogRedaction.LAUNCHER_LOG_MARKER + LauncherLog.read(LAUNCHER_LOG_EXPORT);
     }
 
     private static final int LAUNCHER_LOG_EXPORT = (int) (LauncherLog.FILES * LauncherLog.FILE_LIMIT);

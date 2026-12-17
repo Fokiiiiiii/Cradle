@@ -158,7 +158,7 @@ final class LogZip {
             }
             if (progress != null) progress.done(group);
         }
-        byte[] app = LogRedaction.text(appText).getBytes(StandardCharsets.UTF_8);
+        byte[] app = LogRedaction.appText(appText).getBytes(StandardCharsets.UTF_8);
         int appSize = Math.min(app.length, Math.max(0, MAX_TOTAL - total));
         zip.putNextEntry(new ZipEntry("app.txt"));
         zip.write(app, 0, appSize);

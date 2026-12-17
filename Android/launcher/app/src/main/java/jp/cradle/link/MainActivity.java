@@ -383,6 +383,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         runtimeUpdate = new RuntimeUpdate(this);
+        AppUpdater.sweepOrphanSessions(getApplicationContext());
         pal = Palette.of(this);
         w = new Widgets(this, pal);
         if (savedInstanceState != null) {

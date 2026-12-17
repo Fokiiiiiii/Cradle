@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -215,6 +216,37 @@ final class AppUpdater {
 
     static void releaseGameSession(int id) {
         liveGameSession.compareAndSet(id, -1);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean sessionsSwept = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Once per process, gives back the space of install sessions an earlier process left half written or prepared but never
+     * offered (the launcher was closed or killed meanwhile). A game APK copy is gigabytes, and Android only drops such
+     * sessions itself after days. Kept: a session sent to the installer, one an APK replacement holds across the uninstall
+     * of the old game, and one still being written in this process.
+     */
+    static void sweepOrphanSessions(Context context) {
+        if (!sessionsSwept.compareAndSet(false, true)) return;
+        try {
+            PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+            SharedPreferences official = context.getSharedPreferences("official-apk", Context.MODE_PRIVATE);
+            ApkResourceSwap.Job swap = ApkResourceSwap.get(context);
+            int saved = official.getInt("session", -1), held = swap == null ? -1 : swap.sessionId();
+            for (PackageInstaller.SessionInfo info : installer.getMySessions()) {
+                if (!orphanSession(info.getSessionId(), info.isSealed(), liveGameSession.get(), saved, held)) continue;
+                try {
+                    installer.abandonSession(info.getSessionId());
+                } catch (SecurityException | IllegalStateException ignored) { }
+            }
+            official.edit().remove("staged").apply();
+        } catch (RuntimeException error) {
+            android.util.Log.w("CradleApkSwap", "Cannot check leftover install sessions", error);
+        }
+    }
+
+    static boolean orphanSession(int id, boolean sealed, int live, int saved, int held) {
+        return !sealed && id != live && id != saved && id != held;
     }
 
     static void recoverInstallSession(int id, boolean sealed, int live, int saved, int retired, IntConsumer abandon) throws IOException {

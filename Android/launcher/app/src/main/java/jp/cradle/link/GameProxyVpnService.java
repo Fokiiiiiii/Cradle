@@ -141,6 +141,11 @@ public final class GameProxyVpnService extends VpnService {
                 }
             } else {
                 LogDetail.event("vpn", "tunnel already open for " + appliedPackage + "; nothing to do");
+                if (watch.down()) {
+                    // PLAY again after the server came back: look now rather than at the slowed check's next turn.
+                    handler.removeCallbacks(check);
+                    handler.post(check);
+                }
             }
         } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException exception) {
             LogDetail.event("vpn", "service start failed: " + LogDetail.throwable(exception));

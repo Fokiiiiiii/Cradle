@@ -191,6 +191,8 @@ public final class MainActivity extends Activity {
     private boolean noClientDismissed;
     /** "I pasted it" was tapped: install once Termux answers the status check, or say the command did not run. */
     private boolean installAfterStatus;
+    /** Back from Termux with the command copied and Termux not yet ready: a status answer then starts the install. */
+    private boolean installWhenTermuxAnswers;
     private final Runnable bootstrapCheckTimeout = () -> {
         if (!installAfterStatus) return;
         installAfterStatus = false;
@@ -3935,9 +3937,11 @@ public final class MainActivity extends Activity {
             boolean success = result != null && result.getInt("exitCode", -1) == 0
                 && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK;
             String output = success ? result.getString("stdout", "").trim() : "";
+            boolean answered = false;
             try {
                 org.json.JSONObject status = new org.json.JSONObject(output);
                 termuxStatusReady = true;
+                answered = true;
                 runtimeStatusInstalled = status.getBoolean("installed");
                 SharedPreferences.Editor setup = getSharedPreferences("setup", MODE_PRIVATE).edit();
                 setup.putBoolean("termuxReady", true).putBoolean("runtimeInstalled", runtimeStatusInstalled);
@@ -3956,6 +3960,14 @@ public final class MainActivity extends Activity {
                 if (!termuxStatusReady) errorText = getString(R.string.err_bootstrap_not_run);
                 else if (!runtimeStatusInstalled) {
                     setupFailed = false;
+                    errorText = null;
+                    requestRuntimeUpdate();
+                }
+                installWhenTermuxAnswers = false;
+            } else if (installWhenTermuxAnswers) {
+                installWhenTermuxAnswers = false;
+                if (answered && !runtimeStatusInstalled && !setupFailed) {
+                    record("Termux answered after the pasted command; starting the server install");
                     errorText = null;
                     requestRuntimeUpdate();
                 }
@@ -4552,6 +4564,10 @@ public final class MainActivity extends Activity {
         }
         restoreAccountCreation();
         resumeInstallAfterAllow();
+        SharedPreferences setupState = getSharedPreferences("setup", MODE_PRIVATE);
+        // Coming back from Termux after pasting the command: if Termux now answers, the server install starts at once,
+        // as "I pasted it" would have started it. If it does not answer yet, nothing is said; the button is still there.
+        installWhenTermuxAnswers = setupState.getBoolean("bootstrapOpened", false) && !setupState.getBoolean("termuxReady", false);
         checkTermuxStatus();
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         InstallResultReceiver.resumePending(this);

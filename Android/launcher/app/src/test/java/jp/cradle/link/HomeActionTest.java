@@ -181,4 +181,24 @@ public final class HomeActionTest {
         state.playing = true;
         assertAction(state, HomeAction.Action.CANCEL_PLAY, HomeAction.Label.CANCEL, true);
     }
+
+    @Test
+    public void getStartedPlaysOnlyWhenTheHomeButtonWouldSayPlay() {
+        HomeAction.State state = stopped();
+        assertTrue(HomeAction.decide(state).playsOnGetStarted());
+        state.gameInstalled = false;
+        assertFalse("get the game first", HomeAction.decide(state).playsOnGetStarted());
+        state = stopped();
+        state.timedOut = true;
+        assertFalse("a failed start is shown, not retried", HomeAction.decide(state).playsOnGetStarted());
+        state = stopped();
+        state.modWork = true;
+        assertFalse("busy", HomeAction.decide(state).playsOnGetStarted());
+        state = stopped();
+        state.termuxInstalled = false;
+        assertFalse(HomeAction.decide(state).playsOnGetStarted());
+        state = stopped();
+        state.playing = true;
+        assertFalse("never cancels a play", HomeAction.decide(state).playsOnGetStarted());
+    }
 }

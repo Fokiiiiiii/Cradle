@@ -20,6 +20,7 @@
     <string name="building">建置中…</string>
     <string name="restoring">還原中…</string>
     <string name="applied_restart">已套用 · 請重新啟動 PGR</string>
+    <string name="mods_not_applied">尚未套用</string>
     <string name="install_shizuku">安裝 Shizuku(模組需要)</string>
     <string name="export_logs">匯出記錄</string>
     <string name="diagnostics">診斷</string>
@@ -257,7 +258,11 @@
     <string name="un_lead">請由上到下依序執行。</string>
     <string name="un_stop">停止伺服器</string>
     <string name="un_mod">還原模組</string>
-    <string name="un_mod_hint">請先關閉 PGR</string>
+    <string name="un_mod_hint">執行時會關閉 PGR</string>
+    <string name="un_mod_nothing">沒有已套用的模組</string>
+    <string name="un_mod_no_game">未安裝 PGR</string>
+    <string name="un_mod_no_server">刪除伺服器資料後無法執行</string>
+    <string name="un_mod_needs_shizuku">需要 Shizuku</string>
     <string name="un_data">刪除伺服器資料</string>
     <string name="un_data_hint">玩家資料也會被刪除</string>
     <string name="un_files">刪除記錄與暫存檔</string>
@@ -323,6 +328,7 @@
     <string name="mod_step_shizuku_open">開啟 Shizuku 啟動</string>
     <string name="mod_step_shizuku_allow">在 Shizuku 中允許 Termux</string>
     <string name="shizuku_unauthorized">Shizuku 中未允許 Termux</string>
+    <string name="shizuku_no_answer">無法檢查。請點按「重新檢查」。</string>
     <string name="ex_partial">部分日誌無法收集（%1$d 項）。請查看 collect-errors.txt。</string>
     <string name="server_update_unavailable">無法取得伺服器更新資訊，請連線後重試。</string>
     <string name="outbound_proxy">外部連線代理</string>

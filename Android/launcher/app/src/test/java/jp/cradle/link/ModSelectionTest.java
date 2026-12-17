@@ -87,4 +87,59 @@ public final class ModSelectionTest {
         assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModSelection.GATE_PENDING, false, false, null, -1, 491, -1, 1000));
         assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModSelection.GATE_PENDING, true, true, "https://example.com", 491, 491, 1000, 1000));
     }
+
+    @Test
+    public void appliedModsAreSavedAsAStableRecord() {
+        assertEquals("", new ModSelection(false, false).modsState());
+        assertEquals("gm", new ModSelection(true, false).modsState());
+        assertEquals("lua", new ModSelection(false, true).modsState());
+        assertEquals("gm,lua", new ModSelection(true, true).modsState());
+        assertTrue(ModSelection.hasMod("gm,lua", "lua"));
+        assertFalse(ModSelection.hasMod("gm", "lua"));
+        assertFalse(ModSelection.hasMod(null, "gm"));
+    }
+
+    @Test
+    public void theSummaryNamesOnlyWhatWasApplied() {
+        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, false, false, false, "");
+        assertTrue(applied.gm);
+        assertFalse(applied.lua);
+        assertFalse(applied.notApplied);
+        ModSelection.Applied nothing = ModSelection.applied(null, null, false, false, false, false, false, "");
+        assertFalse(nothing.gm || nothing.lua || nothing.notApplied);
+    }
+
+    @Test
+    public void aSwitchThatWasNotAppliedIsNotShownAsActive() {
+        // Lua switched on after GM was applied: GM is still the only thing applied, and the screen says it is not applied yet.
+        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, true, false, false, "");
+        assertTrue(applied.gm);
+        assertFalse(applied.lua);
+        assertTrue(applied.notApplied);
+        // Switched on, never applied.
+        assertTrue(ModSelection.applied(null, null, false, true, false, false, false, "").notApplied);
+        // The gate switch counts too.
+        assertTrue(ModSelection.applied("off|", "", false, false, false, true, false, "").notApplied);
+        assertFalse(ModSelection.applied("local|http://127.0.0.1:8080", "", false, false, false, true, false, "").notApplied);
+    }
+
+    @Test
+    public void anUnfinishedOrOutdatedApplyIsNotApplied() {
+        ModSelection.Applied pending = ModSelection.applied(ModSelection.GATE_PENDING, "gm,lua", false, true, true, false, false, "");
+        assertFalse(pending.gm || pending.lua);
+        assertTrue(pending.notApplied);
+        // The game was installed again: its files were replaced, so nothing the launcher applied is left.
+        ModSelection.Applied replaced = ModSelection.applied("off|", "gm", true, true, false, false, false, "");
+        assertFalse(replaced.gm);
+        assertTrue(replaced.notApplied);
+        assertFalse(ModSelection.applied("off|", "gm", true, false, false, false, false, "").notApplied);
+    }
+
+    @Test
+    public void aRecordWithoutModsIsUnknownNotNone() {
+        // Saved by an older version: the gate alone does not say which MODs went with it.
+        assertTrue(ModSelection.applied("off|", null, false, true, false, false, false, "").notApplied);
+        assertFalse(ModSelection.applied("off|", null, false, true, false, false, false, "").gm);
+        assertFalse(ModSelection.applied("off|", null, false, false, false, false, false, "").notApplied);
+    }
 }

@@ -61,4 +61,8 @@ class UpdateScreenTests(unittest.TestCase):
         self.assertIn("clearNotification(context)", clear)
         resume = method(RECEIVER, "resumePending")
         self.assertIn("clearSession(context, id)", resume)
-        self.assertLess(resume.index("pending.send()"), resume.index("clearNotification(context)"))
+        self.assertLess(resume.index("context.startActivity(confirmation)"), resume.index("clearNotification(context)"))
+        # A session nobody will finish is abandoned, so the install buttons never stay disabled.
+        self.assertIn("InstallSessionCheck.decide(", resume)
+        self.assertIn("abandon(context, id, session)", resume)
+        self.assertIn("InstallResultReceiver.resumePending(MainActivity.this, hasWindowFocus())", ACTIVITY)

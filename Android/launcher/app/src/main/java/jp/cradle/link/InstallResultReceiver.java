@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
+import android.os.SystemClock;
 import android.widget.Toast;
 
 public final class InstallResultReceiver extends BroadcastReceiver {
@@ -19,6 +20,10 @@ public final class InstallResultReceiver extends BroadcastReceiver {
      * toast vanishes, and the launcher may be closed when the installer answers. A new install session clears it.
      */
     static final String FAILURE_KEY = "failure";
+    /** {@code elapsedRealtime} when the session was recorded, and when the installer asked for the confirmation. */
+    private static final String COMMITTED_KEY = "committed";
+    private static final String ASKED_KEY = "asked";
+    private static final String REOPENED_KEY = "reopened";
 
     private static void clearNotification(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -30,7 +35,7 @@ public final class InstallResultReceiver extends BroadcastReceiver {
     }
 
     static synchronized boolean recordSession(Context context, int id) {
-        boolean saved = state(context).edit().clear().putInt("id", id).commit();
+        boolean saved = state(context).edit().clear().putInt("id", id).putLong(COMMITTED_KEY, SystemClock.elapsedRealtime()).commit();
         LogDetail.event("install", "install session " + id + " recorded as the launcher's pending installation" + (saved ? "" : " (SAVE FAILED)"));
         return saved;
     }
@@ -42,7 +47,8 @@ public final class InstallResultReceiver extends BroadcastReceiver {
             LogDetail.event("install", "install session " + id + " not cleared: the recorded session is " + recorded);
             return false;
         }
-        preferences.edit().remove("id").remove("waiting").remove("confirmation").apply();
+        preferences.edit().remove("id").remove("waiting").remove("confirmation")
+            .remove(COMMITTED_KEY).remove(ASKED_KEY).remove(REOPENED_KEY).apply();
         clearNotification(context);
         LogDetail.event("install", "install session " + id + " cleared");
         return true;
@@ -67,38 +73,88 @@ public final class InstallResultReceiver extends BroadcastReceiver {
             return false;
         }
         boolean saved = preferences.edit().putBoolean("waiting", true)
-            .putString("confirmation", confirmation.toUri(Intent.URI_INTENT_SCHEME)).commit();
+            .putString("confirmation", confirmation.toUri(Intent.URI_INTENT_SCHEME))
+            .putLong(ASKED_KEY, SystemClock.elapsedRealtime()).putInt(REOPENED_KEY, 0).commit();
         LogDetail.event("install", "install session " + id + ": confirmation intent saved" + (saved ? "" : " (SAVE FAILED)"));
         return true;
     }
 
-    static void resumePending(Context context) {
+    /**
+     * Looks at the recorded install session while the launcher is in front: shows a confirmation the user left without
+     * answering again, and abandons a session nobody will finish so the install and update buttons work again (see
+     * {@link InstallSessionCheck}). Returns how soon to look again, or -1 when nothing is pending.
+     */
+    static long resumePending(Context context, boolean focused) {
         SharedPreferences preferences = state(context);
         int id = preferences.getInt("id", -1);
-        if (!preferences.getBoolean("waiting", false) || id < 0) return;
-        if (context.getPackageManager().getPackageInstaller().getSessionInfo(id) == null) {
-            LogDetail.event("install", "resume: install session " + id + " no longer exists in the installer; clearing it");
-            clearSession(context, id);
-            return;
+        if (id < 0) return -1;
+        long now = SystemClock.elapsedRealtime();
+        PackageInstaller.SessionInfo session = context.getPackageManager().getPackageInstaller().getSessionInfo(id);
+        boolean waiting = preferences.getBoolean("waiting", false);
+        // Recorded by an older version without these times: the deadlines start now.
+        if (preferences.getLong(COMMITTED_KEY, 0) <= 0 || (waiting && preferences.getLong(ASKED_KEY, 0) <= 0)) {
+            SharedPreferences.Editor arm = preferences.edit();
+            if (preferences.getLong(COMMITTED_KEY, 0) <= 0) arm.putLong(COMMITTED_KEY, now);
+            if (waiting && preferences.getLong(ASKED_KEY, 0) <= 0) arm.putLong(ASKED_KEY, now);
+            arm.apply();
         }
+        Intent confirmation = null;
         String uri = preferences.getString("confirmation", null);
-        if (uri == null) {
-            LogDetail.event("install", "resume: install session " + id + " waits for confirmation but no confirmation intent was saved");
-            return;
-        }
-        try {
-            Intent confirmation = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME);
-            PendingIntent pending = PendingIntent.getActivity(context, id, confirmation, PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-            if (pending != null) {
-                pending.send();
-                clearNotification(context);
-                LogDetail.event("install", "resume: install session " + id + " confirmation shown again");
-            } else {
-                LogDetail.event("install", "resume: install session " + id + " has no live confirmation PendingIntent (process restarted?)");
+        if (uri != null) {
+            try {
+                confirmation = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME);
+            } catch (java.net.URISyntaxException error) {
+                LogDetail.event("install", "resume: install session " + id + " saved confirmation cannot be read: " + LogDetail.brief(error));
             }
-        } catch (java.net.URISyntaxException | PendingIntent.CanceledException ignored) {
-            LogDetail.event("install", "resume: install session " + id + " confirmation could not be shown: " + LogDetail.brief(ignored));
         }
+        boolean sealed = session != null && session.isSealed();
+        // The installer's own progress passes 0.8 once the copy is done and it installs (the user already confirmed).
+        boolean installing = session != null && session.getProgress() > 0.81f;
+        int reopened = preferences.getInt(REOPENED_KEY, 0);
+        InstallSessionCheck.Action action = InstallSessionCheck.decide(true, session != null, sealed, installing, waiting,
+            confirmation != null, reopened, focused, preferences.getLong(COMMITTED_KEY, now), preferences.getLong(ASKED_KEY, now), now);
+        LogDetail.changed("install", "install-resume", id + ":" + action,
+            "resume: install session " + id + " " + (session == null ? "gone" : sealed ? "sealed" : "open")
+                + ", installing " + installing + ", waiting " + waiting + ", confirmation " + (confirmation != null ? "saved" : "none")
+                + ", shown again " + reopened + "x, launcher focused " + focused + " -> " + action);
+        switch (action) {
+            case CLEAR:
+                LogDetail.event("install", "resume: install session " + id + " no longer exists in the installer; clearing it");
+                clearSession(context, id);
+                return -1;
+            case REOPEN:
+                preferences.edit().putInt(REOPENED_KEY, reopened + 1).commit();
+                try {
+                    context.startActivity(confirmation);
+                    clearNotification(context);
+                    LogDetail.event("install", "resume: install session " + id + " confirmation shown again (" + (reopened + 1) + "x)");
+                } catch (RuntimeException error) {
+                    LogDetail.event("install", "resume: install session " + id + " confirmation could not be shown: " + LogDetail.brief(error));
+                    abandon(context, id, session);
+                    return -1;
+                }
+                break;
+            case ABANDON:
+                abandon(context, id, session);
+                return -1;
+            default:
+                break;
+        }
+        return InstallSessionCheck.nextCheck(action, sealed);
+    }
+
+    /** Gives up a session nobody will finish, and leaves the plain "did not finish, try again" for the error area. */
+    private static void abandon(Context context, int id, PackageInstaller.SessionInfo session) {
+        String packageName = session == null ? null : session.getAppPackageName();
+        try {
+            context.getPackageManager().getPackageInstaller().abandonSession(id);
+        } catch (RuntimeException error) {
+            LogDetail.event("install", "install session " + id + " could not be abandoned: " + LogDetail.brief(error));
+        }
+        if (!clearSession(context, id)) return;
+        LogDetail.event("install", "install session " + id + " abandoned: no answer from the installer; the install buttons work again");
+        state(context).edit().putString(FAILURE_KEY, InstallFailure.detail(InstallFailure.TIMEOUT, packageName,
+            "no answer from the installer; abandoned by the launcher")).apply();
     }
 
     /** The name of a {@link PackageInstaller} status code, for the log. */

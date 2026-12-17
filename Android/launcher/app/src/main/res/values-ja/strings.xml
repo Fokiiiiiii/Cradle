@@ -20,6 +20,7 @@
     <string name="building">構築中…</string>
     <string name="restoring">復元中…</string>
     <string name="applied_restart">適用しました · PGRを再起動してください</string>
+    <string name="mods_not_applied">まだ適用されていません</string>
     <string name="install_shizuku">Shizukuをインストール(MODに必要)</string>
     <string name="export_logs">ログを書き出す</string>
     <string name="diagnostics">診断</string>
@@ -257,7 +258,11 @@
     <string name="un_lead">上から順に実行します。</string>
     <string name="un_stop">サーバーを停止</string>
     <string name="un_mod">MOD を元に戻す</string>
-    <string name="un_mod_hint">PGR を終了してから</string>
+    <string name="un_mod_hint">実行中は PGR が終了します</string>
+    <string name="un_mod_nothing">適用中の MOD はありません</string>
+    <string name="un_mod_no_game">PGR がインストールされていません</string>
+    <string name="un_mod_no_server">サーバーデータの削除後は実行できません</string>
+    <string name="un_mod_needs_shizuku">Shizuku が必要です</string>
     <string name="un_data">サーバーのデータを削除</string>
     <string name="un_data_hint">プレイヤーのデータも消えます</string>
     <string name="un_files">ログと一時ファイルを削除</string>
@@ -323,6 +328,7 @@
     <string name="mod_step_shizuku_open">Shizukuを開いて開始</string>
     <string name="mod_step_shizuku_allow">ShizukuでTermuxを許可</string>
     <string name="shizuku_unauthorized">ShizukuでTermuxが未許可です</string>
+    <string name="shizuku_no_answer">確認できませんでした。「もう一度確認」をタップしてください。</string>
     <string name="ex_partial">一部のログを収集できませんでした（%1$d 件）。collect-errors.txt を確認してください。</string>
     <string name="server_update_unavailable">サーバー更新情報を取得できません。オンラインになってから再試行してください。</string>
     <string name="outbound_proxy">外部通信用プロキシ</string>

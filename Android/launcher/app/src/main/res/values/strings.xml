@@ -20,6 +20,7 @@
     <string name="building">Building…</string>
     <string name="restoring">Restoring…</string>
     <string name="applied_restart">Applied · restart PGR</string>
+    <string name="mods_not_applied">Not applied yet</string>
     <string name="install_shizuku">Install Shizuku (needed for Mods)</string>
     <string name="export_logs">Export Logs</string>
     <string name="diagnostics">Diagnostics</string>
@@ -268,7 +269,11 @@
     <string name="un_lead">Run these from the top.</string>
     <string name="un_stop">Stop the server</string>
     <string name="un_mod">Restore MODs</string>
-    <string name="un_mod_hint">Close PGR first</string>
+    <string name="un_mod_hint">PGR closes while this runs</string>
+    <string name="un_mod_nothing">No MODs are applied</string>
+    <string name="un_mod_no_game">PGR is not installed</string>
+    <string name="un_mod_no_server">Not possible after deleting server data</string>
+    <string name="un_mod_needs_shizuku">Needs Shizuku</string>
     <string name="un_data">Delete server data</string>
     <string name="un_data_hint">Player data is deleted too</string>
     <string name="un_files">Delete logs and temporary files</string>
@@ -323,6 +328,7 @@
     <string name="mod_step_shizuku_open">Open Shizuku to start</string>
     <string name="mod_step_shizuku_allow">Allow Termux in Shizuku</string>
     <string name="shizuku_unauthorized">Allow Termux in Shizuku</string>
+    <string name="shizuku_no_answer">Could not check. Tap Check again.</string>
     <string name="ex_partial">Some logs could not be collected (%1$d). See collect-errors.txt.</string>
     <string name="server_update_unavailable">Server update information is unavailable. Retry when online.</string>
     <string name="outbound_proxy">Outbound proxy</string>

@@ -179,10 +179,26 @@ public final class MainActivity extends Activity {
 
     private boolean updateChecking;
     private long lastUpdateCheckAt;
+    /**
+     * Watches the recorded install session while the launcher is in front: shows its confirmation again, or abandons a
+     * session nobody will finish so the install and update buttons never stay disabled.
+     */
+    private final Runnable installSessionCheck = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !visible) return;
+            long next = InstallResultReceiver.resumePending(MainActivity.this, hasWindowFocus());
+            if (next >= 0) ui.postDelayed(this, next);
+        }
+    };
     private final SharedPreferences.OnSharedPreferenceChangeListener installStateChanged = (state, key) -> {
         if (InstallResultReceiver.FAILURE_KEY.equals(key)) {
             if (MainActivity.this.visible) showInstallFailure();
             return;
+        }
+        if ((key == null || "id".equals(key)) && MainActivity.this.visible) {
+            // A new session to watch, or one that ended: look again soon (see InstallSessionCheck).
+            ui.removeCallbacks(installSessionCheck);
+            ui.postDelayed(installSessionCheck, InstallSessionCheck.POLL_MS);
         }
         if ((key == null || "id".equals(key)) && MainActivity.this.visible &&
                 (screen == Screen.MAIN || screen == Screen.SETTINGS || screen == Screen.UPDATES)) render();
@@ -348,9 +364,12 @@ public final class MainActivity extends Activity {
     private int exportStep;
     private LogZip.Result exportResult;
     private long[] exportSizes;
-    private boolean unModDone;
-    private boolean unDataDone;
+    /** The log folder picker is open for an export; its answer reaches a recreated screen too. */
+    private boolean exportPickerOpen;
+    /** Only the shared files step is remembered per screen: Download/InfiniteLoop fills again as the launcher runs. */
     private boolean unFilesDone;
+    /** The uninstall screen asked Termux about Shizuku once on its own (see restoreModsRow). */
+    private boolean uninstallShizukuAsked;
     private int unBusy;
     /** Client files went quiet past their deadline: one more progress check was asked before the button is freed. */
     private boolean clientFilesLastCheck;
@@ -499,12 +518,11 @@ public final class MainActivity extends Activity {
             int[] stack = savedInstanceState.getIntArray("stack");
             if (stack != null) for (int value : stack) backStack.addLast(Screen.values()[value]);
             noClientDismissed = savedInstanceState.getBoolean("noClientDismissed");
-            unModDone = savedInstanceState.getBoolean("unModDone");
-            unDataDone = savedInstanceState.getBoolean("unDataDone");
             unFilesDone = savedInstanceState.getBoolean("unFilesDone");
             freshClientLog = savedInstanceState.getBoolean("freshClientLog");
             clientLogCaptureName = savedInstanceState.getString("clientLogCaptureName");
             exportCaptureCache = savedInstanceState.getString("exportCaptureCache");
+            restoreExportState(savedInstanceState);
             if (exportCaptureCache != null) {
                 restoringExportCapture = true;
                 String cacheName = exportCaptureCache;
@@ -596,6 +614,7 @@ public final class MainActivity extends Activity {
         screen = target;
         if (target == Screen.EXPORT) openExport();
         if (target == Screen.MOD) checkShizuku();
+        if (target == Screen.UNINSTALL) uninstallShizukuAsked = false;
         if (target == Screen.ACCOUNT && !playerSynced && !accountChanging && !playerSyncing) {
             if (runtimeState.mode == RuntimeState.Mode.LOCAL) syncPlayers();
             else if (onlineServices == 0) requestMaintenance(null);
@@ -959,6 +978,10 @@ public final class MainActivity extends Activity {
                 setupFinished = false;
                 notice = null;
                 refreshWizard();
+                HomeAction home = homeAction();
+                LauncherLog.event("play", "Get started: home action " + home + (home.playsOnGetStarted() ? "; playing now" : "; screen closed only"));
+                // The same path as the home PLAY button, so the player does not have to press PLAY again.
+                if (home.playsOnGetStarted() && screen == Screen.MAIN && !fullScreenWizard) onPrimary();
             }));
         } else if (setupFailed) {
             // A phone that cannot run the server gets no "Try again": it would only fail the same way.
@@ -1103,11 +1126,14 @@ public final class MainActivity extends Activity {
         content.addView(w.section(getString(R.string.settings_game_group)));
         content.addView(settingShortcut(HomeSetting.FILES, null));
         content.addView(w.divider());
-        SharedPreferences mods = getSharedPreferences("client-mods", MODE_PRIVATE);
+        // From what was applied, never from the switches alone: a switch only saves a choice.
+        ModSelection.Applied applied = appliedMods();
         List<String> enabled = new ArrayList<>();
-        if (mods.getBoolean("gm", false)) enabled.add(getString(R.string.gm_menu));
-        if (mods.getBoolean("lua", false)) enabled.add(getString(R.string.lua_mods));
-        content.addView(settingShortcut(HomeSetting.MODS, enabled.isEmpty() ? null : String.join(" · ", enabled)));
+        if (applied.gm) enabled.add(getString(R.string.gm_menu));
+        if (applied.lua) enabled.add(getString(R.string.lua_mods));
+        String modSummary = modBusy ? getString(modRestoring ? R.string.restoring : R.string.building)
+            : applied.notApplied ? getString(R.string.mods_not_applied) : enabled.isEmpty() ? null : String.join(" · ", enabled);
+        content.addView(settingShortcut(HomeSetting.MODS, modSummary));
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.settings_connection_group)));
@@ -2328,6 +2354,7 @@ public final class MainActivity extends Activity {
         boolean termuxPerm = checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED;
         boolean termuxReady = termuxInstalled && !termuxDisabled && termuxPerm && termuxStatusReady && runtimeStatusInstalled;
         boolean shizuku = installed(Dependencies.Kind.SHIZUKU.packageName);
+        ShizukuState shizukuState = ShizukuState.of(shizuku, shizukuChecking, shizukuRunning, shizukuUnauthorized);
 
         int[] segStates = new int[3];
         if (!termuxInstalled || termuxDisabled || !termuxPerm || !termuxReady) {
@@ -2336,7 +2363,8 @@ public final class MainActivity extends Activity {
             segStates[2] = UiKit.STATE_OFF;
         } else if (!shizuku || !Boolean.TRUE.equals(shizukuRunning)) {
             segStates[0] = UiKit.STATE_UP;
-            segStates[1] = shizukuChecking ? UiKit.STATE_BOOT : (Boolean.FALSE.equals(shizukuRunning) || shizukuUnauthorized) ? UiKit.STATE_BAD : UiKit.STATE_NOW;
+            segStates[1] = shizukuState == ShizukuState.CHECKING ? UiKit.STATE_BOOT
+                : shizukuState == ShizukuState.STOPPED || shizukuState == ShizukuState.UNAUTHORIZED ? UiKit.STATE_BAD : UiKit.STATE_NOW;
             segStates[2] = UiKit.STATE_OFF;
         } else {
             segStates[0] = UiKit.STATE_UP;
@@ -2359,34 +2387,18 @@ public final class MainActivity extends Activity {
             install.setEnabled(canInstallAppUpdate());
             trailing = install;
         }
-        String shizukuSub = !shizuku ? getString(R.string.shizuku_missing)
-            : shizukuChecking ? getString(R.string.shizuku_checking)
-            : Boolean.TRUE.equals(shizukuRunning) ? getString(R.string.shizuku_running)
-            : Boolean.FALSE.equals(shizukuRunning) ? getString(R.string.shizuku_stopped)
-            : shizukuUnauthorized ? getString(R.string.shizuku_unauthorized)
-            : null;
-        int shizukuColor = !shizuku || Boolean.FALSE.equals(shizukuRunning) || shizukuUnauthorized ? pal.boot : Boolean.TRUE.equals(shizukuRunning) ? pal.up : pal.sub;
+        String shizukuSub = shizukuStatusText(shizukuState);
+        int shizukuColor = shizukuState == ShizukuState.MISSING || shizukuState == ShizukuState.STOPPED
+            || shizukuState == ShizukuState.UNAUTHORIZED ? pal.boot : shizukuState == ShizukuState.RUNNING ? pal.up : pal.sub;
         content.addView(w.row("Shizuku", shizukuSub, shizukuColor, trailing, shizuku ? () -> { shizukuPrompt = true; checkShizuku(); } : null));
         if (dependencyBusy) content.addView(thinBar("dependency", dependencyFraction));
         content.addView(w.divider());
         SharedPreferences prefs = getSharedPreferences("client-mods", MODE_PRIVATE);
-        content.addView(w.toggleRow(getString(R.string.gm_menu), null, prefs.getBoolean("gm", false), checked -> {
-            prefs.edit().putBoolean("gm", checked).apply();
-            modLabelRes = R.string.apply_mods;
-            render();
-        }));
+        content.addView(modToggle(R.string.gm_menu, prefs, "gm"));
         content.addView(w.divider());
-        content.addView(w.toggleRow(getString(R.string.lua_mods), null, prefs.getBoolean("lua", false), checked -> {
-            prefs.edit().putBoolean("lua", checked).apply();
-            modLabelRes = R.string.apply_mods;
-            render();
-        }));
+        content.addView(modToggle(R.string.lua_mods, prefs, "lua"));
         content.addView(w.divider());
-        content.addView(w.toggleRow(getString(R.string.gate_mod), null, prefs.getBoolean("gate", false), checked -> {
-            prefs.edit().putBoolean("gate", checked).apply();
-            modLabelRes = R.string.apply_mods;
-            render();
-        }));
+        content.addView(modToggle(R.string.gate_mod, prefs, "gate"));
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.open_lua_folder), getString(R.string.mod_folder_where), pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
             () -> openFolder("Download/InfiniteLoop/mod-staging")));
@@ -2427,10 +2439,17 @@ public final class MainActivity extends Activity {
             primaryLabel = getString(R.string.shizuku_checking);
             primaryEnabled = false;
             primaryAction = () -> { };
-        } else if (!Boolean.TRUE.equals(shizukuRunning)) {
-            primaryLabel = getString(Boolean.FALSE.equals(shizukuRunning) ? R.string.mod_step_shizuku_open : R.string.mod_step_shizuku_allow);
+        } else if (shizukuState == ShizukuState.UNKNOWN) {
+            // No answer is not a refusal: the cause may be Termux, so ask again instead of sending the user to Shizuku.
+            primaryLabel = getString(R.string.wiz_recheck);
+            primaryAction = () -> { shizukuPrompt = true; checkShizuku(); };
+        } else if (shizukuState != ShizukuState.RUNNING) {
+            primaryLabel = getString(shizukuState == ShizukuState.STOPPED ? R.string.mod_step_shizuku_open : R.string.mod_step_shizuku_allow);
             primaryAction = this::launchShizuku;
         } else {
+            if (!modBusy && modLabelRes == R.string.apply_mods && appliedMods().notApplied) {
+                body.addView(w.paragraph(getString(R.string.mods_not_applied), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+            }
             primaryLabel = getString(modLabelRes);
             primaryAction = () -> {
                 String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
@@ -2443,6 +2462,62 @@ public final class MainActivity extends Activity {
         apply.setEnabled(primaryEnabled);
         body.addView(apply);
         content.addView(body);
+    }
+
+    /**
+     * A MOD switch. It only saves the choice; nothing is applied until the apply button runs. While a MOD command runs
+     * the switches are locked, so the screen keeps showing that command's progress.
+     */
+    private View modToggle(int title, SharedPreferences prefs, String key) {
+        LinearLayout row = w.toggleRow(getString(title), null, prefs.getBoolean(key, false), checked -> {
+            if (modBusy) {
+                render();
+                return;
+            }
+            prefs.edit().putBoolean(key, checked).apply();
+            LauncherLog.event("mod", "MOD switch " + key + " set to " + checked + " (not applied until Apply)");
+            modLabelRes = R.string.apply_mods;
+            render();
+        });
+        row.setEnabled(!modBusy);
+        row.setAlpha(modBusy ? 0.5f : 1f);
+        return row;
+    }
+
+    /** What the launcher's own records say is applied to the selected game, against the MOD switches. */
+    private ModSelection.Applied appliedMods() {
+        String gamePackage = clientPackage(selectedRegion());
+        SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
+        SharedPreferences switches = getSharedPreferences("client-mods", MODE_PRIVATE);
+        boolean buildChanged;
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(gamePackage, 0);
+            long version = state.getLong(gamePackage + ".version", -1);
+            buildChanged = version >= 0 && (version != info.getLongVersionCode()
+                || state.getLong(gamePackage + ".installed", -1) != info.firstInstallTime);
+        } catch (PackageManager.NameNotFoundException missing) {
+            buildChanged = true;
+        }
+        String appliedMods = state.getString(gamePackage + ".mods", null);
+        ModSelection.Applied applied = ModSelection.applied(state.getString(gamePackage, null), appliedMods, buildChanged,
+            switches.getBoolean("gm", false), switches.getBoolean("lua", false), switches.getBoolean("gate", false),
+            customServer(), customAddress());
+        LogDetail.changed("mod", "mods-applied", applied.gm + "|" + applied.lua + "|" + applied.notApplied,
+            "MODs applied per record: GM " + applied.gm + ", Lua " + applied.lua + (appliedMods == null ? " (MOD record unknown)" : "")
+                + (buildChanged ? " (game changed since)" : "") + (applied.notApplied ? "; the switches are NOT applied yet" : "; matches the switches"));
+        return applied;
+    }
+
+    /** The Shizuku row's status line; "no answer" stays apart from "Termux not allowed". */
+    private String shizukuStatusText(ShizukuState state) {
+        switch (state) {
+            case MISSING: return getString(R.string.shizuku_missing);
+            case CHECKING: return getString(R.string.shizuku_checking);
+            case RUNNING: return getString(R.string.shizuku_running);
+            case STOPPED: return getString(R.string.shizuku_stopped);
+            case UNAUTHORIZED: return getString(R.string.shizuku_unauthorized);
+            default: return getString(R.string.shizuku_no_answer);
+        }
     }
 
     // The custom server is a layer over the selected region: the region keeps choosing the client, and
@@ -2686,11 +2761,9 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_stop), null, onlineServices == 0, getString(R.string.un_run), onlineServices > 0 && startDeadline == 0, this::stopServerByUser));
         content.addView(w.divider());
-        // Restoring MODs needs the server's files, so it cannot run once they are deleted.
-        content.addView(unRow(getString(R.string.un_mod), getString(R.string.un_mod_hint), unModDone, getString(R.string.un_run),
-            !modBusy && updatePhase == Phase.IDLE && !unDataDone && unBusy == 0, () -> runTermuxMods(new ModSelection(false, false))));
+        content.addView(restoreModsRow());
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), unDataDone, getString(unBusy == 3 ? R.string.un_deleting : R.string.un_delete), serverDataDeletable(), () ->
+        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), serverDataGone(), getString(unBusy == 3 ? R.string.un_deleting : R.string.un_delete), serverDataDeletable(), () ->
             showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true, true)));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(unBusy == 4 ? R.string.un_deleting : R.string.un_delete),
@@ -2703,6 +2776,59 @@ public final class MainActivity extends Activity {
         TextView note = w.paragraph(getString(R.string.un_note), pal.sub);
         note.setPadding(w.dp(20), w.dp(16), w.dp(20), w.dp(24));
         content.addView(note);
+    }
+
+    /** The server's data is gone, by Termux's last answer or the delete step, so the row reads done after a restart too. */
+    private boolean serverDataGone() {
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        return UninstallState.serverDataGone(setup.getBoolean("termuxReady", false), setup.getBoolean("runtimeInstalled", false));
+    }
+
+    private UninstallState.Restore restoreModsState() {
+        String gamePackage = clientPackage(selectedRegion());
+        SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
+        UninstallState.Restore restore = UninstallState.restore(installed(gamePackage), state.getString(gamePackage, null),
+            state.getString(gamePackage + ".mods", null), !serverDataGone(), Boolean.TRUE.equals(shizukuRunning));
+        LogDetail.changed("uninstall", "restore-mods", restore.name(), "Restore MODs on the uninstall screen: " + restore);
+        return restore;
+    }
+
+    /**
+     * "Restore MODs": done, or why it cannot run, from the applied MOD record, the game and the server's files. It changes
+     * the game's files through Shizuku, so a Shizuku that is not ready turns the button into the step that fixes it.
+     */
+    private View restoreModsRow() {
+        UninstallState.Restore restore = restoreModsState();
+        boolean idle = !modBusy && updatePhase == Phase.IDLE && unBusy == 0;
+        String title = getString(R.string.un_mod);
+        switch (restore) {
+            case DONE: return unRow(title, null, true, null, false, null);
+            case NO_GAME: return unRow(title, getString(R.string.un_mod_no_game), false, getString(R.string.un_run), false, () -> { });
+            case NOTHING_APPLIED: return unRow(title, getString(R.string.un_mod_nothing), false, getString(R.string.un_run), false, () -> { });
+            case NO_SERVER: return unRow(title, getString(R.string.un_mod_no_server), false, getString(R.string.un_run), false, () -> { });
+            case NEEDS_SHIZUKU: {
+                ShizukuState shizuku = ShizukuState.of(installed(Dependencies.Kind.SHIZUKU.packageName), shizukuChecking,
+                    shizukuRunning, shizukuUnauthorized);
+                if (shizuku == ShizukuState.UNKNOWN && !uninstallShizukuAsked && idle) {
+                    // Nobody has asked yet on this screen: ask once; "Check again" asks again on a tap.
+                    uninstallShizukuAsked = true;
+                    ui.post(this::checkShizuku);
+                }
+                switch (shizuku.next()) {
+                    case OPEN_SHIZUKU:
+                        return unRow(title, shizukuStatusText(shizuku), false, getString(R.string.shizuku_open), idle, this::launchShizuku);
+                    case CHECK_AGAIN:
+                        return unRow(title, shizukuStatusText(shizuku), false, getString(R.string.wiz_recheck), idle, this::checkShizuku);
+                    case WAIT:
+                        return unRow(title, shizukuStatusText(shizuku), false, getString(R.string.un_run), false, () -> { });
+                    default:
+                        return unRow(title, getString(R.string.un_mod_needs_shizuku), false, getString(R.string.un_run), false, () -> { });
+                }
+            }
+            default:
+                return unRow(title, getString(R.string.un_mod_hint), false, getString(R.string.un_run), idle,
+                    () -> runTermuxMods(new ModSelection(false, false)));
+        }
     }
 
     private View unRow(String title, String sub, boolean done, String action, boolean enabled, Runnable click) {
@@ -4656,7 +4782,8 @@ public final class MainActivity extends Activity {
             android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(gamePackage, 0);
             Intent result = new Intent("jp.cradle.link.MOD_RESULT").putExtra("modCommandPackage", gamePackage)
                 .putExtra("modCommandGateState", selection.gateState()).putExtra("modCommandVersion", info.getLongVersionCode())
-                .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring);
+                .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring)
+                .putExtra("modCommandMods", selection.modsState());
             if (!gateState.edit().putString(gamePackage, ModSelection.GATE_PENDING).commit()) {
                 reportError("MOD_GATE", "Could not save the pending MOD state");
                 return;
@@ -4968,7 +5095,7 @@ public final class MainActivity extends Activity {
             shizukuRunning = null;
             boolean ask = shizukuPrompt;
             shizukuPrompt = false;
-            if (screen == Screen.MOD) render();
+            if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
             if (ask && screen == Screen.MOD && visible) showShizukuDialog();
             return;
         }
@@ -5000,10 +5127,10 @@ public final class MainActivity extends Activity {
                     LauncherLog.event("timer", "Shizuku check got no answer after " + timerAge("shizuku"));
                     shizukuChecking = false;
                     shizukuRunning = null;
-                    if (screen == Screen.MOD) render();
+                    if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
                 }
             }, SHIZUKU_CHECK_TIMEOUT_MS);
-            if (screen == Screen.MOD) render();
+            if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
         } catch (RuntimeException ignored) {
             // Not being able to ask is not an error: the MOD button still reports a stopped Shizuku when it is pressed.
             logThrowable("termux", "Shizuku check not sent", ignored);
@@ -5291,7 +5418,7 @@ public final class MainActivity extends Activity {
             intent.removeExtra("result");
             boolean ask = shizukuPrompt && !Boolean.TRUE.equals(shizukuRunning);
             shizukuPrompt = false;
-            if (screen == Screen.MOD) render();
+            if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
             if (ask && screen == Screen.MOD && visible) showShizukuDialog();
             return;
         }
@@ -5306,7 +5433,6 @@ public final class MainActivity extends Activity {
             clearBusyDeadline(BUSY_UNINSTALL);
             if (success) {
                 if (step == 3) {
-                    unDataDone = true;
                     getSharedPreferences("setup", MODE_PRIVATE).edit().remove("runtimeInstalled").remove("runtimeVersion").remove("serverRevision").apply();
                     playerNames.clear();
                     playerLabels.clear();
@@ -5410,12 +5536,20 @@ public final class MainActivity extends Activity {
             String modCommandGateState = intent.getStringExtra("modCommandGateState");
             long modCommandVersion = intent.getLongExtra("modCommandVersion", -1);
             long modCommandInstallTime = intent.getLongExtra("modCommandInstallTime", -1);
+            String modCommandMods = intent.getStringExtra("modCommandMods");
             if (modCommandPackage != null && modCommandGateState != null) {
                 try {
                     android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(modCommandPackage, 0);
-                    if (info.getLongVersionCode() == modCommandVersion && info.firstInstallTime == modCommandInstallTime)
-                        committed = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit().putString(modCommandPackage, modCommandGateState)
-                            .putLong(modCommandPackage + ".version", modCommandVersion).putLong(modCommandPackage + ".installed", modCommandInstallTime).commit();
+                    if (info.getLongVersionCode() == modCommandVersion && info.firstInstallTime == modCommandInstallTime) {
+                        SharedPreferences.Editor applied = getSharedPreferences("gate-mod-state", MODE_PRIVATE).edit()
+                            .putString(modCommandPackage, modCommandGateState)
+                            .putLong(modCommandPackage + ".version", modCommandVersion).putLong(modCommandPackage + ".installed", modCommandInstallTime);
+                        // A result sent by an older version names no MODs: what is applied is then unknown, not the old record.
+                        if (modCommandMods != null) applied.putString(modCommandPackage + ".mods", modCommandMods);
+                        else applied.remove(modCommandPackage + ".mods");
+                        committed = applied.commit();
+                        LauncherLog.event("mod", "applied MODs recorded: " + (modCommandMods == null ? "unknown" : modCommandMods.isEmpty() ? "none" : modCommandMods));
+                    }
                     else LauncherLog.event("mod", "Game changed while MODs applied: version " + modCommandVersion + " -> "
                         + info.getLongVersionCode() + ", install time " + modCommandInstallTime + " -> " + info.firstInstallTime);
                 } catch (PackageManager.NameNotFoundException ignored) {
@@ -5430,7 +5564,6 @@ public final class MainActivity extends Activity {
             }
             errorText = null;
             modLabelRes = R.string.applied_restart;
-            if (intent.getBooleanExtra("modRestoring", false)) unModDone = true;
             record("Client MOD command completed");
             render();
         } else {
@@ -5582,6 +5715,7 @@ public final class MainActivity extends Activity {
             reportError("VPN_DENIED", "VPN consent not granted");
             refreshWizard();
         } else if (requestCode == LOG_FOLDER_REQUEST) {
+            exportPickerOpen = false;
             Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
             if (picked != null && !logFolderAccepted(picked)) {
                 LauncherLog.event("export", "Picked log folder rejected: not Download or Download/InfiniteLoop"
@@ -6012,7 +6146,7 @@ public final class MainActivity extends Activity {
         track(changes, "modBusy", modBusy, null);
         track(changes, "modRestoring", modRestoring, null);
         track(changes, "uninstallBusy", unBusy, null);
-        track(changes, "uninstallDone", (unModDone ? "mod " : "") + (unDataDone ? "data " : "") + (unFilesDone ? "files" : ""), null);
+        track(changes, "uninstallDone", (screen == Screen.UNINSTALL && restoreModsState() == UninstallState.Restore.DONE ? "mod " : "") + (serverDataGone() ? "data " : "") + (unFilesDone ? "files" : ""), null);
         track(changes, "clientCdnApplying", clientCdnApplying == null ? null : clientCdnApplying + "/" + clientCdnOperation, null);
         track(changes, "clientCdnWorking", clientCdnWorking, null);
         track(changes, "distributionLoading", distributionLoading, null);
@@ -6481,6 +6615,7 @@ public final class MainActivity extends Activity {
         LogFlow.step(exportFlow, "asking for the log folder");
         try {
             startActivityForResult(choose, LOG_FOLDER_REQUEST);
+            exportPickerOpen = true;
             Toast.makeText(this, hint, Toast.LENGTH_LONG).show();
         } catch (ActivityNotFoundException | SecurityException missing) {
             // A phone without the folder picker still gets a zip: the app's own logs and diagnostics, as after a cancel.
@@ -6531,6 +6666,22 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** The export's phase and finished zip, so a recreated screen still shows the result instead of the start. */
+    private void restoreExportState(Bundle saved) {
+        String uri = saved.getString("exportResultUri");
+        String name = saved.getString("exportResultName");
+        if (uri != null && name != null) {
+            exportResult = new LogZip.Result(Uri.parse(uri), name, saved.getLong("exportResultSize"), saved.getInt("exportResultFailures"));
+        }
+        exportPickerOpen = saved.getBoolean("exportPickerOpen");
+        int savedPhase = saved.getInt("exportPhase");
+        exportPhase = ExportCapture.restoredPhase(savedPhase, exportResult != null, exportPickerOpen);
+        exportStep = exportPhase == 0 ? 0 : saved.getInt("exportStep");
+        if (exportPhase != savedPhase) {
+            LauncherLog.event("export", "export phase " + savedPhase + " restored as " + exportPhase + " (the running export stopped with the old screen)");
+        }
     }
 
     private void shareZip() {
@@ -6611,7 +6762,9 @@ public final class MainActivity extends Activity {
         checkTermuxStatus();
         explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
-        InstallResultReceiver.resumePending(this);
+        // A moment after coming back, so an installer result on its way arrives before the confirmation is shown again.
+        ui.removeCallbacks(installSessionCheck);
+        ui.postDelayed(installSessionCheck, 1_500);
         showInstallFailure();
         ui.removeCallbacks(apkInstallPoll);
         ui.post(apkInstallPoll);
@@ -6621,7 +6774,7 @@ public final class MainActivity extends Activity {
         checkUpdates(false);
         if (shizukuRecheck || (screen == Screen.MOD && !Boolean.TRUE.equals(shizukuRunning))) {
             shizukuRecheck = false;
-            if (screen == Screen.MOD) checkShizuku();
+            if (screen == Screen.MOD || screen == Screen.UNINSTALL) checkShizuku();
         }
     }
 
@@ -6631,6 +6784,7 @@ public final class MainActivity extends Activity {
             + " changingConfigurations=" + isChangingConfigurations() + busyFlags());
         commitAddress(false);
         getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
+        ui.removeCallbacks(installSessionCheck);
         visible = false;
         lastServiceCheckAt = 0;
         foreground = false;
@@ -6679,12 +6833,19 @@ public final class MainActivity extends Activity {
         for (Screen item : backStack) stack[position++] = item.ordinal();
         outState.putIntArray("stack", stack);
         outState.putBoolean("noClientDismissed", noClientDismissed);
-        outState.putBoolean("unModDone", unModDone);
-        outState.putBoolean("unDataDone", unDataDone);
         outState.putBoolean("unFilesDone", unFilesDone);
         outState.putBoolean("freshClientLog", freshClientLog);
         outState.putString("clientLogCaptureName", clientLogCaptureName);
         outState.putString("exportCaptureCache", exportCaptureCache);
+        outState.putInt("exportPhase", exportPhase);
+        outState.putInt("exportStep", exportStep);
+        outState.putBoolean("exportPickerOpen", exportPickerOpen);
+        if (exportResult != null) {
+            outState.putString("exportResultUri", exportResult.uri.toString());
+            outState.putString("exportResultName", exportResult.name);
+            outState.putLong("exportResultSize", exportResult.size);
+            outState.putInt("exportResultFailures", exportResult.failures);
+        }
         outState.putInt("playStep", playStep);
         outState.putLong("vpnStartDeadline", vpnStartDeadline);
         outState.putBoolean("playSawStart", playSawStart);

@@ -21,6 +21,50 @@ final class ModSelection {
 
     String gateState() { return gateMode + "|" + gateOrigin; }
 
+    /**
+     * The GM and Lua MODs of this selection, saved beside the gate state once a MOD command succeeded: "gm", "lua",
+     * "gm,lua", or "" for none. A missing record means unknown (applied by a version that did not save it).
+     */
+    String modsState() { return gm ? (lua ? "gm,lua" : "gm") : lua ? "lua" : ""; }
+
+    static boolean hasMod(String modsState, String mod) {
+        if (modsState == null || modsState.isEmpty()) return false;
+        for (String part : modsState.split(",")) if (part.equals(mod)) return true;
+        return false;
+    }
+
+    /** What is applied to the client, as far as the launcher's own records show; the switches alone prove nothing. */
+    static final class Applied {
+        final boolean gm;
+        final boolean lua;
+        /** The switches differ from what was applied, or the last MOD command did not finish. */
+        final boolean notApplied;
+
+        Applied(boolean gm, boolean lua, boolean notApplied) {
+            this.gm = gm;
+            this.lua = lua;
+            this.notApplied = notApplied;
+        }
+    }
+
+    /**
+     * The applied MODs against the switches.
+     *
+     * @param appliedGate  the saved gate state ("mode|origin", {@link #GATE_PENDING}, or null when none was saved)
+     * @param appliedMods  the saved {@link #modsState()}, or null when unknown
+     * @param buildChanged the game was installed again or updated since the record was saved (its files were replaced)
+     */
+    static Applied applied(String appliedGate, String appliedMods, boolean buildChanged, boolean gm, boolean lua,
+                           boolean gate, boolean remote, String origin) {
+        if (GATE_PENDING.equals(appliedGate)) return new Applied(false, false, true);
+        String gateNow = buildChanged || appliedGate == null ? "off|" : appliedGate;
+        String modsNow = buildChanged ? "" : appliedMods;
+        boolean appliedGm = hasMod(modsNow, "gm");
+        boolean appliedLua = hasMod(modsNow, "lua");
+        boolean modsDiffer = modsNow == null ? gm || lua : appliedGm != gm || appliedLua != lua;
+        return new Applied(appliedGm, appliedLua, modsDiffer || !gateMatches(gateNow, gate, remote, origin));
+    }
+
     /** Saved as the gate state while a MOD command runs; it stays only when that command failed or never answered. */
     static final String GATE_PENDING = "pending";
 

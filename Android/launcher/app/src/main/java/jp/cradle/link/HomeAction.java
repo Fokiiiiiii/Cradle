@@ -81,6 +81,15 @@ final class HomeAction {
         }
     }
 
+    /**
+     * "Get started" at the end of the guided setup: it plays at once when the home button would say PLAY, so the player
+     * does not have to find and press PLAY again. Anything else (get the game, try again, busy) only closes the setup
+     * screen and leaves that one button on the home screen.
+     */
+    boolean playsOnGetStarted() {
+        return action == Action.PLAY && label == Label.PLAY && enabled;
+    }
+
     @Override
     public String toString() {
         return action + "/" + label + (enabled ? "" : " (disabled)");

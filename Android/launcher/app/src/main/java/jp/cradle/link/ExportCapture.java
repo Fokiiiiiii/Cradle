@@ -53,6 +53,21 @@ final class ExportCapture {
         }
     }
 
+    /**
+     * The log export screen's phase (0 start, 1 running, 2 done, 3 failed) after the screen was recreated (theme, font
+     * size, language, or the process restarted). A finished or failed export stays shown. A running one stopped with the
+     * old screen, so it starts again from the start screen, unless the folder picker is open: its answer still arrives
+     * and goes on with the export.
+     */
+    static int restoredPhase(int saved, boolean result, boolean pickerOpen) {
+        switch (saved) {
+            case 2: return result ? 2 : 0;
+            case 3: return 3;
+            case 1: return pickerOpen ? 1 : 0;
+            default: return 0;
+        }
+    }
+
     static void delete(File directory, String name) {
         if (name != null && name.matches("export-capture-[0-9a-f]{32}\\.log")) {
             boolean deleted = new File(directory, name).delete();

@@ -164,6 +164,21 @@ kill -0 "$orphan" 2>/dev/null && echo "orphan still running" || true
             self.assertNotIn("orphan still running", result.stdout)
             self.assertIn("stop request cleared", result.stdout)
             self.assertIn("closed Termux session", result.stderr)
+            # A stop the player asks for while the start waits is kept for the new start.
+            asked = f"""
+root={root}/asked
+die() {{ echo "$*" >&2; exit 1; }}
+verify_runtime() {{ :; }}
+base=$root/base app=$root/app
+mkdir -p "$root/mnt/infinite-loop-control" "$base"
+( exec 9>"$base/run.lock"; flock 9; while [[ ! -e $root/mnt/infinite-loop-control/stop ]]; do sleep .1; done; : > "$root/mnt/infinite-loop-control/stop"; sleep .2 ) &
+sleep .3
+runtime_control
+[[ -e $root/mnt/infinite-loop-control/stop ]] && echo "stop kept"
+"""
+            asked_result = self.run_setup_helper("runtime_control", asked)
+            self.assertEqual(0, asked_result.returncode, asked_result.stderr)
+            self.assertIn("stop kept", asked_result.stdout)
             # A server that never lets go is still reported, not fought over.
             stuck = f"""
 root={root}/stuck

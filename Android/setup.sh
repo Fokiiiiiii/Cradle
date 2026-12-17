@@ -339,9 +339,10 @@ runtime_control() {
         # Only one Termux-side start runs at a time (it holds the runtime lock), so a server still holding this lock was
         # left behind when Android closed its Termux session. Ask it to stop and take over instead of refusing to start.
         printf 'Stopping the server left running by a closed Termux session.\n' >&2
-        : > "$control/stop"
+        printf 'takeover\n' > "$control/stop"
         flock -w "${INFINITE_LOOP_TAKEOVER_SECONDS:-60}" 9 || die 'Already running.'
-        rm -f -- "$control/stop"
+        # A stop the player asked for meanwhile empties the file: it stays, and this start then ends at once.
+        [[ $(< "$control/stop") != takeover ]] 2>/dev/null || rm -f -- "$control/stop"
     fi
     rm -f -- "$control/runtime-state" "$control/account-recovered"
     if [[ -s $app/.runtime-verified ]]; then
@@ -1140,7 +1141,9 @@ case ${1:-} in
         else
             rm -f -- "$probe"
         fi
-        rm -f -- "$control/stop"
+        # Nothing else runs under this lock, so a runtime state left here belongs to a server whose session was closed:
+        # it would show that server as online while this start is still taking over from it.
+        rm -f -- "$control/stop" "$control/runtime-state"
         runtime_command=$1
         shift
         proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" --bind "$control:/mnt/infinite-loop-control" \

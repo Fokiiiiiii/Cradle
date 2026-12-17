@@ -320,7 +320,14 @@ runtime_control() {
     [[ -d $logs ]] || logs=$base
     mkdir -p "$base"
     exec 9>"$base/run.lock"
-    flock -n 9 || die 'Already running.'
+    if ! flock -n 9; then
+        # Only one Termux-side start runs at a time (it holds the runtime lock), so a server still holding this lock was
+        # left behind when Android closed its Termux session. Ask it to stop and take over instead of refusing to start.
+        printf 'Stopping the server left running by a closed Termux session.\n' >&2
+        : > "$control/stop"
+        flock -w "${INFINITE_LOOP_TAKEOVER_SECONDS:-60}" 9 || die 'Already running.'
+        rm -f -- "$control/stop"
+    fi
     rm -f -- "$control/runtime-state" "$control/account-recovered"
     if [[ -s $app/.runtime-verified ]]; then
         # Verified when it was installed (the imports, pip check and runtime listing take seconds on every start).

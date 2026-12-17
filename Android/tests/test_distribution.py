@@ -93,11 +93,48 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         match = re.search(r"(?ms)^" + name + r"\(\) " + delimiters, setup)
         self.assertIsNotNone(match, f"missing {name} helper")
         helpers = match.group()
-        if name == "guest_install":
+        if name in ("guest_install", "runtime_control"):
             helpers = helpers.replace("/mnt/", "$root/mnt/")
         if name == "install_guest_packages":
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
         return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+
+    def test_a_start_takes_over_from_a_server_whose_termux_session_was_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            body = f"""
+root={root}
+die() {{ echo "$*" >&2; exit 1; }}
+verify_runtime() {{ :; }}
+base=$root/base app=$root/app
+mkdir -p "$root/mnt/infinite-loop-control" "$base"
+# The server left running: it holds run.lock until it sees the stop request.
+( exec 9>"$base/run.lock"; flock 9; while [[ ! -e $root/mnt/infinite-loop-control/stop ]]; do sleep .1; done ) &
+orphan=$!
+sleep .3
+runtime_control
+echo "took over"
+kill -0 "$orphan" 2>/dev/null && echo "orphan still running" || true
+[[ ! -e $root/mnt/infinite-loop-control/stop ]] && echo "stop request cleared"
+"""
+            result = self.run_setup_helper("runtime_control", body)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("took over", result.stdout)
+            self.assertNotIn("orphan still running", result.stdout)
+            self.assertIn("stop request cleared", result.stdout)
+            self.assertIn("closed Termux session", result.stderr)
+            # A server that never lets go is still reported, not fought over.
+            stuck = f"""
+root={root}/stuck
+die() {{ echo "$*" >&2; exit 1; }}
+base=$root/base app=$root/app
+mkdir -p "$root/mnt/infinite-loop-control" "$base"
+( exec 9>"$base/run.lock"; flock 9; sleep 5 ) &
+sleep .3
+INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
+"""
+            stuck_result = self.run_setup_helper("runtime_control", stuck)
+            self.assertNotEqual(0, stuck_result.returncode)
+            self.assertIn("Already running.", stuck_result.stderr)
 
     def test_the_guest_never_runs_termux_programs(self):
         # proot-distro puts Termux's bin directory on the guest PATH; a Termux python3 there cannot run in Ubuntu.

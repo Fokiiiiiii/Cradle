@@ -430,23 +430,45 @@ jobs:
             il=$HOME/.local/share/infinite-loop/setup.sh
             bash "$il" status --json | tee "$HOME/status.json"
             grep -q "\"installed\":true" "$HOME/status.json"
-            begin=$SECONDS
-            bash "$il" start > "$HOME/start.log" 2>&1 &
-            runner=$!
-            state=
-            for _ in $(seq 1 600); do
-              state=$(bash "$il" runtime-state | head -n 1)
-              [[ $state == local ]] && break
-              kill -0 "$runner" 2>/dev/null || { echo "start ended before the server was online"; exit 1; }
-              sleep 1
-            done
-            [[ $state == local ]] || { echo "server not online after 10 minutes: $state"; exit 1; }
-            echo "start seconds: $((SECONDS - begin))"
+            start_server() {
+              begin=$SECONDS
+              bash "$il" start >> "$HOME/start.log" 2>&1 &
+              runner=$!
+              state=
+              for _ in $(seq 1 600); do
+                state=$(bash "$il" runtime-state | head -n 1)
+                [[ $state == local ]] && break
+                kill -0 "$runner" 2>/dev/null || { echo "start ended before the server was online ($1)"; exit 1; }
+                sleep 1
+              done
+              [[ $state == local ]] || { echo "server not online after 10 minutes ($1): $state"; exit 1; }
+              kill -0 "$runner" 2>/dev/null || { echo "start ended although the server is online ($1)"; exit 1; }
+              echo "start seconds ($1): $((SECONDS - begin))"
+            }
+            stop_server() {
+              bash "$il" stop
+              for _ in $(seq 1 120); do kill -0 "$runner" 2>/dev/null || break; sleep 1; done
+              ! kill -0 "$runner" 2>/dev/null || { echo "server still running 2 minutes after stop ($1)"; exit 1; }
+              [[ $(bash "$il" runtime-state | head -n 1) == stopped ]]
+              ! bash "$il" status >/dev/null || { echo "a service is still listening after stop ($1)"; exit 1; }
+            }
+            start_server first
             bash "$il" status
-            bash "$il" stop
-            for _ in $(seq 1 120); do kill -0 "$runner" 2>/dev/null || break; sleep 1; done
-            ! kill -0 "$runner" 2>/dev/null || { echo "server still running 2 minutes after stop"; exit 1; }
-            [[ $(bash "$il" runtime-state | head -n 1) == stopped ]]
-            ! bash "$il" status >/dev/null || { echo "a service is still listening after stop"; exit 1; }
+            stop_server first
+            start_server again
+            stop_server again
+            # Android can kill the Termux session while the server runs; the next start must clear what was left behind.
+            start_server "before the session is killed"
+            kill -KILL "$runner"
+            sleep 2
+            start_server "after the session was killed"
+            stop_server "after the session was killed"
+            grep -q "closed Termux session" "$HOME/start.log" || { echo "the second start did not take over"; exit 1; }
+            begin=$SECONDS
+            if ! timeout 3000 bash "$HOME/pkg/setup.sh" install "$HOME/pkg/server-arm64.tar.gz" "$version" > "$HOME/install.log" 2>&1; then
+              echo "installing over an existing install failed"; exit 1
+            fi
+            echo "reinstall seconds: $((SECONDS - begin))"
+            bash "$il" status --json | grep -q "\"installed\":true"
             du -sm "$PREFIX" "$HOME" | sed "s/^/storage MB: /"
           '

@@ -541,10 +541,11 @@ system_bind=()
             shared = root / "detector-source"
             shared.write_text("#!/bin/sh\nprintf 'e6b53fac297abd1a.uab\\n'\n")
             executable = root / "detector"
-            executable.write_bytes(Path("/bin/sleep").read_bytes())
+            # A copy of the shell blocked on stdin; coreutils such as sleep can be one
+            # multi-call binary (uutils on Ubuntu 26.04) that refuses to run under another path.
+            executable.write_bytes(Path(os.path.realpath("/bin/sh")).read_bytes())
             executable.chmod(0o755)
-            # argv[0] stays "sleep" so multi-call coreutils (uutils) still runs sleep from the copy.
-            process = subprocess.Popen(["sleep", "5"], executable=str(executable))
+            process = subprocess.Popen([str(executable), "-c", "read line"], stdin=subprocess.PIPE)
             try:
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
@@ -567,6 +568,7 @@ system_bind=()
                 self.assertIsNone(process.poll())
             finally:
                 process.terminate()
+                process.stdin.close()
                 process.wait()
 
     def test_detector_failure_reports_stderr_and_exit(self):

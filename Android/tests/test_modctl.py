@@ -34,6 +34,17 @@ from modctl import (
 )
 
 
+@contextlib.contextmanager
+def stamped(root: Path, bundle: str, index: bytes = b"index v1"):
+    """A game folder whose index matches the staged original's stamp, as after a successful stage."""
+    (root / "index").write_bytes(index)
+    source = root / "source"
+    source.mkdir(exist_ok=True)
+    (source / f"{bundle}.index-sha1").write_text(hashlib.sha1(index).hexdigest() + "\n")
+    with patch.object(modctl, "SOURCE_STAGING", str(source)):
+        yield source
+
+
 class ModControlTests(unittest.TestCase):
     def test_rish_returns_when_descendant_keeps_output_open(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -482,7 +493,7 @@ system_bind=()
             self.assertEqual(1, modctl.main())
         lines = combined.getvalue().splitlines()
         self.assertEqual("Close PGR before changing MODs.", lines[0])
-        self.assertEqual("rish command failed with exit 20", json.loads(lines[1])["error"])
+        self.assertEqual("Close PGR before changing MODs. (rish command failed with exit 20)", json.loads(lines[1])["error"])
 
     def test_verified_rish_completion_on_stderr(self):
         marker = "__ASCNET_EXIT_" + "a" * 32 + "__:"
@@ -987,7 +998,7 @@ system_bind=()
             detector = root / "detector"
             detector.write_text("#!/bin/sh\nexit 0\n")
             detector.chmod(0o755)
-            with patch.object(modctl, "BUNDLE_STAGING", str(staging)), patch.object(modctl, "DETECTOR_EXECUTABLE", str(detector)), patch.object(modctl, "bundle_target", return_value=str(target)):
+            with patch.object(modctl, "BUNDLE_STAGING", str(staging)), patch.object(modctl, "DETECTOR_EXECUTABLE", str(detector)), patch.object(modctl, "bundle_target", return_value=str(target)), stamped(root, bundle):
                 result = subprocess.run(["sh", "-c", install_bundle_script(package, bundle)], capture_output=True, text=True)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual("new", target.read_text())
@@ -1025,7 +1036,7 @@ system_bind=()
             detector = root / "detector"
             detector.write_text("#!/bin/sh\nexit 0\n")
             detector.chmod(0o755)
-            with patch.object(modctl, "BUNDLE_STAGING", str(staging)), patch.object(modctl, "DETECTOR_EXECUTABLE", str(detector)), patch.object(modctl, "bundle_target", return_value=str(target)):
+            with patch.object(modctl, "BUNDLE_STAGING", str(staging)), patch.object(modctl, "DETECTOR_EXECUTABLE", str(detector)), patch.object(modctl, "bundle_target", return_value=str(target)), stamped(root, bundle):
                 script = install_bundle_script(package, bundle)
                 broken_copy = 'cp() { case "$*" in *ascnet-rollback.tmp*) printf partial > "${3}"; return 1;; esac; command cp "$@"; }; '
                 result = subprocess.run(["sh", "-c", broken_copy + script], capture_output=True, text=True)
@@ -1049,11 +1060,333 @@ system_bind=()
             detector = root / "detector"
             detector.write_text('#!/bin/sh\n[ "$1" != --record ]\n')
             detector.chmod(0o755)
-            with patch.object(modctl, "BUNDLE_STAGING", str(staging)), patch.object(modctl, "DETECTOR_EXECUTABLE", str(detector)), patch.object(modctl, "bundle_target", return_value=str(target)):
+            with patch.object(modctl, "BUNDLE_STAGING", str(staging)), patch.object(modctl, "DETECTOR_EXECUTABLE", str(detector)), patch.object(modctl, "bundle_target", return_value=str(target)), stamped(root, bundle):
                 result = subprocess.run(["sh", "-c", install_bundle_script(package, bundle)], capture_output=True, text=True)
             self.assertNotEqual(0, result.returncode)
             self.assertEqual("previous", target.read_text())
             self.assertFalse((root / (bundle + ".ascnet-rollback")).exists())
+
+
+PACKAGE = "com.herogame.gplay.punishing.grayraven.jp"
+BUNDLE = "e6b53fac297abd1a.uab"
+# A detector stand-in: --prepare-backup keeps the first original, --restore-backup puts it back, everything else passes.
+FAKE_DETECTOR = """#!/bin/sh
+set -eu
+case "$1" in
+--prepare-backup) [ -f "$2/$3.ascnet-backup" ] || cp "$2/$3" "$2/$3.ascnet-backup" ;;
+--restore-backup) if [ -f "$2/$3.ascnet-backup" ]; then mv "$2/$3.ascnet-backup" "$2/$3"; elif [ "$(cat "$2/$3")" != original ]; then echo 'moddetect: backup does not match current index' >&2; exit 1; fi ;;
+--stage-original) if [ -f "$2/$3.ascnet-backup" ]; then cp "$2/$3.ascnet-backup" "$4"; else cp "$2/$3" "$4"; fi ;;
+esac
+"""
+
+
+class ModFailureRouteTests(unittest.TestCase):
+    """Applying or restoring MODs must leave the game whole on every failure, and a re-run must recover."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.matrix = self.root / "matrix"
+        self.matrix.mkdir()
+        self.target = self.matrix / BUNDLE
+        self.target.write_text("original")
+        (self.matrix / "index").write_text("index v1")
+        self.source = self.root / "source"
+        self.bundles = self.root / "bundles"
+        self.source.mkdir()
+        self.bundles.mkdir()
+        self.detector = self.root / "detector"
+        self.detector.write_text(FAKE_DETECTOR)
+        self.detector.chmod(0o755)
+        for patcher in (patch.object(modctl, "bundle_target", return_value=str(self.target)),
+                        patch.object(modctl, "SOURCE_STAGING", str(self.source)),
+                        patch.object(modctl, "BUNDLE_STAGING", str(self.bundles)),
+                        patch.object(modctl, "DETECTOR_EXECUTABLE", str(self.detector))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def sh(self, script, prefix=""):
+        return subprocess.run(["sh", "-c", prefix + script], capture_output=True, text=True)
+
+    def stage(self):
+        result = self.sh(stage_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def build(self, content="modded"):
+        (self.bundles / BUNDLE).write_text(content)
+
+    def leftovers(self):
+        return sorted(p.name for p in self.matrix.iterdir() if p.name not in (BUNDLE, "index", BUNDLE + ".ascnet-backup"))
+
+    def test_stage_build_install_and_restore_round_trip(self):
+        self.stage()
+        self.assertEqual("original", (self.source / BUNDLE).read_text())
+        self.build()
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("modded", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+
+    def test_build_from_before_a_game_update_is_refused(self):
+        self.stage()
+        self.build()
+        (self.matrix / "index").write_text("index v2")
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(1, result.returncode)
+        self.assertIn(modctl.STALE_BUILD, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+
+    def test_build_without_a_stage_record_is_refused(self):
+        self.build()
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(1, result.returncode)
+        self.assertIn(modctl.STALE_BUILD, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+
+    def test_stage_discards_the_previous_build_and_leftovers(self):
+        self.build("stale build")
+        (self.bundles / f".{BUNDLE}.abc.tmp").write_text("partial build")
+        (self.source / ".ascnet-copy-1.tmp").write_text("partial copy")
+        self.stage()
+        self.assertEqual([], sorted(p.name for p in self.bundles.iterdir()))
+        self.assertEqual(sorted([BUNDLE, BUNDLE + ".index-sha1"]), sorted(p.name for p in self.source.iterdir()))
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(1, result.returncode)
+        self.assertIn(modctl.MISSING_BUILD, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+
+    def test_missing_or_empty_build_is_refused(self):
+        self.stage()
+        for content in (None, ""):
+            with self.subTest(content=content):
+                if content is not None:
+                    self.build(content)
+                result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+                self.assertEqual(1, result.returncode)
+                self.assertIn(modctl.MISSING_BUILD, result.stderr)
+                self.assertEqual("original", self.target.read_text())
+
+    def test_missing_game_file_and_detector_have_their_own_messages(self):
+        self.stage()
+        self.build()
+        self.detector.unlink()
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertIn(modctl.MISSING_DETECTOR, result.stderr)
+        self.target.unlink()
+        for script in (install_bundle_script(PACKAGE, BUNDLE), stage_bundle_script(PACKAGE, BUNDLE)):
+            result = self.sh(script)
+            self.assertEqual(1, result.returncode)
+            self.assertIn(modctl.MISSING_GAME_FILE, result.stderr)
+
+    def test_low_storage_stops_before_anything_is_written(self):
+        self.stage()
+        self.build()
+        tight = "stat() { if [ \"$1\" = -f ]; then echo '10 4096'; else command stat \"$@\"; fi; }; "
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE), tight)
+        self.assertEqual(28, result.returncode)
+        self.assertRegex(result.stderr, r"No space left for MODs: free up at least [0-9]+ MB of storage and try again\.")
+        self.assertEqual("original", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE), tight)
+        self.assertEqual(28, result.returncode)
+        (self.bundles / BUNDLE).unlink()
+        result = self.sh(stage_bundle_script(PACKAGE, BUNDLE), tight)
+        self.assertEqual(28, result.returncode)
+        self.assertIn("No space left for MODs", result.stderr)
+        self.assertFalse((self.source / (BUNDLE + ".index-sha1")).exists())
+
+    def test_free_space_is_counted_without_overflow_and_unknown_space_does_not_block(self):
+        self.stage()
+        self.build()
+        for answer in ("999999999 4096", "4000000000 512", "268000000 4096", "60000000 512", "", "unknown output"):
+            with self.subTest(answer=answer):
+                plenty = f"stat() {{ if [ \"$1\" = -f ]; then echo '{answer}'; else command stat \"$@\"; fi; }}; "
+                result = self.sh(install_bundle_script(PACKAGE, BUNDLE), plenty)
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_free_space_boundary(self):
+        self.stage()
+        self.build()
+        # modded (1 KiB counted) + 2 x original (1 KiB each) + 64 MiB margin = 65539 KiB.
+        for blocks, size, code in (("16385", "4096", 0), ("16384", "4096", 28), ("131078", "512", 0), ("131077", "512", 28)):
+            with self.subTest(blocks=blocks, size=size):
+                answer = f"stat() {{ if [ \"$1\" = -f ]; then echo '{blocks} {size}'; else command stat \"$@\"; fi; }}; "
+                self.target.write_text("original")
+                result = self.sh(install_bundle_script(PACKAGE, BUNDLE), answer)
+                self.assertEqual(code, result.returncode, result.stderr)
+                self.assertEqual("original" if code else "modded", self.target.read_text())
+                if code:
+                    self.assertIn("free up at least 1 MB", result.stderr)
+
+    def test_failed_copy_leaves_no_partial_file_and_the_game_file_untouched(self):
+        self.stage()
+        self.build()
+        full = 'cp() { case "$*" in *ascnet-tmp*) printf partial > "$3"; echo "cp: No space left on device" >&2; return 1;; esac; command cp "$@"; }; '
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE), full)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("original", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+
+    def test_short_copy_is_caught_before_it_can_replace_the_game_file(self):
+        self.stage()
+        self.build()
+        short = 'cp() { case "$*" in *ascnet-tmp*) printf mod > "$3"; return 0;; esac; command cp "$@"; }; '
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE), short)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(modctl.COPY_FAILED, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+
+    def test_rerun_after_a_kill_cleans_every_temporary_file(self):
+        self.stage()
+        self.build()
+        for name in (BUNDLE + ".ascnet-tmp", BUNDLE + ".ascnet-rollback.tmp", ".ascnet-copy-0f.tmp", BUNDLE + ".ascnet-backup.meta.0f.tmp"):
+            (self.matrix / name).write_text("partial")
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("modded", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+        for name in (BUNDLE + ".ascnet-tmp", ".ascnet-copy-0f.tmp"):
+            (self.matrix / name).write_text("partial")
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+
+    def test_restore_without_any_applied_mod_succeeds(self):
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+
+    def test_restore_without_a_usable_backup_says_what_to_do(self):
+        self.target.write_text("modded")
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(modctl.RESTORE_FAILED, result.stderr.strip().splitlines()[-1])
+        self.assertEqual("modded", self.target.read_text())
+
+
+class LegacyLuaFolderTests(unittest.TestCase):
+    def test_second_install_never_takes_the_mod_for_the_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staging = root / "staging"
+            staging.mkdir()
+            (staging / "a.lua").write_text("mod")
+            game = root / "Matrix"
+            with patch.object(modctl, "STAGING", str(staging)), patch.object(modctl, "target_root", return_value=str(game)):
+                for _ in range(2):
+                    result = subprocess.run(["sh", "-c", install_script(PACKAGE)], capture_output=True, text=True)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("mod", (game / "a.lua").read_text())
+                self.assertFalse(Path(str(game) + ".ascnet-backup").exists())
+                result = subprocess.run(["sh", "-c", remove_script(PACKAGE)], capture_output=True, text=True)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertFalse(game.exists())
+                self.assertEqual(["staging"], sorted(p.name for p in root.iterdir()))
+
+    def test_original_folder_comes_back_after_repeated_installs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staging = root / "staging"
+            staging.mkdir()
+            (staging / "a.lua").write_text("mod")
+            game = root / "Matrix"
+            game.mkdir()
+            (game / "a.lua").write_text("original")
+            with patch.object(modctl, "STAGING", str(staging)), patch.object(modctl, "target_root", return_value=str(game)):
+                for _ in range(2):
+                    subprocess.run(["sh", "-c", install_script(PACKAGE)], check=True)
+                subprocess.run(["sh", "-c", remove_script(PACKAGE)], check=True)
+            self.assertEqual("original", (game / "a.lua").read_text())
+
+
+class StopAndShizukuTests(unittest.TestCase):
+    def test_stop_waits_for_a_slow_game_and_asks_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            count = Path(directory) / "count"
+            count.write_text("0")
+            fakes = (f"pidof() {{ n=$(cat '{count}'); echo $((n + 1)) > '{count}'; [ \"$n\" -lt 35 ]; }}; "
+                     f"am() {{ echo \"$*\" >> '{directory}/am'; }}; sleep() {{ :; }}; ")
+            result = subprocess.run(["sh", "-c", fakes + stop_package_script(PACKAGE)], capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(2, len((Path(directory) / "am").read_text().splitlines()))
+            count.write_text("-1000")
+            result = subprocess.run(["sh", "-c", fakes + stop_package_script(PACKAGE)], capture_output=True, text=True)
+            self.assertEqual(20, result.returncode)
+            self.assertIn("Close PGR before changing MODs.", result.stderr)
+
+    def test_shizuku_refusal_before_the_command_started_is_retried_once(self):
+        marker = "__ASCNET_EXIT_" + "a" * 32 + "__:"
+        refused = subprocess.CompletedProcess([], 1, "", "Server is not running\n")
+        done = subprocess.CompletedProcess([], 0, "ok\n" + marker + "0\n", "")
+        client = RishClient("rish")
+        with patch("modctl.secrets.token_hex", return_value="a" * 32), \
+             patch.object(RishClient, "_invoke", side_effect=[refused, done]) as invoke, \
+             patch.object(RishClient, "connect") as connect:
+            self.assertEqual("ok", client.run("install", verify_exit=True))
+        self.assertEqual(1, connect.call_count)
+        self.assertEqual(2, invoke.call_count)
+
+    def test_shizuku_gone_mid_command_names_shizuku_and_does_not_repeat_the_command(self):
+        lost = subprocess.CompletedProcess([], 1, "partial output\n", "binder died\n")
+        client = RishClient("rish")
+        with patch.object(RishClient, "_invoke", return_value=lost) as invoke, \
+             patch.object(RishClient, "connect", side_effect=ShizukuUnavailable("Shizuku is not running; open Shizuku and start it")):
+            with self.assertRaisesRegex(ShizukuUnavailable, "Shizuku is not running"):
+                client.run("install", verify_exit=True)
+        self.assertEqual(1, invoke.call_count)
+        with patch.object(RishClient, "_invoke", return_value=lost) as invoke, patch.object(RishClient, "connect"), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "rish exit 1"):
+                client.run("install", verify_exit=True)
+        self.assertEqual(1, invoke.call_count)
+
+    def test_script_failure_reason_reaches_the_error(self):
+        marker = "__ASCNET_EXIT_" + "a" * 32 + "__:"
+        failed = subprocess.CompletedProcess([], 0, marker + "28\n", "detail\n" + modctl.NO_SPACE.format(12) + "\n")
+        with patch("modctl.secrets.token_hex", return_value="a" * 32), patch.object(RishClient, "_invoke", return_value=failed), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError) as raised:
+                RishClient("rish").run("install", verify_exit=True)
+        self.assertEqual(modctl.NO_SPACE.format(12) + " (rish command failed with exit 28)", str(raised.exception))
+
+    def test_preload_stage_checks_space_discards_the_old_build_and_records_the_index(self):
+        matrix = "b" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            official = root / "preload" / BUNDLE
+            official.parent.mkdir()
+            official.write_bytes(b"official")
+            staging = root / "source"
+            partner = Mock()
+            with patch.object(modctl, "SOURCE_STAGING", str(staging)):
+                with patch("modctl.shutil.disk_usage", return_value=Mock(free=1024)):
+                    with self.assertRaisesRegex(RuntimeError, "No space left for MODs"):
+                        modctl.stage_preload_mod_source(partner, PACKAGE, official, matrix)
+                self.assertIn(f"/bundles/{BUNDLE}'", partner.run.call_args[0][0])
+                self.assertFalse((staging / BUNDLE).exists())
+                staged = modctl.stage_preload_mod_source(partner, PACKAGE, official, matrix)
+                self.assertEqual(b"official", Path(staged).read_bytes())
+                self.assertEqual(matrix + "\n", (staging / (BUNDLE + ".index-sha1")).read_text())
+                self.assertEqual(sorted([BUNDLE, BUNDLE + ".index-sha1"]), sorted(p.name for p in staging.iterdir()))
+                with self.assertRaises(ValueError):
+                    modctl.stage_preload_mod_source(partner, PACKAGE, official, "not-a-sha")
+
+    def test_damaged_classic_lobby_copy_is_removed_and_rebuilt(self):
+        partner = Mock()
+        partner.run.side_effect = [modctl.CLASSIC_MATRIX, "", RuntimeError("stop here")]
+        with patch.dict(os.environ, {"CRADLE_CLIENT_SETUP": ""}):
+            with self.assertRaisesRegex(RuntimeError, "launcher runtime"):
+                modctl.prepare_classic_lobby(partner, modctl.CLASSIC_PACKAGE)
+        status = partner.run.call_args_list[1][0][0]
+        self.assertIn("else rm -rf", status)
+        self.assertIn("/.classic-lobby-*", status)
 
 
 if __name__ == "__main__":

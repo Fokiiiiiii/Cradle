@@ -30,6 +30,41 @@ DETECTOR_SHARED = "/sdcard/Download/InfiniteLoop/moddetect-aarch64"
 DETECTOR_EXECUTABLE = "/data/local/tmp/infinite-loop-moddetect"
 PGR_RUNNING = "PGR_RUNNING"
 
+# User-facing failures of the MOD scripts (the launcher maps them by substring: keep them stable).
+NO_SPACE = "No space left for MODs: free up at least {} MB of storage and try again."
+MISSING_BUILD = "The prepared MOD file is missing or empty; apply MODs again."
+STALE_BUILD = "The prepared MOD files are for another game version; apply MODs again."
+MISSING_GAME_FILE = "The game Lua file is missing; open the game and finish its data download, then try again."
+MISSING_DETECTOR = "The MOD checker is missing; apply MODs again."
+COPY_FAILED = "Copying the MOD file failed; check free storage and try again."
+RESTORE_FAILED = ("Could not restore the original game file: its saved copy is missing, damaged or from another game version. "
+                  "Repair the game files, then try again.")
+SPACE_MARGIN_KIB = 64 * 1024
+
+# Shell helpers for the device scripts. Android's sh (mksh) has 32-bit arithmetic, so sizes are counted in KiB.
+# mod_space fails with NO_SPACE when a folder's file system has less than $1 KiB free; it never blocks when stat cannot tell.
+SHELL_HELPERS = (
+    "mod_space() { want=$1; free=$(stat -f -c '%a %S' \"$2\" 2>/dev/null) || return 0; set -- $free; "
+    "[ \"$#\" -eq 2 ] || return 0; case \"$1$2\" in ''|*[!0-9]*) return 0;; esac; "
+    # 10 or more digits of free blocks is far more than any MOD needs, and would not fit the arithmetic.
+    "case \"$1\" in ??????????*) return 0;; esac; case \"$2\" in ??????*) return 0;; esac; [ \"$2\" -gt 0 ] || return 0; "
+    "if [ \"$2\" -ge 1024 ]; then unit=$(( $2 / 1024 )); [ \"$1\" -ge $(( (want + unit - 1) / unit )) ] && return 0; have=$(( $1 * unit )); "
+    "else per=$(( 1024 / $2 )); [ \"$1\" -ge $(( want * per )) ] && return 0; have=$(( $1 / per )); fi; "
+    "echo \"" + NO_SPACE.format("$(( (want - have) / 1024 + 1 ))") + "\" >&2; exit 28; }; "
+    "mod_kib() { size=$(stat -c %s \"$1\") || return 1; echo $(( size / 1024 + 1 )); }; "
+    "mod_index() { if [ -f \"$1/index\" ]; then file=\"$1/index\"; else file=\"$1/InPkgIndex\"; fi; "
+    "sum=$(sha1sum \"$file\") || return 1; echo \"${sum%% *}\"; }; "
+)
+
+
+def shell_fail(message: str) -> str:
+    return "{ echo " + shlex.quote(message) + " >&2; exit 1; }"
+
+
+def index_stamp(bundle_name: str) -> str:
+    """SHA-1 of the game index the staged original came from: an install refuses a build made for another index."""
+    return f"{SOURCE_STAGING}/{bundle_name}.index-sha1"
+
 
 def target_root(package_name: str) -> str:
     if not PACKAGE.fullmatch(package_name):
@@ -52,12 +87,17 @@ def probe_script(package_name: str) -> str:
 def install_script(package_name: str) -> str:
     root = target_root(package_name)
     backup = root + ".ascnet-backup"
+    # The game ships without this folder. The marker remembers that, so a second install never takes the MOD for the original.
+    absent = root + ".ascnet-absent"
+    incoming = root + ".ascnet-tmp"
     return (
         "set -eu; "
         f"test -d '{STAGING}'; "
-        f"if [ ! -d '{backup}' ] && [ -d '{root}' ]; then mv '{root}' '{backup}'; else rm -rf '{root}'; fi; "
-        f"mkdir -p '{root}'; "
-        f"cp -R '{STAGING}/.' '{root}/'"
+        f"if [ ! -d '{backup}' ] && [ ! -e '{absent}' ]; then "
+        f"if [ -d '{root}' ]; then mv '{root}' '{backup}'; else : > '{absent}'; fi; fi; "
+        f"rm -rf '{incoming}'; mkdir -p '{incoming}'; "
+        f"cp -R '{STAGING}/.' '{incoming}/'; "
+        f"rm -rf '{root}'; mv '{incoming}' '{root}'"
     )
 
 
@@ -66,8 +106,10 @@ def remove_script(package_name: str) -> str:
     backup = root + ".ascnet-backup"
     return (
         "set -eu; "
+        f"rm -rf '{root}.ascnet-tmp'; "
         f"rm -rf '{root}'; "
-        f"if [ -d '{backup}' ]; then mv '{backup}' '{root}'; fi"
+        f"if [ -d '{backup}' ]; then mv '{backup}' '{root}'; fi; "
+        f"rm -f '{root}.ascnet-absent'"
     )
 
 
@@ -94,8 +136,10 @@ def stop_package_script(package_name: str) -> str:
     return (
         f"if pidof '{package_name}' >/dev/null 2>&1; then "
         f"am force-stop '{package_name}'; "
-        'i=0; while [ "$i" -lt 20 ]; do '
+        # A slow phone can take a few seconds to end the game: wait up to 5 s and ask once more halfway.
+        'i=0; while [ "$i" -lt 50 ]; do '
         f"if ! pidof '{package_name}' >/dev/null 2>&1; then exit 0; fi; "
+        f'if [ "$i" -eq 20 ]; then am force-stop \'{package_name}\'; fi; '
         "sleep 0.1; i=$((i + 1)); "
         "done; "
         "echo 'Close PGR before changing MODs.' >&2; exit 20; fi"
@@ -188,6 +232,8 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
     temporary = target + ".ascnet-tmp"
     return (
         f"rm -f '{rollback_temp}' '{temporary}'; "
+        # Copies the detector was writing when it was killed (backup and restore write a temporary file, then rename it).
+        f"rm -f '{root}'/.ascnet-copy-*.tmp '{target}'.ascnet-backup.meta.*.tmp; "
         f"if [ -e '{rollback}' ] || [ -L '{rollback}' ]; then "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"if [ -f '{rollback}' ] && [ ! -L '{rollback}' ] && cmp -s '{target}' '{rollback}'; then "
@@ -198,21 +244,31 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
 
 
 def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None, classic_verified: bool = False) -> str:
+    built = source is None
     source = source or f"{BUNDLE_STAGING}/{bundle_name}"
     target = bundle_target(package_name, bundle_name)
     temporary = target + ".ascnet-tmp"
     rollback = target + ".ascnet-rollback"
     rollback_temp = rollback + ".tmp"
-    root = f"/sdcard/Android/data/{package_name}/files/document/matrix"
+    root = os.path.dirname(target)
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
+    stamp = index_stamp(bundle_name)
     return (
-        "set -eu; " + stopped_script(package_name)
-        + f"test -f '{source}'; "
-        f"test -f '{target}'; "
-        f"test -x '{DETECTOR_EXECUTABLE}'; "
+        "set -eu; " + SHELL_HELPERS + stopped_script(package_name)
+        + f"test -s '{source}' || {shell_fail(MISSING_BUILD)}; "
+        f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; "
+        f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
+        # A build made before the game updated its files must never replace the new ones.
+        + (f"expected=$(cat '{stamp}' 2>/dev/null || true); actual=$(mod_index '{root}' || true); "
+           f"if [ -z \"$expected\" ] || [ \"$expected\" != \"$actual\" ]; then {shell_fail(STALE_BUILD)}; fi; " if built else "")
         + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX if classic_verified else matrix_sha}'; """ if matrix_sha or classic_verified else "")
         + recover_bundle_script(target, root, cache, bundle_name)
-        + f"cp -f '{source}' '{temporary}'; "
+        # Room for the new file, the rollback copy and the detector's backup of the original.
+        + f"source_kib=$(mod_kib '{source}'); target_kib=$(mod_kib '{target}'); "
+        f"mod_space $((source_kib + 2 * target_kib + {SPACE_MARGIN_KIB})) '{root}'; "
+        f"trap \"rm -f '{temporary}' '{rollback_temp}'\" EXIT; "
+        f"cp -f '{source}' '{temporary}'; "
+        f"cmp -s '{source}' '{temporary}' || {shell_fail(COPY_FAILED)}; "
         f"chmod o+r '{temporary}'; "
         f"case \"$(stat -c %a '{temporary}')\" in *[4567]) ;; *) exit 1 ;; esac; "
         f"'{DETECTOR_EXECUTABLE}' --verify '{temporary}'; "
@@ -258,19 +314,34 @@ def preload_mod_source(partner, package_name: str, bundle_name: str) -> tuple[Pa
     return folder / relative, matrix_sha
 
 
-def stage_preload_mod_source(partner, package_name: str, source: Path) -> str:
-    partner.run("set -eu; " + stopped_script(package_name), verify_exit=True)
+def stage_preload_mod_source(partner, package_name: str, source: Path, matrix_sha: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", matrix_sha):
+        raise ValueError("invalid matrix index SHA-1")
+    bundle_target(package_name, source.name)
+    partner.run("set -eu; " + stopped_script(package_name) + discard_staged_script(source.name), verify_exit=True)
     target = Path(SOURCE_STAGING) / source.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as staging:
+    size = source.stat().st_size
+    if size <= 0:
+        raise RuntimeError(MISSING_BUILD)
+    free = shutil.disk_usage(target.parent).free
+    needed = 3 * size + SPACE_MARGIN_KIB * 1024
+    if free < needed:
+        raise RuntimeError(NO_SPACE.format((needed - free) // (1024 * 1024) + 1))
+    write_staged(target, lambda temporary: shutil.copyfile(source, temporary))
+    write_staged(Path(index_stamp(source.name)), lambda temporary: temporary.write_text(matrix_sha + "\n", encoding="ascii"))
+    return str(target)
+
+
+def write_staged(target: Path, fill) -> None:
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".cradle-stage-", delete=False) as staging:
         temporary = Path(staging.name)
     try:
-        shutil.copyfile(source, temporary)
+        fill(temporary)
         temporary.chmod(0o660)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
-    return str(target)
 
 
 def prepare_classic_lobby(partner, package_name: str) -> bool:
@@ -288,7 +359,9 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
     target = f"{root}/classic-lobby-1824259-isolated"
     status = partner.run(
         f"set -eu; test ! -L '{root}'; test ! -L '{target}'; "
-        f"if [ -e '{target}' ]; then cd '{target}'; sha256sum -c SHA256SUMS >/dev/null; printf ready; fi",
+        # A copy damaged by a kill or a full disk is removed here and prepared again below, instead of failing every time.
+        f"if [ -e '{target}' ]; then if (cd '{target}' && sha256sum -c SHA256SUMS >/dev/null 2>&1); then printf ready; "
+        f"else rm -rf '{target}'; fi; fi; rm -rf '{root}'/.classic-lobby-*",
         verify_exit=True,
     ).strip()
     if status == "ready":
@@ -325,26 +398,46 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
     return bool(result and result[0] == matrix)
 
 
+def discard_staged_script(bundle_name: str) -> str:
+    """Drops the last build, its index stamp and temporary files left by a killed stage or build of this bundle."""
+    stamp = index_stamp(bundle_name)
+    return (
+        f"rm -f '{BUNDLE_STAGING}/{bundle_name}' '{stamp}' '{stamp}.tmp' "
+        f"'{BUNDLE_STAGING}'/.{bundle_name}.*.tmp '{SOURCE_STAGING}'/.ascnet-copy-*.tmp '{SOURCE_STAGING}'/.cradle-stage-*; "
+    )
+
+
 def stage_bundle_script(package_name: str, bundle_name: str) -> str:
     target = bundle_target(package_name, bundle_name)
     staged = f"{SOURCE_STAGING}/{bundle_name}"
-    root = f"/sdcard/Android/data/{package_name}/files/document/matrix"
+    root = os.path.dirname(target)
+    stamp = index_stamp(bundle_name)
     return (
-        "set -eu; " + stopped_script(package_name)
-        + f"test -f '{target}'; "
-        f"mkdir -p '{SOURCE_STAGING}'; "
-        f"'{DETECTOR_EXECUTABLE}' --stage-original '{root}' '{bundle_name}' '{staged}'"
+        "set -eu; " + SHELL_HELPERS + stopped_script(package_name)
+        + f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; "
+        f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
+        + discard_staged_script(bundle_name)
+        + f"mkdir -p '{SOURCE_STAGING}'; "
+        # Room for the original copy, the build and the builder's temporary file.
+        f"target_kib=$(mod_kib '{target}'); mod_space $((3 * target_kib + {SPACE_MARGIN_KIB})) '{SOURCE_STAGING}'; "
+        f"index=$(mod_index '{root}'); "
+        f"'{DETECTOR_EXECUTABLE}' --stage-original '{root}' '{bundle_name}' '{staged}'; "
+        f"test -s '{staged}' || {shell_fail(COPY_FAILED)}; "
+        f"printf '%s\\n' \"$index\" > '{stamp}.tmp'; mv -f '{stamp}.tmp' '{stamp}'"
     )
 
 
 def remove_bundle_script(package_name: str, bundle_name: str) -> str:
     target = bundle_target(package_name, bundle_name)
-    root = f"/sdcard/Android/data/{package_name}/files/document/matrix"
+    root = os.path.dirname(target)
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
     return (
-        "set -eu; " + stopped_script(package_name)
+        "set -eu; " + SHELL_HELPERS + stopped_script(package_name)
+        + f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
         + recover_bundle_script(target, root, cache, bundle_name)
-        + f"'{DETECTOR_EXECUTABLE}' --restore-backup '{root}' '{bundle_name}'"
+        + f"if [ -f '{target}' ]; then target_kib=$(mod_kib '{target}'); mod_space $((target_kib + {SPACE_MARGIN_KIB})) '{root}'; fi; "
+        # The detector restores only a saved copy that matches the current game index, never an older game version's file.
+        + f"'{DETECTOR_EXECUTABLE}' --restore-backup '{root}' '{bundle_name}' || {shell_fail(RESTORE_FAILED)}"
     )
 
 
@@ -515,9 +608,10 @@ class RishClient:
                 time.sleep(delay)
         raise ShizukuUnavailable(reason)
 
-    def run(self, script: str, redact: bool = False, verify_exit: bool = False, timeout: int = 300) -> str:
+    def run(self, script: str, redact: bool = False, verify_exit: bool = False, timeout: int = 300, *, _retried: bool = False) -> str:
         env = os.environ.copy()
         env["RISH_APPLICATION_ID"] = "com.termux"
+        original = script
         nonce = secrets.token_hex(16) if verify_exit else None
         if nonce:
             script = f"sh -c {shlex.quote(script)}; status=$?; printf '\\n__ASCNET_EXIT_{nonce}__:%s\\n' \"$status\""
@@ -529,6 +623,15 @@ class RishClient:
         except subprocess.TimeoutExpired as error:
             raise RuntimeError(f"rish timed out after {error.timeout}s; stdout: {safe(error.stdout)!r}; stderr: {safe(error.stderr)!r}") from None
         stdout, stderr = result.stdout or "", result.stderr or ""
+        if result.returncode != 0 and nonce and "__ASCNET_EXIT_" not in stdout + stderr:
+            # rish ended before the command reported completion (Shizuku stopped or lost Termux's permission, often
+            # during a long MOD build). Name that cause instead of a bare exit code: connect() raises ShizukuUnavailable
+            # when Shizuku still does not answer. Shizuku refusing the call means the command never started, so it is
+            # safe to send it once more.
+            refused = re.search(r"(?i)server is not running|not authorized|securityexception", stdout + "\n" + stderr)
+            self.connect()
+            if refused and not _retried:
+                return self.run(original, redact, verify_exit, timeout, _retried=True)
         if result.returncode != 0:
             stderr = safe(stderr)
             if stderr:
@@ -559,7 +662,10 @@ class RishClient:
             if not re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", status) or int(status) > 255:
                 fail("rish command completion status is invalid")
             if status != "0":
-                fail(f"rish command failed with exit {status}")
+                # The command's last error line says why (scripts print a plain reason before exiting).
+                reasons = [line.strip() for line in safe(stderr).splitlines() if line.strip()]
+                reason = reasons[-1][:500] if reasons else ""
+                fail(f"{reason} (rish command failed with exit {status})" if reason else f"rish command failed with exit {status}")
         stderr = safe(stderr)
         if stderr and not redact:
             print(stderr, file=sys.stderr, end="" if stderr.endswith("\n") else "\n")
@@ -649,7 +755,7 @@ def main() -> int:
                 compatible = preload_mod_source(partner, args.package, args.bundle)
                 if compatible:
                     base, matrix = compatible
-                    staged = stage_preload_mod_source(partner, args.package, base)
+                    staged = stage_preload_mod_source(partner, args.package, base, matrix)
                     script = install_bundle_script(args.package, args.bundle, source=staged, matrix_sha=matrix)
                 else:
                     script = remove_bundle_script(args.package, args.bundle)
@@ -668,7 +774,7 @@ def main() -> int:
             partner = connected_client(args.rish, args.verified)
             compatible = preload_mod_source(partner, args.package, args.bundle)
             if compatible:
-                stage_preload_mod_source(partner, args.package, compatible[0])
+                stage_preload_mod_source(partner, args.package, compatible[0], compatible[1])
             else:
                 partner.run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))

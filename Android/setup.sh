@@ -684,7 +684,14 @@ guest_install() (
     local payload=$1 previous=$2 stage new_venv=
     mkdir -p "$base"
     exec 9>"$base/run.lock"
-    flock -n 9 || die 'The server is running or being installed.'
+    if ! flock -n 9; then
+        # A concurrent install or start cannot get here (the Termux side holds the runtime lock), so the holder is a server
+        # whose Termux session was closed: without this, every update would end as "busy" until the phone restarts.
+        control=/mnt/infinite-loop-control
+        [[ -d $control ]] || die 'The server is running or being installed.'
+        take_over_run_lock 'The server is running or being installed.'
+        rm -f -- "$control/runtime-state"
+    fi
     stage=/mnt/infinite-loop-stage
     cleanup_guest_install() {
         local code=$?
@@ -816,30 +823,33 @@ stop_child() {
     fi
 }
 
+# Called with run.lock open on fd 9 and held by someone else. Install, start, relay-only and maintenance each take the
+# Termux-side runtime lock before entering the guest, and only one of them runs at a time, so a server still holding
+# run.lock was left behind when Android closed its Termux session. Ask it to stop and take over; $1 is the refusal if it
+# does not let go in time.
+take_over_run_lock() {
+    printf 'Stopping the server left running by a closed Termux session.\n' >&2
+    trace_clock
+    local takeover_began=$trace_us request=
+    trace stop "run.lock is held by an earlier server (a closed Termux session): asking it to stop (takeover)"
+    printf 'takeover\n' > "$control/stop"
+    flock -w "${INFINITE_LOOP_TAKEOVER_SECONDS:-60}" 9 || die "$1"
+    elapsed_since "$takeover_began"
+    # A stop the player asked for meanwhile empties the file: it stays, and a start then ends at once. The old server
+    # usually removes the file as it exits, so it may be gone (and reading a missing file would end this command).
+    [[ ! -s $control/stop ]] || read -r request < "$control/stop" || true
+    trace stop "the earlier server let go of run.lock after $elapsed_ms ms; stop request now:" \
+        "$( [[ -e $control/stop ]] && echo "present (${request:-empty: the player asked to stop})" || echo absent)"
+    [[ $request != takeover ]] || rm -f -- "$control/stop"
+}
+
 runtime_control() {
     control=/mnt/infinite-loop-control
     logs=/mnt/infinite-loop-logs
     [[ -d $logs ]] || logs=$base
     mkdir -p "$base"
     exec 9>"$base/run.lock"
-    if ! flock -n 9; then
-        # Only one Termux-side start runs at a time (it holds the runtime lock), so a server still holding this lock was
-        # left behind when Android closed its Termux session. Ask it to stop and take over instead of refusing to start.
-        printf 'Stopping the server left running by a closed Termux session.\n' >&2
-        trace_clock
-        local takeover_began=$trace_us
-        trace stop "run.lock is held by an earlier server (a closed Termux session): asking it to stop (takeover)"
-        printf 'takeover\n' > "$control/stop"
-        flock -w "${INFINITE_LOOP_TAKEOVER_SECONDS:-60}" 9 || die 'Already running.'
-        elapsed_since "$takeover_began"
-        # A stop the player asked for meanwhile empties the file: it stays, and this start then ends at once. The old server
-        # usually removes the file as it exits, so it may be gone (and reading a missing file would end this start).
-        local request=
-        [[ ! -s $control/stop ]] || read -r request < "$control/stop" || true
-        trace stop "the earlier server let go of run.lock after $elapsed_ms ms; stop request now:" \
-            "$( [[ -e $control/stop ]] && echo "present (${request:-empty: the player asked to stop})" || echo absent)"
-        [[ $request != takeover ]] || rm -f -- "$control/stop"
-    fi
+    if ! flock -n 9; then take_over_run_lock 'Already running.'; fi
     rm -f -- "$control/runtime-state" "$control/account-recovered"
     trace guest "app $app ($( [[ -s $app/.runtime-verified ]] && echo verified at install || echo not verified yet));" \
         "logs in $logs$( [[ $logs == "$base" ]] && echo ' (shared folder not mounted)' || true)"
@@ -1903,7 +1913,7 @@ case ${1:-} in
         system_bind=()
         bind_system "$(realpath "$stage/system")"
         proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" \
-            --bind "$stage:/mnt/infinite-loop-stage" \
+            --bind "$stage:/mnt/infinite-loop-stage" --bind "$control:/mnt/infinite-loop-control" \
             --bind "$payload:/tmp/server-arm64.tar.gz" \
             --bind "$stage/builder:/mnt/mod-builder" \
             "${debs[@]}" \

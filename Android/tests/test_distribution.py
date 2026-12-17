@@ -103,6 +103,7 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         if name == "wait_listening":
             helpers += "\n" + re.search(r"(?ms)^nap\(\) \{\n.*?^\}", setup).group()
         if name in ("guest_install", "runtime_control"):
+            helpers += "\n" + re.search(r"(?ms)^take_over_run_lock\(\) \{\n.*?^\}", setup).group()
             helpers = helpers.replace("/mnt/", "$root/mnt/")
         if name == "install_guest_packages":
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
@@ -305,6 +306,54 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
             stuck_result = self.run_setup_helper("runtime_control", stuck)
             self.assertNotEqual(0, stuck_result.returncode)
             self.assertIn("Already running.", stuck_result.stderr)
+
+    def test_an_install_takes_over_from_a_server_whose_termux_session_was_closed(self):
+        # The update and the first install hold the Termux-side runtime lock, so a run.lock holder is a server left behind
+        # by a closed Termux session: without a takeover every update ended as "busy" until the phone restarted.
+        with tempfile.TemporaryDirectory() as root:
+            prelude = """
+die() { echo "$*" >&2; exit 1; }
+install_guest_packages() { echo installing; exit 0; }
+base=$root/base
+mkdir -p "$root/mnt/infinite-loop-control" "$base"
+"""
+            body = f"root={root}" + prelude + """
+printf 'local\\n' > "$root/mnt/infinite-loop-control/runtime-state"
+( exec 9>"$base/run.lock"; flock 9; while [[ ! -e $root/mnt/infinite-loop-control/stop ]]; do sleep .1; done; rm -f "$root/mnt/infinite-loop-control/stop" ) &
+orphan=$!
+sleep .3
+guest_install /tmp/payload "$base/app"
+kill -0 "$orphan" 2>/dev/null && echo "orphan still running" || true
+[[ ! -e $root/mnt/infinite-loop-control/stop ]] && echo "stop request cleared"
+[[ ! -e $root/mnt/infinite-loop-control/runtime-state ]] && echo "runtime state cleared"
+"""
+            result = self.run_setup_helper("guest_install", body)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("installing", result.stdout)
+            self.assertNotIn("orphan still running", result.stdout)
+            self.assertIn("stop request cleared", result.stdout)
+            self.assertIn("runtime state cleared", result.stdout)
+            self.assertIn("closed Termux session", result.stderr)
+            # A holder that never lets go is still refused with the busy message, after a bounded wait.
+            stuck = f"root={root}/stuck" + prelude + """
+( exec 9>"$base/run.lock"; flock 9; sleep 5 ) &
+sleep .3
+INFINITE_LOOP_TAKEOVER_SECONDS=1 guest_install /tmp/payload "$base/app"
+"""
+            stuck_result = self.run_setup_helper("guest_install", stuck)
+            self.assertNotEqual(0, stuck_result.returncode)
+            self.assertIn("The server is running or being installed.", stuck_result.stderr)
+            self.assertNotIn("installing", stuck_result.stdout)
+            # A free run.lock installs at once, with no stop request written.
+            free = f"root={root}/free" + prelude + """
+guest_install /tmp/payload "$base/app"
+[[ -e $root/mnt/infinite-loop-control/stop ]] && echo "stop requested" || true
+"""
+            free_result = self.run_setup_helper("guest_install", free)
+            self.assertEqual(0, free_result.returncode, free_result.stderr)
+            self.assertIn("installing", free_result.stdout)
+            self.assertNotIn("stop requested", free_result.stdout)
+            self.assertNotIn("closed Termux session", free_result.stderr)
 
     def test_the_guest_never_runs_termux_programs(self):
         # proot-distro puts Termux's bin directory on the guest PATH; a Termux python3 there cannot run in Ubuntu.

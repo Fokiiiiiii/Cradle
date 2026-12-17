@@ -944,6 +944,9 @@ public final class MainActivity extends Activity {
             .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
             .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(collectingClientLog)
             .add(exportPhase).add(exportStep)
+            // Installs finish behind the installer's dialog without onStart: the buttons that wait on them must follow.
+            .add(installed(Dependencies.Kind.SHIZUKU.packageName)).add(InstallResultReceiver.pending(this))
+            .add(installed(TERMUX_PACKAGE)).add(packageDisabled(TERMUX_PACKAGE))
             .toString();
     }
 

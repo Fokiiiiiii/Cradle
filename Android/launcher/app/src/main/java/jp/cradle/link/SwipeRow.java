@@ -12,7 +12,8 @@ import android.widget.TextView;
 
 final class SwipeRow extends FrameLayout {
     private static final int ACTION_DP = 88;
-    private static final int SWIPE_ACTION = View.generateViewId();
+    // A resource id: TalkBack lists only custom actions with one, and a small generated id can collide with ACTION_FOCUS.
+    private static final int SWIPE_ACTION = R.id.swipe_action;
 
     private final FrameLayout front;
     private final int actionWidth;

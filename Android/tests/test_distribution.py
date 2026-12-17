@@ -99,6 +99,22 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
             helpers = helpers.replace("/mnt/", "$root/mnt/").replace("/var/lib/", "$root/var/lib/")
         return subprocess.run([bash, "-c", "set -e\n" + helpers + "\n" + body], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
 
+    def test_the_guest_never_runs_termux_programs(self):
+        # proot-distro puts Termux's bin directory on the guest PATH; a Termux python3 there cannot run in Ubuntu.
+        with tempfile.TemporaryDirectory() as termux:
+            fake = Path(termux) / "python3"
+            fake.write_text("#!/bin/sh\necho termux >&2\nexit 127\n", encoding="utf-8")
+            fake.chmod(0o755)
+            setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+            entry = setup.index("if [[ ${1:-} == --guest ]]; then")
+            prefix = setup[entry:setup.index("\n    base=", entry)]
+            script = prefix.replace("if [[ ${1:-} == --guest ]]; then\n    shift", "", 1) + '\ncommand -v python3\n'
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                    env={**os.environ, "PATH": f"{termux}:{os.environ['PATH']}"})
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertNotIn(termux, result.stdout)
+        self.assertIn("hash -r", setup[setup.index("install_guest_packages() ("):setup.index('rows=$(python3 - "$repo"')])
+
     def test_starting_needs_free_storage_and_says_how_much(self):
         prelude = 'die() { echo "$*" >&2; exit 1; }\nbase=/data\n'
         fake_df = 'df() {{ printf "%s\\n" "Filesystem 1024-blocks Used Available Capacity Mounted" "/dev/x 9999999 1 {kb} 1% /data"; }}\n'

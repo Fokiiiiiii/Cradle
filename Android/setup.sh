@@ -157,6 +157,7 @@ install_guest_packages() (
         apt-get "${apt[@]}" update
         read -r -a roots < "$repo/install-roots.txt"
         DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --reinstall --no-install-recommends "${roots[@]}"
+        hash -r
     fi
     rows=$(python3 - "$repo" <<'PY'
 import hashlib, json, sys
@@ -737,6 +738,9 @@ guest_maintenance() (
 
 if [[ ${1:-} == --guest ]]; then
     shift
+    # proot-distro adds Termux's bin directory to the guest PATH. Termux's own python3 cannot run inside Ubuntu,
+    # and bash would remember its path before apt installs Ubuntu's, so the guest uses Ubuntu's directories only.
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     base="$HOME/.local/share/infinite-loop"
     app=${INFINITE_LOOP_APP:-$base/server}
     case "$1" in

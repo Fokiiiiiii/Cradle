@@ -243,10 +243,9 @@ final class AppUpdater {
         try {
             PackageInstaller installer = context.getPackageManager().getPackageInstaller();
             SharedPreferences official = context.getSharedPreferences("official-apk", Context.MODE_PRIVATE);
-            ApkResourceSwap.Job swap = ApkResourceSwap.get(context);
-            int saved = official.getInt("session", -1), held = swap == null ? -1 : swap.sessionId();
+            int saved = official.getInt("session", -1);
             for (PackageInstaller.SessionInfo info : installer.getMySessions()) {
-                if (!orphanSession(info.getSessionId(), info.isSealed(), liveGameSession.get(), saved, held)) continue;
+                if (!orphanSession(info.getSessionId(), info.isSealed(), liveGameSession.get(), saved)) continue;
                 try {
                     installer.abandonSession(info.getSessionId());
                 } catch (SecurityException | IllegalStateException ignored) { }
@@ -257,26 +256,21 @@ final class AppUpdater {
         }
     }
 
-    static boolean orphanSession(int id, boolean sealed, int live, int saved, int held) {
-        return !sealed && id != live && id != saved && id != held;
+    static boolean orphanSession(int id, boolean sealed, int live, int saved) {
+        return !sealed && id != live && id != saved;
     }
 
-    static void recoverInstallSession(int id, boolean sealed, int live, int saved, int retired, IntConsumer abandon) throws IOException {
-        if (sealed || (id != retired && (id == live || id == saved))) throw new IOException("An installation is already pending");
+    static void recoverInstallSession(int id, boolean sealed, int live, int saved, IntConsumer abandon) throws IOException {
+        if (sealed || id == live || id == saved) throw new IOException("An installation is already pending");
         abandon.accept(id);
     }
 
     static synchronized int createInstallSession(Context context, String packageName, boolean game) throws IOException {
-        ApkResourceSwap.Job swap = ApkResourceSwap.get(context);
-        boolean replacing = game && swap != null && ApkResourceSwap.AWAIT_APK.equals(swap.phase()) && packageName.equals(swap.packageName());
-        if (swap != null && !replacing && (game || !ApkResourceSwap.RESTORE_FAILED.equals(swap.phase()))) {
-            throw new IOException("An APK replacement is pending");
-        }
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         int saved = context.getSharedPreferences("official-apk", Context.MODE_PRIVATE).getInt("session", -1);
         for (PackageInstaller.SessionInfo previous : installer.getMySessions()) {
             recoverInstallSession(previous.getSessionId(), previous.isSealed(), liveGameSession.get(), saved,
-                replacing ? swap.sessionId() : -1, installer::abandonSession);
+                installer::abandonSession);
         }
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(packageName);

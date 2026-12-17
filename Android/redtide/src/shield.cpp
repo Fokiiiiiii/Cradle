@@ -303,7 +303,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return fn ? fn(vm, reserved) : JNI_VERSION_1_6;
 }
 
-#define FWD(name) extern "C" uintptr_t name(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) { \
+#define FWD(name) extern "C" __attribute__((visibility("default"))) uintptr_t name(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) { \
     return fwd_sym(#name, a, b, c, d, e, f); \
 }
 

@@ -98,6 +98,60 @@ final class LocalSdkApk {
         }
     }
 
+    static void refresh(File source, File target, byte[] router, byte[] shield) throws IOException {
+        try (ZipFile zip = new ZipFile(source)) {
+            boolean anogs = zip.getEntry(RedTidePatcher.LIB_ANOGS) != null;
+            boolean tersafe = zip.getEntry(RedTidePatcher.LIB_TERSAFE) != null;
+            if (router == null || router.length == 0 || shield == null || shield.length == 0
+                    || zip.getEntry(NATIVE_MAIN) == null || zip.getEntry(ORIGINAL_MAIN) == null
+                    || (!anogs && !tersafe)
+                    || (anogs && zip.getEntry(RedTidePatcher.LIB_ANOGS_ORIG) == null)
+                    || (tersafe && zip.getEntry(RedTidePatcher.LIB_TERSAFE_ORIG) == null)) {
+                throw new IOException("Patched ARM64 game libraries are incomplete");
+            }
+            if (ZipCopy.rewrite(source, target, name -> refreshedEntry(name, router, shield))) return;
+            byte[] buffer = new byte[64 * 1024];
+            try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
+                var entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry original = entries.nextElement();
+                    String name = original.getName();
+                    if (NATIVE_MAIN.equals(name)) {
+                        writeStored(output, name, router);
+                    } else if (RedTidePatcher.LIB_ANOGS.equals(name) || RedTidePatcher.LIB_TERSAFE.equals(name)) {
+                        writeStored(output, name, shield);
+                    } else {
+                        ZipEntry entry = new ZipEntry(name);
+                        if (original.getMethod() == ZipEntry.STORED || rawResource(name)) {
+                            entry.setMethod(ZipEntry.STORED);
+                            entry.setSize(original.getSize());
+                            entry.setCompressedSize(original.getSize());
+                            entry.setCrc(original.getCrc());
+                        }
+                        output.putNextEntry(entry);
+                        if (!original.isDirectory()) {
+                            try (InputStream input = zip.getInputStream(original)) {
+                                for (int count; (count = input.read(buffer)) != -1; ) {
+                                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                                    output.write(buffer, 0, count);
+                                }
+                            }
+                        }
+                        output.closeEntry();
+                    }
+                }
+            }
+        }
+    }
+
+    private static List<ZipCopy.Out> refreshedEntry(String name, byte[] router, byte[] shield) {
+        if (NATIVE_MAIN.equals(name)) return List.of(new ZipCopy.Out(name, router, true));
+        if (RedTidePatcher.LIB_ANOGS.equals(name) || RedTidePatcher.LIB_TERSAFE.equals(name)) {
+            return List.of(new ZipCopy.Out(name, shield, true));
+        }
+        return List.of(new ZipCopy.Out(name, null, rawResource(name)));
+    }
+
     private static byte[] revisedConfig(ZipFile archive) throws IOException {
         ZipEntry entry = archive.getEntry(SDK_CONFIG);
         if (entry == null || entry.getSize() <= 0 || entry.getSize() > 256 * 1024) {

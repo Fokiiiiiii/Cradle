@@ -90,7 +90,6 @@ public final class InstallResultReceiver extends BroadcastReceiver {
                 notifyUser(context, confirmation);
             }
         } else {
-            ApkResourceSwap.installFinished(context, id, status);
             if (!clearSession(context, id)) return;
             if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
                 int message = status == PackageInstaller.STATUS_FAILURE_CONFLICT ? R.string.install_conflict : R.string.install_incompatible;

@@ -132,11 +132,11 @@ public final class MainActivity extends Activity {
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private boolean officialApkWorking;
     private boolean localApkWorking;
-    private final Runnable apkResourcePoll = new Runnable() {
+    private final Runnable apkInstallPoll = new Runnable() {
         @Override public void run() {
             if (destroyed || !visible) return;
-            resumeApkResources();
-            if (ApkResourceSwap.get(MainActivity.this) != null) ui.postDelayed(this, 1500);
+            resumePendingGameInstall();
+            if (officialApkState().getInt("session", -1) >= 0) ui.postDelayed(this, 1500);
         }
     };
     private int officialPreparedSession = -1;
@@ -505,17 +505,8 @@ public final class MainActivity extends Activity {
         });
         setContentView(host);
         host.requestApplyInsets();
-        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
-        if (swap != null && screen == Screen.MAIN) {
-            String region = ClientPackages.region(swap.packageName());
-            for (int index = 0; index < REGIONS.length; index++) {
-                if (REGIONS[index].name.equals(region)) {
-                    selectedRegionIndex = index;
-                    break;
-                }
-            }
-            screen = Screen.CLIENT_CHECK;
-        }
+        getSharedPreferences("apk-resource-swap", MODE_PRIVATE).edit().clear().apply();
+        TermuxResultReceiver.clear(this, "jp.cradle.link.APK_RESOURCE_RESULT");
         showAvailableUpdate();
         refreshWizard();
     }
@@ -1029,10 +1020,8 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canInstallAppUpdate() {
-        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
         return !appUpdating && !dependencyBusy && !officialApkWorking && !localApkWorking
-            && (swap == null || ApkResourceSwap.RESTORE_FAILED.equals(swap.phase())) && officialApkState().getInt("session", -1) < 0
-            && !InstallResultReceiver.pending(this);
+            && officialApkState().getInt("session", -1) < 0 && !InstallResultReceiver.pending(this);
     }
 
     private void renderUpdateActions() {
@@ -1198,22 +1187,8 @@ public final class MainActivity extends Activity {
         Button local = w.wide(UiKit.LINK, getString(localApkWorking
             ? R.string.local_apk_preparing : R.string.local_apk_patch),
             () -> chooseGameApks(clientPackage(region), true));
-        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
-        boolean swapBusy = swap != null && !ApkResourceSwap.AWAIT_APK.equals(swap.phase())
-            && !ApkResourceSwap.RESTORE_FAILED.equals(swap.phase());
-        if (swap != null) {
-            int hint = switch (swap.phase()) {
-                case ApkResourceSwap.HOLD -> R.string.apk_resources_holding;
-                case ApkResourceSwap.AWAIT_APK -> R.string.apk_resources_install_needed;
-                case ApkResourceSwap.RESTORE -> R.string.apk_resources_restoring;
-                case ApkResourceSwap.RESTORE_FAILED -> R.string.apk_resources_restore_failed;
-                default -> R.string.apk_resources_held;
-            };
-            content.addView(w.paragraph(getString(hint), pal.sub),
-                w.params(Widgets.MATCH, Widgets.WRAP, 0, 8));
-        }
-        boolean canSelectApk = !busy && !swapBusy && !officialApkWorking && !appUpdating && !dependencyBusy
-            && !InstallResultReceiver.pending(this);
+        boolean canSelectApk = !busy && !officialApkWorking && !appUpdating && !dependencyBusy
+            && officialApkState().getInt("session", -1) < 0 && !InstallResultReceiver.pending(this);
         local.setEnabled(canSelectApk);
         content.addView(local);
         Button official = w.wide(UiKit.LINK, getString(R.string.official_apk_restore),
@@ -1246,7 +1221,7 @@ public final class MainActivity extends Activity {
         int label = region.name.equals(clientCdnWorking)
             ? R.string.client_manage_preload_check : R.string.client_manage_preload_start;
         Button update = w.wide(UiKit.TONAL, getString(label), () -> fetchClientCdn(region));
-        update.setEnabled(!busy && swap == null && !officialApkWorking && !modBusy);
+        update.setEnabled(!busy && officialApkState().getInt("session", -1) < 0 && !officialApkWorking && !modBusy);
         updates.addView(update);
         content.addView(updates);
         scheduleClientCdnProgress();
@@ -1258,19 +1233,8 @@ public final class MainActivity extends Activity {
 
     private void chooseGameApks(String requestedPackage, boolean localPatch) {
         if (officialApkWorking || appUpdating || dependencyBusy || modBusy || clientCdnApplying != null || InstallResultReceiver.pending(this)) return;
-        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
-        String packageName = swap == null ? requestedPackage : swap.packageName();
-        if (swap != null) {
-            if (!ClientPackages.region(packageName).equals(ClientPackages.region(requestedPackage))) {
-                Toast.makeText(this, R.string.apk_resources_other, Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (ApkResourceSwap.RESTORE_FAILED.equals(swap.phase())) {
-                startResourceRestore(swap);
-                return;
-            }
-            if (!ApkResourceSwap.AWAIT_APK.equals(swap.phase())) return;
-        }
+        if (uninstallPromptActive) return;
+        String packageName = requestedPackage;
         int waiting = officialApkState().getInt("session", -1);
         if (waiting >= 0) {
             String waitingPackage = officialApkState().getString("package", "");
@@ -1299,6 +1263,16 @@ public final class MainActivity extends Activity {
         // or when this phone already prepared that game with a certificate the user gave once.
         if (signer.isEmpty()) signer = OfficialApkInstaller.storeSigner(this, packageName);
         if (signer.isEmpty()) signer = officialSigners().getString(packageName, "");
+        if (localPatch) {
+            String installedSigner = OfficialApkInstaller.installedSigner(this, packageName);
+            if (OfficialApkInstaller.matchesLocalSigner(installedSigner)) {
+                List<Uri> own = installedOfficialApks(packageName, installedSigner);
+                if (!own.isEmpty()) {
+                    stageGameApks(packageName, installedSigner, true, own, false);
+                    return;
+                }
+            }
+        }
         if (!signer.isEmpty()) {
             // The official game is already on the phone: patch its own APK files, nothing to find or pick.
             List<Uri> own = localPatch ? installedOfficialApks(packageName, signer) : List.of();
@@ -1446,9 +1420,6 @@ public final class MainActivity extends Activity {
             : (plan.needsUninstall() ? R.string.official_apk_remove_warning : R.string.official_apk_install_confirmation);
         TextView message = w.paragraph(getString(body, plan.packageName()), pal.sub);
         message.setPadding(0, w.dp(12), 0, w.dp(8));
-        if (plan.needsUninstall()) {
-            message.setText(getString(R.string.apk_resources_replace_confirm, plan.packageName()));
-        }
         Dialog dialog = showDialog(getString(plan.localPatch() ? R.string.local_apk_patch : R.string.official_apk_restore), message,
             getString(plan.needsUninstall() ? R.string.official_apk_remove : R.string.official_apk_install), () -> {
                 accepted[0] = startOfficialInstall(plan);
@@ -1475,186 +1446,70 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, R.string.official_apk_package_changed, Toast.LENGTH_LONG).show();
             return false;
         }
-        ApkResourceSwap.Job existing = ApkResourceSwap.get(this);
-        if (existing != null && (!existing.packageName().equals(plan.packageName()) ||
-                !ApkResourceSwap.AWAIT_APK.equals(existing.phase()) || plan.needsUninstall())) {
-            Toast.makeText(this, R.string.apk_resources_other, Toast.LENGTH_LONG).show();
-            return false;
-        }
-        if (plan.needsUninstall() && checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, R.string.apk_resources_permission, Toast.LENGTH_LONG).show();
-            requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_MOD_PERMISSION_REQUEST);
-            return false;
-        }
         try {
             if (plan.needsUninstall()) {
-                if (!ApkResourceSwap.start(this, plan, ApkResourceSwap.HOLD) ||
-                        !ApkResourceSwap.run(this, ApkResourceSwap.get(this), ApkResourceSwap.HOLD)) {
-                    ApkResourceSwap.clear(this);
-                    Toast.makeText(this, R.string.apk_resources_hold_failed, Toast.LENGTH_LONG).show();
-                    return false;
+                if (!officialApkState().edit().putInt("session", plan.sessionId())
+                        .putString("package", plan.packageName()).commit()) {
+                    throw new IOException("Cannot save install state");
+                }
+                Intent uninstall = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + plan.packageName()));
+                uninstall.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+                uninstallPromptActive = true;
+                try {
+                    startActivityForResult(uninstall, OFFICIAL_UNINSTALL_REQUEST);
+                } catch (RuntimeException error) {
+                    uninstallPromptActive = false;
+                    officialApkState().edit().remove("session").remove("package").apply();
+                    throw error;
                 }
             } else {
-                if (existing != null && !ApkResourceSwap.start(this, plan, ApkResourceSwap.INSTALL)) {
-                    throw new IOException("Cannot save resource restore state");
-                }
                 OfficialApkInstaller.commit(this, plan.sessionId(), plan.packageName());
             }
             officialPreparedSession = -1;
             officialApkState().edit().remove("staged").apply();
             officialApkWorking = false;
-            ui.removeCallbacks(apkResourcePoll);
-            ui.post(apkResourcePoll);
+            ui.removeCallbacks(apkInstallPoll);
+            ui.postDelayed(apkInstallPoll, 1500);
             render();
             return true;
         } catch (IOException | RuntimeException error) {
-            if (existing != null) ApkResourceSwap.set(this, existing, ApkResourceSwap.AWAIT_APK, 0);
             Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
             return false;
         }
     }
 
-    private void beginUninstallAfterHold(ApkResourceSwap.Job job) {
-        if (!job.original(OfficialApkInstaller.installed(this, job.packageName())) ||
-                !getPackageManager().canRequestPackageInstalls()) {
-            OfficialApkInstaller.abandon(this, job.sessionId());
-            ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
+    private void completeOfficialUninstall(int resultCode) {
+        uninstallPromptActive = false;
+        resumePendingGameInstall();
+    }
+
+    private void resumePendingGameInstall() {
+        if (!visible) return;
+        SharedPreferences state = officialApkState();
+        int session = state.getInt("session", -1);
+        String packageName = state.getString("package", "");
+        if (session < 0 || packageName.isEmpty()) return;
+        android.content.pm.PackageInstaller.SessionInfo info = getPackageManager().getPackageInstaller().getSessionInfo(session);
+        boolean installed = OfficialApkInstaller.installed(this, packageName) != null;
+        ApkInstallState.Action action = ApkInstallState.resume(installed, info != null,
+            info != null && info.isSealed(), uninstallPromptActive, hasWindowFocus());
+        if (action == ApkInstallState.Action.WAIT) return;
+        if (action == ApkInstallState.Action.CLEAR) {
+            state.edit().remove("session").remove("package").apply();
             return;
         }
         try {
-            if (!ApkResourceSwap.set(this, job, ApkResourceSwap.UNINSTALL, 0)) {
-                throw new IOException("Cannot save uninstall state");
-            }
-            Intent uninstall = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + job.packageName()));
-            uninstall.putExtra(Intent.EXTRA_RETURN_RESULT, true);
-            uninstallPromptActive = true;
-            startActivityForResult(uninstall, OFFICIAL_UNINSTALL_REQUEST);
-        } catch (IOException | RuntimeException error) {
-            uninstallPromptActive = false;
-            OfficialApkInstaller.abandon(this, job.sessionId());
-            ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
-        }
-    }
-
-    private void completeOfficialUninstall(int resultCode) {
-        uninstallPromptActive = false;
-        ApkResourceSwap.Job job = ApkResourceSwap.get(this);
-        if (job == null || !ApkResourceSwap.UNINSTALL.equals(job.phase())) return;
-        try {
-            if (resultCode != RESULT_OK || OfficialApkInstaller.installed(this, job.packageName()) != null) {
-                OfficialApkInstaller.abandon(this, job.sessionId());
-                ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
+            if (action == ApkInstallState.Action.INSTALL) {
+                OfficialApkInstaller.commit(this, session, packageName);
             } else {
-                if (!ApkResourceSwap.set(this, job, ApkResourceSwap.INSTALL, 0)) {
-                    throw new IOException("Cannot save install state");
-                }
-                OfficialApkInstaller.commit(this, job.sessionId(), job.packageName());
+                OfficialApkInstaller.abandon(this, session);
             }
         } catch (IOException | RuntimeException error) {
-            OfficialApkInstaller.abandon(this, job.sessionId());
-            ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
+            OfficialApkInstaller.abandon(this, session);
             Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
         }
-        ui.removeCallbacks(apkResourcePoll);
-        ui.post(apkResourcePoll);
-        render();
-    }
-
-    private void resumeApkResources() {
-        ApkResourceSwap.Job job = ApkResourceSwap.get(this);
-        if (!visible || job == null || ApkResourceSwap.running(this, job)) return;
-        if (ApkResourceSwap.HELD.equals(job.phase())) {
-            beginUninstallAfterHold(job);
-        } else if (ApkResourceSwap.UNINSTALL.equals(job.phase())) {
-            boolean installed = OfficialApkInstaller.installed(this, job.packageName()) != null;
-            switch (ApkResourceSwap.afterUninstall(installed, uninstallPromptActive, hasWindowFocus())) {
-                case INSTALL -> completeOfficialUninstall(RESULT_OK);
-                case RESTORE -> completeOfficialUninstall(RESULT_CANCELED);
-                case WAIT -> { }
-            }
-        } else if (ApkResourceSwap.RESTORE.equals(job.phase())) {
-            startResourceRestore(job);
-        } else if (ApkResourceSwap.HOLD.equals(job.phase())) {
-            OfficialApkInstaller.abandon(this, job.sessionId());
-            startResourceRestore(job);
-        } else if (ApkResourceSwap.INSTALL.equals(job.phase())) {
-            try {
-                if (job.canRestore(OfficialApkInstaller.installed(this, job.packageName()))) {
-                    startResourceRestore(job);
-                } else if (getPackageManager().getPackageInstaller().getSessionInfo(job.sessionId()) == null) {
-                    ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
-                    render();
-                }
-            } catch (IOException error) {
-                ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
-                render();
-            }
-        }
-    }
-
-    private void startResourceRestore(ApkResourceSwap.Job job) {
-        try {
-            if (!job.canRestore(OfficialApkInstaller.installed(this, job.packageName()))) {
-                ApkResourceSwap.set(this, job, ApkResourceSwap.AWAIT_APK, 0);
-                render();
-                return;
-            }
-            if (ApkResourceSwap.run(this, job, ApkResourceSwap.RESTORE)) {
-                ui.removeCallbacks(apkResourcePoll);
-                ui.postDelayed(apkResourcePoll, 1500);
-                render();
-                return;
-            }
-        } catch (IOException | RuntimeException ignored) { }
-        ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE_FAILED, 0);
-        Toast.makeText(this, R.string.apk_resources_restore_failed, Toast.LENGTH_LONG).show();
-        render();
-    }
-
-    private void handleApkResourceResult(Intent intent) {
-        ApkResourceSwap.Job job = ApkResourceSwap.get(this);
-        String operation = intent.getStringExtra("operation");
-        if (job == null || !job.phase().equals(operation) || !job.packageName().equals(intent.getStringExtra("package"))
-                || job.sessionId() != intent.getIntExtra("session", -2)) return;
-        Bundle result = intent.getBundleExtra("result");
-        String marker = ApkResourceSwap.HOLD.equals(operation) ? "CRADLE_APK_RESOURCES_HELD" : "CRADLE_APK_RESOURCES_RESTORED";
-        java.util.List<String> output = result == null ? java.util.List.of() :
-            java.util.Arrays.asList(result.getString("stdout", "").split("\\r?\\n"));
-        boolean ready = result != null && result.getInt("exitCode", -1) == 0 && output.contains(marker);
-        if (!ready) {
-            android.util.Log.w("CradleApkSwap", operation + " failed " + (result == null ? "without result" :
-                result.getInt("exitCode", -1) + " " + result.getString("stdout", "") + " " +
-                result.getString("stderr", "") + " " + result.getString("errmsg", "")));
-        }
-        if (ApkResourceSwap.HOLD.equals(operation)) {
-            if (ready) {
-                ApkResourceSwap.set(this, job, ApkResourceSwap.HELD, 0);
-            } else if (output.contains("CRADLE_APK_RESOURCES_INDEX_MISMATCH")) {
-                OfficialApkInstaller.abandon(this, job.sessionId());
-                ApkResourceSwap.clear(this);
-                Toast.makeText(this, R.string.apk_resources_index_mismatch, Toast.LENGTH_LONG).show();
-                record(getString(R.string.apk_resources_index_mismatch));
-            } else if (output.contains("CRADLE_APK_RESOURCES_UNSTARTED")) {
-                OfficialApkInstaller.abandon(this, job.sessionId());
-                ApkResourceSwap.clear(this);
-                Toast.makeText(this, R.string.apk_resources_permission, Toast.LENGTH_LONG).show();
-            } else {
-                OfficialApkInstaller.abandon(this, job.sessionId());
-                ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE, 0);
-                Toast.makeText(this, R.string.apk_resources_hold_failed, Toast.LENGTH_LONG).show();
-            }
-        } else if (ready) {
-            ApkResourceSwap.clear(this);
-            record(getString(R.string.apk_resources_restored));
-            Toast.makeText(this, R.string.apk_resources_restored, Toast.LENGTH_LONG).show();
-
-        } else {
-            ApkResourceSwap.set(this, job, ApkResourceSwap.RESTORE_FAILED, 0);
-            Toast.makeText(this, R.string.apk_resources_restore_failed, Toast.LENGTH_LONG).show();
-        }
+        state.edit().remove("session").remove("package").apply();
         officialApkWorking = false;
-        ui.removeCallbacks(apkResourcePoll);
-        ui.post(apkResourcePoll);
         render();
     }
 
@@ -1807,7 +1662,6 @@ public final class MainActivity extends Activity {
         if (clientCdnWorking != null || clientCdnApplying != null || officialApkWorking ||
                 modBusy || updatePhase != Phase.IDLE || startDeadline != 0) return;
         String gamePackage = clientPackage(region);
-        if (resourcesUnavailable(gamePackage)) return;
         android.content.pm.PackageInfo installed;
         try {
             installed = getPackageManager().getPackageInfo(gamePackage, 0);
@@ -1858,7 +1712,6 @@ public final class MainActivity extends Activity {
         if ("repair".equals(operation) && (!region.name.equals(clientAuditRegion) || clientAuditPlan == null)) return;
         if (clientCdnApplying != null || officialApkWorking || modBusy || updatePhase != Phase.IDLE || !termuxReadyForCommand()) return;
         String gamePackage = clientPackage(region);
-        if (resourcesUnavailable(gamePackage)) return;
         if (!installed(gamePackage)) {
             setClientNotice(region.name, getString(R.string.client_cdn_install_first), true, operation != null);
             return;
@@ -3296,7 +3149,7 @@ public final class MainActivity extends Activity {
         wizardStep = SetupFlow.next(current);
         boolean pending = SetupFlow.setupPending(current) && !setup.getBoolean("setupSkipped", false);
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
-        fullScreenWizard = ApkResourceSwap.get(this) == null && (pending || noClient || setupFinished);
+        fullScreenWizard = pending || noClient || setupFinished;
         if (dependencyBusy) wizardStep = SetupFlow.Step.BUSY;
         // Periodic refreshes wait while the custom-server address is being typed, so the field is not rebuilt under the
         // keyboard; taps on that screen still render themselves.
@@ -3550,7 +3403,6 @@ public final class MainActivity extends Activity {
             if (preloadRegion == null) {
                 launchGame();
             } else if (selectedRegion().name.equals(preloadRegion)
-                    && !resourcesUnavailable(clientPackage(selectedRegion()))
                     && watchPreloadCompatibility(preloadRegion, clientPackage(selectedRegion()))
                     && openInstalledGame(clientPackage(selectedRegion()))) {
                 setClientCdnNotice(preloadRegion, getString(R.string.client_manage_preload_launched), false);
@@ -3582,16 +3434,8 @@ public final class MainActivity extends Activity {
         launchGame(selectedRegion());
     }
 
-    private boolean resourcesUnavailable(String gamePackage) {
-        ApkResourceSwap.Job swap = ApkResourceSwap.get(this);
-        if (swap == null || !swap.packageName().equals(gamePackage)) return false;
-        Toast.makeText(this, R.string.apk_resources_launch_blocked, Toast.LENGTH_LONG).show();
-        return true;
-    }
-
     private boolean launchGame(RegionProfile region) {
         String gamePackage = clientPackage(region);
-        if (resourcesUnavailable(gamePackage)) return false;
         android.content.pm.PackageInfo info;
         try { info = getPackageManager().getPackageInfo(gamePackage, 0); }
         catch (PackageManager.NameNotFoundException error) { reportError("MOD_CLIENT", "Game package not found: " + gamePackage); return false; }
@@ -3837,7 +3681,6 @@ public final class MainActivity extends Activity {
         boolean restoring = selection.restoring();
         RegionProfile region = selectedRegion();
         String gamePackage = clientPackage(region);
-        if (resourcesUnavailable(gamePackage)) return;
         if (!installed(gamePackage)) {
             reportError("MOD_CLIENT", region.name + " client not installed");
             return;
@@ -4212,10 +4055,6 @@ public final class MainActivity extends Activity {
 
     void handleTermuxResult(Intent intent) {
         if (intent == null) return;
-        if (ApkResourceSwap.RESULT.equals(intent.getAction())) {
-            handleApkResourceResult(intent);
-            return;
-        }
         if (STACK_START_ACTION.equals(intent.getAction())) {
             if (RuntimeState.startEndedDuringStartup(startDeadline != 0, stopping)) {
                 startDeadline = 0;
@@ -4926,8 +4765,8 @@ public final class MainActivity extends Activity {
         explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         InstallResultReceiver.resumePending(this);
-        ui.removeCallbacks(apkResourcePoll);
-        ui.post(apkResourcePoll);
+        ui.removeCallbacks(apkInstallPoll);
+        ui.post(apkInstallPoll);
         refreshVpnButton();
         refreshWizard();
         checkServices();
@@ -4947,7 +4786,7 @@ public final class MainActivity extends Activity {
         foreground = false;
         TermuxResultReceiver.detach(this);
         BackgroundJobs.unwatch(jobWatcher);
-        ui.removeCallbacks(apkResourcePoll);
+        ui.removeCallbacks(apkInstallPoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);
         super.onStop();

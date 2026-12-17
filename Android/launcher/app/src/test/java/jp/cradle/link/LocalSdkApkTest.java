@@ -127,6 +127,31 @@ public final class LocalSdkApkTest {
         }
     }
 
+    @Test
+    public void refreshesInstalledPatchWithoutReplacingOriginalLibraries() throws Exception {
+        File original = files.newFile("refresh-original.apk");
+        File first = files.newFile("refresh-first.apk");
+        File second = files.newFile("refresh-second.apk");
+        byte[] loader = {1, 2, 3};
+        byte[] originalShield = {4, 5, 6};
+        byte[] updatedRouter = {7, 8};
+        byte[] updatedShield = {9, 10};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, LocalSdkApk.NATIVE_MAIN, loader);
+            entry(zip, RedTidePatcher.LIB_ANOGS, originalShield);
+        }
+        LocalSdkApk.patch(original, first, false, new byte[]{11}, new byte[]{12});
+        LocalSdkApk.refresh(first, second, updatedRouter, updatedShield);
+        try (ZipFile refreshed = new ZipFile(second)) {
+            assertArrayEquals(loader, read(refreshed, LocalSdkApk.ORIGINAL_MAIN));
+            assertArrayEquals(originalShield, read(refreshed, RedTidePatcher.LIB_ANOGS_ORIG));
+            assertArrayEquals(updatedRouter, read(refreshed, LocalSdkApk.NATIVE_MAIN));
+            assertArrayEquals(updatedShield, read(refreshed, RedTidePatcher.LIB_ANOGS));
+            assertEquals(1, refreshed.stream().filter(e -> e.getName().equals(LocalSdkApk.ORIGINAL_MAIN)).count());
+        }
+        assertThrows(IOException.class, () -> LocalSdkApk.refresh(original, second, updatedRouter, updatedShield));
+    }
+
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content);

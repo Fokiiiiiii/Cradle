@@ -103,32 +103,6 @@ final class ClientCdn {
         return fetchMetadata(region, installedVersion, ClientCdn::readWithMirror);
     }
 
-    static String fetchLiveMatrixHash(String code, String installedVersion) throws IOException {
-        return fetchLiveMatrixHash(code, installedVersion, ClientCdn::readWithMirror);
-    }
-
-    static String fetchLiveMatrixHash(String code, String installedVersion, Fetcher fetcher) throws IOException {
-        Region region = REGIONS.get(code);
-        if (region == null || installedVersion == null) throw new IOException("Unknown Android client");
-        Matcher version = APP_VERSION.matcher(installedVersion);
-        if (!version.matches()) throw new IOException("Unknown Android client version");
-        return fetchLiveMatrixHash(region, version.group(1), fetcher);
-    }
-
-    private static String fetchLiveMatrixHash(Region region, String version, Fetcher fetcher) throws IOException {
-        for (String candidate : configVersions(version)) {
-            String route = region.key + "/" + region.identifier + "/" + candidate + "/android/config.tab";
-            byte[] data = optional(fetcher, region.origin() + "client/config/" + route, TEXT_LIMIT);
-            if (data == null) continue;
-            Map<String, String> config = rows(data);
-            String sha = config.get("IndexSha1");
-            if (build(config.get("LeastVersionFile")) != null && sha != null && sha.matches("(?i)[a-f0-9]{40}")) {
-                return sha.toLowerCase(Locale.ROOT);
-            }
-        }
-        throw new IOException("Official live matrix checksum missing");
-    }
-
     static Result fetchMetadata(String code, String installedVersion, Fetcher fetcher) throws IOException {
         return fetch(code, installedVersion, fetcher, false);
     }

@@ -42,7 +42,7 @@ final class OfficialApkInstaller {
     }
 
     record Plan(int sessionId, String packageName, long installedAt, long updatedAt,
-                boolean needsUninstall, boolean localPatch, String signer, String resourceHash) {
+                boolean needsUninstall, boolean localPatch) {
         boolean matches(PackageInfo installed) {
             return installed == null ? installedAt == 0
                 : installedAt == installed.firstInstallTime && updatedAt == installed.lastUpdateTime;
@@ -50,6 +50,15 @@ final class OfficialApkInstaller {
     }
 
     private OfficialApkInstaller() { }
+
+    static boolean matchesLocalSigner(String signer) {
+        if (signer == null || !signer.matches("[a-fA-F0-9]{64}")) return false;
+        try {
+            return signer.equalsIgnoreCase(hexDigest(LocalSdkApk.certificate(LocalSdkApk.key()).getEncoded()));
+        } catch (IOException | GeneralSecurityException error) {
+            return false;
+        }
+    }
 
     static String knownSigner(String packageName) {
         return "com.herogame.gplay.punishing.grayraven.jp".equals(packageName) ? JAPAN_PLAY_SIGNER : "";
@@ -101,9 +110,6 @@ final class OfficialApkInstaller {
             throw new IOException("Invalid APK selection or certificate fingerprint");
         }
         String trust = knownSigner(packageName);
-        if (!trust.isEmpty() && !trust.equalsIgnoreCase(expectedSigner)) {
-            throw new IOException("Certificate does not match the official package");
-        }
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
 
         int sessionId = -1;
@@ -113,8 +119,9 @@ final class OfficialApkInstaller {
             byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
-            if (localKey != null && installSigner.equalsIgnoreCase(expectedSigner)) {
-                throw new IOException("The game is already patched for local play");
+            boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);
+            if (!trust.isEmpty() && !trust.equalsIgnoreCase(expectedSigner) && !refresh) {
+                throw new IOException("Certificate does not match the official package");
             }
             PackageInfo current = installed(context, packageName);
             List<Part> parts = new ArrayList<>();
@@ -164,11 +171,15 @@ final class OfficialApkInstaller {
                                 if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
                                 nativePatched |= nativeMain;
                                 File input = source;
-                                if (part.split().isEmpty() || nativeMain) {
+                                if ((!refresh && part.split().isEmpty()) || nativeMain) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
-                                        nativeMain ? router : null, nativeMain ? shield : null);
+                                    if (refresh) {
+                                        LocalSdkApk.refresh(source, patchedBase, router, shield);
+                                    } else {
+                                        LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
+                                            nativeMain ? router : null, nativeMain ? shield : null);
+                                    }
                                     if (!(borrowed && source == selected)) deleteWorkFile(source);
                                     input = patchedBase;
                                 }
@@ -209,16 +220,8 @@ final class OfficialApkInstaller {
             if (current != null && !uninstall && base.version() < current.getLongVersionCode()) {
                 throw new IOException("APK is older than the current installation");
             }
-            String resourceHash = "";
-            if (uninstall || current == null) {
-                try {
-                    resourceHash = ClientCdn.fetchLiveMatrixHash(ClientPackages.region(packageName), base.versionName());
-                } catch (IOException unavailable) {
-                    android.util.Log.w("CradleApkSwap", "Live resource metadata unavailable", unavailable);
-                }
-            }
             return new Plan(sessionId, packageName, current == null ? 0 : current.firstInstallTime,
-                current == null ? 0 : current.lastUpdateTime, uninstall, localPatch, installSigner, resourceHash);
+                current == null ? 0 : current.lastUpdateTime, uninstall, localPatch);
         } catch (GeneralSecurityException error) {
             abandon(context, sessionId);
             throw new IOException("Local APK signing failed", error);

@@ -3692,6 +3692,7 @@ public final class MainActivity extends Activity {
                 : fix == ErrorHints.Fix.OPEN_SHIZUKU ? R.string.fix_open_shizuku
                 : fix == ErrorHints.Fix.STORAGE ? R.string.fix_storage
                 : fix == ErrorHints.Fix.VPN_SETTINGS ? R.string.fix_vpn_settings
+                : fix == ErrorHints.Fix.TERMUX_BATTERY ? R.string.fix_termux_battery
                 : fix == ErrorHints.Fix.SETUP ? R.string.fix_setup : R.string.export_logs;
             button = w.small(getString(label), () -> runFix(fix));
             LinearLayout.LayoutParams params = w.params(Widgets.WRAP, w.dp(48), 0, 12);
@@ -3716,6 +3717,24 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * The server went away under a running game (the relay stopped answering). The usual cause is Android closing
+     * Termux in the background to save battery, so while Termux is still limited this says so once, with the one
+     * setting that stops it. After a refusal, or once Termux may run in the background, it is not brought up again.
+     */
+    private void explainServerDrop(SharedPreferences setupState) {
+        if (errorFix == ErrorHints.Fix.TERMUX_BATTERY && errorText != null && errorText == errorFixText
+                && !TermuxBattery.limited(this)) {
+            errorText = null;
+            render();
+        }
+        SharedPreferences drop = getSharedPreferences(GameProxyVpnService.DROP_PREFS, MODE_PRIVATE);
+        if (!drop.getBoolean(GameProxyVpnService.DROPPED_KEY, false)) return;
+        drop.edit().remove(GameProxyVpnService.DROPPED_KEY).apply();
+        if (setupState.getBoolean("batteryAsked", false) || !TermuxBattery.limited(this)) return;
+        reportError("SERVER_DROPPED", "The server stopped answering while the game ran; Termux is limited in the background.");
+    }
+
     private void runFix(ErrorHints.Fix fix) {
         try {
             switch (fix) {
@@ -3738,6 +3757,15 @@ public final class MainActivity extends Activity {
                     break;
                 case STORAGE: startActivity(new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); break;
                 case VPN_SETTINGS: startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)); break;
+                case TERMUX_BATTERY:
+                    // Asked once: a "Deny" there is the answer, and this is not offered again.
+                    getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("batteryAsked", true).apply();
+                    try {
+                        startActivity(TermuxBattery.request());
+                    } catch (ActivityNotFoundException missing) {
+                        startActivity(TermuxBattery.settings());
+                    }
+                    break;
                 case EXPORT_LOGS: go(Screen.EXPORT); break;
                 case SETUP:
                     // Back to the guided setup, even after "Skip setup": it shows the one step that is missing.
@@ -4605,6 +4633,7 @@ public final class MainActivity extends Activity {
         // as "I pasted it" would have started it. If it does not answer yet, nothing is said; the button is still there.
         installWhenTermuxAnswers = setupState.getBoolean("bootstrapOpened", false) && !setupState.getBoolean("termuxReady", false);
         checkTermuxStatus();
+        explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         InstallResultReceiver.resumePending(this);
         ui.removeCallbacks(apkResourcePoll);

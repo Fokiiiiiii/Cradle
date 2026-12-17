@@ -81,7 +81,9 @@
     <string name="err_relay">无法启动中继。请停止服务器后重新启动。</string>
     <string name="err_vpn_denied">Android 未允许游戏连接。请点按“开始游戏”并选择“确定”。如果没有弹出对话框，说明其他应用的始终开启 VPN 在阻止：请点按“VPN 设置”将其关闭。</string>
     <string name="err_vpn_revoked">另一个 VPN 应用接管了连接。请在“VPN 设置”中关闭该 VPN，然后点按“开始游戏”。</string>
+    <string name="err_server_dropped">游戏时游戏服务器停止了。Android 可能为了省电关闭了 Termux。请允许 Termux 在后台运行，然后点按“启动服务器”。</string>
     <string name="fix_vpn_settings">VPN 设置</string>
+    <string name="fix_termux_battery">让 Termux 保持运行</string>
     <string name="err_account">无法切换账号。请确认数据库正在运行。</string>
     <string name="err_launch">无法打开游戏。请先从主屏幕打开一次游戏，返回后再点按“开始游戏”。</string>
     <string name="err_mod_shizuku">Shizuku 未运行。请点按“打开 Shizuku”并启动它，然后重新应用 MOD。</string>

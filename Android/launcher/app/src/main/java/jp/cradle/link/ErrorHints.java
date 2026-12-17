@@ -30,17 +30,19 @@ final class ErrorHints {
             case "ACCOUNT_SYNC": return R.string.err_account_sync;
             case "LAUNCH": return R.string.err_launch;
             case "MOD_APPLY": return modApply(text);
+            case "SERVER_DROPPED": return R.string.err_server_dropped;
             default: return 0;
         }
     }
 
     /** The one action that fixes an error the user can fix themselves, shown as a button beside the message. */
-    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS }
+    enum Fix { NONE, ALLOW_TERMUX, TERMUX_SETTINGS, OPEN_TERMUX, UPGRADE_TERMUX, OPEN_SHIZUKU, STORAGE, VPN_SETTINGS, SETUP, EXPORT_LOGS, TERMUX_BATTERY }
 
     static Fix fixFor(String code, String detail) {
         if (code == null) return Fix.NONE;
         int hint = messageFor(code, detail);
         if (hint == R.string.err_termux_permission) return Fix.ALLOW_TERMUX;
+        if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
         if (hint == R.string.err_termux_blocked) return Fix.OPEN_TERMUX;
         if (hint == R.string.err_termux_packages) return Fix.UPGRADE_TERMUX;

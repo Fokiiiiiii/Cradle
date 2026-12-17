@@ -18,6 +18,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class GameProxyVpnService extends VpnService {
+    /** Set while the server is gone under a running game; read (and cleared) by the launcher when it is opened. */
+    static final String DROP_PREFS = "server-drop";
+    static final String DROPPED_KEY = "serverDropped";
     private static final String CHANNEL_ID = "cradle-link";
     private static final String ALERT_CHANNEL_ID = "cradle-link-alert";
     private static final int ALERT_ID = 2;
@@ -123,6 +126,8 @@ public final class GameProxyVpnService extends VpnService {
         NotificationManager manager = getSystemService(NotificationManager.class);
         switch (watch.onCheck(answered)) {
             case DOWN: {
+                // The launcher, opened again, says why and offers the one setting that keeps Termux running.
+                getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().putBoolean(DROPPED_KEY, true).apply();
                 manager.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL_ID,
                     getString(R.string.notify_channel_alert), NotificationManager.IMPORTANCE_HIGH));
                 Notification.Builder builder = new Notification.Builder(this, ALERT_CHANNEL_ID)
@@ -139,6 +144,7 @@ public final class GameProxyVpnService extends VpnService {
                 break;
             }
             case UP:
+                getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().remove(DROPPED_KEY).apply();
                 manager.cancel(ALERT_ID);
                 break;
             default:

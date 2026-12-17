@@ -127,6 +127,12 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void aServerThatStoppedUnderTheGameOffersToLetTermuxRun() {
+        assertEquals(R.string.err_server_dropped, ErrorHints.messageFor("SERVER_DROPPED", "x"));
+        assertEquals(ErrorHints.Fix.TERMUX_BATTERY, ErrorHints.fixFor("SERVER_DROPPED", "x"));
+    }
+
+    @Test
     public void theCopiedReportHasTheWholeCauseAndVersionsButNoSecrets() {
         String detail = "x".repeat(600) + " password=hunter2\nphase=Building selected MODs status=failed exit=1";
         String report = ErrorHints.report("MOD_APPLY", detail, "1.5.6", 34);

@@ -55,7 +55,9 @@ final class InstallSessionCheck {
         if (!waiting) return passed(committed, now, NO_ANSWER_MS) ? Action.ABANDON : Action.WAIT;
         // The confirmation may be in front of the launcher right now: only act once the launcher is back in front.
         if (!focused) return Action.WAIT;
-        if (!reopenable || reopened >= MAX_REOPEN || passed(asked, now, CONFIRM_MS)) return Action.ABANDON;
+        // The confirmation deadline counts only once it was shown in front of the launcher: one asked while the launcher
+        // was in the background (only a notification) is shown again first, however long ago that was.
+        if (!reopenable || reopened >= MAX_REOPEN || reopened > 0 && passed(asked, now, CONFIRM_MS)) return Action.ABANDON;
         return Action.REOPEN;
     }
 

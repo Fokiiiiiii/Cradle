@@ -318,6 +318,8 @@ public final class MainActivity extends Activity {
     /** One-shot: the VPN consent was just given at the PLAY tap, so the PLAY it carries on does not ask for it again. */
     private boolean playVpnAnswered;
     private String errorText;
+    /** The uninstall screen's "Restore MODs" state as last drawn (state tracking reads this instead of the package manager). */
+    private UninstallState.Restore shownRestore;
     /** Downloads of Termux or Shizuku that failed in a row; from the second one a direct APK link is offered too. */
     private int dependencyFailures;
     /** After a repeated dependency download failure: the direct APK link offered under the error, and whose APK it is. */
@@ -604,7 +606,8 @@ public final class MainActivity extends Activity {
             + describeIntent(getIntent()) + " screen=" + screen + " stack=" + backStack + " region=" + selectedRegion().name
             + " theme=" + Palette.theme(this) + " lang=" + Palette.prefs(this).getString("lang", "") + " runtimeUpdateExpires="
             + (expires > 0 ? seconds(expires - System.currentTimeMillis()) : "none") + " taskRoot=" + isTaskRoot() + heapNow());
-        openMainIfFromAlert(getIntent(), "onCreate");
+        // A restored activity gets its original launch intent back: the alert was already handled the first time.
+        if (savedInstanceState == null) openMainIfFromAlert(getIntent(), "onCreate");
         showAvailableUpdate();
         refreshWizard();
     }
@@ -1401,6 +1404,8 @@ public final class MainActivity extends Activity {
             case BUSY: message = R.string.client_files_wait; break;
             default: return;
         }
+        // The same message with the same fix is already at the top of the screen: don't show it twice.
+        if (errorText != null && errorText == errorFixText && errorFix == fix && errorText.equals(getString(message))) return;
         TextView reason = w.paragraph(getString(message), fix == ErrorHints.Fix.NONE ? pal.sub : pal.bad);
         reason.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(reason, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
@@ -2781,7 +2786,7 @@ public final class MainActivity extends Activity {
     /** The server's data is gone, by Termux's last answer or the delete step, so the row reads done after a restart too. */
     private boolean serverDataGone() {
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
-        return UninstallState.serverDataGone(setup.getBoolean("termuxReady", false), setup.getBoolean("runtimeInstalled", false));
+        return UninstallState.serverDataGone(setup.getBoolean("serverDataDeleted", false), setup.getBoolean("runtimeInstalled", false));
     }
 
     private UninstallState.Restore restoreModsState() {
@@ -2799,6 +2804,7 @@ public final class MainActivity extends Activity {
      */
     private View restoreModsRow() {
         UninstallState.Restore restore = restoreModsState();
+        shownRestore = restore;
         boolean idle = !modBusy && updatePhase == Phase.IDLE && unBusy == 0;
         String title = getString(R.string.un_mod);
         switch (restore) {
@@ -2821,6 +2827,9 @@ public final class MainActivity extends Activity {
                         return unRow(title, shizukuStatusText(shizuku), false, getString(R.string.wiz_recheck), idle, this::checkShizuku);
                     case WAIT:
                         return unRow(title, shizukuStatusText(shizuku), false, getString(R.string.un_run), false, () -> { });
+                    case INSTALL:
+                        return unRow(title, shizukuStatusText(shizuku), false, getString(R.string.install_shizuku),
+                            idle && canInstallAppUpdate(), () -> installDependency(Dependencies.Kind.SHIZUKU));
                     default:
                         return unRow(title, getString(R.string.un_mod_needs_shizuku), false, getString(R.string.un_run), false, () -> { });
                 }
@@ -4697,6 +4706,8 @@ public final class MainActivity extends Activity {
         }
         updatePhase = Phase.INSTALLING;
         startDeadline = 0;
+        // An install writes server files again, so "deleted" from the uninstall screen no longer holds.
+        getSharedPreferences("setup", MODE_PRIVATE).edit().remove("serverDataDeleted").apply();
         LogFlow.step(runtimeFlow, "update-runtime.sh prepared (" + arguments.length + " arguments); dispatching");
         updateDetail = getString(R.string.updating_runtime_to, currentVersion());
         updateStartedAt = SystemClock.elapsedRealtime();
@@ -4732,7 +4743,7 @@ public final class MainActivity extends Activity {
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         if (success) {
             setup.edit().putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime()).putBoolean("runtimeInstalled", true)
-                .putString("runtimeVersion", currentVersion()).putString("serverRevision", installedRevision).apply();
+                .putString("runtimeVersion", currentVersion()).putString("serverRevision", installedRevision).remove("serverDataDeleted").apply();
             termuxStatusReady = runtimeStatusInstalled = true;
             setupFailed = false;
             setupFinished = wasWizard;
@@ -4879,6 +4890,7 @@ public final class MainActivity extends Activity {
         // On the MOD screen the button that applies them is already there, and so is the setup's install button.
         ErrorHints.Fix fix = errorText == null || errorText != errorFixText || errorFix == ErrorHints.Fix.MODS && screen == Screen.MOD
             || errorFix == ErrorHints.Fix.SERVER_ADDRESS && screen == Screen.REGION
+            || errorFix == ErrorHints.Fix.EXPORT_LOGS && screen == Screen.EXPORT
             || errorFix == ErrorHints.Fix.INSTALL_AGAIN && screen == Screen.MAIN && fullScreenWizard ? ErrorHints.Fix.NONE : errorFix;
         View button = null;
         if (errorText != null && errorText == errorFixText && errorReport != null) {
@@ -5305,6 +5317,8 @@ public final class MainActivity extends Activity {
                 SharedPreferences.Editor setup = getSharedPreferences("setup", MODE_PRIVATE).edit();
                 setup.putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime())
                     .putBoolean("runtimeInstalled", runtimeStatusInstalled);
+                // A runtime that is back (or a status that still finds one) means the delete step no longer holds.
+                if (runtimeStatusInstalled) setup.remove("serverDataDeleted");
                 String version = status.optString("version");
                 if (runtimeStatusInstalled && !version.isEmpty())
                     setup.putString("runtimeVersion", version);
@@ -5433,7 +5447,8 @@ public final class MainActivity extends Activity {
             clearBusyDeadline(BUSY_UNINSTALL);
             if (success) {
                 if (step == 3) {
-                    getSharedPreferences("setup", MODE_PRIVATE).edit().remove("runtimeInstalled").remove("runtimeVersion").remove("serverRevision").apply();
+                    getSharedPreferences("setup", MODE_PRIVATE).edit().remove("runtimeInstalled").remove("runtimeVersion").remove("serverRevision")
+                        .putBoolean("serverDataDeleted", true).apply();
                     playerNames.clear();
                     playerLabels.clear();
                     playerCurrent = "";
@@ -6146,7 +6161,7 @@ public final class MainActivity extends Activity {
         track(changes, "modBusy", modBusy, null);
         track(changes, "modRestoring", modRestoring, null);
         track(changes, "uninstallBusy", unBusy, null);
-        track(changes, "uninstallDone", (screen == Screen.UNINSTALL && restoreModsState() == UninstallState.Restore.DONE ? "mod " : "") + (serverDataGone() ? "data " : "") + (unFilesDone ? "files" : ""), null);
+        track(changes, "uninstallDone", (screen == Screen.UNINSTALL && shownRestore == UninstallState.Restore.DONE ? "mod " : "") + (serverDataGone() ? "data " : "") + (unFilesDone ? "files" : ""), null);
         track(changes, "clientCdnApplying", clientCdnApplying == null ? null : clientCdnApplying + "/" + clientCdnOperation, null);
         track(changes, "clientCdnWorking", clientCdnWorking, null);
         track(changes, "distributionLoading", distributionLoading, null);

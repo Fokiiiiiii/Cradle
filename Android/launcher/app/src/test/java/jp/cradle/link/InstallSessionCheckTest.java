@@ -41,7 +41,10 @@ public final class InstallSessionCheckTest {
         assertEquals(Action.REOPEN, sealed(true, true, 0, true, T0, now));
         assertEquals(Action.REOPEN, sealed(true, true, InstallSessionCheck.MAX_REOPEN - 1, true, T0, now));
         assertEquals(Action.ABANDON, sealed(true, true, InstallSessionCheck.MAX_REOPEN, true, T0, now));
-        assertEquals("deadline passed", Action.ABANDON, sealed(true, true, 0, true, T0, T0 + InstallSessionCheck.CONFIRM_MS));
+        assertEquals("deadline passed after it was shown again", Action.ABANDON,
+            sealed(true, true, 1, true, T0, T0 + InstallSessionCheck.CONFIRM_MS));
+        assertEquals("asked only in the background: shown again first, however long ago", Action.REOPEN,
+            sealed(true, true, 0, true, T0, T0 + InstallSessionCheck.CONFIRM_MS * 6));
     }
 
     @Test

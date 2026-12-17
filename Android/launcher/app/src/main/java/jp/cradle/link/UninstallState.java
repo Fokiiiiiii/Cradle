@@ -39,10 +39,12 @@ final class UninstallState {
     }
 
     /**
-     * Whether the server's data is gone: Termux answered at least once and its last answer (or the delete step) says
-     * the runtime is not installed. Before Termux ever answered nothing is known, so the step stays offered.
+     * Whether the server's data is gone: the uninstall screen's delete step finished and no runtime was installed or
+     * reported since. Anything else keeps the step offered.
      */
-    static boolean serverDataGone(boolean termuxAnswered, boolean runtimeInstalled) {
-        return termuxAnswered && !runtimeInstalled;
+    static boolean serverDataGone(boolean deleteStepFinished, boolean runtimeInstalled) {
+        // Only the delete step itself proves the data is gone: "not installed" also covers a half-finished install or a
+        // runtime whose check failed, whose files are still on the phone.
+        return deleteStepFinished && !runtimeInstalled;
     }
 }

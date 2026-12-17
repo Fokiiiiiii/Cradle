@@ -123,7 +123,8 @@ public final class InstallResultReceiver extends BroadcastReceiver {
                 clearSession(context, id);
                 return -1;
             case REOPEN:
-                preferences.edit().putInt(REOPENED_KEY, reopened + 1).commit();
+                // The deadline restarts from this showing: it is the user's turn to answer now.
+                preferences.edit().putInt(REOPENED_KEY, reopened + 1).putLong(ASKED_KEY, now).commit();
                 try {
                     context.startActivity(confirmation);
                     clearNotification(context);

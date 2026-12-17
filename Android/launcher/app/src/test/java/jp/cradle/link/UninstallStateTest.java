@@ -36,6 +36,6 @@ public final class UninstallStateTest {
     public void serverDataIsGoneOnlyWhenTermuxSaidSo() {
         assertTrue(UninstallState.serverDataGone(true, false));
         assertFalse(UninstallState.serverDataGone(true, true));
-        assertFalse("nothing known before Termux answered", UninstallState.serverDataGone(false, false));
+        assertFalse("not installed is not proof the data is gone", UninstallState.serverDataGone(false, false));
     }
 }

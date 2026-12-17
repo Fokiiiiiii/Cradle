@@ -3801,7 +3801,10 @@ public final class MainActivity extends Activity {
                 lastTimedOut = true;
                 restartStackAfterStop = false;
                 playStep = 0;
-                reportError("SERVER_START_FAILED", getString(R.string.st_failed));
+                // The last lines setup.sh printed say why it stopped ("Port 8080 is already in use."), which picks the hint.
+                Bundle result = intent.getBundleExtra("result");
+                String detail = result == null ? "" : LogRedaction.text(lastLines(termuxOutput(result), 3));
+                reportError("SERVER_START_FAILED", detail.isEmpty() ? getString(R.string.st_failed) : detail);
                 checkServices();
             }
             return;

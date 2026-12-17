@@ -62,6 +62,8 @@
     <string name="step_busy_hint">お待ちください。</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 最後に使用</string>
+    <string name="err_server_start">サーバーが起動中に止まりました。「プレイ」をタップしてもう一度試してください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
+    <string name="err_port_busy">前回の実行の残りがサーバーの接続をまだ使っています。スマートフォンを再起動してから、もう一度「プレイ」をタップしてください。</string>
     <string name="err_server_timeout">サーバーが時間内に応答しませんでした。「もう一度試す」をタップしてください。繰り返す場合は「ログを書き出す」をタップしてファイルを送ってください。</string>
     <string name="err_termux_missing">Termuxがインストールされていません。「セットアップ」をタップしてインストールしてください。</string>
     <string name="err_termux_permission">このアプリにはまだTermuxを操作する許可がありません。「許可」をタップしてください。</string>

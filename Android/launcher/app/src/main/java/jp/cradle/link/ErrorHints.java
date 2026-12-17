@@ -9,6 +9,7 @@ final class ErrorHints {
         String text = detail == null ? "" : detail;
         switch (code) {
             case "SERVER_START_TIMEOUT": case "SERVER_STOP_TIMEOUT": return R.string.err_server_timeout;
+            case "SERVER_START_FAILED": return serverStart(text);
             case "TERMUX_MISSING": return R.string.err_termux_missing;
             case "TERMUX_DISABLED": return R.string.err_termux_disabled;
             case "TERMUX_PERMISSION": return R.string.err_termux_permission;
@@ -47,7 +48,7 @@ final class ErrorHints {
         if (hint == R.string.err_no_space) return Fix.STORAGE;
         if (hint == R.string.err_termux_missing || hint == R.string.err_run_install) return Fix.SETUP;
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
-        if (hint == R.string.err_server_timeout || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
+        if (hint == R.string.err_server_timeout || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed) return Fix.EXPORT_LOGS;
         return Fix.NONE;
     }
@@ -108,6 +109,15 @@ final class ErrorHints {
                 text.append(": ").append(message);
         }
         return LogRedaction.text(text.toString());
+    }
+
+    /** Why the server stopped while starting, from the last lines setup.sh printed before it ended. */
+    private static int serverStart(String detail) {
+        String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("is already in use")) return R.string.err_port_busy;
+        if (lower.contains("no space left") || lower.contains("disk quota")) return R.string.err_no_space;
+        if (lower.contains("run install first")) return R.string.err_run_install;
+        return R.string.err_server_start;
     }
 
     private static int updateFailed(String detail) {

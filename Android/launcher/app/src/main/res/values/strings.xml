@@ -70,6 +70,8 @@
     <string name="step_busy_hint">Please wait.</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · last used</string>
+    <string name="err_server_start">The server stopped while starting. Tap PLAY to try again. If it happens again, tap Export Logs and send the file.</string>
+    <string name="err_port_busy">Something left over from an earlier run is still using the server\'s connection. Restart your phone, then tap PLAY again.</string>
     <string name="err_server_timeout">The server did not respond in time. Tap Try again. If it happens again, tap Export Logs and send the file.</string>
     <string name="err_termux_missing">Termux is not installed. Tap Set up to install it.</string>
     <string name="err_termux_permission">This app is not allowed to control Termux yet. Tap Allow.</string>

@@ -62,6 +62,8 @@
     <string name="step_busy_hint">잠시 기다려 주세요.</string>
     <string name="account_label">%1$s · UID %2$d</string>
     <string name="account_label_last">%1$s · UID %2$d · 마지막 사용</string>
+    <string name="err_server_start">서버가 시작하는 중에 멈췄습니다. 플레이를 탭해 다시 시도하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
+    <string name="err_port_busy">이전 실행에서 남은 항목이 아직 서버 연결을 사용하고 있습니다. 휴대전화를 다시 시작한 뒤 플레이를 다시 탭하세요.</string>
     <string name="err_server_timeout">서버가 제한 시간 내에 응답하지 않았습니다. 다시 시도를 탭하세요. 또 그러면 로그 내보내기를 탭해 파일을 보내 주세요.</string>
     <string name="err_termux_missing">Termux가 설치되어 있지 않습니다. 설치하기를 탭하세요.</string>
     <string name="err_termux_permission">이 앱에 아직 Termux 제어 권한이 없습니다. 허용을 탭하세요.</string>

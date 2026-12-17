@@ -147,6 +147,16 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void aStartThatEndedEarlySaysWhatToDoFromItsLastLines() {
+        assertEquals(R.string.err_port_busy, ErrorHints.messageFor("SERVER_START_FAILED", "phase=start status=failed\nPort 8080 is already in use."));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("SERVER_START_FAILED", "Port 27017 is already in use."));
+        assertEquals(R.string.err_no_space, ErrorHints.messageFor("SERVER_START_FAILED", "mongod: No space left on device"));
+        assertEquals(R.string.err_run_install, ErrorHints.messageFor("SERVER_START_FAILED", "Run install first."));
+        assertEquals(R.string.err_server_start, ErrorHints.messageFor("SERVER_START_FAILED", "MongoDB exited with status 14."));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("SERVER_START_FAILED", "Could not start"));
+    }
+
+    @Test
     public void anExceptionIsDescribedWithItsCausesOnceAndRedacted() {
         java.io.IOException wrapped = new java.io.IOException(new java.net.UnknownHostException("github.com"));
         assertEquals("IOException ← UnknownHostException: github.com", ErrorHints.describe(wrapped));

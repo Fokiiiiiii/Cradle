@@ -59,9 +59,9 @@
     <string name="step_termux_permission">2 · Termux 제어 허용</string>
     <string name="step_termux_permission_hint">다음 화면에서 \'허용\'을 탭하세요.</string>
     <string name="step_termux_bootstrap">3 · 명령 복사 후 Termux 열기</string>
-    <string name="step_termux_bootstrap_hint">$ 표시가 나오면 화면을 길게 눌러 \'붙여넣기\'를 선택하고 Enter를 누르세요. 허용을 요청하면 \'허용\'을 탭하세요.</string>
+    <string name="step_termux_bootstrap_hint">$ 표시가 나오면(처음에는 1분 정도 걸립니다) 화면을 길게 눌러 \'붙여넣기\'를 선택하고 Enter를 누르세요. 허용을 요청하면 \'허용\'을 탭하세요.</string>
     <string name="step_termux_confirm">4 · 붙여넣었습니다 — 계속</string>
-    <string name="step_termux_confirm_hint">서버를 설치합니다. 몇 분 걸립니다.</string>
+    <string name="step_termux_confirm_hint">처음에는 Termux 준비에 1분 정도 걸립니다. $ 표시가 나오면 붙여넣고 Enter를 누른 뒤 이 화면으로 돌아오세요.</string>
     <string name="step_runtime">서버 설치</string>
     <string name="step_runtime_hint">서버를 다운로드해 설치합니다. 몇 분 걸립니다.</string>
     <string name="step_no_client_hint">이 휴대폰에서 게임을 찾을 수 없습니다.</string>

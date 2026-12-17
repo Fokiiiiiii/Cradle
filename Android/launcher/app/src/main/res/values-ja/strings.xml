@@ -59,9 +59,9 @@
     <string name="step_termux_permission">2 · Termuxの操作を許可</string>
     <string name="step_termux_permission_hint">次の画面で「許可」をタップしてください。</string>
     <string name="step_termux_bootstrap">3 · コマンドをコピーしてTermuxを開く</string>
-    <string name="step_termux_bootstrap_hint">「$」が表示されたら、画面を長押しして「貼り付け」を選び、Enter キーを押してください。許可を求められたら「許可」をタップします。</string>
+    <string name="step_termux_bootstrap_hint">「$」が出たら（初回は1分ほどかかります）、画面を長押しして「貼り付け」を選び、Enter キーを押してください。許可を求められたら「許可」をタップします。</string>
     <string name="step_termux_confirm">4 · 貼り付けました — 続ける</string>
-    <string name="step_termux_confirm_hint">サーバーをインストールします。数分かかります。</string>
+    <string name="step_termux_confirm_hint">初回は Termux の準備に1分ほどかかります。「$」が出たら貼り付けて Enter キーを押し、この画面に戻ってください。</string>
     <string name="step_runtime">サーバーをインストール</string>
     <string name="step_runtime_hint">サーバーをダウンロードしてインストールします。数分かかります。</string>
     <string name="step_no_client_hint">この端末にゲームが見つかりません。</string>

@@ -254,8 +254,18 @@ public final class MainActivity extends Activity {
     private boolean clientInstalled = true;
     /** "I pasted it" was tapped: install once Termux answers the status check, or say the command did not run. */
     private boolean installAfterStatus;
-    /** Back from Termux with the command copied and Termux not yet ready: a status answer then starts the install. */
+    /**
+     * Back from Termux with the command copied and Termux not yet ready: a status answer then starts the install. The
+     * wizard shows "Checking…" meanwhile instead of asking "Did you paste it?"; with no answer the question comes back.
+     */
     private boolean installWhenTermuxAnswers;
+    private final Runnable pasteReturnTimeout = () -> {
+        LauncherLog.event("timer", "Return check fired after " + timerAge("pasteReturn")
+            + (installWhenTermuxAnswers ? ": Termux has not answered; the I pasted it button is back" : ": Termux already answered"));
+        if (!installWhenTermuxAnswers) return;
+        installWhenTermuxAnswers = false;
+        refreshWizard();
+    };
     private final Runnable bootstrapCheckTimeout = () -> {
         LauncherLog.event("timer", "Bootstrap check fired after " + timerAge("bootstrap")
             + (installAfterStatus ? ": Termux has not answered the status check" : ": Termux already answered"));
@@ -954,7 +964,7 @@ public final class MainActivity extends Activity {
             .add(errorText).add(System.identityHashCode(errorText)).add(errorText != null && errorText == errorFixText)
             .add(errorFix).add(lastErrorCode).add(dependencyManualUrl).add(notice)
             .add(termuxStatusReady).add(termuxStatusAssumed).add(runtimeStatusInstalled).add(clientInstalled)
-            .add(installAfterStatus).add(runtimeMetadataChecking)
+            .add(installAfterStatus).add(runtimeMetadataChecking).add(installWhenTermuxAnswers)
             .add(playerSynced).add(playerSyncing).add(accountChanging).add(accountDeleting).add(maintenanceRequested)
             .add(playerNames).add(playerLabels).add(playerCurrent)
             .add(runtimeState.mode).add(runtimeState.address).add(runtimeState.databasePassword != null).add(vpnConnected)
@@ -4176,14 +4186,25 @@ public final class MainActivity extends Activity {
 
     /**
      * Watches for a game being installed, updated, enabled or removed while the launcher shows: the cached list of
-     * installed games is dropped and the screen built again. Other apps' changes are ignored.
+     * installed games is dropped and the screen built again. Termux's install moves the setup wizard on at once. Other
+     * apps' changes are ignored.
      */
     private void registerClientWatch() {
         if (clientWatch != null) return;
         clientWatch = new android.content.BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 String name = intent.getData() == null ? null : intent.getData().getSchemeSpecificPart();
-                if (destroyed || !ClientPackages.isClient(name)) return;
+                if (destroyed) return;
+                if (TERMUX_PACKAGE.equals(name)) {
+                    // Termux just installed (or removed): the wizard moves on now, not at the next 15-second probe, so
+                    // a stale "Install Termux" is never there to download it a second time.
+                    LauncherLog.event("wizard", "Termux package: " + intent.getAction() + "; setup step looked up again");
+                    if (!visible) return;
+                    refreshWizard();
+                    askTermuxPermissionIfJustInstalled("Termux installed");
+                    return;
+                }
+                if (!ClientPackages.isClient(name)) return;
                 LauncherLog.event("client", "Game package " + name + ": " + intent.getAction() + "; installed games looked up again");
                 installedClientsCache = null;
                 if (visible) refreshWizard();
@@ -4548,7 +4569,7 @@ public final class MainActivity extends Activity {
         wizardBase = SetupFlow.next(base);
         current.busy = updatePhase != Phase.IDLE || startDeadline != 0;
         current.playing = playStep != 0;
-        current.checking = installAfterStatus || runtimeMetadataChecking;
+        current.checking = installAfterStatus || runtimeMetadataChecking || installWhenTermuxAnswers;
         wizardStep = SetupFlow.next(current);
         boolean pending = SetupFlow.setupPending(current) && !setup.getBoolean("setupSkipped", false);
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
@@ -4605,10 +4626,11 @@ public final class MainActivity extends Activity {
         return screen == Screen.REGION && renderedScreen == Screen.REGION && addressField != null && addressField.hasFocus();
     }
 
-    private void checkTermuxStatus() {
+    /** Asks Termux for the server's status (answered as STATUS_ACTION); false when the question could not be sent. */
+    private boolean checkTermuxStatus() {
         if (!installed(TERMUX_PACKAGE) || packageDisabled(TERMUX_PACKAGE)
-            || checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) return;
-        runTermuxCommand(TermuxCommands.status(), new Intent(STATUS_ACTION));
+            || checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) return false;
+        return runTermuxCommand(TermuxCommands.status(), new Intent(STATUS_ACTION));
     }
 
     private void queryRuntimeState() {
@@ -4658,6 +4680,11 @@ public final class MainActivity extends Activity {
         }, BackgroundJobs.THREAD);
         if (started == null) LogFlow.end(flow, "not started: a download is still running");
         else dependencyFlow = flow;
+        // Once this Termux is installed, Android's "Allow Termux control" question follows by itself (see
+        // askTermuxPermissionIfJustInstalled), sparing the player one tap.
+        if (started != null && kind == Dependencies.Kind.TERMUX) {
+            getSharedPreferences("setup", MODE_PRIVATE).edit().putLong("termuxInstallStartedAt", System.currentTimeMillis()).apply();
+        }
         syncJobs();
     }
 
@@ -4711,6 +4738,12 @@ public final class MainActivity extends Activity {
     private void onWizard() {
         switch (wizardStep) {
             case TERMUX_MISSING:
+                if (installed(TERMUX_PACKAGE)) {
+                    // The step on screen is older than the install that just finished: move on, never download it again.
+                    LauncherLog.event("wizard", "Install Termux tapped but Termux is already installed; setup step looked up again");
+                    refreshWizard();
+                    break;
+                }
                 installDependency(Dependencies.Kind.TERMUX);
                 break;
             case TERMUX_PERMISSION:
@@ -5649,6 +5682,36 @@ public final class MainActivity extends Activity {
         requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, WIZARD_PERMISSION_REQUEST);
     }
 
+    /**
+     * Right after the Termux install this launcher started, opens Android's "Allow Termux control" question by itself
+     * instead of waiting for a tap on the wizard's button (see SetupFlow.askTermuxPermissionByItself). Once only: the
+     * mark is dropped before asking, so a refusal or a rotation never brings the question back by itself.
+     */
+    private void askTermuxPermissionIfJustInstalled(String trigger) {
+        if (destroyed) return;
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        long startedAt = setup.getLong("termuxInstallStartedAt", 0);
+        if (startedAt == 0) return;
+        boolean wizardShown = screen == Screen.MAIN && fullScreenWizard && !setupFinished && !setupFailed;
+        boolean inFront = visible && hasWindowFocus();
+        long now = System.currentTimeMillis();
+        boolean ask = SetupFlow.askTermuxPermissionByItself(wizardStep, wizardShown, inFront,
+            setup.getBoolean("termuxPermissionRequested", false), startedAt, now);
+        if (!ask) {
+            // Past the window, or the question was already asked: the mark has done its job.
+            if (now < startedAt || now - startedAt > SetupFlow.AUTO_ALLOW_WINDOW_MS || setup.getBoolean("termuxPermissionRequested", false)
+                    || checkSelfPermission(TERMUX_RUN_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+                setup.edit().remove("termuxInstallStartedAt").apply();
+                LauncherLog.event("perm", "Termux permission not asked by itself (" + trigger + "): install mark dropped");
+            }
+            return;
+        }
+        setup.edit().remove("termuxInstallStartedAt").apply();
+        LauncherLog.event("perm", "Termux installed by the launcher " + seconds(now - startedAt)
+            + " ago; asking for Termux control by itself (" + trigger + ")");
+        requestTermuxPermissionWithFallback();
+    }
+
     /** Old store builds of Termux do not define the command permission at all, so it can never be granted. */
     private boolean termuxDefinesRunPermission() {
         try {
@@ -5917,6 +5980,7 @@ public final class MainActivity extends Activity {
                 installWhenTermuxAnswers = false;
             } else if (installWhenTermuxAnswers) {
                 installWhenTermuxAnswers = false;
+                ui.removeCallbacks(pasteReturnTimeout);
                 if (answered && !runtimeStatusInstalled && !setupFailed) {
                     record("Termux answered after the pasted command; starting the server install");
                     errorText = null;
@@ -6987,6 +7051,8 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         LauncherLog.event("life", "window focus " + (hasFocus ? "gained" : "lost") + " screen=" + screen);
+        // Back in front after the system installer (or from elsewhere) with Termux now installed: the next question follows.
+        if (hasFocus) askTermuxPermissionIfJustInstalled("launcher in front");
     }
 
     @Override
@@ -7364,10 +7430,18 @@ public final class MainActivity extends Activity {
         resumeInstallAfterAllow();
         SharedPreferences setupState = getSharedPreferences("setup", MODE_PRIVATE);
         // Coming back from Termux after pasting the command: if Termux now answers, the server install starts at once,
-        // as "I pasted it" would have started it. If it does not answer yet, nothing is said; the button is still there.
-        installWhenTermuxAnswers = setupState.getBoolean("bootstrapOpened", false) && !setupState.getBoolean("termuxReady", false);
+        // as "I pasted it" would have started it, and the wizard says "Checking…" meanwhile. If it does not answer yet,
+        // nothing is said; the "I pasted it" button comes back.
         assumeLastTermuxStatus(setupState);
-        checkTermuxStatus();
+        boolean statusSent = checkTermuxStatus();
+        installWhenTermuxAnswers = SetupFlow.checkPasteOnReturn(setupState.getBoolean("bootstrapOpened", false),
+            setupState.getBoolean("termuxReady", false), statusSent);
+        ui.removeCallbacks(pasteReturnTimeout);
+        if (installWhenTermuxAnswers) {
+            LauncherLog.event("wizard", "Back with the Termux command copied: asking Termux whether it ran; Checking… until it answers");
+            armTimer("pasteReturn");
+            ui.postDelayed(pasteReturnTimeout, BOOTSTRAP_CHECK_MS);
+        }
         explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
         // A moment after coming back, so an installer result on its way arrives before the confirmation is shown again.

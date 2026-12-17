@@ -251,6 +251,14 @@ if [[ -n $termux ]]; then
     adb exec-out screencap -p > "$out/10-pasted.png"
     launch
     shot 11-back-in-launcher
+    # Back from Termux the launcher asks Termux by itself ("Checking…") and starts the server install once it answers;
+    # "I pasted it" comes back only when Termux gave no answer, and is then tapped as a player would.
+    until=$((SECONDS + 20))
+    while ((SECONDS < until)) && screen_has "Checking" 11-back-in-launcher; do
+        sleep 2
+        shot 11-back-in-launcher >/dev/null
+    done
+    shot 11-back-in-launcher
     if screen_has "I pasted it" 11-back-in-launcher; then
         tap_text "I pasted it" "$out/11-back-in-launcher.xml"
     fi

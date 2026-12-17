@@ -69,6 +69,35 @@ final class SetupFlow {
         return step;
     }
 
+    /**
+     * How long after the launcher started a Termux install Android's "Allow Termux control" question may still open by
+     * itself: long enough for a slow download and the system installer, short enough that a Termux installed days later
+     * some other way does not bring up a question out of nowhere.
+     */
+    static final long AUTO_ALLOW_WINDOW_MS = 30 * 60_000L;
+
+    /**
+     * Whether the launcher opens Android's "Allow Termux control" question by itself, sparing the tap on the wizard's
+     * button: only right after a Termux install this launcher started (installStartedAt, wall clock, 0 when none), only
+     * while the wizard shows that very step with nothing running, and only with the launcher in front (its window has
+     * the focus, so no other dialog is up). Never after the question was asked once: a refusal is not asked again.
+     */
+    static boolean askTermuxPermissionByItself(Step step, boolean wizardShown, boolean inFront, boolean askedBefore,
+                                               long installStartedAt, long now) {
+        if (step != Step.TERMUX_PERMISSION || !wizardShown || !inFront || askedBefore) return false;
+        if (installStartedAt <= 0 || now < installStartedAt) return false;
+        return now - installStartedAt <= AUTO_ALLOW_WINDOW_MS;
+    }
+
+    /**
+     * Whether coming back to the launcher asks Termux at once if the pasted command has run, showing "Checking…" until
+     * it answers: only once the command was copied and Termux has never answered, and only when the question really went
+     * out (statusSent), so the wizard never waits on a check that was not made.
+     */
+    static boolean checkPasteOnReturn(boolean bootstrapOpened, boolean termuxReady, boolean statusSent) {
+        return bootstrapOpened && !termuxReady && statusSent;
+    }
+
     private static Step decide(State state) {
         if (state.playing) return Step.CANCEL;
         if (state.busy) return Step.BUSY;

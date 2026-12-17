@@ -59,9 +59,9 @@
     <string name="step_termux_permission">2 · 允许控制 Termux</string>
     <string name="step_termux_permission_hint">请在下一个界面点按“允许”。</string>
     <string name="step_termux_bootstrap">3 · 复制命令并打开 Termux</string>
-    <string name="step_termux_bootstrap_hint">出现 $ 后，长按屏幕并选择“粘贴”，然后按回车。如有询问，请点按“允许”。</string>
+    <string name="step_termux_bootstrap_hint">出现 $ 后（首次约需 1 分钟），长按屏幕并选择“粘贴”，然后按回车。如有询问，请点按“允许”。</string>
     <string name="step_termux_confirm">4 · 我已粘贴 — 继续</string>
-    <string name="step_termux_confirm_hint">将安装服务器，需要几分钟。</string>
+    <string name="step_termux_confirm_hint">首次启动时 Termux 需要约 1 分钟准备。出现 $ 后粘贴并按回车，然后回到这里。</string>
     <string name="step_runtime">安装服务器</string>
     <string name="step_runtime_hint">下载并安装服务器，需要几分钟。</string>
     <string name="step_no_client_hint">这部手机上未找到游戏。</string>

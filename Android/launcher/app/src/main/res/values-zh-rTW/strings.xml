@@ -59,9 +59,9 @@
     <string name="step_termux_permission">2 · 允許控制 Termux</string>
     <string name="step_termux_permission_hint">請在下一個畫面點按「允許」。</string>
     <string name="step_termux_bootstrap">3 · 複製指令並開啟 Termux</string>
-    <string name="step_termux_bootstrap_hint">出現 $ 後，長按畫面並選擇「貼上」，然後按 Enter。若有詢問，請點按「允許」。</string>
+    <string name="step_termux_bootstrap_hint">出現 $ 後（首次約需 1 分鐘），長按畫面並選擇「貼上」，然後按 Enter。若有詢問，請點按「允許」。</string>
     <string name="step_termux_confirm">4 · 我已貼上 — 繼續</string>
-    <string name="step_termux_confirm_hint">將安裝伺服器，需要數分鐘。</string>
+    <string name="step_termux_confirm_hint">首次啟動時 Termux 需要約 1 分鐘準備。出現 $ 後貼上並按 Enter，然後回到這裡。</string>
     <string name="step_runtime">安裝伺服器</string>
     <string name="step_runtime_hint">下載並安裝伺服器，需要數分鐘。</string>
     <string name="step_no_client_hint">這支手機上找不到遊戲。</string>

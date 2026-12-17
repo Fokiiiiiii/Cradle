@@ -128,4 +128,58 @@ public final class SetupFlowTest {
         // A running start is cancelled with the same word the home screen uses.
         assertEquals(R.string.step_cancel, SetupFlow.Step.CANCEL.labelRes);
     }
+
+    @Test
+    public void thePermissionQuestionOpensByItselfRightAfterTheLaunchersTermuxInstall() {
+        long started = 1_000_000L;
+        long now = started + 90_000L;
+        assertTrue(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, true, false, started, now));
+        // The last moment of the window still counts; a minute later it no longer does.
+        assertTrue(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, true, false, started,
+            started + SetupFlow.AUTO_ALLOW_WINDOW_MS));
+        assertFalse(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, true, false, started,
+            started + SetupFlow.AUTO_ALLOW_WINDOW_MS + 60_000L));
+    }
+
+    @Test
+    public void thePermissionQuestionNeverOpensByItselfOutsideThatOneMoment() {
+        long started = 1_000_000L;
+        long now = started + 5_000L;
+        // Termux not installed by the launcher (adb, a store, an earlier launcher): the button asks, as before.
+        assertFalse(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, true, false, 0, now));
+        // Asked once already: a refusal is never asked again by itself.
+        assertFalse(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, true, true, started, now));
+        // The launcher is behind another app or a dialog.
+        assertFalse(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, false, false, started, now));
+        // Setup was skipped or another screen shows.
+        assertFalse(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, false, true, false, started, now));
+        // Another step (still installing, a check or a download running, already allowed).
+        for (SetupFlow.Step step : new SetupFlow.Step[] {SetupFlow.Step.TERMUX_MISSING, SetupFlow.Step.BUSY,
+                SetupFlow.Step.CHECKING, SetupFlow.Step.TERMUX_BOOTSTRAP, SetupFlow.Step.PLAY}) {
+            assertFalse(step.name(), SetupFlow.askTermuxPermissionByItself(step, true, true, false, started, now));
+        }
+        // A clock set back since the install started is not trusted.
+        assertFalse(SetupFlow.askTermuxPermissionByItself(SetupFlow.Step.TERMUX_PERMISSION, true, true, false, started, started - 1));
+    }
+
+    @Test
+    public void comingBackFromTermuxChecksOnlyWhenTheCommandWasCopiedAndTheCheckWentOut() {
+        assertTrue(SetupFlow.checkPasteOnReturn(true, false, true));
+        // Nothing copied yet, or Termux already answered once: nothing to wait for.
+        assertFalse(SetupFlow.checkPasteOnReturn(false, false, true));
+        assertFalse(SetupFlow.checkPasteOnReturn(true, true, true));
+        // The question could not be sent (no permission, Termux disabled): never a "Checking…" that cannot end.
+        assertFalse(SetupFlow.checkPasteOnReturn(true, false, false));
+    }
+
+    @Test
+    public void aReturnCheckShowsCheckingInsteadOfTheQuestion() {
+        SetupFlow.State state = new SetupFlow.State();
+        state.termuxInstalled = true;
+        state.termuxPermission = true;
+        state.bootstrapOpened = true;
+        assertEquals(SetupFlow.Step.TERMUX_CONFIRM, SetupFlow.next(state));
+        state.checking = true;
+        assertEquals(SetupFlow.Step.CHECKING, SetupFlow.next(state));
+    }
 }

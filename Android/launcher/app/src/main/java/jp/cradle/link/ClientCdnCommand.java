@@ -35,14 +35,21 @@ final class ClientCdnCommand {
             + "printf '%s' \"$3\" | base64 -d > \"$work/modctl.py\"; "
             + "export CRADLE_CDN_JOB=\"$1\" CRADLE_CLIENT_RUNTIME=\"$runtime\"; shift 3; "
             + "python3 -B \"$work/clientcdn.py\" \"$active\" \"$@\"";
-        List<String> launch = new ArrayList<>(List.of("-c", script, "cradle-client-cdn", job,
-            asset(context, "clientcdn.py"), asset(context, "modctl.py")));
+        String cdn = asset(context, "clientcdn.py");
+        String transport = asset(context, "modctl.py");
+        List<String> launch = new ArrayList<>(List.of("-c", script, "cradle-client-cdn", job, cdn, transport));
         launch.addAll(Arrays.asList(arguments));
+        LogDetail.event("termux", "client CDN job " + job + ": " + (arguments.length == 0 ? "no arguments" : "action " + arguments[0]
+            + (arguments.length > 1 ? " + " + (arguments.length - 1) + " argument(s)" : "")) + ", scripts clientcdn.py "
+            + cdn.length() + " and modctl.py " + transport.length() + " base64 chars");
         return TermuxCommands.run(context, launch.toArray(new String[0]), callback);
     }
 
     static boolean progress(Context context, String job, Intent callback) {
-        if (job == null || !job.matches("[0-9a-f]{32}")) return false;
+        if (job == null || !job.matches("[0-9a-f]{32}")) {
+            LogDetail.event("termux", "client CDN progress not asked: job id " + (job == null ? "missing" : "malformed"));
+            return false;
+        }
         String script = "path=\"$HOME/.cache/infinite-loop-logs/.cdn-$1.progress\"; "
             + "if [ -s \"$path\" ]; then cat \"$path\"; fi";
         return TermuxCommands.run(context, new String[] {"-c", script, "cradle-client-cdn", job}, callback);

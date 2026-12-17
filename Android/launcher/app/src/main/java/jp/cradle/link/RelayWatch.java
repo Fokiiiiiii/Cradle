@@ -14,6 +14,11 @@ final class RelayWatch {
     private int misses;
     private boolean down;
 
+    /** Missed checks in a row so far (for the log). */
+    int misses() { return misses; }
+
+    boolean down() { return down; }
+
     Change onCheck(boolean answered) {
         if (answered) {
             misses = 0;

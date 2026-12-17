@@ -33,15 +33,25 @@ public final class GameProxyVpnService extends VpnService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService checker = Executors.newSingleThreadExecutor();
     private final RelayWatch watch = new RelayWatch();
+    /** Set by the checker thread before it posts the result; read on the main thread. */
+    private volatile String lastProbeFailure;
+    private volatile long lastProbeMillis;
+    private long checks, answeredChecks, probeMillisTotal, probeMillisMax, statsSince, firstMissAt, downAt, tunnelAt;
+    private static final long STATS_INTERVAL_MS = 5 * 60_000L;
     private final Runnable check = new Runnable() {
         @Override public void run() {
             if (tunnel == null) return;
             try {
                 checker.execute(() -> {
-                    boolean answered = relayAnswers();
+                    long started = LogDetail.now();
+                    String[] failure = {null};
+                    boolean answered = relayAnswers(failure);
+                    lastProbeMillis = LogDetail.now() - started;
+                    lastProbeFailure = failure[0];
                     handler.post(() -> onRelayCheck(answered));
                 });
             } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                LogDetail.event("relay", "relay checks stopped: the checker is shut down");
                 return;
             }
             handler.postDelayed(this, RelayWatch.INTERVAL_MS);
@@ -59,7 +69,11 @@ public final class GameProxyVpnService extends VpnService {
 
     static void disconnect() {
         GameProxyVpnService service = active;
-        if (service == null) return;
+        if (service == null) {
+            LogDetail.event("vpn", "disconnect requested: no tunnel is active");
+            return;
+        }
+        LogDetail.event("vpn", "disconnect requested for " + service.appliedPackage);
         service.closeTunnel();
         service.stopForeground(STOP_FOREGROUND_REMOVE);
         service.stopSelf();
@@ -68,12 +82,21 @@ public final class GameProxyVpnService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         LauncherLog.init(this);
+        LogDetail.event("vpn", "service start: intent " + (intent == null ? "null (restarted by Android)" : "action " + intent.getAction()
+            + ", game " + intent.getStringExtra("gamePackage")) + ", flags " + flags + ", startId " + startId + ", tunnel "
+            + (tunnel == null ? "none" : "open for " + appliedPackage));
         try {
             String gamePackage = intent == null ? "" : intent.getStringExtra("gamePackage");
             if (gamePackage == null || gamePackage.isBlank()) throw new IllegalArgumentException("Game package missing");
-            if (tunnel != null && !gamePackage.equals(appliedPackage)) closeTunnel();
+            if (tunnel != null && !gamePackage.equals(appliedPackage)) {
+                LogDetail.event("vpn", "game changed from " + appliedPackage + " to " + gamePackage + ": closing the old tunnel");
+                closeTunnel();
+            }
             if (tunnel == null) {
                 startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                LogDetail.event("vpn", "foreground started (special use); building tunnel: session \"Infinite Loop\", address 10.18.0.2/32, "
+                    + "no routes, no DNS, allowed application " + gamePackage + ", HTTP proxy 127.0.0.1:18084");
+                long started = LogDetail.now();
                 tunnel = new Builder()
                     .setSession("Infinite Loop")
                     .addAddress("10.18.0.2", 32)
@@ -83,15 +106,24 @@ public final class GameProxyVpnService extends VpnService {
                 if (tunnel != null) {
                     appliedPackage = gamePackage;
                     active = this;
+                    tunnelAt = LogDetail.now();
+                    resetStats();
+                    LogDetail.event("vpn", "tunnel established in " + (tunnelAt - started) + " ms, fd " + tunnel.getFd() + "; relay checks every "
+                        + RelayWatch.INTERVAL_MS + " ms, down after " + RelayWatch.MISSES + " misses");
                     handler.removeCallbacks(check);
                     handler.postDelayed(check, RelayWatch.INTERVAL_MS);
                 }
                 else {
+                    LogDetail.event("vpn", "establish() returned no tunnel after " + (LogDetail.now() - started)
+                        + " ms (VPN consent missing or revoked, or another VPN took over); stopping");
                     lastError.set("RELAY_ESTABLISH: No tunnel returned");
                     stopSelf();
                 }
+            } else {
+                LogDetail.event("vpn", "tunnel already open for " + appliedPackage + "; nothing to do");
             }
         } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException exception) {
+            LogDetail.event("vpn", "service start failed: " + LogDetail.throwable(exception));
             lastError.set("RELAY_START: " + ErrorHints.describe(exception));
             closeTunnel();
             stopSelf();
@@ -113,20 +145,57 @@ public final class GameProxyVpnService extends VpnService {
         return builder.build();
     }
 
-    private static boolean relayAnswers() {
+    private static boolean relayAnswers(String[] failure) {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress("127.0.0.1", 18084), 2000);
             return true;
         } catch (java.io.IOException exception) {
+            failure[0] = exception.getClass().getSimpleName() + (exception.getMessage() == null ? "" : ": " + exception.getMessage());
             return false;
         }
     }
 
+    private void resetStats() {
+        checks = answeredChecks = probeMillisTotal = probeMillisMax = 0;
+        statsSince = LogDetail.now();
+        firstMissAt = downAt = 0;
+    }
+
+    /** Counts the check; once every {@link #STATS_INTERVAL_MS} writes how the relay answered meanwhile. */
+    private void countCheck(boolean ok) {
+        long probe = lastProbeMillis;
+        checks++;
+        if (ok) answeredChecks++;
+        probeMillisTotal += probe;
+        probeMillisMax = Math.max(probeMillisMax, probe);
+        long now = LogDetail.now();
+        if (now - statsSince < STATS_INTERVAL_MS) return;
+        LogDetail.event("relay", "relay checks for " + appliedPackage + " over the last " + (now - statsSince) / 1000 + " s: " + checks
+            + " checks, " + answeredChecks + " answered, " + (checks - answeredChecks) + " missed, connect avg " + (checks == 0 ? 0 : probeMillisTotal / checks)
+            + " ms, max " + probeMillisMax + " ms; tunnel up " + (now - tunnelAt) / 1000 + " s, relay " + (watch.down() ? "DOWN" : "up"));
+        checks = answeredChecks = probeMillisTotal = probeMillisMax = 0;
+        statsSince = now;
+    }
+
     private void onRelayCheck(boolean answered) {
         if (tunnel == null) return;
+        countCheck(answered);
         NotificationManager manager = getSystemService(NotificationManager.class);
-        switch (watch.onCheck(answered)) {
+        RelayWatch.Change change = watch.onCheck(answered);
+        long now = LogDetail.now();
+        if (!answered && change == RelayWatch.Change.NONE && !watch.down()) {
+            if (watch.misses() == 1) firstMissAt = now;
+            LogDetail.event("relay", "relay 127.0.0.1:18084 missed check " + watch.misses() + "/" + RelayWatch.MISSES + " after "
+                + lastProbeMillis + " ms: " + lastProbeFailure);
+        } else if (answered && change == RelayWatch.Change.NONE && firstMissAt != 0) {
+            LogDetail.event("relay", "relay answered again after " + (now - firstMissAt) + " ms of misses (not reported as down)");
+            firstMissAt = 0;
+        }
+        switch (change) {
             case DOWN: {
+                downAt = now;
+                LogDetail.event("relay", "relay DOWN: " + RelayWatch.MISSES + " checks missed in a row over " + (firstMissAt == 0 ? 0 : now - firstMissAt)
+                    + " ms (last: " + lastProbeFailure + "); server-drop flag set, notification posted");
                 // The launcher, opened again, says why and offers the one setting that keeps Termux running.
                 getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().putBoolean(DROPPED_KEY, true).apply();
                 manager.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL_ID,
@@ -141,10 +210,16 @@ public final class GameProxyVpnService extends VpnService {
                 if (open != null) builder.setContentIntent(android.app.PendingIntent.getActivity(this, 1, open, android.app.PendingIntent.FLAG_IMMUTABLE));
                 try {
                     manager.notify(ALERT_ID, builder.build());
-                } catch (SecurityException ignored) { }
+                } catch (SecurityException ignored) {
+                    LogDetail.event("relay", "server-stopped notification refused: " + LogDetail.brief(ignored));
+                }
                 break;
             }
             case UP:
+                LogDetail.event("relay", "relay UP again after " + (downAt == 0 ? 0 : now - downAt) + " ms down (connect " + lastProbeMillis
+                    + " ms); server-drop flag cleared, notification removed");
+                downAt = 0;
+                firstMissAt = 0;
                 getSharedPreferences(DROP_PREFS, MODE_PRIVATE).edit().remove(DROPPED_KEY).apply();
                 manager.cancel(ALERT_ID);
                 break;
@@ -155,6 +230,8 @@ public final class GameProxyVpnService extends VpnService {
 
     @Override
     public void onRevoke() {
+        LogDetail.event("vpn", "VPN revoked by Android (the user turned it off or another VPN started) while "
+            + (tunnel == null ? "no tunnel was open" : "the tunnel for " + appliedPackage + " was open for " + (LogDetail.now() - tunnelAt) / 1000 + " s"));
         lastError.set("RELAY_REVOKED");
         closeTunnel();
         stopSelf();
@@ -163,6 +240,7 @@ public final class GameProxyVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        LogDetail.event("vpn", "service destroyed" + (tunnel == null ? "" : " with the tunnel for " + appliedPackage + " still open"));
         closeTunnel();
         checker.shutdownNow();
         getSystemService(NotificationManager.class).cancel(ALERT_ID);
@@ -172,11 +250,15 @@ public final class GameProxyVpnService extends VpnService {
     private void closeTunnel() {
         handler.removeCallbacks(check);
         if (active == this) active = null;
+        String closing = appliedPackage;
         appliedPackage = null;
         if (tunnel != null) {
             try {
                 tunnel.close();
+                LogDetail.event("vpn", "tunnel for " + closing + " closed after " + (LogDetail.now() - tunnelAt) / 1000 + " s; relay was "
+                    + (watch.down() ? "DOWN" : "up") + ", " + checks + " check(s) since the last summary");
             } catch (java.io.IOException exception) {
+                LogDetail.event("vpn", "tunnel for " + closing + " could not be closed: " + LogDetail.brief(exception));
                 lastError.set("RELAY_CLOSE: " + exception.getClass().getSimpleName());
             }
             tunnel = null;

@@ -38,8 +38,16 @@ final class RuntimeUpdate {
         byte[] buffer = new byte[4096];
         for (int count; (count = script.read(buffer)) > 0; ) text.write(buffer, 0, count);
         String id = UUID.randomUUID().toString();
+        String previous = operation();
         if (!state.edit().putString("operation", id).putString("serverRevision", server == null ? "" : server.commit)
-                .putLong("expires", System.currentTimeMillis() + TIMEOUT_MS).commit()) throw new IOException("Cannot save update state");
+                .putLong("expires", System.currentTimeMillis() + TIMEOUT_MS).commit()) {
+            LogDetail.event("state", "runtime update: state could not be saved");
+            throw new IOException("Cannot save update state");
+        }
+        LogDetail.event("state", "runtime update prepared: operation " + id.substring(0, 8) + (previous.isEmpty() ? "" : " (replaces "
+            + previous.substring(0, Math.min(8, previous.length())) + ")") + ", " + repository + " " + tag + ", server build "
+            + (server == null ? "not published (full archive)" : LogDetail.prefix(server.commit)) + ", script " + text.size()
+            + " bytes, expires in " + TIMEOUT_MS / 60_000 + " min");
         return installArguments(new String(text.toByteArray(), StandardCharsets.UTF_8), repository, tag, id, server);
     }
 
@@ -64,6 +72,12 @@ final class RuntimeUpdate {
     }
 
     void finish() {
+        String id = operation();
+        long expires = expires();
         state.edit().remove("expires").remove("operation").remove("serverRevision").commit();
+        if (!id.isEmpty()) {
+            LogDetail.event("state", "runtime update operation " + id.substring(0, Math.min(8, id.length())) + " finished"
+                + (expires != 0 && System.currentTimeMillis() > expires ? " (after its deadline)" : ""));
+        }
     }
 }

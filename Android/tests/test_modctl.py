@@ -540,7 +540,7 @@ system_bind=()
             (matrix / "index").write_bytes(b"index")
             shared = root / "detector-source"
             shared.write_text("#!/bin/sh\nprintf 'e6b53fac297abd1a.uab\\n'\n")
-            executable = root / "detector"
+            executable = root / "sleep"
             executable.write_bytes(Path("/bin/sleep").read_bytes())
             executable.chmod(0o755)
             process = subprocess.Popen(["sleep", "30"], executable=str(executable))

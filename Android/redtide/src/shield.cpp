@@ -7,6 +7,8 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "arm64_hook.hpp"
 
 namespace {
@@ -19,6 +21,65 @@ static std::atomic<uintptr_t> g_anort_base{0};
 static std::atomic<uintptr_t> g_anort_size{0};
 
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*);
+
+static uint8_t* find_anort_signal_initializer() {
+    const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
+    const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
+    if (!base || size < 5 * sizeof(uint32_t)) return nullptr;
+    const auto* code = reinterpret_cast<const uint32_t*>(base);
+    const size_t words = size / sizeof(uint32_t);
+    static constexpr uint32_t mmap_setup[] = {
+        0x52820001u, 0x528000e2u, 0x52800443u, 0x12800004u, 0xaa1f03e5u
+    };
+    for (size_t i = 0; i + 5 <= words; ++i) {
+        if (memcmp(code + i, mmap_setup, sizeof(mmap_setup)) != 0) continue;
+        const size_t begin = i > 0x800 ? i - 0x800 : 0;
+        for (size_t candidate = i; candidate >= begin; --candidate) {
+            if (code[candidate] == 0xa9bc7bfdu) {
+                return reinterpret_cast<uint8_t*>(const_cast<uint32_t*>(code + candidate));
+            }
+            if (candidate == 0) break;
+        }
+    }
+    return nullptr;
+}
+
+static bool patch_anort_signal_initializer() {
+    auto* target = find_anort_signal_initializer();
+    if (!target) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal initializer pattern not found");
+        return false;
+    }
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+    const uintptr_t page = reinterpret_cast<uintptr_t>(target) & ~(static_cast<uintptr_t>(page_size) - 1U);
+    if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort signal initializer");
+        return false;
+    }
+    static constexpr uint32_t patch[] = {0x52800000u, 0xd65f03c0u};
+    memcpy(target, patch, sizeof(patch));
+    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + sizeof(patch)));
+    if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal patch page could not be restored RX");
+    }
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "patched libanort signal initializer rva=0x%lx",
+                        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - g_anort_base.load(std::memory_order_acquire)));
+    return true;
+}
+
+static void* watch_anort_load(void*) {
+    for (int attempt = 0; attempt < 5000; ++attempt) {
+        dl_iterate_phdr(phdr_cb, nullptr);
+        if (g_anort_base.load(std::memory_order_acquire)) {
+            patch_anort_signal_initializer();
+            return nullptr;
+        }
+        usleep(1000);
+    }
+    __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "libanort not loaded before signal patch timeout");
+    return nullptr;
+}
 
 static bool is_anort_status_monitor_vfn(const void* vfn) {
     const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
@@ -119,6 +180,13 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     void* tr = nullptr;
     if (p && redtide::install_inline_hook(p, reinterpret_cast<void*>(hook_pcreate), &tr)) {
         g_orig_pcreate = reinterpret_cast<pcreate_fn>(tr);
+    }
+    if (g_anort_base.load(std::memory_order_acquire)) {
+        patch_anort_signal_initializer();
+    } else {
+        const pcreate_fn create = g_orig_pcreate ? g_orig_pcreate : reinterpret_cast<pcreate_fn>(p);
+        pthread_t thread;
+        if (create && create(&thread, nullptr, watch_anort_load, nullptr) == 0) pthread_detach(thread);
     }
     void* h = load_orig();
     if (!h) return JNI_VERSION_1_6;

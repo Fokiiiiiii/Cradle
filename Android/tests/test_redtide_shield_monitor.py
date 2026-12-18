@@ -23,8 +23,11 @@ class RedTideShieldMonitorTests(unittest.TestCase):
         self.assertIn("static void* suppressed_poll_worker(void*) {\n    return nullptr;\n}", source)
         self.assertIn("return g_orig_pcreate(t, a, fn, arg);", hook)
         self.assertNotIn("my_syscall", source)
-        self.assertNotIn("watch_thread", source)
-        self.assertNotIn("patch_anort_fault_initializer", source)
+        self.assertIn("patch_anort_signal_initializer();", source)
+        self.assertIn("mmap_setup", source)
+        self.assertIn("attempt < 5000", source)
+        self.assertNotIn("g_vm_tid", source)
+        self.assertNotIn("g_f6_tid", source)
 
 
 if __name__ == "__main__":

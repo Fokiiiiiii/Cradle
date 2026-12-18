@@ -148,6 +148,12 @@
     <string name="err_mod_running">The game is running. Close it completely, then change MODs.</string>
     <string name="err_mod_resources_missing">Open the game and finish its data download, then try again.</string>
     <string name="err_mod_lua_in_package">On this game version the Lua file is still only inside the game app, so MODs can\'t be added yet. Nothing was changed. Tap Export Logs and send the file.</string>
+    <string name="err_mod_no_access">Shizuku was not allowed to read the game\'s files. Tap Open Shizuku, stop and start it, then apply MODs again. If this comes back, tap Export Logs and send the file.</string>
+    <string name="err_mod_scan_continue">Checking the game\'s files takes a long time on this phone. Apply MODs again: the check goes on from where it stopped.</string>
+    <string name="err_mod_index_unknown">This game version lists its files in a way Infinite Loop doesn\'t know yet, so MODs can\'t be added. Nothing was changed. Tap Export Logs and send the file.</string>
+    <string name="err_mod_other_copy">Your game data is in another copy of the game, not in the one Infinite Loop uses. Tap PLAY, let the game finish its data download, then apply MODs again.</string>
+    <string name="err_mod_other_region">Your game data belongs to the game of another region. Change the Region in Infinite Loop to that game, then apply MODs again.</string>
+    <string name="err_mod_main_user">MODs can only be changed when Infinite Loop and Termux are in the phone\'s main profile, not in a work profile, second space or app clone. Install them in the main profile, then try again.</string>
     <string name="err_update_corrupt">The downloaded update is damaged or incomplete. Try again; if it happens again, tap Export Logs and send the file.</string>
     <string name="err_update_network">Could not download the update. Check your internet connection and try again.</string>
     <string name="err_bootstrap_not_run">Termux has not accepted the command yet. Tap Copy again, paste it in Termux, press Enter, then come back.</string>

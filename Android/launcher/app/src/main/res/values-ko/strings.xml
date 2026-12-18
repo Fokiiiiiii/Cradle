@@ -137,6 +137,12 @@
     <string name="err_mod_running">게임이 실행 중입니다. 게임을 완전히 종료한 뒤 모드를 변경해 주세요.</string>
     <string name="err_mod_resources_missing">게임을 실행해 데이터 다운로드를 마친 뒤 다시 시도하세요.</string>
     <string name="err_mod_lua_in_package">이 게임 버전에서는 Lua 파일이 아직 게임 앱 안에만 있어 모드를 넣을 수 없습니다. 게임은 변경되지 않았습니다. 로그를 내보내 파일을 보내 주세요.</string>
+    <string name="err_mod_no_access">Shizuku가 게임 파일을 읽을 수 없었습니다. Shizuku 열기를 탭해 중지했다가 다시 시작한 뒤 모드를 다시 적용하세요. 계속되면 로그를 내보내 파일을 보내 주세요.</string>
+    <string name="err_mod_scan_continue">이 기기에서는 게임 파일 확인에 시간이 오래 걸립니다. 모드를 다시 적용하세요. 확인은 멈춘 곳부터 이어집니다.</string>
+    <string name="err_mod_index_unknown">이 게임 버전은 파일 목록 형식을 Infinite Loop가 아직 지원하지 않아 모드를 넣을 수 없습니다. 게임은 변경되지 않았습니다. 로그를 내보내 파일을 보내 주세요.</string>
+    <string name="err_mod_other_copy">게임 데이터가 Infinite Loop가 사용하는 게임이 아닌 다른 게임 사본에 있습니다. 플레이를 탭해 게임 데이터 다운로드를 마친 뒤 모드를 다시 적용하세요.</string>
+    <string name="err_mod_other_region">게임 데이터가 다른 지역의 게임에 있습니다. Infinite Loop의 지역을 그 게임으로 바꾼 뒤 모드를 다시 적용하세요.</string>
+    <string name="err_mod_main_user">모드는 Infinite Loop와 Termux가 기기의 기본 프로필에 있을 때만 변경할 수 있습니다(업무용 프로필, 세컨드 스페이스, 앱 복제에서는 불가). 기본 프로필에 설치한 뒤 다시 시도하세요.</string>
     <string name="err_update_corrupt">다운로드한 업데이트 파일이 손상되었거나 불완전합니다. 다시 시도해 주세요. 반복되면 로그를 내보내 파일을 보내 주세요.</string>
     <string name="err_update_network">업데이트를 다운로드할 수 없습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.</string>
     <string name="err_bootstrap_not_run">Termux가 아직 명령을 받아들이지 않았습니다. \'다시 복사\'를 탭하고 Termux에 붙여 넣은 뒤 Enter를 누르고 돌아오세요.</string>

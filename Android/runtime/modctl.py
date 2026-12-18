@@ -199,6 +199,52 @@ def stop_package_script(package_name: str) -> str:
     )
 
 
+# Every game build the launcher may select (PACKAGE): another copy of the game installed beside the selected one.
+GAME_BUILDS = tuple(f"com.{vendor}.{store}{app}" for vendor in ("kurogame", "herogame") for store in ("", "gplay.")
+                    for app in ("punishing.grayraven.en", "punishing.grayraven.jp", "punishing.grayraven.tw",
+                                "punishing.grayraven.kr", "haru.kuro", "haru.hero"))
+# Why no index was found, each with the step that helps (the launcher maps them by substring: keep them stable).
+NO_INDEX = "game resource index is missing; finish the game download"
+NO_INDEX_ACCESS = "the game folder cannot be read by Shizuku (permission denied)"
+NO_INDEX_OTHER_COPY = "game resource index is missing; another copy of the game for this region has its game data"
+NO_INDEX_OTHER_USER = "game resource index is missing; the game is also installed in another user or app clone"
+NO_INDEX_OTHER_REGION = "game resource index is missing; the game of another region has its game data"
+
+
+def game_region(package_name: str) -> str:
+    return "cn" if ".haru." in package_name else package_name.rsplit(".", 1)[1]
+
+
+def missing_index_script(package_name: str, root: str) -> str:
+    """The device-script branch for a game folder with no index: says whether Shizuku's shell is refused the folder,
+    whether another copy of the game holds the game data (another build of this region, the same game in a work profile,
+    second space or app clone, whose data this shell does not see, or the game of another region), or else that the
+    download is not finished. Always exits."""
+    data = f"/sdcard/Android/data/{package_name}"
+    region = game_region(package_name)
+    same = " ".join(name for name in GAME_BUILDS if name != package_name and game_region(name) == region)
+    other = " ".join(name for name in GAME_BUILDS if game_region(name) != region)
+    has_index = ("[ -s \"/sdcard/Android/data/$build/files/document/matrix/index\" ] "
+                 "|| [ -s \"/sdcard/Android/data/$build/files/document/matrix/InPkgIndex\" ]")
+    return (
+        # ls names a refused path "Permission denied" (a missing one "No such file"), where test -s only says false.
+        f"refused=$(ls -d '{root}/index' '{root}/InPkgIndex' '{root}' '{data}' 2>&1 >/dev/null | grep -i 'permission denied' | head -n 1); "
+        f"if [ -n \"$refused\" ]; then echo \"{DIAG}discover: $refused\"; echo 'DETECTOR_ERROR: {NO_INDEX_ACCESS}'; exit 0; fi; "
+        f"copies=''; for build in {same}; do if {has_index}; then copies=\"$copies $build\"; fi; done; "
+        f"regions=''; for build in {other}; do if {has_index}; then regions=\"$regions $build\"; fi; done; "
+        "users=''; if command -v timeout >/dev/null 2>&1; then wait_for='timeout 20'; else wait_for=''; fi; "
+        "for user in $($wait_for pm list users 2>/dev/null | sed -n 's/.*UserInfo{\\([0-9][0-9]*\\):.*/\\1/p'); do "
+        "[ \"$user\" != 0 ] || continue; "
+        f"case \"$($wait_for pm path --user \"$user\" '{package_name}' 2>/dev/null)\" in *package:*) users=\"$users $user\" ;; esac; done; "
+        f"echo \"{DIAG}discover: no game index; game data in other builds of this region:${{copies:- none}}, "
+        "of other regions:${regions:- none}; installed for other users:${users:- none}\"; "
+        f"if [ -n \"$copies\" ]; then echo \"DETECTOR_ERROR: {NO_INDEX_OTHER_COPY}:$copies\"; exit 0; fi; "
+        f"if [ -n \"$users\" ]; then echo \"DETECTOR_ERROR: {NO_INDEX_OTHER_USER} (user$users)\"; exit 0; fi; "
+        f"if [ -n \"$regions\" ]; then echo \"DETECTOR_ERROR: {NO_INDEX_OTHER_REGION}:$regions\"; exit 0; fi; "
+        f"echo 'DETECTOR_ERROR: {NO_INDEX}'; exit 0; "
+    )
+
+
 def detector_script(package_name: str, expected_hash: str) -> str:
     if not PACKAGE.fullmatch(package_name):
         raise ValueError(f"unsupported package: {package_name}")
@@ -210,7 +256,7 @@ def detector_script(package_name: str, expected_hash: str) -> str:
         "set -u; "
         + shell_diag("discover", f"/sdcard/Android/data/{package_name}", root, f"{root}/index", DETECTOR_SHARED)
         + f"if pidof '{package_name}' >/dev/null 2>&1; then echo '{PGR_RUNNING}'; exit 0; fi; "
-        + f"if [ ! -s '{root}/index' ] && [ ! -s '{root}/InPkgIndex' ]; then echo 'DETECTOR_ERROR: game resource index is missing; finish the game download'; exit 0; fi; "
+        + f"if [ ! -s '{root}/index' ] && [ ! -s '{root}/InPkgIndex' ]; then " + missing_index_script(package_name, root) + "fi; "
         + f"if [ ! -f '{DETECTOR_SHARED}' ]; then echo 'DETECTOR_ERROR: detector file is missing'; exit 0; fi; "
         + "if ! command -v sha256sum >/dev/null 2>&1; then echo 'DETECTOR_ERROR: sha256sum unavailable'; exit 0; fi; "
         + f"tmp=$(mktemp '{DETECTOR_EXECUTABLE}.XXXXXXXX') || {{ echo 'DETECTOR_ERROR: cannot create detector file'; exit 0; }}; "
@@ -227,7 +273,8 @@ def detector_script(package_name: str, expected_hash: str) -> str:
         + "else listing=$(pm path '" + package_name + "' 2>/dev/null) || true; fi; apks=''; "
         + "for candidate in $listing; do case \"$candidate\" in package:/*.apk) apks=\"$apks ${candidate#package:}\" ;; esac; done; "
         + f"echo \"{DIAG}discover: game app files:$apks\"; "
-        + f"output=$('{DETECTOR_EXECUTABLE}' '{root}' '{cache}' $apks 2>&1) || status=$?; "
+        # The detector stops scanning after DETECT_BUDGET seconds and keeps what it checked, well before rish's own limit.
+        + f"output=$(CRADLE_DETECT_BUDGET={DETECT_BUDGET} '{DETECTOR_EXECUTABLE}' '{root}' '{cache}' $apks 2>&1) || status=$?; "
         + "if [ \"$status\" -ne 0 ]; then printf 'DETECTOR_ERROR: detector failed (exit %s)\\n%s\\n' \"$status\" \"$output\"; exit 0; fi; "
         + "printf '%s\\n' \"$output\""
     )
@@ -284,11 +331,23 @@ def publish_detector(source: Path, destination: Path) -> str:
 # The first detection reads the header of every game file (tens of thousands) through the shared-storage mount: on a slow
 # phone that takes minutes, and running out of time there would be reported as Shizuku not answering.
 DISCOVER_TIMEOUT = 900
+# What the detector itself may spend scanning before it keeps its progress and stops (the next attempt goes on from there),
+# leaving the rest of DISCOVER_TIMEOUT for finding the game's app files, the chosen file's checksums and a slow shell start.
+DETECT_BUDGET = 600
+SCAN_TIMEOUT = ("Checking the game files took longer than {} minutes on this phone; apply MODs again to continue checking."
+                .format(DISCOVER_TIMEOUT // 60))
 
 
 def discover_bundle(client: RishClient, script: str) -> str:
     for attempt in range(2):
-        output = client.run(script, verify_exit=True, timeout=DISCOVER_TIMEOUT, label="discover")
+        try:
+            output = client.run(script, verify_exit=True, timeout=DISCOVER_TIMEOUT, label="discover")
+        except RuntimeError as error:
+            # Shizuku answered all along (connect() checked it); the scan itself was too slow. Not a Shizuku failure.
+            if str(error).startswith("rish timed out"):
+                trace("discover", f"no answer within {DISCOVER_TIMEOUT} s: {str(error)[:500]}")
+                raise RuntimeError(SCAN_TIMEOUT) from None
+            raise
         if output.strip():
             return detected_bundle(output)
         if attempt == 0:

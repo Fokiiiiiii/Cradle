@@ -60,6 +60,48 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void detectionFailuresFromOtherAnglesNameTheirOwnNextStep() {
+        String trailer = "\nphase=Detecting client Lua bundle status=failed exit=1 line=1897 command=return 1";
+        String json = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: detector failed (exit 1)\\nmoddetect: ";
+        String denied = json + "the game folder cannot be read by Shizuku (permission denied): 85000 game files could not be opened\"}" + trailer;
+        assertEquals(R.string.err_mod_no_access, ErrorHints.messageFor("MOD_APPLY", denied));
+        assertEquals(ErrorHints.Fix.OPEN_SHIZUKU, ErrorHints.fixFor("MOD_APPLY", denied));
+        String deniedIndex = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: the game folder cannot be read by Shizuku (permission denied)\"}" + trailer;
+        assertEquals(R.string.err_mod_no_access, ErrorHints.messageFor("MOD_APPLY", deniedIndex));
+        String budget = json + "checking the game files takes long on this phone (41000 of 85000 checked, progress saved); "
+            + "apply MODs again to continue where it stopped\"}" + trailer;
+        assertEquals(R.string.err_mod_scan_continue, ErrorHints.messageFor("MOD_APPLY", budget));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_APPLY", budget));
+        // Outlasting rish is a slow scan, never "Shizuku is not running".
+        String timeout = "{\"ok\": false, \"error\": \"Checking the game files took longer than 15 minutes on this phone; apply MODs "
+            + "again to continue checking.\"}" + trailer;
+        assertEquals(R.string.err_mod_scan_continue, ErrorHints.messageFor("MOD_APPLY", timeout));
+        assertEquals(ModFlow.Shizuku.UNCHANGED, ModFlow.shizukuAfterFailure(timeout));
+        String incomplete = json + "the game index index is incomplete (the file is cut short (4000 of 9000 bytes)): the game is still "
+            + "downloading or updating; open the game once, finish its data download, then try again\"}" + trailer;
+        assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", incomplete));
+        String unknown = json + "the game index is in a format this MOD checker does not know: index: not a UnityFS file (starts with 504b0304)\"}" + trailer;
+        assertEquals(R.string.err_mod_index_unknown, ErrorHints.messageFor("MOD_APPLY", unknown));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("MOD_APPLY", unknown));
+        String copy = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: game resource index is missing; another copy of the game for this "
+            + "region has its game data: com.herogame.gplay.punishing.grayraven.jp\"}" + trailer;
+        assertEquals(R.string.err_mod_other_copy, ErrorHints.messageFor("MOD_APPLY", copy));
+        String clone = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: game resource index is missing; the game is also installed in "
+            + "another user or app clone (user 999)\"}" + trailer;
+        assertEquals(R.string.err_mod_other_copy, ErrorHints.messageFor("MOD_APPLY", clone));
+        String region = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: game resource index is missing; the game of another region has "
+            + "its game data: com.kurogame.punishing.grayraven.en\"}" + trailer;
+        assertEquals(R.string.err_mod_other_region, ErrorHints.messageFor("MOD_APPLY", region));
+        String profile = "MODs can only be changed when Termux runs in the phone's main user (not a work profile, second space or dual app).\n"
+            + "phase=initializing status=failed exit=1 line=1857 command=die";
+        assertEquals(R.string.err_mod_main_user, ErrorHints.messageFor("MOD_APPLY", profile));
+        // None of them changed the game's files.
+        for (String detail : new String[] {denied, deniedIndex, budget, timeout, incomplete, unknown, copy, clone, region, profile}) {
+            assertEquals(detail, true, ModFlow.failedBeforeChange(detail, true));
+        }
+    }
+
+    @Test
     public void modChecksBeforeTheGameStopsHaveTheirOwnHints() {
         String trailer = "\nphase=initializing status=failed exit=1 line=1790 command=die";
         String space = "No space left on device: 120 MB free in /sdcard/Download/InfiniteLoop/mod-staging, 256 MB needed to change MODs." + trailer;

@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
-use std::{collections::{HashMap, HashSet}, env, fs, io::{ErrorKind, Read}, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{collections::{HashMap, HashSet}, env, fs, io::{ErrorKind, Read}, path::{Path, PathBuf}, process::{Command, Stdio},
+          time::{Duration, Instant}};
 
 #[allow(dead_code)]
 mod local {
@@ -40,21 +41,53 @@ struct LoadedIndex {
 
 fn load_matrix_index(root: &Path) -> Result<LoadedIndex> {
     let mut errors = Vec::new();
+    let (mut denied, mut unknown) = (false, false);
     for source in ["index", "InPkgIndex"] {
         let path = root.join(source);
-        if !path.exists() { continue; }
-        match bundle::read_bounded(&path).and_then(|data| {
-            let (index, required) = bundle::read_matrix_index(&data)?;
-            Ok(LoadedIndex { index, hash: fingerprint(&data), source, required })
-        }) {
-            Ok(index) => return Ok(index),
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => {
+                denied |= error.kind() == ErrorKind::PermissionDenied;
+                diag(format!("detect index {source} not accessible: {error}"));
+                errors.push(format!("{source}: {error}"));
+                continue;
+            }
+            Ok(_) => {}
+        }
+        let data = match bundle::read_bounded(&path) {
+            Ok(data) => data,
+            Err(error) => {
+                denied |= permission_denied(&error);
                 diag(format!("detect index {source} unreadable: {error:#}"));
-                errors.push(format!("{}: {error:#}", path.display()));
+                errors.push(format!("{source}: {error:#}"));
+                continue;
+            }
+        };
+        match bundle::read_matrix_index(&data) {
+            Ok((index, required)) => return Ok(LoadedIndex { index, hash: fingerprint(&data), source, required }),
+            Err(error) => {
+                let damage = bundle::index_damage(&data);
+                let shown = damage.as_ref().map_or_else(|| format!("{error:#}"), |damage| damage.describe());
+                diag(format!("detect index {source} unreadable ({} bytes): {shown}; decoder: {error:#}", data.len()));
+                // An index the game is still downloading or rewriting: the folder is mid-update, so neither it nor the
+                // other (older) index may be trusted to name the files there now.
+                if damage.as_ref().is_some_and(|damage| damage.incomplete()) {
+                    bail!("the game index {source} is incomplete ({shown}): the game is still downloading or updating; {FINISH_DOWNLOAD}");
+                }
+                unknown = true;
+                errors.push(format!("{source}: {shown}"));
             }
         }
     }
-    bail!("no readable matrix index: {}", if errors.is_empty() { "index and InPkgIndex missing".into() } else { errors.join("; ") })
+    if denied { bail!("{NO_ACCESS}: {}", errors.join("; ")); }
+    if unknown { bail!("{UNKNOWN_INDEX}: {}", errors.join("; ")); }
+    if !errors.is_empty() { bail!("no readable matrix index: {}", errors.join("; ")); }
+    bail!("no readable matrix index: index and InPkgIndex missing; {FINISH_DOWNLOAD}")
+}
+
+/// Whether an error (or one of its causes) is the file system refusing access.
+fn permission_denied(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == ErrorKind::PermissionDenied))
 }
 
 fn load_index(root: &Path) -> Result<(Vec<bundle::Entry>, String)> {
@@ -210,6 +243,9 @@ const IN_PACKAGE: &str = "the Lua bundle is only inside the game app (in-package
                           so MODs cannot be applied to this game version yet";
 const MISMATCH: &str = "the game Lua bundle does not match the game index and no saved original matches it";
 const AMBIGUOUS: &str = "more than one game file is the Lua bundle and none of them can be ruled out";
+const NO_ACCESS: &str = "the game folder cannot be read by Shizuku (permission denied)";
+const UNKNOWN_INDEX: &str = "the game index is in a format this MOD checker does not know";
+const SCAN_CONTINUE: &str = "apply MODs again to continue where it stopped";
 
 /// Where a game app (APK) keeps its own matrix index: 4.9 `InPkgIndex`, 4.8 `index`.
 const PACKAGE_INDEXES: [&str; 2] = ["assets/resource/matrix/InPkgIndex", "assets/resource/matrix/index"];
@@ -219,7 +255,7 @@ fn other_source(source: &str) -> &'static str {
     if source == "index" { "InPkgIndex" } else { "index" }
 }
 
-fn detect(root: &Path, cache: Option<&Path>, apks: &[PathBuf]) -> Result<PathBuf> {
+fn detect(root: &Path, cache: Option<&Path>, apks: &[PathBuf], budget: Option<Duration>) -> Result<PathBuf> {
     let root = fs::canonicalize(root).with_context(|| format!("matrix directory {}", root.display()))?;
     let loaded = load_matrix_index(&root)?;
     diag(format!("detect index {} format={} rows={} required={}", loaded.source, loaded.index.format(),
@@ -227,12 +263,82 @@ fn detect(root: &Path, cache: Option<&Path>, apks: &[PathBuf]) -> Result<PathBuf
     if let Some(cache) = cache {
         if let Some(path) = cached_bundle(&root, cache, &loaded) { return Ok(path); }
     }
+    let scan = Scan { started: Instant::now(), budget, progress: cache.map(progress_path) };
     let (path, state) = match &loaded.index {
         bundle::MatrixIndex::Logical(entry) => detect_logical(&root, entry, &loaded, apks)?,
-        bundle::MatrixIndex::Files(rows) => detect_files(&root, rows, &loaded, apks)?,
+        bundle::MatrixIndex::Files(rows) => detect_files(&root, rows, &loaded, apks, &scan)?,
     };
     if let Some(cache) = cache { remember(cache, &path, &loaded.hash, state); }
     Ok(path)
+}
+
+/// How long one detection may scan (setup.sh's rish call ends it after 15 minutes, and the launcher waits 30 for the
+/// whole MOD apply) and where the names it checked are kept, so that the next attempt goes on from there.
+struct Scan {
+    started: Instant,
+    budget: Option<Duration>,
+    progress: Option<PathBuf>,
+}
+
+impl Scan {
+    fn over(&self) -> bool { self.budget.is_some_and(|budget| self.started.elapsed() >= budget) }
+}
+
+/// The scan budget in seconds from `CRADLE_DETECT_BUDGET` (the device script sets it), or none: no limit.
+fn scan_budget() -> Option<Duration> {
+    let text = env::var("CRADLE_DETECT_BUDGET").ok()?;
+    match text.parse::<u64>() {
+        Ok(seconds) if (1..=86_400).contains(&seconds) => Some(Duration::from_secs(seconds)),
+        _ => {
+            diag(format!("detect budget {} ignored: not 1-86400 seconds", shown(&text)));
+            None
+        }
+    }
+}
+
+fn progress_path(cache: &Path) -> PathBuf { PathBuf::from(format!("{}.scan", cache.display())) }
+
+const PROGRESS_HEADER: &str = "cradle-detect-scan 1";
+
+/// Files an earlier, unfinished scan of this very index found not to be the Lua bundle. Anything else (another index,
+/// a damaged file) starts the scan over.
+fn checked_before(progress: &Path, index_hash: &str) -> HashSet<String> {
+    let Ok(text) = fs::read_to_string(progress) else { return HashSet::new() };
+    let mut lines = text.lines();
+    if lines.next() != Some(PROGRESS_HEADER) || lines.next() != Some(index_hash) {
+        diag("detect scan progress is for another game index or unusable; scanning from the start");
+        return HashSet::new();
+    }
+    lines.filter(|name| safe_name(name)).map(str::to_owned).collect()
+}
+
+fn save_progress(progress: &Path, index_hash: &str, checked: &HashSet<String>) -> Result<()> {
+    use std::io::Write;
+    let mut names: Vec<_> = checked.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    let temporary = PathBuf::from(format!("{}.{}.tmp", progress.display(), uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        if let Some(parent) = progress.parent() { fs::create_dir_all(parent)?; }
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        file.write_all(format!("{PROGRESS_HEADER}\n{index_hash}\n{}\n", names.join("\n")).as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, progress)?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    result
+}
+
+/// A finished scan (whatever it found) leaves no progress behind.
+fn forget_progress(scan: &Scan) {
+    if let Some(progress) = &scan.progress {
+        match fs::remove_file(progress) {
+            Ok(()) => diag("detect scan progress of an earlier attempt removed"),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => diag(format!("detect scan progress not removed: {error}")),
+        }
+    }
 }
 
 /// The cache only saves the next scan: failing to write it never fails a detection.
@@ -338,13 +444,14 @@ struct Hit {
 }
 
 /// 4.9: open every listed bundle in the folder (largest first) and keep those named as the Lua matrix.
-fn detect_files(root: &Path, rows: &[bundle::Entry], loaded: &LoadedIndex, apks: &[PathBuf]) -> Result<(PathBuf, &'static str)> {
+fn detect_files(root: &Path, rows: &[bundle::Entry], loaded: &LoadedIndex, apks: &[PathBuf], scan: &Scan) -> Result<(PathBuf, &'static str)> {
     // The rows of the other index too: a file listed only there may still be the one in the folder. They rank below the
     // rows of the index the game uses, which on 4.9 is a full snapshot (a file it omits is obsolete).
     let other = extra_entries(root, loaded.source, rows);
     let mut candidates = Vec::new();
     let mut absent: HashSet<&str> = HashSet::new();
-    let (mut not_bundle, mut bad_names, mut absent_other, mut odd) = (0usize, 0usize, 0usize, 0usize);
+    let (mut not_bundle, mut bad_names, mut absent_other, mut odd, mut denied) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut empty, mut empty_other) = (0usize, 0usize);
     let mut bad_samples = Vec::new();
     for (entry, current) in rows.iter().map(|entry| (entry, true)).chain(other.iter().map(|entry| (entry, false))) {
         if !entry.file.ends_with(".uab") {
@@ -358,9 +465,18 @@ fn detect_files(root: &Path, rows: &[bundle::Entry], loaded: &LoadedIndex, apks:
         }
         let path = root.join(&entry.file);
         match fs::symlink_metadata(&path) {
+            // A file the game has created but not written yet: being downloaded when the index the game uses lists it, a
+            // leftover the game will never finish when only the other one does. Neither can be the Lua bundle.
+            Ok(meta) if meta.is_file() && meta.len() == 0 => {
+                if entry.size == 0 {} else if current { empty += 1; } else { empty_other += 1; }
+            }
             Ok(meta) if meta.is_file() => candidates.push((meta.len(), path, entry, current)),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 if current { absent.insert(entry.file.as_str()); } else { absent_other += 1; }
+            }
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                denied += 1;
+                if denied <= 3 { diag(format!("detect rejected {}: {error}", entry.file)); }
             }
             other => {
                 odd += 1;
@@ -376,16 +492,33 @@ fn detect_files(root: &Path, rows: &[bundle::Entry], loaded: &LoadedIndex, apks:
     }
     candidates.sort_by_key(|(size, ..)| std::cmp::Reverse(*size));
     eprintln!("Scanning {} bundle candidates", candidates.len());
-    diag(format!("detect rows {}={} {}={} not_bundle={not_bundle} bad_names={bad_names} on_disk={} absent={} \
-        absent_other_index={absent_other} not_regular_or_inaccessible={odd}",
-        loaded.source, rows.len(), other_source(loaded.source), other.len(), candidates.len(), absent.len()));
+    diag(format!("detect rows {}={} {}={} not_bundle={not_bundle} bad_names={bad_names} on_disk={} absent={} empty={empty} empty_other_index={empty_other} \
+        absent_other_index={absent_other} permission_denied={denied} not_regular_or_inaccessible={odd} budget={}",
+        loaded.source, rows.len(), other_source(loaded.source), other.len(), candidates.len(), absent.len(),
+        scan.budget.map_or("none".to_owned(), |budget| format!("{}s", budget.as_secs()))));
+    if candidates.is_empty() && denied > 0 {
+        bail!("{NO_ACCESS}: {denied} game files could not be opened");
+    }
+    let mut checked = scan.progress.as_deref().map_or_else(HashSet::new, |progress| checked_before(progress, &loaded.hash));
+    let resumed = candidates.iter().filter(|(_, path, ..)| path.file_name().is_some_and(|name| checked.contains(&*name.to_string_lossy()))).count();
+    if resumed > 0 { diag(format!("detect resumed: {resumed} game files were checked by an earlier attempt and are skipped")); }
     let mut hits = Vec::new();
     let mut rejected = Vec::new();
-    let (mut named, mut unreadable) = (0usize, 0usize);
+    let (mut named, mut unreadable, mut unreadable_current, mut partial, mut opened, mut read) = (0usize, 0usize, 0usize, 0usize, 0usize, 0u64);
     let total = candidates.len();
+    let began = Instant::now();
+    let mut stopped = None;
     for (number, (size, path, entry, current)) in candidates.into_iter().enumerate() {
-        if number % 1000 == 0 { diag(format!("detect progress {}/{total}", number + 1)); }
-        match bundle::bundle_name(&path) {
+        if number % 1000 == 0 {
+            diag(format!("detect progress {}/{total} opened={opened} read_kib={} elapsed_ms={}", number + 1, read / 1024, began.elapsed().as_millis()));
+        }
+        if checked.contains(&entry.file) { continue; }
+        if opened > 0 && scan.over() {
+            stopped = Some(number);
+            break;
+        }
+        opened += 1;
+        match bundle::scan_bundle_name(&path, &mut read) {
             Ok(Some(name)) if name == LOGICAL => {
                 named += 1;
                 let source = if current { loaded.source } else { other_source(loaded.source) };
@@ -400,27 +533,63 @@ fn detect_files(root: &Path, rows: &[bundle::Entry], loaded: &LoadedIndex, apks:
                     }
                 }
             }
-            Ok(_) => {}
+            Ok(_) => { checked.insert(entry.file.clone()); }
             Err(error) => {
+                if permission_denied(&error) { denied += 1; }
                 unreadable += 1;
-                if unreadable <= 5 { diag(format!("detect unreadable {}: {error:#}", entry.file)); }
+                if current { unreadable_current += 1; }
+                // Shorter than its index row: a download in progress (a changed Lua bundle may differ in size, but is whole).
+                if size < entry.size { partial += 1; }
+                if unreadable <= 5 { diag(format!("detect unreadable {} ({size} of {} bytes): {error:#}", entry.file, entry.size)); }
             }
         }
     }
-    diag(format!("detect scanned lua_named={named} eligible={} unreadable={unreadable}", hits.len()));
+    let elapsed = began.elapsed();
+    diag(format!("detect scanned lua_named={named} eligible={} unreadable={unreadable} partial={partial} permission_denied={denied} \
+        opened={opened} read_kib={} elapsed_ms={} per_file_us={}", hits.len(), read / 1024, elapsed.as_millis(),
+        if opened == 0 { 0 } else { elapsed.as_micros() / opened as u128 }));
+    if let Some(number) = stopped {
+        let unchecked = total - number;
+        if hits.iter().filter(|hit| hit.current).count() == 1 {
+            // Only a second Lua bundle could still turn up among the rest; one verified file of the index the game uses is
+            // what a whole scan would choose too, unless that improbable second one exists.
+            diag(format!("detect scan budget reached with one verified Lua bundle; {unchecked} smaller files not checked"));
+            forget_progress(scan);
+            return choose(hits);
+        }
+        let done = checked.len();
+        let saved = match scan.progress.as_deref().map(|progress| save_progress(progress, &loaded.hash, &checked)) {
+            Some(Ok(())) => "saved",
+            Some(Err(error)) => {
+                diag(format!("detect scan progress not saved: {error:#}"));
+                "not saved"
+            }
+            None => "not saved",
+        };
+        diag(format!("detect scan budget reached after {} s: {done} of {total} game files checked ({saved}), {unchecked} left",
+            scan.started.elapsed().as_secs()));
+        bail!("checking the game files takes long on this phone ({done} of {total} checked, progress {saved}); {SCAN_CONTINUE}");
+    }
+    forget_progress(scan);
     if !hits.is_empty() {
         return choose(hits);
     }
     if named > 0 {
         bail!("{MISMATCH}: {}", rejected.join("; "));
     }
-    let unlisted = unlisted_lua_bundles(root, rows, &other);
+    if denied > 0 {
+        bail!("{NO_ACCESS}: {denied} game files could not be opened");
+    }
+    let unlisted = unlisted_lua_bundles(root, rows, &other, scan);
     if !unlisted.is_empty() {
         for name in &unlisted { diag(format!("detect unlisted {name}: names the Lua asset but no index lists it")); }
         bail!("the Lua bundle {} is not in the game index yet; {FINISH_DOWNLOAD}", unlisted.join(", "));
     }
-    if unreadable > 0 {
-        bail!("no Lua bundle in the game folder ({unreadable} game files could not be read); {FINISH_DOWNLOAD}");
+    // Only files of the index the game uses: a damaged leftover listed only in the other index is never downloaded again,
+    // so finishing the download could not help.
+    if unreadable_current + empty > 0 {
+        let still = if empty > 0 { format!(", {empty} are still empty") } else { String::new() };
+        bail!("no Lua bundle in the game folder ({unreadable_current} game files could not be read{still}); {FINISH_DOWNLOAD}");
     }
     missing_lua(root, rows, &absent, loaded, apks)
 }
@@ -566,13 +735,20 @@ fn apk_entry(apk: &Path, entry: &str) -> Result<Vec<u8>> {
 }
 
 /// `.uab` files in the matrix folder that no index lists and whose bundle is the Lua matrix.
-fn unlisted_lua_bundles(root: &Path, entries: &[bundle::Entry], other: &[bundle::Entry]) -> Vec<String> {
+fn unlisted_lua_bundles(root: &Path, entries: &[bundle::Entry], other: &[bundle::Entry], scan: &Scan) -> Vec<String> {
     let Ok(dir) = fs::read_dir(root) else { return Vec::new() };
     let listed: HashSet<&str> = entries.iter().chain(other.iter()).map(|entry| entry.file.as_str()).collect();
     let mut names = Vec::new();
+    let mut opened = 0usize;
     for item in dir.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
         if !safe_name(&name) || listed.contains(name.as_str()) { continue; }
+        // Leftovers of older game versions can be many: past the budget, the answer is the one without them.
+        if scan.over() {
+            diag(format!("detect unlisted files: stopped at the scan budget after {opened}"));
+            break;
+        }
+        opened += 1;
         if bundle::bundle_name(&item.path()).ok().flatten().as_deref() == Some(LOGICAL) { names.push(name); }
         if names.len() >= 3 { break; }
     }
@@ -797,7 +973,7 @@ fn run() -> Result<()> {
     let cache = args.next().map(PathBuf::from);
     // The game app's own files (`pm path`): only read, for its packaged index, when no Lua bundle is in the folder.
     let apks = game_apks(args.map(PathBuf::from));
-    let path = detect(&root, cache.as_deref(), &apks)?;
+    let path = detect(&root, cache.as_deref(), &apks, scan_budget())?;
     println!("{}", path.file_name().context("bundle name missing")?.to_string_lossy());
     Ok(())
 }
@@ -1024,7 +1200,7 @@ mod tests {
             self.detect_with(&[])
         }
         fn detect_with(&self, apks: &[PathBuf]) -> Result<String> {
-            let path = detect(&self.0, Some(&self.0.join("cache.txt")), apks)?;
+            let path = detect(&self.0, Some(&self.0.join("cache.txt")), apks, None)?;
             Ok(path.file_name().unwrap().to_string_lossy().into_owned())
         }
     }
@@ -1202,6 +1378,134 @@ mod tests {
         game.write(LUA, &lua(1));
         let text = error_text(game.detect());
         assert!(text.contains("not in the game index yet") && text.contains(LUA), "{text}");
+    }
+
+    #[test]
+    fn an_index_still_being_written_stops_detection_instead_of_using_the_packaged_one() {
+        let game = Game::new();
+        let (lua, other) = (lua(1), other(2));
+        let index = index49(&[row(LUA, &lua), row(OTHER, &other)], None);
+        game.write("InPkgIndex", &index);
+        game.write(LUA, &lua);
+        game.write(OTHER, &other);
+        for (label, damaged) in [("cut", index[..index.len() / 2].to_vec()), ("empty", Vec::new()), ("zeros", vec![0u8; index.len()])] {
+            game.write("index", &damaged);
+            let text = error_text(game.detect());
+            assert!(text.contains("the game index index is incomplete") && text.contains(FINISH_DOWNLOAD), "{label}: {text}");
+        }
+        // Once the game has written it whole, detection works.
+        game.write("index", &index);
+        assert_eq!(game.detect().unwrap(), LUA);
+    }
+
+    #[test]
+    fn an_index_of_an_unknown_format_is_named_as_such() {
+        let game = Game::new();
+        let (lua, other) = (lua(1), other(2));
+        game.write("index", b"PK\x03\x04 a future index format");
+        game.write(LUA, &lua);
+        game.write(OTHER, &other);
+        let text = error_text(game.detect());
+        assert!(text.contains(UNKNOWN_INDEX) && text.contains("504b0304"), "{text}");
+        // The game's packaged index still works, as before.
+        game.write("InPkgIndex", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        assert_eq!(game.detect().unwrap(), LUA);
+    }
+
+    #[test]
+    fn a_scan_out_of_time_saves_its_progress_and_goes_on_next_time() -> Result<()> {
+        let game = Game::new();
+        // Larger files are opened first: the Lua bundle (smallest here) is the last one.
+        let lua = lua(1);
+        let others: Vec<_> = (0..3u8).map(other).collect();
+        assert!(others.iter().all(|data| data.len() > lua.len()));
+        let names = ["1111111111111111.uab", "2222222222222222.uab", "3333333333333333.uab"];
+        let mut rows = vec![row(LUA, &lua)];
+        rows.extend(names.iter().zip(&others).map(|(name, data)| row(name, data)));
+        game.write("index", &index49(&rows, None));
+        game.write(LUA, &lua);
+        for (name, data) in names.iter().zip(&others) { game.write(name, data); }
+        let cache = game.0.join("cache.txt");
+        let progress = progress_path(&cache);
+        // No time at all: each attempt still checks one file, keeps it, and asks to apply again.
+        for done in 1..=3 {
+            let text = format!("{:#}", detect(&game.0, Some(&cache), &[], Some(Duration::ZERO)).unwrap_err());
+            assert!(text.contains(SCAN_CONTINUE) && text.contains(&format!("{done} of 4 checked")), "{text}");
+            let saved = fs::read_to_string(&progress)?;
+            assert_eq!(saved.lines().count(), 2 + done, "{saved}");
+        }
+        // The fourth attempt reaches the Lua bundle: one verified file is taken, and the progress is gone.
+        let found = detect(&game.0, Some(&cache), &[], Some(Duration::ZERO))?;
+        assert_eq!(found.file_name().unwrap(), LUA);
+        assert!(!progress.exists());
+        assert!(fs::read_to_string(&cache)?.starts_with(LUA));
+        Ok(())
+    }
+
+    #[test]
+    fn progress_of_another_index_is_not_used() -> Result<()> {
+        let game = Game::new();
+        let (lua, other) = (lua(1), other(2));
+        game.write("index", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        game.write(LUA, &lua);
+        game.write(OTHER, &other);
+        let cache = game.0.join("cache.txt");
+        // A progress file that claims the Lua bundle was checked, for an index the game no longer has.
+        fs::write(progress_path(&cache), format!("{PROGRESS_HEADER}\n{}\n{LUA}\n", "0".repeat(40)))?;
+        assert_eq!(game.detect()?, LUA);
+        assert!(!progress_path(&cache).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn empty_or_cut_files_of_the_current_index_ask_to_finish_the_download() {
+        let game = Game::new();
+        let (lua, other) = (lua(1), other(2));
+        game.write("index", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        // The game app holds the same Lua bundle: an empty file in the folder is still a download, not "only in the app".
+        game.write("InPkgIndex", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        game.write(OTHER, &other);
+        game.write(LUA, b"");
+        let text = error_text(game.detect());
+        assert!(text.contains("1 are still empty") && text.contains(FINISH_DOWNLOAD) && !text.contains(IN_PACKAGE), "{text}");
+        game.write(LUA, &lua[..lua.len() / 2]);
+        let text = error_text(game.detect());
+        assert!(text.contains("1 game files could not be read") && text.contains(FINISH_DOWNLOAD), "{text}");
+        game.write(LUA, &lua);
+        assert_eq!(game.detect().unwrap(), LUA);
+    }
+
+    #[test]
+    fn damaged_leftovers_listed_only_in_the_other_index_do_not_block_the_answer() {
+        let game = Game::new();
+        let (lua, other, stale) = (lua(1), other(2), other(3));
+        // The Lua bundle is not in the folder; a cut leftover of an older version (listed only in InPkgIndex) is.
+        game.write("index", &index49(&[row(LUA, &lua), row(OTHER, &other)], Some(&[LUA, OTHER])));
+        game.write("InPkgIndex", &index49(&[row(OLD, &stale)], None));
+        game.write(OTHER, &other);
+        game.write(OLD, &stale[..stale.len() / 2]);
+        let text = error_text(game.detect());
+        assert!(!text.contains("could not be read") && text.contains("1 needed game files are not in it"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_shizuku_may_not_open_are_named_as_such() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 { eprintln!("running as root: permissions are not enforced; skipped"); return Ok(()); }
+        let game = Game::new();
+        let (lua, other) = (lua(1), other(2));
+        game.write("index", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        for name in [LUA, OTHER] {
+            let path = game.write(name, if name == LUA { &lua } else { &other });
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+        }
+        let text = error_text(game.detect());
+        assert!(text.contains(NO_ACCESS) && !text.contains(FINISH_DOWNLOAD), "{text}");
+        fs::set_permissions(game.0.join("index"), fs::Permissions::from_mode(0o000))?;
+        let text = error_text(game.detect());
+        assert!(text.contains(NO_ACCESS), "{text}");
+        Ok(())
     }
 
     fn preserved(path: &Path, number: usize) -> PathBuf {

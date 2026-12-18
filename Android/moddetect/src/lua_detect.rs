@@ -78,6 +78,159 @@ fn logical_row(payload: &[u8], mut offset: usize) -> Result<Option<Entry>> {
     Ok(Some(Entry { file: file.to_owned(), sha1: sha1.to_ascii_lowercase(), size, svn: 0, flag: 0 }))
 }
 
+/// Why an index file is not (yet) a whole UnityFS file, as far as its first bytes and its length show.
+#[derive(Debug, PartialEq)]
+pub(crate) enum IndexDamage {
+    /// No bytes: the game has created the file and not written it yet.
+    Empty,
+    /// Its start is all zero bytes: a download that reserved the file's size and has not filled it in.
+    Unwritten,
+    /// Shorter than its header says (or the header itself is cut): still being downloaded or written.
+    Truncated { have: usize, want: usize },
+    /// Longer than its header says: an older, longer file being overwritten in place.
+    Trailing { have: usize, want: usize },
+    /// Not a UnityFS file at all (its first bytes, as hex, for the logs): a format this detector does not know.
+    Unknown(String),
+}
+
+impl IndexDamage {
+    /// Damage only a file still being written has: a finished download or update removes it. Extra bytes after a whole
+    /// file are not counted (a file may be like that for good: the detector then falls back as for an unknown format).
+    pub(crate) fn incomplete(&self) -> bool {
+        matches!(self, IndexDamage::Empty | IndexDamage::Unwritten | IndexDamage::Truncated { .. })
+    }
+
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            IndexDamage::Empty => "the file is empty".into(),
+            IndexDamage::Unwritten => "the file is not written yet (zero bytes)".into(),
+            IndexDamage::Truncated { have, want: 0 } => format!("the file is cut short ({have} bytes, header incomplete)"),
+            IndexDamage::Truncated { have, want } => format!("the file is cut short ({have} of {want} bytes)"),
+            IndexDamage::Trailing { have, want } => format!("the file has {} bytes more than its header says ({have} for {want})", have - want),
+            IndexDamage::Unknown(start) => format!("not a UnityFS file (starts with {start})"),
+        }
+    }
+}
+
+/// What is wrong with an index file whose decoding failed, when its size fields show it: None when they agree (the file
+/// is whole, and its content is what the decoder did not understand).
+pub(crate) fn index_damage(data: &[u8]) -> Option<IndexDamage> {
+    if data.is_empty() { return Some(IndexDamage::Empty); }
+    if data.iter().take(64).all(|byte| *byte == 0) { return Some(IndexDamage::Unwritten); }
+    let start = || data.iter().take(8).map(|byte| format!("{byte:02x}")).collect::<String>();
+    // A 4.9 file whose download stopped inside its 32-byte prefix.
+    if data.len() < PREFIX_LEN && PREFIX_MAGIC.starts_with(&data[..data.len().min(PREFIX_MAGIC.len())]) {
+        return Some(IndexDamage::Truncated { have: data.len(), want: 0 });
+    }
+    let (prefix, body) = split_prefix(data);
+    let signature = b"UnityFS\0";
+    if !body.starts_with(&signature[..body.len().min(signature.len())]) { return Some(IndexDamage::Unknown(start())); }
+    let recorded = (|| -> Result<u64> {
+        let (_, mut offset) = cstring(body, 0)?;
+        offset = checked_add(offset, 4)?;
+        (_, offset) = cstring(body, offset)?;
+        (_, offset) = cstring(body, offset)?;
+        be_u64(body, offset)
+    })();
+    let Ok(recorded) = recorded else { return Some(IndexDamage::Truncated { have: data.len(), want: 0 }) };
+    let want = usize::try_from(recorded).ok().and_then(|size| size.checked_add(prefix.len()));
+    match want {
+        Some(want) if want == data.len() => None,
+        Some(want) if want > data.len() => Some(IndexDamage::Truncated { have: data.len(), want }),
+        Some(want) => Some(IndexDamage::Trailing { have: data.len(), want }),
+        None => Some(IndexDamage::Unknown(start())),
+    }
+}
+
+/// `bundle_name` for the detector's scan of tens of thousands of game files through Android's shared-storage (FUSE)
+/// mount, where every lookup, open and read is a round trip to the media service: a single open that refuses a symbolic
+/// link (no separate lstat first), and for a protected bundle only the header and directory the header sizes (a few
+/// hundred bytes) instead of a fixed 256 KiB head that the blocks are then read again after. Adds the bytes it read to
+/// `read`. Falls back to `bundle_name` when that short head does not hold the directory.
+pub(crate) fn scan_bundle_name(path: &Path, read: &mut u64) -> Result<Option<String>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        bail!("refusing asset: {}", path.display());
+    }
+    let mut file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_BUNDLE_SIZE {
+        bail!("refusing asset: {}", path.display());
+    }
+    let len = usize::try_from(metadata.len())?;
+    let probe_len = len.min(512);
+    let mut probe = [0u8; 512];
+    file.read_exact(&mut probe[..probe_len])?;
+    *read += probe_len as u64;
+    let (prefix, body) = split_prefix(&probe[..probe_len]);
+    let total = len - prefix.len();
+    let header = header(body, total)?;
+    if header.flags & 0x1000 == 0 {
+        return Ok(None);
+    }
+    // The protected metadata (4 bytes, a 33-byte seed and a short string), up to 16 bytes the directory may start after
+    // (directory() tries each), the compressed directory and the alignment after it.
+    let want = prefix.len().saturating_add(align16(header.header_size)?).saturating_add(4 + 33 + 64 + 16 + 16)
+        .saturating_add(header.info_compressed);
+    let head_len = len.min(SCAN_HEAD).min(want.max(probe_len));
+    let mut head = vec![0u8; head_len];
+    head[..probe_len].copy_from_slice(&probe[..probe_len]);
+    if head_len > probe_len {
+        file.read_exact(&mut head[probe_len..])?;
+        *read += (head_len - probe_len) as u64;
+    }
+    let (prefix, body) = split_prefix(&head);
+    let (directory, context) = match directory(body, &header, false) {
+        Ok(found) => found,
+        Err(_) if head_len < len.min(SCAN_HEAD) => {
+            *read += len.min(SCAN_HEAD) as u64;
+            return bundle_name(path);
+        }
+        Err(error) => return Err(error),
+    };
+    let base = directory.serialized.context("bundle has no serialized file")?;
+    let mut lazy = Lazy {
+        file,
+        prefix: prefix.len(),
+        total,
+        blocks: directory.blocks,
+        context,
+        cursor: directory.data_start,
+        next: 0,
+        payload: Vec::new(),
+    };
+    let name = asset_bundle_name(&mut lazy, base);
+    *read += lazy.blocks[..lazy.next].iter().map(|block| block.compressed as u64).sum::<u64>();
+    name
+}
+
+/// `m_Name` of the AssetBundle object of the serialized file at `base` (as in `bundle_name`).
+fn asset_bundle_name(lazy: &mut Lazy, base: usize) -> Result<Option<String>> {
+    let fixed = lazy.fill(checked_add(base, 48)?)?[base..].to_vec();
+    if be_u32(&fixed, 8)? < 22 || fixed[16] != 0 {
+        return Ok(None);
+    }
+    let data_offset = usize::try_from(be_u64(&fixed, 32)?).context("data offset exceeds this platform")?;
+    let metadata = lazy.fill(checked_add(base, data_offset)?)?[base..].to_vec();
+    let Some(byte_start) = asset_bundle_start(&metadata)? else {
+        return Ok(None);
+    };
+    let at = checked_add(checked_add(base, data_offset)?, byte_start)?;
+    let name_len = le_u32(lazy.fill(checked_add(at, 4)?)?, at)? as usize;
+    if name_len > 4096 {
+        return Ok(None);
+    }
+    let name = slice(lazy.fill(checked_add(at + 4, name_len)?)?, at + 4, at + 4 + name_len)?;
+    Ok(Some(String::from_utf8(name.to_vec())?))
+}
+
 /// Synthetic game files for the detector's tests: real PGR-protected bundles whose AssetBundle is named as asked.
 #[cfg(test)]
 pub(crate) mod fixtures {
@@ -269,6 +422,78 @@ pub(crate) mod fixtures {
                                            ("c", lua48(1), Some(LOGICAL_ASSET))] {
                 fs::write(dir.join(name), &data)?;
                 assert_eq!(bundle_name(&dir.join(name))?.as_deref(), expected);
+            }
+            Ok(())
+        })();
+        fs::remove_dir_all(&dir)?;
+        result
+    }
+
+    #[test]
+    fn index_damage_names_what_is_wrong() {
+        let whole = index49(&[("0123456789abcdef.uab", "ab".repeat(20), 10, 0)], None);
+        assert_eq!(index_damage(&whole), None);
+        assert_eq!(index_damage(&[]), Some(IndexDamage::Empty));
+        assert_eq!(index_damage(&vec![0u8; 4096]), Some(IndexDamage::Unwritten));
+        let cut = &whole[..whole.len() - 7];
+        assert_eq!(index_damage(cut), Some(IndexDamage::Truncated { have: cut.len(), want: whole.len() }));
+        assert_eq!(index_damage(&whole[..20]), Some(IndexDamage::Truncated { have: 20, want: 0 }));
+        let mut longer = whole.clone();
+        longer.extend([1, 2, 3]);
+        assert_eq!(index_damage(&longer), Some(IndexDamage::Trailing { have: whole.len() + 3, want: whole.len() }));
+        assert!(index_damage(&longer).unwrap().describe().contains("3 bytes more"));
+        // A 4.9 file (prefixed) cut inside its prefix, and one cut after it.
+        let prefixed = lua(1);
+        assert_eq!(index_damage(&prefixed[..10]), Some(IndexDamage::Truncated { have: 10, want: 0 }));
+        let cut = &prefixed[..prefixed.len() - 1];
+        assert_eq!(index_damage(cut), Some(IndexDamage::Truncated { have: cut.len(), want: prefixed.len() }));
+        // A byte order mark or another format: not something a download leaves; named by its first bytes.
+        let mut marked = vec![0xef, 0xbb, 0xbf];
+        marked.extend(&whole);
+        assert_eq!(index_damage(&marked), Some(IndexDamage::Unknown("efbbbf556e697479".into())));
+        assert!(!IndexDamage::Unknown(String::new()).incomplete());
+        assert!(!IndexDamage::Trailing { have: 2, want: 1 }.incomplete());
+        assert!(IndexDamage::Truncated { have: 1, want: 2 }.incomplete() && IndexDamage::Empty.incomplete());
+    }
+
+    #[test]
+    fn the_scan_probe_answers_as_bundle_name_and_reads_only_what_it_needs() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("cradle-probe-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let result = (|| -> Result<()> {
+            // A large protected bundle whose AssetBundle object is in its first block.
+            let mut payload = serialized("assets/product/ui/big.prefab.ab", 3);
+            let mut seed = 0x2545_f491_4f6c_dd1du64;
+            payload.extend((0..1_000_000u32).map(|_| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed as u8 }));
+            let big = unity_bundle(&payload, true, true);
+            let mut plain_payload = serialized("assets/plain.ab", 1);
+            plain_payload.extend([0u8; 9000]);
+            for (name, data) in [("lua", lua(1)), ("other", other(2)), ("lua48", lua48(3)), ("big", big.clone()),
+                                 ("plain", unity_bundle(&plain_payload, false, true))] {
+                let path = dir.join(name);
+                fs::write(&path, &data)?;
+                let mut read = 0u64;
+                assert_eq!(scan_bundle_name(&path, &mut read)?, bundle_name(&path)?, "{name}");
+                assert!(read > 0, "{name}");
+                if name == "big" {
+                    // bundle_name reads a 256 KiB head of this file, then its first block again.
+                    assert!(big.len() > SCAN_HEAD, "{}", big.len());
+                    assert!(read < 16 * 1024, "read {read} bytes of a {} byte bundle", big.len());
+                }
+                if name == "plain" { assert_eq!(read, data.len().min(512) as u64); }
+            }
+            // Cut short, empty and linked files are refused, as bundle_name refuses them.
+            let lua = lua(4);
+            fs::write(dir.join("cut"), &lua[..lua.len() - 3])?;
+            fs::write(dir.join("empty"), b"")?;
+            for name in ["cut", "empty"] {
+                assert!(scan_bundle_name(&dir.join(name), &mut 0).is_err(), "{name}");
+                assert!(bundle_name(&dir.join(name)).is_err(), "{name}");
+            }
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(dir.join("lua"), dir.join("link"))?;
+                assert!(scan_bundle_name(&dir.join("link"), &mut 0).is_err());
             }
             Ok(())
         })();

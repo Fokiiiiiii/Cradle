@@ -75,7 +75,9 @@ final class ErrorHints {
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
         if (hint == R.string.err_termux_blocked) return Fix.OPEN_TERMUX;
         if (hint == R.string.err_termux_packages) return Fix.UPGRADE_TERMUX;
-        if (hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth) return Fix.OPEN_SHIZUKU;
+        if (hint == R.string.err_mod_shizuku || hint == R.string.err_mod_shizuku_auth || hint == R.string.err_mod_no_access) return Fix.OPEN_SHIZUKU;
+        // Applying again goes on with the check (on the MOD screen its own button does that).
+        if (hint == R.string.err_mod_scan_continue) return Fix.MODS;
         if (hint == R.string.err_no_space) return Fix.STORAGE;
         if (hint == R.string.err_termux_missing || hint == R.string.err_run_install) return Fix.SETUP;
         if (hint == R.string.err_vpn_denied || hint == R.string.err_vpn_revoked) return Fix.VPN_SETTINGS;
@@ -84,7 +86,7 @@ final class ErrorHints {
         // Installing the server again puts the missing files (or the proxy helper of a newer server) back.
         if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update) return Fix.UPDATE_SERVER;
         if (hint == R.string.err_server_timeout || hint == R.string.err_termux_no_answer || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
-            || hint == R.string.err_mod_lua_in_package
+            || hint == R.string.err_mod_lua_in_package || hint == R.string.err_mod_index_unknown
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_install_failed
             || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
         return Fix.NONE;
@@ -290,7 +292,21 @@ final class ErrorHints {
 
     private static int modApply(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        // The game data is in another copy of the game: another build of the region or an app clone in another Android user
+        // (whose folder Shizuku's shell cannot see), or the game of another region.
+        if (detail.contains("another copy of the game for this region has its game data")
+            || detail.contains("installed in another user or app clone")) return R.string.err_mod_other_copy;
+        if (detail.contains("the game of another region has its game data")) return R.string.err_mod_other_region;
         if (detail.contains("game resource index is missing")) return R.string.err_mod_resources_missing;
+        // Shizuku's shell was refused the game's folder or files: not a missing download.
+        if (detail.contains("cannot be read by Shizuku")) return R.string.err_mod_no_access;
+        // The game's index decodes as no format the detector knows (a game update changed it): nothing a download fixes.
+        if (detail.contains("format this MOD checker does not know")) return R.string.err_mod_index_unknown;
+        // The scan stopped at its time limit (its progress kept) or outlasted the shell: applying again goes on.
+        if (detail.contains("checking the game files takes long") || detail.contains("Checking the game files took longer"))
+            return R.string.err_mod_scan_continue;
+        // Termux in a work profile, second space or app clone: Shizuku's shell sees another shared storage.
+        if (detail.contains("Termux runs in the phone's main user")) return R.string.err_mod_main_user;
         // The Lua bundle is only inside the game app (never copied to its data folder): finishing a download cannot help.
         if (detail.contains("Lua bundle is only inside the game app")) return R.string.err_mod_lua_in_package;
         // The game's Lua file is changed without a matching saved original, or several files claim it: the logs say which.
@@ -299,6 +315,8 @@ final class ErrorHints {
         // The detector found no Lua bundle in the game folder: its data download is not finished (or still updating).
         if (detail.contains("valid Lua Matrix bundle, found 0") || detail.contains("not in the game index yet")
             || detail.contains("no Lua bundle in the game folder")) return R.string.err_mod_resources_missing;
+        // An index still being written, or a game file the install expected and the download has not finished.
+        if (detail.contains("finish its data download")) return R.string.err_mod_resources_missing;
         if (detail.contains("Close PGR")) return R.string.err_mod_running;
         if (detail.contains("Run install first") || detail.contains("setup.sh: No such file or directory")) return R.string.err_run_install;
         // The phone is full: staging, building or installing could not write. Freeing space fixes it, a retry does not.

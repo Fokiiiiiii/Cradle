@@ -137,6 +137,12 @@
     <string name="err_mod_running">遊戲正在執行。請完全關閉遊戲後，再變更模組。</string>
     <string name="err_mod_resources_missing">請啟動遊戲並完成資料下載，然後重試。</string>
     <string name="err_mod_lua_in_package">此遊戲版本的 Lua 檔案仍只在遊戲應用程式內部，暫時無法加入模組。遊戲未作任何變更。請匯出記錄並傳送檔案。</string>
+    <string name="err_mod_no_access">Shizuku 無法讀取遊戲檔案。請點按「開啟 Shizuku」，先停止再重新啟動，然後重新套用模組。如果再次出現，請匯出記錄並傳送檔案。</string>
+    <string name="err_mod_scan_continue">在此裝置上檢查遊戲檔案需要較長時間。請重新套用模組，檢查會從中斷處繼續。</string>
+    <string name="err_mod_index_unknown">Infinite Loop 尚不支援此遊戲版本的檔案清單格式，因此無法加入模組。遊戲未作任何變更。請匯出記錄並傳送檔案。</string>
+    <string name="err_mod_other_copy">遊戲資料位於另一個遊戲副本中，而不是 Infinite Loop 使用的那個。請點按「開始遊戲」，讓遊戲完成資料下載，然後重新套用模組。</string>
+    <string name="err_mod_other_region">遊戲資料屬於另一個地區的遊戲。請在 Infinite Loop 中將「地區」改為該遊戲，然後重新套用模組。</string>
+    <string name="err_mod_main_user">只有當 Infinite Loop 和 Termux 位於手機的主要使用者空間時才能變更模組，工作資料夾、第二空間或應用程式分身中無法變更。請在主要使用者空間中安裝它們，然後重試。</string>
     <string name="err_update_corrupt">下載的更新檔已損毀或不完整。請再試一次；若再次發生，請匯出記錄並傳送檔案。</string>
     <string name="err_update_network">無法下載更新。請檢查網路連線後再試一次。</string>
     <string name="err_bootstrap_not_run">Termux 尚未接受該指令。請點按「再次複製」，貼到 Termux 中並按 Enter，然後返回。</string>

@@ -100,6 +100,16 @@ int main() {
     uint64_t adrp_page = static_cast<uint64_t>(rel.words[4]) | (static_cast<uint64_t>(rel.words[5]) << 32);
     assert(adrp_page == 0x10004000ULL);
 
+    uint32_t internal_branch[4] = {0x14000002U, 0xD503201FU, 0xD503201FU, 0xD503201FU};
+    assert(!redtide::relocate_arm64_prologue(internal_branch, 4, 0x10000000ULL).ok);
+
+    uint32_t backward_branch[4] = {0x17FFFFFFU, 0xD503201FU, 0xD503201FU, 0xD503201FU};
+    auto backward = redtide::relocate_arm64_prologue(backward_branch, 4, 0x10000000ULL);
+    assert(backward.ok);
+    uint64_t destination = static_cast<uint64_t>(backward.words[2]) |
+                           (static_cast<uint64_t>(backward.words[3]) << 32);
+    assert(destination == 0x0FFFFFFCULL);
+
     std::cout << "ALL_TESTS_OK" << std::endl;
     return 0;
 }

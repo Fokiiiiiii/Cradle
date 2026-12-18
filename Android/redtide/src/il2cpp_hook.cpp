@@ -145,7 +145,8 @@ bool is_il2cpp_executable_target(void* target, DomainGetFn domain_get) {
         }
         for (size_t i = 0; i < image->dlpi_phnum; ++i) {
             const auto& segment = image->dlpi_phdr[i];
-            if (segment.p_type != PT_LOAD || (segment.p_flags & PF_X) == 0) {
+            if (segment.p_type != PT_LOAD || (segment.p_flags & PF_X) == 0 ||
+                (segment.p_flags & PF_W) != 0) {
                 continue;
             }
             const auto start = image->dlpi_addr + segment.p_vaddr;
@@ -162,7 +163,7 @@ bool is_il2cpp_executable_target(void* target, DomainGetFn domain_get) {
 
 bool patch_method_slot_fallback(void* method_info) {
     auto* slot = reinterpret_cast<void**>(method_info);
-    void* orig = *slot;
+    void* orig = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     if (!orig) {
         return false;
     }
@@ -173,7 +174,7 @@ bool patch_method_slot_fallback(void* method_info) {
         return false;
     }
     g_orig_internal_set_url.store(orig, std::memory_order_release);
-    *slot = reinterpret_cast<void*>(&hooked_internal_set_url);
+    __atomic_store_n(slot, reinterpret_cast<void*>(&hooked_internal_set_url), __ATOMIC_RELEASE);
     return true;
 }
 
@@ -281,9 +282,7 @@ void install_unity_web_request_hook(void* il2cpp) {
         return;
     }
 
-    void* tramp = nullptr;
-    if (install_inline_hook(target, reinterpret_cast<void*>(&hooked_internal_set_url), &tramp)) {
-        g_orig_internal_set_url.store(tramp, std::memory_order_release);
+    if (install_inline_hook(target, reinterpret_cast<void*>(&hooked_internal_set_url), &g_orig_internal_set_url)) {
         __android_log_print(ANDROID_LOG_INFO, "RedTide", "inline hooked InternalSetUrl @ %p", target);
         return;
     }

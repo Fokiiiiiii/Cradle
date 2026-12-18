@@ -38,39 +38,49 @@ static void emit_load_imm64(std::vector<uint32_t>& out, uint32_t rd, uint64_t va
 RelocResult relocate_arm64_prologue(const uint32_t* insns, size_t count, uint64_t orig_pc) {
     RelocResult res;
     res.words.reserve(count * 6 + 4);
+    const auto branches_into_prologue = [orig_pc, count](uint64_t dst) {
+        return dst >= orig_pc && dst - orig_pc < count * sizeof(uint32_t);
+    };
     for (size_t i = 0; i < count; ++i) {
         uint32_t ins = insns[i];
         uint64_t pc = orig_pc + i * 4ULL;
 
         if ((ins & 0xFC000000U) == 0x14000000U) {
-            int64_t off = sign_extend(ins & 0x03FFFFFFU, 26) << 2;
-            emit_abs_jump(res.words, static_cast<uint64_t>(static_cast<int64_t>(pc) + off), true);
+            int64_t off = sign_extend(ins & 0x03FFFFFFU, 26) * 4;
+            const uint64_t dst = static_cast<uint64_t>(static_cast<int64_t>(pc) + off);
+            if (branches_into_prologue(dst)) return res;
+            emit_abs_jump(res.words, dst, true);
             continue;
         }
         if ((ins & 0xFC000000U) == 0x94000000U) {
-            int64_t off = sign_extend(ins & 0x03FFFFFFU, 26) << 2;
-            emit_abs_call(res.words, static_cast<uint64_t>(static_cast<int64_t>(pc) + off));
+            int64_t off = sign_extend(ins & 0x03FFFFFFU, 26) * 4;
+            const uint64_t dst = static_cast<uint64_t>(static_cast<int64_t>(pc) + off);
+            if (branches_into_prologue(dst)) return res;
+            emit_abs_call(res.words, dst);
             continue;
         }
         if ((ins & 0xFF000010U) == 0x54000000U) {
-            int64_t off = sign_extend((ins >> 5) & 0x7FFFFU, 19) << 2;
+            int64_t off = sign_extend((ins >> 5) & 0x7FFFFU, 19) * 4;
             uint64_t dst = static_cast<uint64_t>(static_cast<int64_t>(pc) + off);
+            if (branches_into_prologue(dst)) return res;
             uint32_t inv_cond = (ins & 0xFU) ^ 1U;
             res.words.push_back(0x54000000U | (5U << 5) | inv_cond);
             emit_abs_jump(res.words, dst, true);
             continue;
         }
         if ((ins & 0x7E000000U) == 0x34000000U) {
-            int64_t off = sign_extend((ins >> 5) & 0x7FFFFU, 19) << 2;
+            int64_t off = sign_extend((ins >> 5) & 0x7FFFFU, 19) * 4;
             uint64_t dst = static_cast<uint64_t>(static_cast<int64_t>(pc) + off);
+            if (branches_into_prologue(dst)) return res;
             uint32_t flipped = (ins ^ 0x01000000U) & 0xFF00001FU;
             res.words.push_back(flipped | (5U << 5));
             emit_abs_jump(res.words, dst, true);
             continue;
         }
         if ((ins & 0x7E000000U) == 0x36000000U) {
-            int64_t off = sign_extend((ins >> 5) & 0x3FFFU, 14) << 2;
+            int64_t off = sign_extend((ins >> 5) & 0x3FFFU, 14) * 4;
             uint64_t dst = static_cast<uint64_t>(static_cast<int64_t>(pc) + off);
+            if (branches_into_prologue(dst)) return res;
             uint32_t flipped = (ins ^ 0x01000000U) & 0xFFF8001FU;
             res.words.push_back(flipped | (5U << 5));
             emit_abs_jump(res.words, dst, true);
@@ -80,7 +90,7 @@ RelocResult relocate_arm64_prologue(const uint32_t* insns, size_t count, uint64_
             uint32_t rd = ins & 0x1FU;
             uint64_t immlo = (ins >> 29) & 3U;
             uint64_t immhi = (ins >> 5) & 0x7FFFFU;
-            int64_t off = sign_extend((immhi << 2) | immlo, 21) << 12;
+            int64_t off = sign_extend((immhi << 2) | immlo, 21) * 4096;
             uint64_t page = (pc & ~0xFFFULL) + static_cast<uint64_t>(off);
             emit_load_imm64(res.words, rd, page);
             continue;
@@ -97,7 +107,7 @@ RelocResult relocate_arm64_prologue(const uint32_t* insns, size_t count, uint64_
         if ((ins & 0xBF000000U) == 0x18000000U) {
             uint32_t rt = ins & 0x1FU;
             bool is_64 = (ins & 0x40000000U) != 0;
-            int64_t off = sign_extend((ins >> 5) & 0x7FFFFU, 19) << 2;
+            int64_t off = sign_extend((ins >> 5) & 0x7FFFFU, 19) * 4;
             uint64_t addr = static_cast<uint64_t>(static_cast<int64_t>(pc) + off);
             emit_load_imm64(res.words, rt, addr);
             if (rt != 31U) {

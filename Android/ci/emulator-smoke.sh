@@ -262,6 +262,14 @@ if [[ -n $termux ]]; then
     if screen_has "I pasted it" 11-back-in-launcher; then
         tap_text "I pasted it" "$out/11-back-in-launcher.xml"
     fi
+    # Some emulator images report their network as mobile data: the launcher then asks before a download, and a player
+    # taps Download.
+    for _ in 1 2 3; do
+        sleep 3
+        shot 11-back-in-launcher >/dev/null
+        screen_has "Use mobile data?" 11-back-in-launcher || break
+        tap_text "Download" "$out/11-back-in-launcher.xml"
+    done
     # The launcher now asks Termux, installs the server, and is told this phone cannot run it.
     if ! wait_for_text "64-bit ARM" 12-install-result 600; then
         echo "the launcher did not reach the server install through Termux"

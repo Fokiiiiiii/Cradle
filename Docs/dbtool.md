@@ -1,0 +1,77 @@
+# Database tool, export and import
+
+The server carries its own database tool. It works the same on the PC and Android servers, because both run `AscNet.dll`.
+
+## Archive format (`.ildb`)
+
+A zip file:
+
+- `collections/<name>.bson`: the collection's documents as raw BSON, one after another (the mongodump layout), sorted by `_id`.
+- `manifest.json`, written last: `format` (`cradle-db-archive`), `version` (1), `createdUtc`, `database`, `platform`
+  (`android`, `windows`, `macos`, `linux`), `reason`, and per collection its `count`, `bytes`, `sha256` and secondary
+  index specifications (canonical Extended JSON).
+
+`system.*`, the staging prefix `__import_` and this machine's tooling collections (`dbtool_access`, `dbtool_history`)
+are never exported or replaced. Two exports of the same data have the same hashes.
+
+## Import
+
+`DatabaseArchive.ImportAsync` (`AscNet.Common/Database/Transfer/`):
+
+1. Verifies the whole file without touching the database: manifest, names, sizes, counts, SHA-256 and each document's
+   BSON. A newer format version is refused.
+2. Exports the current database to the backup folder (`before-import`). The newest 20 automatic backups are kept;
+   manual ones stay until deleted.
+3. Loads every collection into `__import_<name>`, with its indexes. Any failure drops the staging collections and leaves
+   the database as it was.
+4. Renames each staging collection over its target and drops collections the archive does not have. A failure here
+   imports the backup back.
+
+The backup folder is `<tool dir>/db-backups`. The tool dir is `ASCNET_DB_TOOL_DIR` (Android sets it to
+`~/.local/share/infinite-loop/dbtool` in the guest, beside the database) or the user's local application data `AscNet`
+folder.
+
+## Command line
+
+Each prints one JSON object. Exit codes: 0 done, 1 failed, 2 bad arguments, 3 not a valid archive, 4 server running.
+
+```
+dotnet AscNet.dll --db-export <file>
+dotnet AscNet.dll --db-verify <file>
+dotnet AscNet.dll --db-import <file> [--no-backup]
+dotnet AscNet.dll --db-backup [reason]
+dotnet AscNet.dll --db-list-backups
+```
+
+`--db-import` refuses while a live AscNet process on this machine serves the database.
+
+## The editor (`/dbtool/`)
+
+Served by the SDK server at `http://127.0.0.1:<http port>/dbtool/`. Off in public hosting mode. The API answers only:
+
+- to loopback connections with a `127.0.0.1`/`localhost` Host header (no DNS rebinding);
+- with `Authorization: Bearer <token>`. The token is new at every server start. It is written to
+  `<tool dir>/dbtool-token` (line 1 token, line 2 HTTP port; mode 600) for the PC launcher and to the `dbtool_access`
+  record for the Android launcher, which already signs in to MongoDB. The launcher opens `/dbtool/#t=<token>`.
+
+No CORS headers are sent, and the page has a strict Content-Security-Policy.
+
+Pages: players (account, name, level, links to their profile, items and characters), data (every collection, filter
+with a JSON query, edit or add a document as JSON), backups (export, load, back up now, restore, delete), history.
+
+Writes:
+
+- run only while no game session is connected; the game's listener refuses connections for the length of the write
+  (`DbMaintenance`), since a live session would save its in-memory copy over the change;
+- keep each number's BSON type (an Int64 edited from 5 to 6 stays Int64), and cannot change `_id`;
+- are journaled in `dbtool_history` (newest 500) and can be undone; an undo is refused if the document changed again.
+
+After an import or restore through the editor the game stays closed until the server restarts, because the running
+server's caches no longer match the database.
+
+Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.
+
+Tests: `dotnet AscNet.Test.dll --dbtool-only`.
+
+The design took ideas from what [pgr-gm-tool](https://github.com/wacmkxiaoyi/pgr-gm-tool) offers; no code was taken from
+it (it is under the PolyForm Noncommercial license).

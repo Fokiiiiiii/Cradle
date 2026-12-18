@@ -94,6 +94,7 @@ jobs:
           for sw in \
             --security-validation-only \
             --public-hosting-only \
+            --dbtool-only \
             --hot-path-perf-only \
             --table-reader-concurrency-only \
             --shop-compat-only \

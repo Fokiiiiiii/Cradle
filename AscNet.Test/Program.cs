@@ -437,6 +437,11 @@ namespace AscNet.Test
                     ValidateSecurityValidationConcurrency();
                     return;
                 }
+                if (args.Contains("--dbtool-only"))
+                {
+                    ValidateDbTool();
+                    return;
+                }
                 if (args.Contains("--public-hosting-only"))
                 {
                     ValidatePublicHostingHardening();

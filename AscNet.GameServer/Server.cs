@@ -200,7 +200,7 @@ namespace AscNet.GameServer
                         {
                             session = new Session(id, tcpClient, remoteAddress);
                             session.MarkConnectionSlotAcquired();
-                            if (!isStopping && Sessions.TryAdd(id, session))
+                            if (!isStopping && !global::AscNet.Common.Database.Transfer.DbMaintenance.BlocksGame && Sessions.TryAdd(id, session))
                             {
                                 session.Start();
                             }

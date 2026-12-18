@@ -1,0 +1,505 @@
+using System.Net;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AscNet.Common.Database.Transfer;
+using AscNet.Common.Util;
+using AscNet.GameServer;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+namespace AscNet.SDKServer.Controllers
+{
+    /// <summary>
+    /// The database tool: a page at <c>/dbtool/</c> and its API. It answers only on the local server (never in public
+    /// hosting mode), only to this machine, and only with the token made at start-up (see <see cref="DbToolAccess"/>).
+    /// No CORS headers are sent, so another site open in the same browser cannot read or call it.
+    /// </summary>
+    public class DbToolController : IRegisterable
+    {
+        public const long MaxImportBytes = 4L * 1024 * 1024 * 1024;
+        private const string Prefix = "/dbtool";
+        private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        private static readonly SemaphoreSlim ArchiveGate = new(1, 1);
+
+        /// <summary>Makes the token and says where the tool is. Called once the HTTP server is up.</summary>
+        public static void Announce(string[] args)
+        {
+            if (PublicHostingPolicy.IsPublicMode)
+                return;
+            try
+            {
+                int port = HttpPort(args);
+                DbToolAccess.Start(Common.Common.db, port);
+                SDKServer.log.Info($"Database tool: http://127.0.0.1:{port}{Prefix}/ (token in {Path.Combine(DatabaseBackups.ToolDirectory, DbToolAccess.TokenFileName)})");
+            }
+            catch (Exception ex)
+            {
+                SDKServer.log.Warn($"Database tool is unavailable: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        internal static int HttpPort(string[] args)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string? urls = args[i] == "--urls" && i + 1 < args.Length ? args[i + 1]
+                    : args[i].StartsWith("--urls=", StringComparison.Ordinal) ? args[i]["--urls=".Length..] : null;
+                if (urls is null)
+                    continue;
+                foreach (string url in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    string normalized = url.Replace("://*", "://localhost").Replace("://+", "://localhost").Replace("://0.0.0.0", "://localhost");
+                    if (Uri.TryCreate(normalized, UriKind.Absolute, out Uri? uri) && uri.Scheme == "http")
+                        return uri.Port;
+                }
+            }
+            return 80;
+        }
+
+        public static void Register(WebApplication app)
+        {
+            // Routing treats /dbtool and /dbtool/ alike; the page's relative links need the slash.
+            app.MapGet(Prefix + "/", (HttpContext ctx) =>
+            {
+                if (!ctx.Request.Path.Value!.EndsWith('/'))
+                {
+                    ctx.Response.Redirect(Prefix + "/");
+                    return Task.CompletedTask;
+                }
+                return Asset(ctx, "index.html", "text/html; charset=utf-8");
+            });
+            app.MapGet(Prefix + "/app.js", (HttpContext ctx) => Asset(ctx, "app.js", "text/javascript; charset=utf-8"));
+            app.MapGet(Prefix + "/app.css", (HttpContext ctx) => Asset(ctx, "app.css", "text/css; charset=utf-8"));
+
+            Api(app, "GET", "/status", Status);
+            Api(app, "GET", "/docs", ListDocuments);
+            Api(app, "GET", "/doc", GetDocument);
+            Api(app, "POST", "/doc", SaveDocument);
+            Api(app, "DELETE", "/doc", DeleteDocument);
+            Api(app, "GET", "/history", History);
+            Api(app, "POST", "/history/undo", Undo);
+            Api(app, "GET", "/players", Players);
+            Api(app, "GET", "/export", Export);
+            Api(app, "POST", "/import", Import);
+            Api(app, "GET", "/backups", Backups);
+            Api(app, "POST", "/backups", CreateBackup);
+            Api(app, "POST", "/backups/restore", RestoreBackup);
+            Api(app, "DELETE", "/backups", DeleteBackup);
+        }
+
+        private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)
+        {
+            app.MapMethods(Prefix + "/api" + path, new[] { method }, async (HttpContext ctx) =>
+            {
+                ctx.Response.Headers.CacheControl = "no-store";
+                if (!Allowed(ctx, out int status))
+                {
+                    ctx.Response.StatusCode = status;
+                    await WriteJson(ctx, new { ok = false, error = status == 404 ? "disabled" : "forbidden" });
+                    return;
+                }
+                try
+                {
+                    await handler(ctx);
+                }
+                catch (EditRejected ex)
+                {
+                    ctx.Response.StatusCode = ex.Code is "not-found" ? 404 : ex.Code is "changed-since" or "duplicate-id" ? 409 : 400;
+                    await WriteJson(ctx, new { ok = false, error = ex.Code, message = ex.Message });
+                }
+                catch (ArchiveException ex)
+                {
+                    ctx.Response.StatusCode = 400;
+                    await WriteJson(ctx, new { ok = false, error = "invalid-archive", message = ex.Message });
+                }
+                catch (MongoException ex)
+                {
+                    SDKServer.log.Warn($"Database tool {method} {path}: {ex.GetType().Name}: {ex.Message}");
+                    ctx.Response.StatusCode = 500;
+                    await WriteJson(ctx, new { ok = false, error = "database", message = ex.Message });
+                }
+            });
+        }
+
+        internal static bool Allowed(HttpContext ctx, out int status)
+        {
+            status = 404;
+            if (PublicHostingPolicy.IsPublicMode || DbToolAccess.CurrentToken is null)
+                return false;
+            status = 403;
+            IPAddress? remote = ctx.Connection.RemoteIpAddress;
+            if (remote is null || !IPAddress.IsLoopback(remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote))
+                return false;
+            // A page on another site cannot point its own name at 127.0.0.1 and talk to the tool.
+            string host = ctx.Request.Host.Host;
+            if (host is not ("127.0.0.1" or "localhost" or "[::1]" or "::1"))
+                return false;
+            string? header = ctx.Request.Headers.Authorization;
+            const string Bearer = "Bearer ";
+            string? token = header is not null && header.StartsWith(Bearer, StringComparison.Ordinal) ? header[Bearer.Length..].Trim() : null;
+            return DbToolAccess.IsValid(token);
+        }
+
+        private static async Task Asset(HttpContext ctx, string name, string contentType)
+        {
+            using Stream? stream = typeof(DbToolController).Assembly.GetManifestResourceStream("AscNet.SDKServer.DbTool." + name);
+            if (stream is null || PublicHostingPolicy.IsPublicMode)
+            {
+                ctx.Response.StatusCode = 404;
+                return;
+            }
+            ctx.Response.ContentType = contentType;
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+            ctx.Response.Headers["Content-Security-Policy"] =
+                "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
+            await stream.CopyToAsync(ctx.Response.Body);
+        }
+
+        private static int ActiveSessions() => Server.Instance.Sessions.Count;
+
+        private static async Task WriteJson(HttpContext ctx, object value)
+        {
+            ctx.Response.ContentType = "application/json; charset=utf-8";
+            await ctx.Response.WriteAsync(JsonSerializer.Serialize(value, Json));
+        }
+
+        private static JsonNode? Node(BsonValue value) => JsonNode.Parse(DocumentEditor.ToJson(value));
+
+        private static async Task<JsonObject> ReadBody(HttpContext ctx)
+        {
+            if (ctx.Request.ContentLength is > 32 * 1024 * 1024)
+                throw new EditRejected("too-large", "The request is too large.");
+            try
+            {
+                return await JsonNode.ParseAsync(ctx.Request.Body) as JsonObject ?? throw new EditRejected("bad-json", "Expected a JSON object.");
+            }
+            catch (JsonException ex)
+            {
+                throw new EditRejected("bad-json", ex.Message);
+            }
+        }
+
+        private static string RequiredQuery(HttpContext ctx, string name) =>
+            ctx.Request.Query[name].FirstOrDefault() is { Length: > 0 } value ? value : throw new EditRejected("missing", $"'{name}' is required.");
+
+        /// <summary>Runs a write with the game closed; answers 409 when someone is playing.</summary>
+        private static async Task Write(HttpContext ctx, Func<Task> write)
+        {
+            if (DbMaintenance.RestartRequired)
+            {
+                ctx.Response.StatusCode = 409;
+                await WriteJson(ctx, new { ok = false, error = "restart-required", message = "Restart the server before changing more data." });
+                return;
+            }
+            using IDisposable? closed = DbMaintenance.TryBegin(ActiveSessions);
+            if (closed is null)
+            {
+                ctx.Response.StatusCode = 409;
+                await WriteJson(ctx, new { ok = false, error = "game-online", message = "Close the game first: a running game would overwrite the change." });
+                return;
+            }
+            await write();
+        }
+
+        private static async Task Status(HttpContext ctx)
+        {
+            IMongoDatabase db = Common.Common.db;
+            JsonArray collections = new();
+            foreach (string name in await DatabaseArchive.TransferableCollectionsAsync(db))
+                collections.Add(new JsonObject
+                {
+                    ["name"] = name,
+                    ["count"] = await db.GetCollection<BsonDocument>(name).EstimatedDocumentCountAsync(),
+                });
+            await WriteJson(ctx, new
+            {
+                ok = true,
+                database = db.DatabaseNamespace.DatabaseName,
+                platform = DatabaseArchive.CurrentPlatform,
+                sessions = ActiveSessions(),
+                restartRequired = DbMaintenance.RestartRequired,
+                backupDirectory = DatabaseBackups.DefaultDirectory,
+                collections,
+            });
+        }
+
+        private static async Task ListDocuments(HttpContext ctx)
+        {
+            string collection = RequiredQuery(ctx, "c");
+            DocumentEditor.CheckCollection(collection);
+            int skip = int.TryParse(ctx.Request.Query["skip"], out int s) ? Math.Max(0, s) : 0;
+            int limit = int.TryParse(ctx.Request.Query["limit"], out int l) ? Math.Clamp(l, 1, 200) : 50;
+            BsonDocument filter = ctx.Request.Query["filter"].FirstOrDefault() is { Length: > 0 } f ? DocumentEditor.ParseDocument(f) : new BsonDocument();
+            if (ContainsOperator(filter, "$where") || ContainsOperator(filter, "$function") || ContainsOperator(filter, "$accumulator"))
+                throw new EditRejected("bad-filter", "Server-side JavaScript is not allowed in a filter.");
+            IMongoCollection<BsonDocument> target = Common.Common.db.GetCollection<BsonDocument>(collection);
+            long total = await target.CountDocumentsAsync(filter);
+            List<BsonDocument> docs = await target.Find(filter).Sort(new BsonDocument("_id", 1)).Skip(skip).Limit(limit).ToListAsync();
+            JsonArray items = new();
+            foreach (BsonDocument doc in docs)
+                items.Add(new JsonObject
+                {
+                    ["id"] = DocumentEditor.ToJson(doc.GetValue("_id", BsonNull.Value)),
+                    ["summary"] = Summary(doc),
+                    ["bytes"] = doc.ToBson().Length,
+                });
+            await WriteJson(ctx, new { ok = true, total, skip, limit, items });
+        }
+
+        private static bool ContainsOperator(BsonValue value, string op) => value switch
+        {
+            BsonDocument d => d.Any(e => e.Name == op || ContainsOperator(e.Value, op)),
+            BsonArray a => a.Any(v => ContainsOperator(v, op)),
+            _ => false,
+        };
+
+        /// <summary>A one-line description of a document for the list: its identifying fields.</summary>
+        private static string Summary(BsonDocument doc)
+        {
+            List<string> parts = new();
+            foreach (string key in new[] { "uid", "username", "name", "Name", "Id" })
+                if (doc.TryGetValue(key, out BsonValue v) && !v.IsBsonDocument && !v.IsBsonArray)
+                    parts.Add($"{key}={DocumentEditor.ToJson(v)}");
+            if (doc.TryGetValue("player_data", out BsonValue pd) && pd.IsBsonDocument)
+            {
+                if (pd.AsBsonDocument.TryGetValue("Id", out BsonValue id))
+                    parts.Add($"uid={DocumentEditor.ToJson(id)}");
+                if (pd.AsBsonDocument.TryGetValue("Name", out BsonValue name) && name.IsString)
+                    parts.Add($"name={name.AsString}");
+                if (pd.AsBsonDocument.TryGetValue("Level", out BsonValue level))
+                    parts.Add($"Lv{DocumentEditor.ToJson(level)}");
+            }
+            if (parts.Count == 0)
+                parts.Add(string.Join(", ", doc.Names.Where(n => n != "_id").Take(4)));
+            string text = string.Join("  ", parts);
+            return text.Length > 160 ? text[..160] + "…" : text;
+        }
+
+        private static async Task GetDocument(HttpContext ctx)
+        {
+            string collection = RequiredQuery(ctx, "c");
+            BsonValue id = DocumentEditor.ParseValue(RequiredQuery(ctx, "id"));
+            BsonDocument doc = DocumentEditor.Get(Common.Common.db, collection, id) ?? throw new EditRejected("not-found", "The document no longer exists.");
+            await WriteJson(ctx, new { ok = true, id = DocumentEditor.ToJson(doc["_id"]), json = DocumentEditor.ToJson(doc, indent: true) });
+        }
+
+        private static async Task SaveDocument(HttpContext ctx)
+        {
+            JsonObject body = await ReadBody(ctx);
+            string collection = body["c"]?.GetValue<string>() ?? throw new EditRejected("missing", "'c' is required.");
+            string json = body["json"]?.GetValue<string>() ?? throw new EditRejected("missing", "'json' is required.");
+            BsonValue? id = body["id"]?.GetValue<string>() is { Length: > 0 } idJson ? DocumentEditor.ParseValue(idJson) : null;
+            BsonDocument edited = DocumentEditor.ParseDocument(json);
+            await Write(ctx, async () =>
+            {
+                BsonDocument saved = DocumentEditor.Save(Common.Common.db, collection, id, edited);
+                await WriteJson(ctx, new { ok = true, id = DocumentEditor.ToJson(saved["_id"]), json = DocumentEditor.ToJson(saved, indent: true) });
+            });
+        }
+
+        private static async Task DeleteDocument(HttpContext ctx)
+        {
+            string collection = RequiredQuery(ctx, "c");
+            BsonValue id = DocumentEditor.ParseValue(RequiredQuery(ctx, "id"));
+            await Write(ctx, async () =>
+            {
+                DocumentEditor.Delete(Common.Common.db, collection, id);
+                await WriteJson(ctx, new { ok = true });
+            });
+        }
+
+        private static async Task History(HttpContext ctx)
+        {
+            JsonArray items = new();
+            foreach (BsonDocument entry in DocumentEditor.History(Common.Common.db))
+                items.Add(new JsonObject
+                {
+                    ["id"] = entry["_id"].AsObjectId.ToString(),
+                    ["at"] = entry["at"].ToUniversalTime().ToString("O"),
+                    ["action"] = entry["action"].AsString,
+                    ["collection"] = entry["collection"].AsString,
+                    ["docId"] = DocumentEditor.ToJson(entry["doc_id"]),
+                    ["undone"] = entry.GetValue("undone", false).ToBoolean(),
+                });
+            await WriteJson(ctx, new { ok = true, items });
+        }
+
+        private static async Task Undo(HttpContext ctx)
+        {
+            JsonObject body = await ReadBody(ctx);
+            if (!ObjectId.TryParse(body["id"]?.GetValue<string>(), out ObjectId entry))
+                throw new EditRejected("missing", "'id' is required.");
+            await Write(ctx, async () =>
+            {
+                DocumentEditor.Undo(Common.Common.db, entry);
+                await WriteJson(ctx, new { ok = true });
+            });
+        }
+
+        private static async Task Players(HttpContext ctx)
+        {
+            IMongoDatabase db = Common.Common.db;
+            Dictionary<long, BsonDocument> players = new();
+            var projection = Builders<BsonDocument>.Projection.Include("player_data.Id").Include("player_data.Name")
+                .Include("player_data.Level").Include("player_data.HonorLevel");
+            foreach (BsonDocument player in await db.GetCollection<BsonDocument>("players").Find(new BsonDocument()).Project(projection).ToListAsync())
+                if (player.GetValue("player_data", BsonNull.Value) is BsonDocument data && data.GetValue("Id", BsonNull.Value).IsNumeric)
+                    players[data["Id"].ToInt64()] = data;
+            JsonArray items = new();
+            var accountProjection = Builders<BsonDocument>.Projection.Include("uid").Include("username").Include("deletion_pending");
+            foreach (BsonDocument account in await db.GetCollection<BsonDocument>("accounts").Find(new BsonDocument())
+                         .Project(accountProjection).Sort(new BsonDocument("uid", 1)).ToListAsync())
+            {
+                long uid = account.GetValue("uid", 0).ToInt64();
+                players.TryGetValue(uid, out BsonDocument? data);
+                items.Add(new JsonObject
+                {
+                    ["uid"] = uid,
+                    ["username"] = account.GetValue("username", "").ToString(),
+                    ["deletionPending"] = account.GetValue("deletion_pending", false).ToBoolean(),
+                    ["name"] = data?.GetValue("Name", BsonNull.Value) is { IsString: true } name ? name.AsString : null,
+                    ["level"] = data?.GetValue("Level", BsonNull.Value) is { IsNumeric: true } level ? level.ToInt64() : null,
+                    ["honorLevel"] = data?.GetValue("HonorLevel", BsonNull.Value) is { IsNumeric: true } honor ? honor.ToInt64() : null,
+                });
+            }
+            await WriteJson(ctx, new { ok = true, items });
+        }
+
+        private static async Task Export(HttpContext ctx)
+        {
+            await ArchiveGate.WaitAsync(ctx.RequestAborted);
+            try
+            {
+                string name = $"cradle-{DatabaseArchive.CurrentPlatform}-{DateTime.Now:yyyyMMdd-HHmmss}{DatabaseArchive.Extension}";
+                // ZipArchive writes synchronously, which Kestrel refuses; a finished file also gets a Content-Length.
+                string temporary = Path.Combine(DatabaseBackups.ToolDirectory, "outgoing-" + Guid.NewGuid().ToString("N") + DatabaseArchive.Extension);
+                try
+                {
+                    await DatabaseArchive.ExportToFileAsync(Common.Common.db, temporary, "export", ctx.RequestAborted);
+                    ctx.Response.ContentType = "application/octet-stream";
+                    ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"{name}\"";
+                    ctx.Response.ContentLength = new FileInfo(temporary).Length;
+                    await using FileStream file = new(temporary, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
+                    await file.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
+                }
+                finally
+                {
+                    try { File.Delete(temporary); } catch (IOException) { }
+                }
+            }
+            finally
+            {
+                ArchiveGate.Release();
+            }
+        }
+
+        private static async Task Import(HttpContext ctx)
+        {
+            if (ctx.Request.ContentLength is > MaxImportBytes)
+                throw new ArchiveException("The archive is too large.");
+            string temporary = Path.Combine(DatabaseBackups.ToolDirectory, "incoming-" + Guid.NewGuid().ToString("N") + DatabaseArchive.Extension);
+            Directory.CreateDirectory(DatabaseBackups.ToolDirectory);
+            try
+            {
+                await using (FileStream file = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
+                {
+                    byte[] buffer = new byte[1 << 16];
+                    long total = 0;
+                    int read;
+                    while ((read = await ctx.Request.Body.ReadAsync(buffer, ctx.RequestAborted)) > 0)
+                    {
+                        total += read;
+                        if (total > MaxImportBytes)
+                            throw new ArchiveException("The archive is too large.");
+                        await file.WriteAsync(buffer.AsMemory(0, read), ctx.RequestAborted);
+                    }
+                }
+                // Checked before the game is closed, so a wrong file never interrupts anyone.
+                DatabaseArchive.Verify(temporary, ctx.RequestAborted);
+                await ReplaceDatabase(ctx, temporary);
+            }
+            finally
+            {
+                try { File.Delete(temporary); } catch (IOException) { }
+            }
+        }
+
+        private static async Task ReplaceDatabase(HttpContext ctx, string archive)
+        {
+            await ArchiveGate.WaitAsync();
+            try
+            {
+                await Write(ctx, async () =>
+                {
+                    ImportResult result;
+                    try
+                    {
+                        result = await DatabaseArchive.ImportAsync(Common.Common.db, archive, DatabaseBackups.DefaultDirectory, CancellationToken.None);
+                    }
+                    finally
+                    {
+                        // Even a failed import may have run part of the way; the server's caches are not to be trusted.
+                        DbMaintenance.RequireRestart();
+                    }
+                    await WriteJson(ctx, new
+                    {
+                        ok = true,
+                        restartRequired = true,
+                        backup = result.BackupPath is null ? null : Path.GetFileName(result.BackupPath),
+                        collections = result.Imported.Collections.Count,
+                        documents = result.Imported.DocumentCount,
+                        platform = result.Imported.Platform,
+                        created = result.Imported.CreatedUtc,
+                    });
+                });
+            }
+            finally
+            {
+                ArchiveGate.Release();
+            }
+        }
+
+        private static async Task Backups(HttpContext ctx)
+        {
+            await WriteJson(ctx, new
+            {
+                ok = true,
+                directory = DatabaseBackups.DefaultDirectory,
+                items = DatabaseBackups.List(DatabaseBackups.DefaultDirectory).Select(b => new { name = b.Name, created = b.CreatedUtc, reason = b.Reason, bytes = b.Bytes }),
+            });
+        }
+
+        private static async Task CreateBackup(HttpContext ctx)
+        {
+            await ArchiveGate.WaitAsync(ctx.RequestAborted);
+            try
+            {
+                BackupInfo backup = await DatabaseBackups.CreateAsync(Common.Common.db, DatabaseBackups.DefaultDirectory, "manual", ctx.RequestAborted);
+                await WriteJson(ctx, new { ok = true, name = backup.Name });
+            }
+            finally
+            {
+                ArchiveGate.Release();
+            }
+        }
+
+        private static async Task RestoreBackup(HttpContext ctx)
+        {
+            string path = DatabaseBackups.Resolve(DatabaseBackups.DefaultDirectory, RequiredQuery(ctx, "name"))
+                ?? throw new EditRejected("not-found", "That backup does not exist.");
+            DatabaseArchive.Verify(path, ctx.RequestAborted);
+            await ReplaceDatabase(ctx, path);
+        }
+
+        private static async Task DeleteBackup(HttpContext ctx)
+        {
+            string path = DatabaseBackups.Resolve(DatabaseBackups.DefaultDirectory, RequiredQuery(ctx, "name"))
+                ?? throw new EditRejected("not-found", "That backup does not exist.");
+            File.Delete(path);
+            await WriteJson(ctx, new { ok = true });
+        }
+    }
+}

@@ -1210,6 +1210,8 @@ guest_start() {
     start_database
     export DOTNET_ROLL_FORWARD=Major ASCNET_GAME_BIND_ADDRESS=127.0.0.1 ASCNET_MANAGED_STDIN=1
     export ASCNET_ANDROID_MONGO_PASSWORD_FILE="$control/db-password"
+    # Database backups and the database tool's token live beside the database, outside the server folder an update replaces.
+    export ASCNET_DB_TOOL_DIR="$base/dbtool"
     local deletion_status=0 recovery_deadline=$((SECONDS + 900)) check_began
     trace_clock
     check_began=$trace_us

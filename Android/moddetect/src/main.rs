@@ -454,7 +454,9 @@ fn missing_lua<T>(root: &Path, rows: &[bundle::Entry], absent: &HashSet<&str>, l
         absent_optional={optional}{}", packaged.as_ref().map_or("unavailable", |(_, source)| source.as_str()),
         if samples.is_empty() { String::new() } else { format!(" e.g. {}", samples.join(", ")) }));
     if to_download > 0 {
-        let held = if packaged.is_some() { "still to download" } else { "still to download, or inside the game app" };
+        let held = if loaded.source == "InPkgIndex" {
+            "still to download: the game has not downloaded its file index yet"
+        } else if packaged.is_some() { "still to download" } else { "still to download, or inside the game app" };
         bail!("no Lua bundle in the game folder ({to_download} needed game files are not in it: {held}); {FINISH_DOWNLOAD}");
     }
     if packaged.is_some() && in_package > 0 {
@@ -521,7 +523,12 @@ fn packaged_rows(root: &Path, loaded: &LoadedIndex, apks: &[PathBuf]) -> Option<
         index.rows().iter().map(|row| (row.file.clone(), row.sha1.clone())).collect()
     };
     if loaded.source == "InPkgIndex" {
-        return Some((table(&loaded.index), "InPkgIndex".into()));
+        // The folder has only the app's own index, no downloaded `index` yet: comparing InPkgIndex with itself would call
+        // every missing file "only in the app" (and MODs impossible). The game has not finished its first download, which
+        // the user can fix; the APK's copy of the same index proves no more.
+        diag("detect package index: only InPkgIndex in the game folder (no downloaded index yet), not compared with \
+            itself; the game has not finished its data download");
+        return None;
     }
     let local = root.join("InPkgIndex");
     if local.exists() {
@@ -1127,6 +1134,29 @@ mod tests {
         game.write("InPkgIndex", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
         let text = error_text(game.detect());
         assert!(text.contains("still to download") && !text.contains(IN_PACKAGE), "{text}");
+    }
+
+    #[test]
+    fn only_the_apps_own_index_means_the_download_is_not_finished() {
+        // 4.9: the folder has InPkgIndex but the game has not downloaded `index` yet. InPkgIndex compared with itself
+        // would say every missing file is only in the app; the honest next step is finishing the download.
+        let game = Game::new();
+        let (lua, other) = (lua(1), other(2));
+        game.write("InPkgIndex", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        game.write(OTHER, &other);
+        let text = error_text(game.detect());
+        assert!(text.contains("no Lua bundle in the game folder") && text.contains(FINISH_DOWNLOAD), "{text}");
+        assert!(text.contains("has not downloaded its file index yet") && !text.contains(IN_PACKAGE), "{text}");
+        // Nothing in the folder at all but InPkgIndex.
+        let game = Game::new();
+        game.write("InPkgIndex", &index49(&[row(LUA, &lua), row(OTHER, &other)], None));
+        let text = error_text(game.detect());
+        assert!(text.contains(FINISH_DOWNLOAD) && !text.contains(IN_PACKAGE), "{text}");
+        // 4.8 form: the logical index names the file, and it is not there.
+        let game = Game::new();
+        game.write("InPkgIndex", &index48(LUA48, &lua48(1)));
+        let text = error_text(game.detect());
+        assert!(text.contains("is not there yet") && text.contains(FINISH_DOWNLOAD) && !text.contains(IN_PACKAGE), "{text}");
     }
 
     #[test]

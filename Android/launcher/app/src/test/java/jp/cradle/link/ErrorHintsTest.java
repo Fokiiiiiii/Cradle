@@ -47,6 +47,11 @@ public class ErrorHintsTest {
         String unknown = json + "no Lua bundle in the game folder (12 needed game files are not in it: still to download, or inside "
             + "the game app); open the game once, finish its data download, then try again\"}" + trailer;
         assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", unknown));
+        // Only InPkgIndex in the game folder (no downloaded index yet): the detector no longer calls this "only in the app".
+        String noIndex = json + "no Lua bundle in the game folder (84873 needed game files are not in it: still to download: the "
+            + "game has not downloaded its file index yet); open the game once, finish its data download, then try again\"}" + trailer;
+        assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", noIndex));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_APPLY", noIndex));
         String unlisted = json + "the Lua bundle 0123456789abcdef.uab is not in the game index yet; open the game once, finish its "
             + "data download, then try again\"}" + trailer;
         assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", unlisted));

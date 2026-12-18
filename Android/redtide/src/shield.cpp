@@ -18,57 +18,45 @@ static std::atomic<uintptr_t> g_anort_size{0};
 
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*);
 
-static uint8_t* find_anort_signal_initializer() {
+static uint32_t* find_anort_signal_registration_call() {
     const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
     const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
-    if (!base || size < 5 * sizeof(uint32_t)) return nullptr;
+    if (!base || size < 8 * sizeof(uint32_t)) return nullptr;
     const auto* code = reinterpret_cast<const uint32_t*>(base);
     const size_t words = size / sizeof(uint32_t);
-    static constexpr uint32_t mmap_setup[] = {
-        0x52820001u, 0x528000e2u, 0x52800443u, 0x12800004u, 0xaa1f03e5u
-    };
-    for (size_t i = 0; i + 5 <= words; ++i) {
-        if (memcmp(code + i, mmap_setup, sizeof(mmap_setup)) != 0) continue;
-        const size_t begin = i > 0x800 ? i - 0x800 : 0;
-        for (size_t candidate = i; candidate >= begin; --candidate) {
-            if (code[candidate] == 0xa9bc7bfdu) {
-                bool registers_signals = false;
-                for (size_t pc = candidate; pc < i; ++pc) {
-                    if (code[pc] == 0x528010c0u) { // mov w0, #134 (rt_sigaction)
-                        registers_signals = true;
-                        break;
-                    }
-                }
-                if (registers_signals) {
-                    return reinterpret_cast<uint8_t*>(const_cast<uint32_t*>(code + candidate));
-                }
-            }
-            if (candidate == 0) break;
-        }
+    uint32_t* match = nullptr;
+    for (size_t i = 0; i + 8 <= words; ++i) {
+        if (code[i] != 0x528010c0u ||                  // mov w0, #134 (rt_sigaction)
+            code[i + 2] != 0xaa1f03e3u ||             // mov x3, xzr
+            code[i + 3] != 0x52800104u ||             // mov w4, #8
+            code[i + 5] != 0xf90003e8u ||             // str x8, [sp]
+            (code[i + 6] & 0xfffffc1fu) != 0xd63f0000u || // blr xN
+            (code[i + 7] & 0xff00001fu) != 0x35000000u) continue; // cbnz w0
+        if (match) return nullptr;
+        match = const_cast<uint32_t*>(code + i + 6);
     }
-    return nullptr;
+    return match;
 }
 
 static bool patch_anort_signal_initializer() {
-    auto* target = find_anort_signal_initializer();
+    auto* target = find_anort_signal_registration_call();
     if (!target) {
-        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal initializer pattern not found");
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal registration call missing or ambiguous");
         return false;
     }
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) page_size = 4096;
     const uintptr_t page = reinterpret_cast<uintptr_t>(target) & ~(static_cast<uintptr_t>(page_size) - 1U);
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort signal initializer");
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort signal registration call");
         return false;
     }
-    static constexpr uint32_t patch[] = {0x52800000u, 0xd65f03c0u};
-    memcpy(target, patch, sizeof(patch));
-    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + sizeof(patch)));
+    __atomic_store_n(target, 0x52800000u, __ATOMIC_RELEASE); // mov w0, #0; preserve initialization and cleanup
+    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + 1));
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_EXEC) != 0) {
         __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal patch page could not be restored RX");
     }
-    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "patched libanort signal initializer rva=0x%lx",
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "skipped libanort signal registration call rva=0x%lx",
                         static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - g_anort_base.load(std::memory_order_acquire)));
     return true;
 }

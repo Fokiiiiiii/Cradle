@@ -32,6 +32,11 @@ public final class GwpAsanManifestTest {
         assertEquals(0x010103af, xml.getInt(128 + 8 + 8));
     }
 
+    @Test public void acceptsAlreadyEnabledManifest() throws Exception {
+        byte[] once = GwpAsanManifest.enable(manifest());
+        assertArrayEquals(once, GwpAsanManifest.enable(once));
+    }
+
     @Test public void rewritesOnlyTheManifestZipEntry() throws Exception {
         File source = files.newFile("game.apk");
         File target = files.newFile("diagnostic.apk");

@@ -28,7 +28,10 @@ final class GwpAsanManifest {
         // shortcut: this diagnostic build accepts the game's UTF-16 AXML only; revise if its encoding changes.
         int applicationName = findString(xml, pool, poolSize, stringCount, stringsStart, "application");
         int backupName = findString(xml, pool, poolSize, stringCount, stringsStart, OLD_NAME);
-        if (applicationName < 0 || backupName < 0) throw invalid();
+        int gwpName = findString(xml, pool, poolSize, stringCount, stringsStart, NEW_NAME);
+        if (applicationName < 0 || (backupName < 0) == (gwpName < 0)) throw invalid();
+        boolean enabled = gwpName >= 0;
+        int targetName = enabled ? gwpName : backupName;
 
         int map = pool + poolSize;
         if (u16(xml, map) != 0x180 || u16(xml, map + 2) != 8) throw invalid();
@@ -36,7 +39,8 @@ final class GwpAsanManifest {
         if (mapSize < 8 || map % 4 != 0 || (mapSize - 8) % 4 != 0 ||
             map + (long) mapSize > xml.length) throw invalid();
         int idCount = (mapSize - 8) / 4;
-        if (backupName >= idCount || u32(xml, map + 8 + backupName * 4) != ALLOW_BACKUP) throw invalid();
+        if (targetName >= idCount || u32(xml, map + 8 + targetName * 4) !=
+            (enabled ? GWP_ASAN : ALLOW_BACKUP)) throw invalid();
 
         int appCount = 0;
         int attrStart = -1;
@@ -70,7 +74,7 @@ final class GwpAsanManifest {
                 for (int index = 0; index < count; index++) {
                     int item = (int) first + index * stride;
                     int name = u32(xml, item + 4);
-                    if (name == backupName) {
+                    if (name == targetName) {
                         if (elementName != applicationName || target != -1) throw invalid();
                         target = item;
                         attrIndex = index;
@@ -78,7 +82,7 @@ final class GwpAsanManifest {
                     if (elementName == applicationName) {
                         if (name < 0 || name >= idCount) throw invalid();
                         int id = u32(xml, map + 8 + name * 4);
-                        if (id < lastId || id == GWP_ASAN) throw invalid();
+                        if (id < lastId || (id == GWP_ASAN && name != targetName)) throw invalid();
                         lastId = id;
                     }
                 }
@@ -86,8 +90,10 @@ final class GwpAsanManifest {
             chunk += size;
         }
         if (appCount != 1 || target < 0 || u32(xml, target + 8) != -1 ||
-            u16(xml, target + 12) != 8 || (xml[target + 15] & 0xff) != 0x12 ||
-            u32(xml, target + 16) != -1) throw invalid();
+            u16(xml, target + 12) != 8 ||
+            (xml[target + 15] & 0xff) != (enabled ? 0x10 : 0x12) ||
+            u32(xml, target + 16) != (enabled ? 1 : -1)) throw invalid();
+        if (enabled) return xml;
 
         int nameAt = stringPosition(xml, pool, poolSize, stringsStart, backupName);
         for (int i = 0; i < NEW_NAME.length(); i++) {

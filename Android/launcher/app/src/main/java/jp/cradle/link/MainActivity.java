@@ -599,6 +599,7 @@ public final class MainActivity extends Activity {
             clientAuditRegion = savedInstanceState.getString("clientAuditRegion");
             clientAuditPlan = savedInstanceState.getString("clientAuditPlan");
             clientAuditBytes = savedInstanceState.getLong("clientAuditBytes");
+            clientAuditMissing = savedInstanceState.getInt("clientAuditMissing");
             startDeadline = savedInstanceState.getLong("startDeadline");
             startProgress = savedInstanceState.getInt("startProgress");
             stopping = savedInstanceState.getBoolean("stopping");
@@ -984,6 +985,8 @@ public final class MainActivity extends Activity {
             .add(dependencyBusy).add(dependencyStatus).add(setupFailed).add(setupFinished).add(noClientDismissed)
             .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(modTermuxSilent()).add(unBusy).add(unFilesDone)
             .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
+            .add(clientAuditNotice).add(clientCdnNotice).add(clientAuditRegion).add(clientAuditPlan != null).add(clientAuditMissing)
+            .add(clientCdnFreshRegion).add(localApkWorking).add(officialApkWorking)
             .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(shizukuNoAnswers).add(collectingClientLog)
             .add(exportPhase).add(exportStep)
             // Installs finish behind the installer's dialog without onStart: the buttons that wait on them must follow.
@@ -1417,7 +1420,7 @@ public final class MainActivity extends Activity {
     private void renderSettings() {
         addSubScreenBar(getString(R.string.settings));
         content.addView(w.section(getString(R.string.settings_game_group)));
-        content.addView(settingShortcut(HomeSetting.FILES, null));
+        content.addView(settingShortcut(HomeSetting.FILES, clientFilesSummary()));
         content.addView(w.divider());
         // From what was applied, never from the switches alone: a switch only saves a choice.
         ModSelection.Applied applied = appliedMods();
@@ -1445,6 +1448,19 @@ public final class MainActivity extends Activity {
         LinearLayout hint = padded(12);
         hint.addView(w.paragraph(getString(R.string.home_shortcut_hint), pal.sub));
         content.addView(hint);
+    }
+
+    /** The game management row's second line: the selected game and its version, or what its files job does now. */
+    private String clientFilesSummary() {
+        RegionProfile region = selectedRegion();
+        if (region.name.equals(clientCdnApplying)) {
+            return getString(clientCdnOperation == null ? R.string.client_cdn_applying : "repair".equals(clientCdnOperation)
+                ? R.string.client_audit_repairing : R.string.client_audit_checking, region.name);
+        }
+        android.content.pm.PackageInfo game = gameInfo(clientPackage(region));
+        if (game == null) return region.name + " · " + getString(R.string.region_not_installed);
+        String version = game.versionName == null ? "" : game.versionName.trim();
+        return version.isEmpty() ? region.name : getString(R.string.client_manage_version, region.name, version);
     }
 
     private String updateSummary() {
@@ -1601,6 +1617,10 @@ public final class MainActivity extends Activity {
     private String clientAuditRegion;
     private String clientAuditPlan;
     private long clientAuditBytes;
+    /** Missing files the check that made {@link #clientAuditPlan} found. */
+    private int clientAuditMissing;
+    private String gameIconKey;
+    private android.graphics.drawable.Drawable gameIcon;
 
     private SharedPreferences clientCdnPrefs() {
         return getSharedPreferences("official-cdn", MODE_PRIVATE);
@@ -1615,81 +1635,357 @@ public final class MainActivity extends Activity {
     private void renderClientManagement() {
         addSubScreenBar(getString(R.string.client_manage_title));
         RegionProfile region = selectedRegion();
-        boolean installedGame = installed(clientPackage(region));
-        boolean busy = clientCdnApplying != null || clientCdnWorking != null;
+        android.content.pm.PackageInfo game = gameInfo(clientPackage(region));
+        boolean installedGame = game != null;
         ClientFilesGate.Reason gate = clientFilesGate();
-        boolean ready = gate == ClientFilesGate.Reason.READY;
+        // The pre-download counts as running from its first step (reading the official information) on.
+        String running = region.name.equals(clientCdnApplying)
+            ? (clientCdnOperation == null ? ClientFilesView.UPDATE : clientCdnOperation)
+            : region.name.equals(clientCdnWorking) ? ClientFilesView.UPDATE : null;
+        boolean repairPlan = clientAuditPlan != null && region.name.equals(clientAuditRegion);
+        ClientNotice notice = clientAuditNotice != null && region.name.equals(clientAuditNotice.region()) ? clientAuditNotice : null;
+        ClientFilesView.LastCheck last = lastClientCheck(region.name, game);
+        ClientFilesView view = ClientFilesView.of(installedGame, gate, running, repairPlan, notice != null && notice.error(), last);
+        LogDetail.changed("client", "files-view", region.name + " " + view.status + " " + view.primary + " " + view.primaryEnabled,
+            "Game management for " + region.name + ": " + view.status + ", main button " + view.primary
+            + (view.primaryEnabled ? "" : " (disabled, gate " + gate + ", wait " + view.wait + ")"));
 
-        content.addView(w.section(getString(R.string.client_manage_files)));
-        LinearLayout files = padded(8);
-        files.addView(w.paragraph(getString(installedGame ? R.string.client_manage_check_help
-            : R.string.client_cdn_install_first), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-        addClientNotice(files, region, true);
-        if (installedGame) {
-            boolean repair = clientAuditPlan != null && region.name.equals(clientAuditRegion);
-            if (repair) {
-                String size = android.text.format.Formatter.formatFileSize(this, clientAuditBytes);
-                files.addView(w.paragraph(getString(R.string.client_audit_repair_size, size), pal.sub),
-                    w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-            }
+        // One card says which game this is and the state of its files; the one main button follows it.
+        UiKit.Band band = new UiKit.Band(this, pal);
+        band.setPadding(w.dp(20), w.dp(18), w.dp(20), w.dp(22));
+        band.addView(gameHeader(region, game));
+        addClientFilesStatus(band, region, view, notice, last);
+        content.addView(band, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
+
+        LinearLayout actions = padded(16);
+        if (view.primary == ClientFilesView.Action.GET_GAME) {
+            Button get = w.wide(UiKit.PRIMARY, getString(distributionLoading ? R.string.progress_check : R.string.home_get_game),
+                () -> openClientDistribution(region));
+            get.setEnabled(!distributionLoading);
+            actions.addView(get);
+        } else if (view.primary != ClientFilesView.Action.NONE) {
+            boolean repair = view.primary == ClientFilesView.Action.REPAIR;
             Button next = w.wide(UiKit.PRIMARY, getString(repair ? R.string.client_audit_repair : R.string.client_manage_quick),
                 () -> runClientCdn(region, repair ? "repair" : "quick"));
-            next.setEnabled(ready);
-            files.addView(next);
-            if (!busy) {
-                Button deep = w.wide(UiKit.LINK, getString(R.string.client_manage_deep), () -> runClientCdn(region, "check"));
-                deep.setEnabled(ready);
-                files.addView(deep);
-            }
-            addClientFilesReason(files, gate);
+            next.setEnabled(view.primaryEnabled);
+            actions.addView(next);
         }
-        Button download = w.wide(installedGame ? UiKit.LINK : UiKit.PRIMARY,
-            distributionLoading ? getString(R.string.progress_check) : getString(R.string.client_cdn_open), () -> openClientDistribution(region));
-        download.setEnabled(!distributionLoading);
-        files.addView(download);
-        content.addView(files);
-        content.addView(w.divider());
-        Button local = w.wide(UiKit.LINK, getString(localApkWorking
-            ? R.string.local_apk_preparing : R.string.local_apk_patch),
-            () -> chooseGameApks(clientPackage(region), true));
-        boolean canSelectApk = !busy && !officialApkWorking && !appUpdating && !dependencyBusy
-            && officialApkState().getInt("session", -1) < 0 && !InstallResultReceiver.pending(this);
-        local.setEnabled(canSelectApk);
-        content.addView(local);
-        Button official = w.wide(UiKit.LINK, getString(R.string.official_apk_restore),
-            () -> chooseGameApks(clientPackage(region), false));
-        official.setEnabled(canSelectApk);
-        content.addView(official);
+        if (view.deepCheckShown) {
+            Button deep = w.wide(UiKit.LINK, getString(R.string.client_manage_deep), () -> runClientCdn(region, "check"));
+            deep.setEnabled(view.deepCheckEnabled);
+            actions.addView(deep);
+        }
+        if (view.wait != ClientFilesView.Wait.NONE) {
+            TextView wait = w.paragraph(getString(view.wait == ClientFilesView.Wait.PRELOAD
+                ? R.string.client_files_wait_preload : R.string.client_files_wait), pal.sub);
+            wait.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            actions.addView(wait, w.params(Widgets.MATCH, Widgets.WRAP, 2, 0));
+        } else if (installedGame) {
+            addClientFilesReason(actions, gate);
+        }
+        if (actions.getChildCount() > 0) content.addView(actions);
 
-        content.addView(w.divider());
-        content.addView(w.section(getString(R.string.client_manage_updates, region.name)));
-        LinearLayout updates = padded(8);
-        if (!installedGame) {
-            updates.addView(w.paragraph(getString(R.string.client_cdn_install_first), pal.sub));
+        if (installedGame) {
+            content.addView(w.divider());
+            content.addView(w.section(getString(R.string.client_manage_updates, region.name)));
+            LinearLayout updates = padded(4);
+            addPreloadStatus(updates, region);
+            Button update = w.wide(UiKit.TONAL, getString(R.string.client_manage_preload_start), () -> fetchClientCdn(region));
+            update.setEnabled(gate == ClientFilesGate.Reason.READY && officialApkState().getInt("session", -1) < 0);
+            updates.addView(update);
             content.addView(updates);
+        }
+
+        // The game app itself: quieter rows, each saying why it waits when it cannot be used now.
+        boolean canSelectApk = clientCdnApplying == null && clientCdnWorking == null && !officialApkWorking && !localApkWorking
+            && !appUpdating && !dependencyBusy && officialApkState().getInt("session", -1) < 0 && !InstallResultReceiver.pending(this);
+        String apkWait = getString(R.string.client_manage_app_wait);
+        content.addView(w.divider());
+        content.addView(w.section(getString(R.string.client_manage_app)));
+        if (installedGame) {
+            content.addView(w.divider());
+            content.addView(clientAppRow(getString(R.string.client_cdn_open), getString(distributionLoading
+                ? R.string.progress_check : R.string.client_manage_download_hint), !distributionLoading,
+                () -> openClientDistribution(region)));
+        }
+        content.addView(w.divider());
+        content.addView(clientAppRow(getString(R.string.local_apk_patch), localApkWorking ? getString(R.string.local_apk_preparing)
+            : canSelectApk ? getString(R.string.client_manage_local_hint) : apkWait, canSelectApk,
+            () -> chooseGameApks(clientPackage(region), true)));
+        content.addView(w.divider());
+        content.addView(clientAppRow(getString(R.string.official_apk_restore), canSelectApk
+            ? getString(R.string.client_manage_official_hint) : apkWait, canSelectApk,
+            () -> chooseGameApks(clientPackage(region), false)));
+        content.addView(w.divider());
+        content.addView(w.space(24));
+        scheduleClientCdnProgress();
+    }
+
+    /** The selected region's game as Android has it installed, or null. */
+    private android.content.pm.PackageInfo gameInfo(String packageName) {
+        try {
+            return getPackageManager().getPackageInfo(packageName, 0);
+        } catch (PackageManager.NameNotFoundException missing) {
+            return null;
+        }
+    }
+
+    /** The game's own icon, read once per installed build (a rebuild during a download happens every few seconds). */
+    private android.graphics.drawable.Drawable gameIcon(android.content.pm.PackageInfo game) {
+        String key = game.packageName + "@" + game.lastUpdateTime;
+        if (!key.equals(gameIconKey)) {
+            gameIconKey = key;
+            try {
+                gameIcon = game.applicationInfo == null ? null : getPackageManager().getApplicationIcon(game.applicationInfo);
+            } catch (RuntimeException error) {
+                logThrowable("client", "The game's icon could not be read", error);
+                gameIcon = null;
+            }
+        }
+        return gameIcon;
+    }
+
+    /** Which game this screen is about: its icon and name as installed, its region and version, or that it is missing. */
+    private View gameHeader(RegionProfile region, android.content.pm.PackageInfo game) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.Drawable drawable = game == null ? null : gameIcon(game);
+        View icon;
+        if (drawable != null) {
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            // A copy per rebuild: one drawable is never shared by the old view and the new one.
+            android.graphics.drawable.Drawable.ConstantState state = drawable.getConstantState();
+            image.setImageDrawable(state == null ? drawable : state.newDrawable(getResources()));
+            image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            icon = image;
+        } else {
+            icon = w.iconBox(UiKit.Icon.TRAY, pal.sub);
+            icon.setBackground(UiKit.rect(pal.tonal, w.dp(pal.asc ? 2 : 12), pal.rule, w.dp(1)));
+        }
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(icon, w.params(w.dp(48), w.dp(48)));
+        LinearLayout texts = w.column();
+        CharSequence name = null;
+        if (game != null && game.applicationInfo != null) {
+            try {
+                name = getPackageManager().getApplicationLabel(game.applicationInfo);
+            } catch (RuntimeException error) {
+                logThrowable("client", "The game's name could not be read", error);
+            }
+        }
+        if (name == null || name.toString().trim().isEmpty()) name = getString(R.string.client_manage_region_game, region.name);
+        TextView title = w.text(name, 20, pal.ink);
+        title.setTypeface(UiKit.display(pal));
+        title.setLineSpacing(0, 1.1f);
+        title.setAccessibilityHeading(true);
+        texts.addView(title);
+        String version = game == null || game.versionName == null ? "" : game.versionName.trim();
+        String line = game == null ? region.name + " · " + getString(R.string.region_not_installed)
+            : version.isEmpty() ? region.name : getString(R.string.client_manage_version, region.name, version);
+        texts.addView(w.text(line, 13, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
+        textParams.weight = 1;
+        textParams.leftMargin = w.dp(14);
+        head.addView(texts, textParams);
+        return head;
+    }
+
+    /**
+     * The state of the game's files under its name: a coloured dot and one line saying what was found (or the running
+     * job with its progress), then what it means and when it was found.
+     */
+    private void addClientFilesStatus(LinearLayout band, RegionProfile region, ClientFilesView view, ClientNotice notice,
+                                      ClientFilesView.LastCheck last) {
+        LinearLayout block = w.column();
+        band.addView(block, w.params(Widgets.MATCH, Widgets.WRAP, 18, 0));
+        if (view.status == ClientFilesView.Status.CHECKING || view.status == ClientFilesView.Status.REPAIRING) {
+            addClientProgress(block, getString(view.status == ClientFilesView.Status.CHECKING
+                ? R.string.client_audit_checking : R.string.client_audit_repairing, region.name), clientCdnProgress);
             return;
         }
-        updates.addView(w.paragraph(getString(R.string.client_manage_update_help), pal.sub),
-            w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-        addClientNotice(updates, region, false);
+        String title;
+        List<String> details = new ArrayList<>();
+        String size = android.text.format.Formatter.formatFileSize(this, clientAuditBytes);
+        boolean repairPlan = view.primary == ClientFilesView.Action.REPAIR;
+        switch (view.status) {
+            case NOT_INSTALLED:
+                title = getString(R.string.client_files_get_game);
+                break;
+            case COMPLETE:
+                title = getString(R.string.client_manage_complete);
+                break;
+            case MISSING:
+                title = getString(R.string.client_manage_missing, repairPlan ? clientAuditMissing : last == null ? 0 : last.count);
+                if (repairPlan) details.add(getString(R.string.client_audit_repair_size, size));
+                break;
+            case REPAIRED:
+                title = getString(R.string.client_audit_repaired, last == null ? 0 : last.count);
+                details.add(getString(R.string.client_files_confirm));
+                break;
+            case PROBLEM:
+                title = notice.message();
+                if (repairPlan) details.add(getString(R.string.client_audit_repair_size, size));
+                break;
+            default:
+                title = getString(R.string.client_files_unchecked);
+                details.add(getString(R.string.client_manage_check_help));
+        }
+        // A check's extra findings (or a page that could not be opened) stay under the status until the next job starts.
+        if (notice != null && view.status != ClientFilesView.Status.PROBLEM) details.add(notice.message());
+        if (last != null && (view.status == ClientFilesView.Status.COMPLETE || view.status == ClientFilesView.Status.MISSING)) {
+            details.add(getString(R.string.client_files_checked_at, android.text.format.DateUtils.formatDateTime(this, last.at,
+                android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME
+                    | android.text.format.DateUtils.FORMAT_ABBREV_MONTH)));
+        }
+        int tone;
+        switch (view.tone) {
+            case GOOD: tone = pal.up; break;
+            case ATTENTION: case WORKING: tone = pal.boot; break;
+            case BAD: tone = pal.bad; break;
+            default: tone = pal.sub;
+        }
+        boolean bad = view.status == ClientFilesView.Status.PROBLEM
+            || (notice != null && notice.error() && view.status == ClientFilesView.Status.NOT_INSTALLED);
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.TOP);
+        View dot = w.dot(tone);
+        LinearLayout.LayoutParams dotParams = w.params(w.dp(10), w.dp(10));
+        dotParams.topMargin = w.dp(5);
+        dotParams.rightMargin = w.dp(10);
+        line.addView(dot, dotParams);
+        TextView status = w.text(title, 16, view.status == ClientFilesView.Status.PROBLEM ? pal.bad : pal.ink);
+        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        status.setLineSpacing(0, 1.2f);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusParams = w.params(0, Widgets.WRAP);
+        statusParams.weight = 1;
+        line.addView(status, statusParams);
+        block.addView(line);
+        for (String detail : details) {
+            boolean error = bad && notice != null && detail.equals(notice.message());
+            TextView text = w.paragraph(detail, error ? pal.bad : pal.sub);
+            text.setPadding(w.dp(20), 0, 0, 0);
+            block.addView(text, w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
+        }
+        if (notice != null && notice.error() && notice.fix() != ErrorHints.Fix.NONE) {
+            ErrorHints.Fix fix = notice.fix();
+            LinearLayout.LayoutParams fixParams = w.params(Widgets.WRAP, Widgets.WRAP, 10, 0);
+            fixParams.leftMargin = w.dp(20);
+            block.addView(w.small(getString(fixLabel(fix)), () -> runFix(fix)), fixParams);
+        }
+    }
 
+    /** The pre-download's own state: its running step, its last message, or what it does. */
+    private void addPreloadStatus(LinearLayout panel, RegionProfile region) {
+        boolean applying = clientCdnApplying != null && region.name.equals(clientCdnApplying) && clientCdnOperation == null;
+        boolean fetching = region.name.equals(clientCdnWorking);
+        ClientNotice notice = clientCdnNotice != null && region.name.equals(clientCdnNotice.region()) ? clientCdnNotice : null;
+        if (applying || fetching) {
+            LinearLayout block = w.column();
+            addClientProgress(block, getString(applying ? R.string.client_cdn_applying : R.string.client_cdn_loading, region.name),
+                applying ? clientCdnProgress : null);
+            panel.addView(block, w.params(Widgets.MATCH, Widgets.WRAP, 0, 14));
+        } else if (notice != null) {
+            TextView message = w.paragraph(notice.message(), notice.error() ? pal.bad : pal.ink);
+            message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            panel.addView(message, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+            if (notice.error() && notice.fix() != ErrorHints.Fix.NONE) {
+                ErrorHints.Fix fix = notice.fix();
+                panel.addView(w.small(getString(fixLabel(fix)), () -> runFix(fix)), w.params(Widgets.WRAP, Widgets.WRAP, 0, 12));
+            }
+        } else {
+            panel.addView(w.paragraph(getString(R.string.client_manage_update_help), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        }
         SharedPreferences prefs = clientCdnPrefs();
         String prefix = region.name + ".";
         String live = prefs.getString(prefix + "live", "");
-        boolean fresh = region.name.equals(clientCdnFreshRegion);
-        if (fresh && !live.isEmpty()) {
+        if (region.name.equals(clientCdnFreshRegion) && !live.isEmpty()) {
             String unavailable = getString(R.string.client_cdn_unavailable);
-            updates.addView(w.paragraph(getString(R.string.client_cdn_summary, live,
+            panel.addView(w.paragraph(getString(R.string.client_cdn_summary, live,
                 prefs.getString(prefix + "preload", unavailable), prefs.getString(prefix + "launch", unavailable)),
-                pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+                pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
         }
-        int label = region.name.equals(clientCdnWorking)
-            ? R.string.client_manage_preload_check : R.string.client_manage_preload_start;
-        Button update = w.wide(UiKit.TONAL, getString(label), () -> fetchClientCdn(region));
-        update.setEnabled(ready && officialApkState().getInt("session", -1) < 0);
-        updates.addView(update);
-        content.addView(updates);
-        scheduleClientCdnProgress();
+    }
+
+    /**
+     * A running game-files job: what it does with its percent, the step with its counts, the bytes, speed and time left
+     * while downloading, and the bar. {@code latest} null: the job has not reported yet (the bar moves without a share).
+     */
+    private void addClientProgress(LinearLayout panel, String title, ClientProgress latest) {
+        float fraction = latest == null ? -1f
+            : ClientFilesView.fraction(latest.done(), latest.total(), latest.received(), latest.bytes());
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        TextView status = w.text(title, 16, pal.ink);
+        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        status.setLineSpacing(0, 1.2f);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusParams = w.params(0, Widgets.WRAP);
+        statusParams.weight = 1;
+        line.addView(status, statusParams);
+        String percent = ClientFilesView.percent(fraction);
+        if (!percent.isEmpty()) {
+            TextView share = w.text(percent, 14, pal.sub);
+            share.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            LinearLayout.LayoutParams shareParams = w.params(Widgets.WRAP, Widgets.WRAP);
+            shareParams.leftMargin = w.dp(12);
+            line.addView(share, shareParams);
+        }
+        panel.addView(line);
+        if (latest != null) {
+            String phase = getString(latest.label());
+            String step = latest.total() > 0
+                ? getString(R.string.client_manage_progress_count, phase, latest.done(), latest.total()) : phase;
+            if (latest.bytes() > 0 && latest.label() == R.string.client_manage_progress_download) {
+                String transfer = getString(R.string.client_cdn_transfer_measuring);
+                if (latest.rate() > 0 && !clientCdnRateStale) {
+                    long remaining = latest.bytes() - latest.received();
+                    long seconds = latest.eta() > 0 ? latest.eta() : (remaining + latest.rate() - 1) / latest.rate();
+                    transfer = getString(R.string.client_cdn_transfer_rate,
+                        android.text.format.Formatter.formatShortFileSize(this, latest.rate()),
+                        android.text.format.DateUtils.formatElapsedTime(seconds));
+                }
+                step += "\n" + getString(R.string.client_cdn_transfer_bytes,
+                    android.text.format.Formatter.formatShortFileSize(this, latest.received()),
+                    android.text.format.Formatter.formatShortFileSize(this, latest.bytes())) + "\n" + transfer;
+            }
+            panel.addView(w.paragraph(step, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
+        }
+        UiKit.Progress bar = new UiKit.Progress(this, pal, 6);
+        bar.set("client-files", fraction);
+        bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        panel.addView(bar, w.params(Widgets.MATCH, w.dp(6), 12, 0));
+    }
+
+    /** A game-app row: what it does underneath, dimmed with the reason while it cannot be used. */
+    private View clientAppRow(String title, String sub, boolean enabled, Runnable click) {
+        LinearLayout row = w.row(title, sub, pal.sub, w.chevronBox(), click);
+        return enabled ? row : w.disabled(row);
+    }
+
+    /** The answer of the last check or repair kept for the installed build of {@code region}'s game, or null. */
+    private ClientFilesView.LastCheck lastClientCheck(String region, android.content.pm.PackageInfo game) {
+        if (game == null) return null;
+        SharedPreferences prefs = clientCdnPrefs();
+        String key = region + ".files.";
+        return ClientFilesView.LastCheck.restore(prefs.getString(key + "result", null), prefs.getInt(key + "count", -1),
+            prefs.getLong(key + "at", 0), prefs.getLong(key + "game", 0), game.lastUpdateTime);
+    }
+
+    /** Keeps a check's or repair's answer with the installed build of the game; {@code result} null forgets it. */
+    private void keepClientCheck(String region, ClientFilesView.LastCheck.Result result, int count) {
+        String key = region + ".files.";
+        android.content.pm.PackageInfo game = null;
+        for (RegionProfile profile : REGIONS) if (profile.name.equals(region)) game = gameInfo(clientPackage(profile));
+        SharedPreferences.Editor edit = clientCdnPrefs().edit();
+        if (result == null || game == null) {
+            edit.remove(key + "result").remove(key + "count").remove(key + "at").remove(key + "game").apply();
+            LauncherLog.event("client", "Files answer of " + region + " forgotten" + (game == null ? " (game not installed)" : ""));
+            return;
+        }
+        edit.putString(key + "result", ClientFilesView.LastCheck.stored(result)).putInt(key + "count", count)
+            .putLong(key + "at", System.currentTimeMillis()).putLong(key + "game", game.lastUpdateTime).apply();
+        LauncherLog.event("client", "Files answer of " + region + " kept: " + result + " " + count);
     }
 
     private SharedPreferences officialApkState() {
@@ -2060,64 +2356,6 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void addClientNotice(LinearLayout panel, RegionProfile region, boolean audit) {
-        boolean running = clientCdnApplying != null && region.name.equals(clientCdnApplying)
-            && (clientCdnOperation != null) == audit;
-        boolean fetching = !audit && region.name.equals(clientCdnWorking);
-        ClientNotice notice = audit ? clientAuditNotice : clientCdnNotice;
-        boolean haveNotice = notice != null && region.name.equals(notice.region());
-        if (!running && !fetching && !haveNotice) return;
-        String status = running ? getString(!audit ? R.string.client_cdn_applying
-            : "repair".equals(clientCdnOperation) ? R.string.client_audit_repairing
-            : R.string.client_audit_checking, region.name)
-            : fetching ? getString(R.string.client_cdn_loading, region.name) : notice.message();
-        ClientProgress latest = running ? clientCdnProgress : null;
-        if (latest != null) {
-            String phase = getString(latest.label());
-            status = latest.total() > 0
-                ? getString(R.string.client_manage_progress_count, phase, latest.done(), latest.total())
-                : phase;
-            if (latest.bytes() > 0 && latest.label() == R.string.client_manage_progress_download) {
-                String transfer = getString(R.string.client_cdn_transfer_measuring);
-                if (latest.rate() > 0 && !clientCdnRateStale) {
-                    long remaining = latest.bytes() - latest.received();
-                    long seconds = latest.eta() > 0 ? latest.eta() : (remaining + latest.rate() - 1) / latest.rate();
-                    transfer = getString(R.string.client_cdn_transfer_rate,
-                        android.text.format.Formatter.formatShortFileSize(this, latest.rate()),
-                        android.text.format.DateUtils.formatElapsedTime(seconds));
-                }
-                status += "\n" + transfer;
-            }
-        }
-        TextView message = w.text(status, 16, !running && !fetching && notice.error() ? pal.bad : pal.ink);
-        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        panel.addView(message, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-        if (!running && !fetching && notice.error() && notice.fix() != ErrorHints.Fix.NONE) {
-            ErrorHints.Fix fix = notice.fix();
-            panel.addView(w.small(getString(fixLabel(fix)), () -> runFix(fix)), w.params(Widgets.WRAP, Widgets.WRAP, 0, 12));
-        }
-        if (running || fetching) {
-            android.widget.ProgressBar progress = new android.widget.ProgressBar(
-                this, null, android.R.attr.progressBarStyleHorizontal);
-            boolean measured = latest != null && latest.total() > 0;
-            progress.setIndeterminate(!measured);
-            android.content.res.ColorStateList color = android.content.res.ColorStateList.valueOf(pal.brand);
-            progress.setIndeterminateTintList(color);
-            progress.setProgressTintList(color);
-            if (measured) {
-                if (latest.bytes() > 0) {
-                    progress.setMax(1000);
-                    progress.setProgress((int) (1000L * latest.received() / latest.bytes()));
-                } else {
-                    progress.setMax(latest.total());
-                    progress.setProgress(latest.done());
-                }
-            }
-            progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            panel.addView(progress, w.params(Widgets.MATCH, w.dp(4), 0, 12));
-        }
-    }
-
     private void scheduleClientCdnProgress() {
         if (visible && clientCdnJob != null && clientCdnApplying != null && !ui.hasCallbacks(clientCdnProgressPoll)) {
             ui.postDelayed(clientCdnProgressPoll, 2200);
@@ -2382,8 +2620,11 @@ public final class MainActivity extends Activity {
                 clientAuditRegion = region;
                 clientAuditPlan = missing > 0 ? quick.group(3) : null;
                 clientAuditBytes = Long.parseLong(quick.group(2));
-                setClientAuditNotice(region, getString(missing == 0 ? R.string.client_manage_complete
-                    : R.string.client_manage_missing, missing), false);
+                clientAuditMissing = missing;
+                // The status line says what was found and when; no separate message repeats it.
+                keepClientCheck(region, missing == 0 ? ClientFilesView.LastCheck.Result.COMPLETE
+                    : ClientFilesView.LastCheck.Result.MISSING, missing);
+                setClientAuditNotice(region, null, false);
                 return;
             }
             java.util.regex.Matcher audit = java.util.regex.Pattern.compile(
@@ -2394,7 +2635,10 @@ public final class MainActivity extends Activity {
                 clientAuditRegion = region;
                 clientAuditPlan = missing > 0 ? audit.group(5) : null;
                 clientAuditBytes = Long.parseLong(audit.group(4));
-                setClientAuditNotice(region, getString(R.string.client_audit_result, missing,
+                clientAuditMissing = missing;
+                keepClientCheck(region, missing == 0 ? ClientFilesView.LastCheck.Result.COMPLETE
+                    : ClientFilesView.LastCheck.Result.MISSING, missing);
+                setClientAuditNotice(region, getString(R.string.client_audit_compared,
                     Integer.parseInt(audit.group(2)), Integer.parseInt(audit.group(3))), false);
                 return;
             }
@@ -2403,8 +2647,10 @@ public final class MainActivity extends Activity {
             if (repaired.find()) {
                 clientAuditPlan = null;
                 clientAuditRegion = region;
-                setClientAuditNotice(region, getString(R.string.client_audit_repaired,
-                    Integer.parseInt(repaired.group(1))), false);
+                int restored = Integer.parseInt(repaired.group(1));
+                // Shown as the status ("Restored N files", check again to confirm); nothing restored leaves it unknown.
+                keepClientCheck(region, restored > 0 ? ClientFilesView.LastCheck.Result.REPAIRED : null, restored);
+                setClientAuditNotice(region, null, false);
                 return;
             }
             if (output.contains("CRADLE_AUDIT_GAME_RUNNING")) {
@@ -7909,6 +8155,7 @@ public final class MainActivity extends Activity {
         outState.putString("clientAuditRegion", clientAuditRegion);
         outState.putString("clientAuditPlan", clientAuditPlan);
         outState.putLong("clientAuditBytes", clientAuditBytes);
+        outState.putInt("clientAuditMissing", clientAuditMissing);
         outState.putLong("startDeadline", startDeadline);
         outState.putInt("startProgress", startProgress);
         outState.putBoolean("stopping", stopping);

@@ -2,7 +2,6 @@ package jp.cradle.link;
 
 import android.content.Context;
 import android.content.Intent;
-import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,7 +17,7 @@ final class ClientCdnCommand {
              ByteArrayOutputStream source = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             for (int count; (count = input.read(buffer)) != -1; ) source.write(buffer, 0, count);
-            return Base64.encodeToString(source.toByteArray(), Base64.NO_WRAP);
+            return ScriptPayload.encode(source.toByteArray());
         }
     }
 
@@ -32,8 +31,11 @@ final class ClientCdnCommand {
             + "work=$(mktemp -d \"$runtime/.cradle-cdn.XXXXXXXX\"); "
             + "trap 'rm -f \"$work/clientcdn.py\" \"$work/modctl.py\"; "
             + "rmdir \"$work\"' EXIT; "
-            + "printf '%s' \"$2\" | base64 -d > \"$work/clientcdn.py\"; "
-            + "printf '%s' \"$3\" | base64 -d > \"$work/modctl.py\"; "
+            // Each script comes zlib-compressed and base64-encoded (ScriptPayload): one argument stays far below Linux's
+            // 131072-byte limit. python3 unpacks it; a damaged payload fails here, before anything runs.
+            + "unpack='" + ScriptPayload.UNPACK + "'; "
+            + "printf '%s' \"$2\" | python3 -I -c \"$unpack\" > \"$work/clientcdn.py\"; "
+            + "printf '%s' \"$3\" | python3 -I -c \"$unpack\" > \"$work/modctl.py\"; "
             + "export CRADLE_CDN_JOB=\"$1\" CRADLE_CLIENT_RUNTIME=\"$runtime\"; shift 3; "
             + "python3 -B \"$work/clientcdn.py\" \"$active\" \"$@\"";
         String cdn = asset(context, "clientcdn.py");
@@ -42,7 +44,7 @@ final class ClientCdnCommand {
         launch.addAll(Arrays.asList(arguments));
         LogDetail.event("termux", "client CDN job " + job + ": " + (arguments.length == 0 ? "no arguments" : "action " + arguments[0]
             + (arguments.length > 1 ? " + " + (arguments.length - 1) + " argument(s)" : "")) + ", scripts clientcdn.py "
-            + cdn.length() + " and modctl.py " + transport.length() + " base64 chars");
+            + cdn.length() + " and modctl.py " + transport.length() + " compressed base64 chars");
         return TermuxCommands.run(context, launch.toArray(new String[0]), callback);
     }
 

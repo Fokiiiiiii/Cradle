@@ -39,11 +39,21 @@ final class ModSelection {
         final boolean lua;
         /** The switches differ from what was applied, or the last MOD command did not finish. */
         final boolean notApplied;
+        /**
+         * The record says which MODs the game's files hold: saved with the MOD list, never saved (nothing was applied), or
+         * replaced since by an update or reinstall. False for a record of an older version that saved only the gate.
+         */
+        final boolean known;
 
         Applied(boolean gm, boolean lua, boolean notApplied) {
+            this(gm, lua, notApplied, true);
+        }
+
+        Applied(boolean gm, boolean lua, boolean notApplied, boolean known) {
             this.gm = gm;
             this.lua = lua;
             this.notApplied = notApplied;
+            this.known = known;
         }
     }
 
@@ -56,13 +66,14 @@ final class ModSelection {
      */
     static Applied applied(String appliedGate, String appliedMods, boolean buildChanged, boolean gm, boolean lua,
                            boolean gate, boolean remote, String origin) {
-        if (GATE_PENDING.equals(appliedGate)) return new Applied(false, false, true);
+        if (GATE_PENDING.equals(appliedGate)) return new Applied(false, false, true, false);
         String gateNow = buildChanged || appliedGate == null ? "off|" : appliedGate;
         String modsNow = buildChanged ? "" : appliedMods;
         boolean appliedGm = hasMod(modsNow, "gm");
         boolean appliedLua = hasMod(modsNow, "lua");
         boolean modsDiffer = modsNow == null ? gm || lua : appliedGm != gm || appliedLua != lua;
-        return new Applied(appliedGm, appliedLua, modsDiffer || !gateMatches(gateNow, gate, remote, origin));
+        return new Applied(appliedGm, appliedLua, modsDiffer || !gateMatches(gateNow, gate, remote, origin),
+            buildChanged || modsNow != null || appliedGate == null);
     }
 
     /** Saved as the gate state while a MOD command runs; it stays only when that command failed or never answered. */

@@ -2,6 +2,8 @@ package jp.cradle.link;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -144,5 +146,26 @@ public class ModFlowTest {
             "{\"ok\": false, \"unavailable\": true, \"error\": \"Termux is not allowed in Shizuku; authorize Termux in the Shizuku app\"}"));
         assertEquals(ModFlow.Shizuku.UNCHANGED, ModFlow.shizukuAfterFailure("Close PGR before changing MODs."));
         assertEquals(ModFlow.Shizuku.UNCHANGED, ModFlow.shizukuAfterFailure(null));
+    }
+
+    @Test
+    public void applyWithEverySwitchOffAndNothingAppliedWaitsForASwitch() {
+        // Fresh game, no record: Apply would only "restore" an original game and say "Applied".
+        assertTrue(ModFlow.nothingToApply(false, false, false, ModSelection.applied(null, null, false, false, false, false, false, "")));
+        // Recorded as none applied, or the game was updated since (its files are original again).
+        assertTrue(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", "", false, false, false, false, false, "")));
+        assertTrue(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", "gm", true, false, false, false, false, "")));
+        // A switch is on: there is something to apply.
+        assertFalse(ModFlow.nothingToApply(true, false, false, ModSelection.applied(null, null, false, true, false, false, false, "")));
+        assertFalse(ModFlow.nothingToApply(false, false, true, ModSelection.applied(null, null, false, false, false, true, false, "")));
+        // Every switch off over applied MODs or an applied gate: Apply restores the original game, which is wanted.
+        assertFalse(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", "gm", false, false, false, false, false, "")));
+        assertFalse(ModFlow.nothingToApply(false, false, false,
+            ModSelection.applied("local|http://127.0.0.1:8080", "", false, false, false, false, false, "")));
+        // An unfinished change, or a record that does not say which MODs were applied: a restore may be needed.
+        assertFalse(ModFlow.nothingToApply(false, false, false,
+            ModSelection.applied(ModSelection.GATE_PENDING, "", false, false, false, false, false, "")));
+        assertFalse(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", null, false, false, false, false, false, "")));
+        assertFalse(ModFlow.nothingToApply(false, false, false, null));
     }
 }

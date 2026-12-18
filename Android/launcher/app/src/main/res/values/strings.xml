@@ -20,6 +20,7 @@
     <string name="restoring">Restoring…</string>
     <string name="applied_restart">Applied · restart the game</string>
     <string name="mods_not_applied">Not applied yet</string>
+    <string name="mod_turn_one_on">Turn on at least one MOD above, then tap Apply MODs.</string>
     <string name="mod_wait_server_update">The server is being updated. You can apply MODs when it finishes.</string>
     <string name="mod_wait_uninstall">Files are being deleted. You can apply MODs when that finishes.</string>
     <string name="mod_wait_game_files">The game\'s files are being checked or updated. You can apply MODs when that finishes.</string>
@@ -338,6 +339,7 @@
     <string name="mod_step_shizuku_allow">Allow Termux in Shizuku</string>
     <string name="shizuku_unauthorized">Allow Termux in Shizuku</string>
     <string name="shizuku_no_answer">Could not check. Tap Check again.</string>
+    <string name="mod_shizuku_no_answer_termux">Termux did not answer. Tap Open Termux, then come back here.</string>
     <string name="ex_partial">Some logs could not be collected (%1$d). Send the zip anyway.</string>
     <string name="server_update_unavailable">Server update information is unavailable. Retry when online.</string>
     <string name="outbound_proxy">Outbound proxy</string>

@@ -20,6 +20,7 @@
     <string name="restoring">復元中…</string>
     <string name="applied_restart">適用しました · ゲームを再起動してください</string>
     <string name="mods_not_applied">まだ適用されていません</string>
+    <string name="mod_turn_one_on">上のMODを1つ以上オンにしてから「MODを適用」をタップしてください。</string>
     <string name="mod_wait_server_update">サーバーを更新中です。終わるとMODを適用できます。</string>
     <string name="mod_wait_uninstall">ファイルを削除中です。終わるとMODを適用できます。</string>
     <string name="mod_wait_game_files">ゲームファイルを確認・更新中です。終わるとMODを適用できます。</string>
@@ -338,6 +339,7 @@
     <string name="mod_step_shizuku_allow">ShizukuでTermuxを許可</string>
     <string name="shizuku_unauthorized">ShizukuでTermuxが未許可です</string>
     <string name="shizuku_no_answer">確認できませんでした。「もう一度確認」をタップしてください。</string>
+    <string name="mod_shizuku_no_answer_termux">Termuxから応答がありません。「Termuxを開く」をタップしてから、この画面に戻ってください。</string>
     <string name="ex_partial">一部のログを集められませんでした（%1$d 件）。このまま送ってください。</string>
     <string name="server_update_unavailable">サーバー更新情報を取得できません。オンラインになってから再試行してください。</string>
     <string name="outbound_proxy">外部通信用プロキシ</string>

@@ -14,7 +14,26 @@ enum ShizukuState {
     UNKNOWN;
 
     /** What the one button next to it does. */
-    enum Next { INSTALL, WAIT, NONE, OPEN_SHIZUKU, CHECK_AGAIN }
+    enum Next { INSTALL, WAIT, NONE, OPEN_SHIZUKU, CHECK_AGAIN, OPEN_TERMUX }
+
+    /**
+     * How long the launcher waits for the status check. setup.sh's shizuku-status tries rish three times, each bounded by
+     * {@code timeout -k 2 8}, with 1.5 s between tries: up to about 33 s when rish hangs, which is exactly what it does when
+     * Shizuku waits for "Allow" or its app is kept from starting. Termux starting its service comes on top on a slow phone.
+     * A shorter wait dropped the one answer that names the cause ("unknown": open Shizuku) and offered "Check again" forever.
+     */
+    static final long CHECK_TIMEOUT_MS = 60_000;
+
+    /** Checks in a row that got no usable answer after which the one button opens Termux instead of asking again. */
+    static final int NO_ANSWERS_BEFORE_TERMUX = 2;
+
+    /**
+     * Whether an answer to a status check may be used: it answers the latest check sent (a newer check replaces it), even
+     * when it came after the launcher stopped waiting, and no MOD command has started since (its own answer decides).
+     */
+    static boolean useAnswer(long answerId, long latestId, boolean modBusy) {
+        return answerId != 0 && answerId == latestId && !modBusy;
+    }
 
     /**
      * @param running      the last answer: TRUE running, FALSE stopped, null no usable answer
@@ -29,6 +48,16 @@ enum ShizukuState {
     }
 
     Next next() {
+        return next(0);
+    }
+
+    /**
+     * @param noAnswers checks in a row that got no usable answer. Termux runs the check and always answers when it runs
+     *                  at all, so repeated silence means Termux did not run it (a phone that keeps Termux from starting in
+     *                  the background): opening Termux once lets it run, and the check is asked again on return.
+     */
+    Next next(int noAnswers) {
+        if (this == UNKNOWN && noAnswers >= NO_ANSWERS_BEFORE_TERMUX) return Next.OPEN_TERMUX;
         switch (this) {
             case MISSING: return Next.INSTALL;
             case CHECKING: return Next.WAIT;

@@ -669,6 +669,67 @@ system_bind=()
             self.assertEqual(0, result.returncode)
             self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
 
+    def test_detector_accepts_the_48_and_49_bundle_name_forms_only(self):
+        sha1_name = "0123456789abcdef0123456789abcdef01234567.uab"
+        self.assertEqual(sha1_name, detected_bundle(f"Scanning 3 bundle candidates\n{sha1_name}\n"))
+        self.assertTrue(bundle_target(PACKAGE, sha1_name).endswith("/document/matrix/" + sha1_name))
+        for name in ("0123456789ABCDEF.uab", "0123456789abcdef0.uab", "0123456789abcdef.ab", "0123456789abcdef.uab.ascnet-backup"):
+            with self.assertRaises(ValueError):
+                bundle_target(PACKAGE, name)
+            with self.assertRaises(ValueError):
+                detected_bundle(name + "\n")
+
+    def test_detector_reason_survives_a_long_scan(self):
+        progress = "".join(f"Scanning {n}/90000\n" for n in range(1, 90000, 1000)) * 3
+        output = ("DETECTOR_ERROR: detector failed (exit 1)\nScanning 90000 bundle candidates\n" + progress
+                  + "moddetect: the Lua bundle is only inside the game app (in-package, no copy in its data folder), "
+                  + "so MODs cannot be applied to this game version yet (84873 game files are only in the app)\n")
+        with self.assertRaises(RuntimeError) as raised:
+            detected_bundle(output)
+        message = str(raised.exception)
+        self.assertTrue(message.startswith("DETECTOR_ERROR: detector failed (exit 1)"))
+        self.assertIn("only inside the game app", message)
+        self.assertNotIn("Scanning", message)
+        self.assertLessEqual(len(message), 4096)
+        long_reason = "DETECTOR_ERROR: detector failed (exit 1)\n" + "moddetect: " + "x" * 6000 + " the end\n"
+        with self.assertRaises(RuntimeError) as raised:
+            detected_bundle(long_reason)
+        self.assertTrue(str(raised.exception).startswith("DETECTOR_ERROR"))
+        self.assertTrue(str(raised.exception).endswith("the end"))
+        self.assertLessEqual(len(str(raised.exception)), 4096)
+
+    def test_detector_is_given_the_game_app_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "index").write_bytes(b"index")
+            tools = root / "bin"
+            tools.mkdir()
+            (tools / "pm").write_text("#!/bin/sh\n[ \"$1 $2\" = 'path com.herogame.gplay.punishing.grayraven.jp' ] || exit 1\n"
+                                      "printf 'package:/data/app/~~a==/game-b==/base.apk\\npackage:/data/app/~~a==/game-b==/split_config.arm64_v8a.apk\\n"
+                                      "WARNING: linker noise\\n'\n")
+            (tools / "pm").chmod(0o755)
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\necho \"CRADLE_DIAG args $*\" >&2\nprintf 'e6b53fac297abd1a.uab\\n'\n")
+            executable = root / "detector"
+            with (patch.object(modctl, "DETECTOR_SHARED", str(shared)),
+                  patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable))):
+                script = detector_script(PACKAGE, hashlib.sha256(shared.read_bytes()).hexdigest())
+            script = script.replace(f"/sdcard/Android/data/{PACKAGE}/files/document/matrix", str(matrix))
+            env = dict(os.environ, PATH=f"{tools}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False, env=env)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn(f"CRADLE_DIAG args {matrix} /sdcard/Download/InfiniteLoop/moddetect-{PACKAGE}.txt "
+                          "/data/app/~~a==/game-b==/base.apk /data/app/~~a==/game-b==/split_config.arm64_v8a.apk\n", result.stdout)
+            self.assertNotIn("linker", result.stdout)
+            self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
+            # Without pm (or when it fails) the detector still runs, only without the app's files.
+            (tools / "pm").write_text("#!/bin/sh\nexit 1\n")
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False, env=env)
+            self.assertIn(f"CRADLE_DIAG args {matrix} /sdcard/Download/InfiniteLoop/moddetect-{PACKAGE}.txt\n", result.stdout)
+            self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
+
     def test_detector_retries_completed_empty_output_once(self):
         name = "e6b53fac297abd1a.uab"
         client = Mock()
@@ -1077,6 +1138,10 @@ case "$1" in
 --prepare-backup) [ -f "$2/$3.ascnet-backup" ] || cp "$2/$3" "$2/$3.ascnet-backup" ;;
 --restore-backup) if [ -f "$2/$3.ascnet-backup" ]; then mv "$2/$3.ascnet-backup" "$2/$3"; elif [ "$(cat "$2/$3")" != original ]; then echo 'moddetect: backup does not match current index' >&2; exit 1; fi ;;
 --stage-original) if [ -f "$2/$3.ascnet-backup" ]; then cp "$2/$3.ascnet-backup" "$4"; else cp "$2/$3" "$4"; fi ;;
+--prune-preserved) if [ "$(cat "$2/$3")" = original ] || { [ -f "$2/$3.ascnet-backup" ] && [ "$(cat "$2/$3.ascnet-backup")" = original ]; }; then
+    for copy in "$2/$3.ascnet-rollback.ascnet-preserved."*; do [ -f "$copy" ] || continue
+        echo "CRADLE_DIAG prune removed ${copy##*/} ($(wc -c < "$copy") bytes)" >&2; rm -f "$copy"; done
+  else echo "CRADLE_DIAG prune kept preserved copies of $3: no other copy matches the game index" >&2; fi ;;
 esac
 """
 
@@ -1270,6 +1335,60 @@ class ModFailureRouteTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertEqual(modctl.RESTORE_FAILED, result.stderr.strip().splitlines()[-1])
         self.assertEqual("modded", self.target.read_text())
+
+
+    def preserved(self, number):
+        return self.matrix / f"{BUNDLE}.ascnet-rollback.ascnet-preserved.{number}"
+
+    def test_repeated_kills_at_the_end_of_an_install_do_not_pile_up_copies(self):
+        self.stage()
+        self.build()
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        # Two earlier kills each kept a full copy; a third one left its rollback copy behind.
+        for number in (0, 1):
+            self.preserved(number).write_text("an older MOD build")
+        (self.matrix / (BUNDLE + ".ascnet-rollback")).write_text("the previous MOD build")
+        self.build("modded again")
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("modded again", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+        self.assertEqual("original", (self.matrix / (BUNDLE + ".ascnet-backup")).read_text())
+        self.assertEqual(3, result.stderr.count("CRADLE_DIAG prune removed"))
+        self.assertIn("ascnet-preserved.2 (22 bytes)", result.stderr)
+
+    def test_restore_also_drops_copies_once_the_original_is_safe(self):
+        self.stage()
+        self.build()
+        self.assertEqual(0, self.sh(install_bundle_script(PACKAGE, BUNDLE)).returncode)
+        self.preserved(0).write_text("an older MOD build")
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("original", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+
+    def test_a_preserved_copy_that_may_be_the_only_original_stays(self):
+        self.target.write_text("modded")
+        self.preserved(0).write_text("original")
+        result = self.sh(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(modctl.RESTORE_FAILED, result.stderr.strip().splitlines()[-1])
+        self.assertEqual("original", self.preserved(0).read_text())
+        self.assertIn("prune kept", result.stderr)
+
+    def test_pruning_runs_before_the_space_check_and_never_fails_the_operation(self):
+        for script in (install_bundle_script(PACKAGE, BUNDLE), remove_bundle_script(PACKAGE, BUNDLE)):
+            self.assertLess(script.index("--prune-preserved"), script.index("mod_space $(("))
+            self.assertIn("--prune-preserved '" + str(self.matrix) + "' '" + BUNDLE + "' || true", script)
+        self.stage()
+        self.build()
+        self.detector.write_text(FAKE_DETECTOR.replace("case \"$1\" in", "case \"$1\" in\n--prune-preserved) echo 'moddetect: broken' >&2; exit 1 ;;", 1))
+        self.preserved(0).write_text("an older MOD build")
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("modded", self.target.read_text())
+        self.assertTrue(self.preserved(0).exists())
 
 
 class LegacyLuaFolderTests(unittest.TestCase):

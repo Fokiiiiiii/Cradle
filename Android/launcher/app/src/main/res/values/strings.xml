@@ -138,6 +138,7 @@
     <string name="err_mod_generic">Applying MODs failed. Tap Export Logs and send the file.</string>
     <string name="err_mod_running">The game is running. Close it completely, then change MODs.</string>
     <string name="err_mod_resources_missing">Open the game and finish its data download, then try again.</string>
+    <string name="err_mod_lua_in_package">On this game version the Lua file is still only inside the game app, so MODs can\'t be added yet. Nothing was changed. Tap Export Logs and send the file.</string>
     <string name="err_update_corrupt">The downloaded update is damaged or incomplete. Try again; if it happens again, tap Export Logs and send the file.</string>
     <string name="err_update_network">Could not download the update. Check your internet connection and try again.</string>
     <string name="err_bootstrap_not_run">Termux has not accepted the command yet. Tap Copy again, paste it in Termux, press Enter, then come back.</string>

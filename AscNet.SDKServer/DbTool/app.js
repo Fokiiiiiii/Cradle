@@ -19,7 +19,22 @@
     imported: r => `読み込みました（${r.documents} 件）。サーバーを再起動してください。${r.backup ? `\n前のデータ: ${r.backup}` : ''}`,
     working: '処理中…', done: '完了しました。', reasons: { manual: '手動', 'before-import': '読み込み前の自動', export: '書き出し' },
     actions: { insert: '追加', update: '変更', delete: '削除', undo: '元に戻す' },
+    findPlayer: 'UID・名前で絞り込み', filterOwned: '名前・ID で絞り込み', searchCatalog: '名前・ID で探す',
+    back: '‹ 一覧', rawData: '生データ', sign: 'ひとこと', level: 'レベル', honorLevel: '栄誉レベル', currencies: '通貨',
+    addItem: 'アイテムを追加', addCharacter: 'キャラを追加', addEquip: '装備を追加', equips: '装備', wearer: '装備中',
+    quality: 'ランク', grade: '階級', breakthrough: '突破', set: '設定', add: '追加', remove: '外す', openPlayer: '開く',
+    upTo: n => `最大 ${n}`, created: (a, b) => `作成 ${a}・最終ログイン ${b}`, count: n => `${n} 件`,
+    more: n => `ほか ${n} 件（絞り込んでください）`, owned: '所持済み', noGameData: 'このプレイヤーはまだゲームに入っていないため、所持品とキャラはありません。',
+    savedChange: '保存しました。「変更履歴」から元に戻せます。', confirmRemoveItem: n => `「${n}」を所持品から消しますか？「変更履歴」から元に戻せます。`,
+    confirmRemoveEquip: n => `「${n}」を消しますか？「変更履歴」から元に戻せます。`, coating: '塗装（ゲーム内で追加）',
     errors: {
+      'no-player': 'このプレイヤーは見つかりません。', 'no-game-data': 'このプレイヤーはまだゲームに入っていません。',
+      'bad-item': 'そのアイテムはありません。', 'coating-item': '武器の塗装はバッグに入らないため、ここでは追加できません。',
+      'bad-count': '個数は 0 以上で入力してください。', 'bad-level': 'レベルが範囲外です。', 'bad-name': '名前は 1〜32 文字です。',
+      'bad-sign': 'ひとことが長すぎます。', 'bad-honor-level': '栄誉レベルが範囲外です。', 'bad-character': 'そのキャラは追加できません。',
+      'already-owned': 'すでに持っています。', 'not-owned': '持っていません（画面を開き直してください）。', 'bad-quality': 'そのランクは選べません。',
+      'bad-grade': 'その階級は選べません。', 'bad-equip': 'その装備は追加できません。', 'bad-breakthrough': 'その突破段階は選べません。',
+      equipped: 'キャラが装備中です。ゲーム内で外してから消してください。', 'bad-number': '数字で入力してください。', missing: '変更がありません。',
       'game-online': 'ゲームが接続中です。ゲームを閉じてからもう一度試してください。',
       'restart-required': 'サーバーを再起動してから続けてください。',
       'bad-json': '書き方が正しくありません: ', 'invalid-archive': 'このファイルは読み込めません: ',
@@ -47,7 +62,22 @@
     imported: r => `Loaded ${r.documents} entries. Restart the server.${r.backup ? `\nPrevious data: ${r.backup}` : ''}`,
     working: 'Working…', done: 'Done.', reasons: { manual: 'Manual', 'before-import': 'Automatic, before loading', export: 'Export' },
     actions: { insert: 'Added', update: 'Changed', delete: 'Deleted', undo: 'Undo' },
+    findPlayer: 'Filter by UID or name', filterOwned: 'Filter by name or ID', searchCatalog: 'Search by name or ID',
+    back: '‹ All players', rawData: 'Raw data', sign: 'Signature', level: 'Level', honorLevel: 'Honor level', currencies: 'Currencies',
+    addItem: 'Add an item', addCharacter: 'Add a character', addEquip: 'Add equipment', equips: 'Equipment', wearer: 'Worn by',
+    quality: 'Rank', grade: 'Grade', breakthrough: 'Breakthrough', set: 'Set', add: 'Add', remove: 'Remove', openPlayer: 'Open',
+    upTo: n => `max ${n}`, created: (a, b) => `Created ${a} · last login ${b}`, count: n => `${n}`,
+    more: n => `${n} more (filter to see them)`, owned: 'Owned', noGameData: 'This player has not entered the game yet, so there are no items or characters.',
+    savedChange: 'Saved. You can undo it from History.', confirmRemoveItem: n => `Remove "${n}" from the bag? You can undo it from History.`,
+    confirmRemoveEquip: n => `Remove "${n}"? You can undo it from History.`, coating: 'Coating (add in game)',
     errors: {
+      'no-player': 'This player was not found.', 'no-game-data': 'This player has not entered the game yet.',
+      'bad-item': 'There is no such item.', 'coating-item': 'Weapon coatings are not kept in the bag, so they cannot be added here.',
+      'bad-count': 'Enter a count of 0 or more.', 'bad-level': 'The level is out of range.', 'bad-name': 'Names are 1-32 characters.',
+      'bad-sign': 'The signature is too long.', 'bad-honor-level': 'The honor level is out of range.', 'bad-character': 'That character cannot be added.',
+      'already-owned': 'Already owned.', 'not-owned': 'Not owned (reopen the page).', 'bad-quality': 'That rank is not available.',
+      'bad-grade': 'That grade is not available.', 'bad-equip': 'That equipment cannot be added.', 'bad-breakthrough': 'That breakthrough is not available.',
+      equipped: 'A character is wearing it. Take it off in the game first.', 'bad-number': 'Enter a number.', missing: 'Nothing changed.',
       'game-online': 'The game is connected. Close it and try again.', 'restart-required': 'Restart the server first.',
       'bad-json': 'Not valid JSON: ', 'invalid-archive': 'This file cannot be loaded: ',
       'changed-since': 'It changed again afterwards; undo the newer change first.', 'id-changed': '_id cannot change.',
@@ -57,6 +87,7 @@
   const T = (navigator.language || '').toLowerCase().startsWith('ja') ? ja : en;
   document.documentElement.lang = T === ja ? 'ja' : 'en';
   document.querySelectorAll('[data-t]').forEach(el => { if (typeof T[el.dataset.t] === 'string') el.textContent = T[el.dataset.t]; });
+  document.querySelectorAll('[data-tp]').forEach(el => { if (typeof T[el.dataset.tp] === 'string') el.placeholder = T[el.dataset.tp]; });
 
   const $ = s => document.querySelector(s);
   const host = window.CradleHost;
@@ -94,7 +125,11 @@
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'onclick') node.addEventListener('click', v); else if (k === 'class') node.className = v; else node.setAttribute(k, v);
+      if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else if (k === 'class') node.className = v;
+      else if (k === 'value') node.value = v;
+      else if (v === false || v == null) continue;
+      else node.setAttribute(k, v === true ? '' : v);
     }
     for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(c == null ? '' : String(c)));
     return node;
@@ -130,16 +165,195 @@
   }
   document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
+  let players = [];
   async function loadPlayers() {
-    const data = await api('GET', '/players');
-    const body = $('#players tbody');
-    body.replaceChildren(...data.items.map(p => el('tr', {},
-      el('td', {}, p.uid), el('td', {}, p.username), el('td', {}, p.name || '—'), el('td', {}, p.level ?? '—'),
-      el('td', { class: 'actions' },
-        el('button', { onclick: () => openData('players', { 'player_data.Id': p.uid }) }, T.profile),
-        el('button', { onclick: () => openData('inventory', { uid: p.uid }) }, T.items),
-        el('button', { onclick: () => openData('characters', { uid: p.uid }) }, T.characters)))));
+    if (viewing) { await openPlayer(viewing); return; }
+    $('#playerList').hidden = false; $('#playerView').hidden = true;
+    players = (await api('GET', '/players')).items;
+    renderPlayers();
   }
+  function renderPlayers() {
+    const q = $('#playerFilter').value.trim().toLowerCase();
+    const shown = players.filter(p => !q || String(p.uid).includes(q) || (p.name || '').toLowerCase().includes(q) || (p.username || '').toLowerCase().includes(q));
+    $('#players tbody').replaceChildren(...shown.map(p => el('tr', { onclick: () => openPlayer(p.uid).catch(fail) },
+      el('td', {}, p.uid), el('td', {}, p.username), el('td', {}, p.name || '—'), el('td', {}, p.level ?? '—'),
+      el('td', { class: 'actions' }, el('button', { onclick: e => { e.stopPropagation(); openPlayer(p.uid).catch(fail); } }, T.openPlayer)))));
+  }
+  $('#playerFilter').addEventListener('input', renderPlayers);
+
+  // ---- one player ----
+  let viewing = null;
+  let player = null;
+  const catalogs = {};
+  async function catalog(kind) {
+    if (!catalogs[kind]) {
+      catalogs[kind] = api('GET', '/catalog?' + new URLSearchParams({ kind })).then(r => r.items).catch(e => { delete catalogs[kind]; throw e; });
+    }
+    return catalogs[kind];
+  }
+  const fullName = x => x.detail ? `${x.name} · ${x.detail}` : x.name;
+  const matches = (q, x) => !q || String(x.id) === q || fullName(x).toLowerCase().includes(q);
+  const stamp = unix => unix ? new Date(unix * 1000).toLocaleString() : '—';
+
+  function notice(text, isError) {
+    const n = $('#playerNotice');
+    n.hidden = !text; n.textContent = text || ''; n.classList.toggle('error', !!isError);
+    if (text && !isError) setTimeout(() => { if (n.textContent === text) n.hidden = true; }, 4000);
+  }
+  async function change(path, body, button) {
+    notice('');
+    const run = async () => {
+      try {
+        await api('POST', '/player' + path, Object.assign({ uid: viewing }, body));
+        await openPlayer(viewing, true);
+        notice(T.savedChange);
+      } catch (e) { notice(e.message, true); }
+    };
+    return button ? busy(button, run) : run();
+  }
+
+  $('#playerBack').addEventListener('click', () => { viewing = null; loadPlayers().catch(fail); });
+  $('#playerRaw').addEventListener('click', () => openData('players', { 'player_data.Id': viewing }));
+
+  async function openPlayer(uid, keep) {
+    const data = await api('GET', '/player?' + new URLSearchParams({ uid }));
+    const fresh = viewing !== uid;
+    viewing = uid; player = data.player;
+    $('#playerList').hidden = true; $('#playerView').hidden = false;
+    if (!keep) notice('');
+    const p = player.profile;
+    $('#playerTitle').textContent = `${p.name || '—'}  (UID ${p.uid})`;
+    if (fresh || !keep) {
+      $('#pfName').value = p.name || ''; $('#pfSign').value = p.sign || '';
+    }
+    $('#pfLevel').value = p.level; $('#pfLevel').max = p.maxLevel; $('#pfLevelMax').textContent = T.upTo(p.maxLevel);
+    $('#pfHonor').value = p.honorLevel; $('#pfHonor').max = p.maxHonorLevel; $('#pfHonorMax').textContent = T.upTo(p.maxHonorLevel);
+    $('#pfDates').textContent = T.created(stamp(p.createTime), stamp(p.lastLoginTime));
+    if (!player.hasInventory || !player.hasCharacters) notice(T.noGameData);
+    renderCurrencies(); renderItems(); renderCharacters(); renderEquips();
+    if (fresh) document.querySelectorAll('.picker').forEach(pk => { pk.querySelector('input').value = ''; pk.querySelector('.results').replaceChildren(); });
+    else document.querySelectorAll('.picker').forEach(pk => pk.querySelector('input').dispatchEvent(new Event('input')));
+  }
+
+  $('#profileForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const p = player.profile; const body = {};
+    if ($('#pfName').value.trim() !== (p.name || '')) body.name = $('#pfName').value;
+    if ($('#pfSign').value !== (p.sign || '')) body.sign = $('#pfSign').value;
+    if (Number($('#pfLevel').value) !== p.level) body.level = Number($('#pfLevel').value);
+    if (Number($('#pfHonor').value) !== p.honorLevel) body.honorLevel = Number($('#pfHonor').value);
+    if (!Object.keys(body).length) { notice(T.errors.missing); return; }
+    change('/profile', body, e.submitter || $('#profileForm button'));
+  });
+
+  function countForm(item, compact) {
+    const input = el('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 0, max: item.max, value: item.count, 'aria-label': item.name });
+    return el('form', { onsubmit: e => { e.preventDefault(); change('/item', { id: item.id, count: Number(input.value) }, e.submitter); } },
+      input, el('button', {}, T.set), compact ? '' : el('small', { class: 'muted' }, T.upTo(item.max)));
+  }
+  function renderCurrencies() {
+    $('#currencyList').replaceChildren(...player.currencies.map(c => el('form', {
+      onsubmit: e => { e.preventDefault(); change('/item', { id: c.id, count: Number(e.target.elements.n.value) }, e.submitter); },
+    }, el('label', { for: 'cur' + c.id }, c.name, el('small', { class: 'muted' }, ' ' + T.upTo(c.max))),
+      el('input', { id: 'cur' + c.id, name: 'n', class: 'num', type: 'number', inputmode: 'numeric', min: 0, max: c.max, value: c.count }),
+      el('button', {}, T.set))));
+  }
+
+  const LIMIT = 200;
+  function renderItems() {
+    const q = $('#itemFilter').value.trim().toLowerCase();
+    const shown = player.items.filter(x => matches(q, x));
+    $('#itemCount').textContent = T.count(player.items.length);
+    $('#itemList').replaceChildren(...shown.slice(0, LIMIT).map(item => el('tr', {},
+      el('td', { class: 'name' }, item.name, el('small', {}, `ID ${item.id}`)),
+      el('td', {}, countForm(item, true)),
+      el('td', { class: 'actions' }, el('button', { class: 'danger', onclick: e => {
+        if (confirm(T.confirmRemoveItem(item.name))) change('/item/remove', { id: item.id }, e.target);
+      } }, T.remove)))));
+    $('#itemMore').textContent = shown.length > LIMIT ? T.more(shown.length - LIMIT) : '';
+  }
+  $('#itemFilter').addEventListener('input', renderItems);
+
+  function options(values, current) {
+    return values.map(v => el('option', { value: v, selected: v === current }, v));
+  }
+  function renderCharacters() {
+    $('#charCount').textContent = T.count(player.characters.length);
+    $('#charList').replaceChildren(...player.characters.map(c => {
+      const level = el('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 1, max: c.maxLevel, value: c.level, 'aria-label': T.level });
+      const quality = el('select', { 'aria-label': T.quality }, ...options(c.qualities, c.quality));
+      const grade = el('select', { 'aria-label': T.grade }, ...options(c.grades, c.grade));
+      const save = el('button', { onclick: e => {
+        const body = { id: c.id };
+        if (Number(level.value) !== c.level) body.level = Number(level.value);
+        if (Number(quality.value) !== c.quality) body.quality = Number(quality.value);
+        if (Number(grade.value) !== c.grade) body.grade = Number(grade.value);
+        if (Object.keys(body).length === 1) { notice(T.errors.missing); return; }
+        change('/character/set', body, e.target);
+      } }, T.save);
+      return el('tr', {},
+        el('td', { class: 'name' }, c.name, el('small', {}, `${c.detail || ''}  ID ${c.id}`)),
+        el('td', {}, level, el('small', { class: 'muted' }, ' / ' + c.maxLevel)),
+        el('td', {}, quality), el('td', {}, grade), el('td', { class: 'actions' }, save));
+    }));
+  }
+
+  function renderEquips() {
+    const q = $('#equipFilter').value.trim().toLowerCase();
+    const shown = player.equips.filter(x => !q || String(x.id) === q || String(x.templateId) === q || x.name.toLowerCase().includes(q)
+      || (x.wearer || '').toLowerCase().includes(q));
+    $('#equipCount').textContent = T.count(player.equips.length);
+    $('#equipList').replaceChildren(...shown.slice(0, LIMIT).map(x => {
+      const level = el('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 1, max: x.maxLevel, value: x.level, 'aria-label': T.level });
+      const breakthrough = el('select', { 'aria-label': T.breakthrough }, ...options(x.breakthroughs.length ? x.breakthroughs : [x.breakthrough], x.breakthrough));
+      return el('tr', {},
+        el('td', { class: 'name' }, x.name, el('small', {}, `ID ${x.templateId} · #${x.id}`)),
+        el('td', {}, x.wearer || '—'),
+        el('td', {}, level, el('small', { class: 'muted' }, ' / ' + x.maxLevel)),
+        el('td', {}, breakthrough),
+        el('td', { class: 'actions' },
+          el('button', { onclick: e => {
+            const body = { equipId: x.id };
+            if (Number(level.value) !== x.level) body.level = Number(level.value);
+            if (Number(breakthrough.value) !== x.breakthrough) body.breakthrough = Number(breakthrough.value);
+            if (Object.keys(body).length === 1) { notice(T.errors.missing); return; }
+            change('/equip/set', body, e.target);
+          } }, T.save),
+          el('button', { class: 'danger', disabled: x.characterId !== 0, onclick: e => {
+            if (confirm(T.confirmRemoveEquip(x.name))) change('/equip/remove', { equipId: x.id }, e.target);
+          } }, T.remove)));
+    }));
+    $('#equipMore').textContent = shown.length > LIMIT ? T.more(shown.length - LIMIT) : '';
+  }
+  $('#equipFilter').addEventListener('input', renderEquips);
+
+  // Search the game's tables and add from the results.
+  document.querySelectorAll('.picker').forEach(picker => {
+    const kind = picker.dataset.kind;
+    const input = picker.querySelector('input');
+    const results = picker.querySelector('.results');
+    let seq = 0;
+    input.addEventListener('input', async () => {
+      const q = input.value.trim().toLowerCase();
+      const mine = ++seq;
+      if (!q) { results.replaceChildren(); return; }
+      let list;
+      try { list = await catalog(kind); } catch (e) { notice(e.message, true); return; }
+      if (mine !== seq || !player) return;
+      const owned = kind === 'character' ? new Set(player.characters.map(c => c.id))
+        : kind === 'item' ? new Map(player.items.map(i => [i.id, i])) : null;
+      results.replaceChildren(...list.filter(x => matches(q, x)).slice(0, 30).map(x => {
+        const label = el('span', {}, el('span', { class: 'q' }, x.quality ? '★' + x.quality : ''), fullName(x), el('small', {}, `ID ${x.id}`));
+        if (kind === 'item') {
+          if (x.coating) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.coating));
+          const have = owned.get(x.id);
+          return el('div', { class: 'hit' }, label, countForm({ id: x.id, name: x.name, max: x.max, count: have ? have.count : 1 }, true));
+        }
+        if (kind === 'character' && owned.has(x.id)) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.owned));
+        return el('div', { class: 'hit' }, label, el('button', { onclick: e => change(kind === 'character' ? '/character' : '/equip', { id: x.id }, e.target) }, T.add));
+      }));
+    });
+  });
 
   let current = { c: null, filter: '', skip: 0, limit: 50 };
   async function loadCollections() {
@@ -271,7 +485,7 @@
   async function loadHistory() {
     const data = await api('GET', '/history');
     $('#history tbody').replaceChildren(...data.items.map(h => el('tr', {},
-      el('td', {}, when(h.at)), el('td', {}, T.actions[h.action] || h.action), el('td', {}, `${h.collection} ${h.docId}`),
+      el('td', {}, when(h.at)), el('td', {}, T.actions[h.action] || h.action), el('td', {}, h.note || `${h.collection} ${h.docId}`),
       el('td', { class: 'actions' }, h.undone || h.action === 'undo' ? el('span', { class: 'muted' }, h.undone ? T.undone : '')
         : el('button', { onclick: async () => { try { await api('POST', '/history/undo', { id: h.id }); await loadHistory(); } catch (e) { fail(e); } } }, T.undo)))));
   }

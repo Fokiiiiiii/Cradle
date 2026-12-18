@@ -28,7 +28,8 @@ are never exported or replaced. Two exports of the same data have the same hashe
    imports the backup back.
 
 The backup folder is `<tool dir>/db-backups`. The tool dir is `ASCNET_DB_TOOL_DIR` (Android sets it to
-`~/.local/share/infinite-loop/dbtool` in the guest, beside the database) or the user's local application data `AscNet`
+`~/.local/share/infinite-loop/dbtool` in the guest, beside the database; the PC launcher sets it to
+`<launcher local root>/data/dbtool` for every server it starts) or the user's local application data `AscNet`
 folder.
 
 ## Command line
@@ -54,6 +55,11 @@ Served by the SDK server at `http://127.0.0.1:<http port>/dbtool/`. Off in publi
   `<tool dir>/dbtool-token` (line 1 token, line 2 HTTP port; mode 600) for the PC launcher and to the `dbtool_access`
   record for the Android launcher, which already signs in to MongoDB. The launcher opens `/dbtool/#t=<token>`.
 
+PC launcher: while the local server runs, Home shows **Data management** next to Game files. It reads the token file
+(only one written after it started that server, for that server's port; 64 lowercase hex characters), opens the
+address in the default browser and logs only the outcome, never the address. The server deletes the file when it
+stops cleanly. Code and tests: `AscNet.Launcher/src/dbtool.rs`.
+
 No CORS headers are sent, and the page has a strict Content-Security-Policy.
 
 Pages: players (account, name, level, links to their profile, items and characters), data (every collection, filter
@@ -68,6 +74,30 @@ Writes:
 
 After an import or restore through the editor the game stays closed until the server restarts, because the running
 server's caches no longer match the database.
+
+### Player page
+
+Opening a player shows profile (name, sign, level, honor level), currencies, bag, characters and equipment, with names
+from the game's tables (`Resources/table/share`). Search for something to add by name or id. There are no icons.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/catalog?kind=item\|character\|equip\|fashion` | id, name, type, quality (and max count for items) |
+| `GET /dbtool/api/player?uid=` | the player's page; reading changes nothing |
+| `POST /dbtool/api/player/profile` | `{uid, name?, sign?, level?, honorLevel?}` |
+| `POST /dbtool/api/player/item` | `{uid, id, count}`: sets the count, capped at the item's max; returns the stored count |
+| `POST /dbtool/api/player/item/remove` | `{uid, id}` |
+| `POST /dbtool/api/player/character` | `{uid, id}`: adds through `Character.AddCharacter` |
+| `POST /dbtool/api/player/character/set` | `{uid, id, level?, quality?, grade?}` |
+| `POST /dbtool/api/player/equip` | `{uid, id}`: adds through `Character.AddEquip`; returns `equipId` |
+| `POST /dbtool/api/player/equip/set` | `{uid, equipId, level?, breakthrough?}` |
+| `POST /dbtool/api/player/equip/remove` | `{uid, equipId}`; worn equipment is refused |
+
+These use the server's own helpers (`PlayerEditor` in `AscNet.Common/Database/Transfer/`), pass the same write gate as
+raw edits, and are journaled with a note, so the history page can undo them. Lowering a count is not recorded as
+spending. Weapon coatings (`coating-item`) are not set here. Adding a character does not give the rewards a GM command
+would (gather rewards, head portraits), because those need a live session. Errors are `400` with a code the page
+translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `already-owned`, `equipped`, ...).
 
 Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.
 

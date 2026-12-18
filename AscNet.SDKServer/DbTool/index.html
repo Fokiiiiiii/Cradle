@@ -28,7 +28,65 @@
 
 <main>
   <section id="players" class="tab" hidden>
-    <table class="list"><thead><tr><th>UID</th><th data-t="account">アカウント</th><th data-t="name">名前</th><th>Lv</th><th></th></tr></thead><tbody></tbody></table>
+    <div id="playerList">
+      <div class="row"><input id="playerFilter" type="search" data-tp="findPlayer" placeholder="UID・名前で絞り込み" autocomplete="off"></div>
+      <table class="list"><thead><tr><th>UID</th><th data-t="account">アカウント</th><th data-t="name">名前</th><th>Lv</th><th></th></tr></thead><tbody></tbody></table>
+    </div>
+    <div id="playerView" hidden>
+      <div class="row"><button type="button" id="playerBack" data-t="back">‹ 一覧</button><h2 id="playerTitle" class="grow"></h2>
+        <button type="button" id="playerRaw" data-t="rawData">生データ</button></div>
+      <div id="playerNotice" class="notice" hidden></div>
+
+      <div class="card">
+        <h2 data-t="profile">プロフィール</h2>
+        <form id="profileForm" class="fields">
+          <label><span data-t="name">名前</span><input id="pfName" maxlength="32" autocomplete="off"></label>
+          <label><span data-t="sign">ひとこと</span><input id="pfSign" maxlength="200" autocomplete="off"></label>
+          <label><span data-t="level">レベル</span><input id="pfLevel" type="number" inputmode="numeric" min="1"><small id="pfLevelMax" class="muted"></small></label>
+          <label><span data-t="honorLevel">栄誉レベル</span><input id="pfHonor" type="number" inputmode="numeric" min="1"><small id="pfHonorMax" class="muted"></small></label>
+          <div class="row"><button class="primary" data-t="save">保存</button><span id="pfDates" class="muted"></span></div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 data-t="currencies">通貨</h2>
+        <div id="currencyList" class="grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="row"><h2 data-t="items" class="grow">所持品</h2><span id="itemCount" class="muted"></span></div>
+        <div class="row"><input id="itemFilter" type="search" data-tp="filterOwned" placeholder="名前・ID で絞り込み" autocomplete="off"></div>
+        <table class="list"><tbody id="itemList"></tbody></table>
+        <div id="itemMore" class="muted"></div>
+        <div class="picker" data-kind="item">
+          <h3 data-t="addItem">アイテムを追加</h3>
+          <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
+          <div class="results"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><h2 data-t="characters" class="grow">キャラ</h2><span id="charCount" class="muted"></span></div>
+        <table class="list"><thead><tr><th data-t="name">名前</th><th data-t="level">レベル</th><th data-t="quality">ランク</th><th data-t="grade">階級</th><th></th></tr></thead><tbody id="charList"></tbody></table>
+        <div class="picker" data-kind="character">
+          <h3 data-t="addCharacter">キャラを追加</h3>
+          <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
+          <div class="results"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><h2 data-t="equips" class="grow">装備</h2><span id="equipCount" class="muted"></span></div>
+        <div class="row"><input id="equipFilter" type="search" data-tp="filterOwned" placeholder="名前・ID で絞り込み" autocomplete="off"></div>
+        <table class="list"><thead><tr><th data-t="name">名前</th><th data-t="wearer">装備中</th><th data-t="level">レベル</th><th data-t="breakthrough">突破</th><th></th></tr></thead><tbody id="equipList"></tbody></table>
+        <div id="equipMore" class="muted"></div>
+        <div class="picker" data-kind="equip">
+          <h3 data-t="addEquip">装備を追加</h3>
+          <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
+          <div class="results"></div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <section id="data" class="tab" hidden>

@@ -20,6 +20,7 @@
     <string name="restoring">还原中…</string>
     <string name="applied_restart">已应用 · 请重启游戏</string>
     <string name="mods_not_applied">尚未应用</string>
+    <string name="mod_turn_one_on">请先在上方打开至少一个模组，再点按“应用模组”。</string>
     <string name="mod_wait_server_update">正在更新服务器。完成后即可应用模组。</string>
     <string name="mod_wait_uninstall">正在删除文件。完成后即可应用模组。</string>
     <string name="mod_wait_game_files">正在检查或更新游戏文件。完成后即可应用模组。</string>
@@ -338,6 +339,7 @@
     <string name="mod_step_shizuku_allow">在 Shizuku 中允许 Termux</string>
     <string name="shizuku_unauthorized">Shizuku 中未允许 Termux</string>
     <string name="shizuku_no_answer">无法检查。请点按“重新检查”。</string>
+    <string name="mod_shizuku_no_answer_termux">Termux 没有响应。请点按“打开 Termux”，然后回到这里。</string>
     <string name="ex_partial">部分日志无法收集（%1$d 项）。请直接发送这个 zip。</string>
     <string name="server_update_unavailable">无法获取服务器更新信息，请联网后重试。</string>
     <string name="outbound_proxy">外部连接代理</string>

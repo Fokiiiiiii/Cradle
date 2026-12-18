@@ -109,7 +109,7 @@ public final class MainActivity extends Activity {
     private static final String UPDATE_STATUS_ACTION = "jp.cradle.link.UPDATE_STATUS";
     private static final String UPDATE_ACTION = "jp.cradle.link.UPDATE_RESULT";
     private static final String STATUS_ACTION = "jp.cradle.link.TERMUX_STATUS";
-    private static final long SHIZUKU_CHECK_TIMEOUT_MS = 30_000;
+    private static final long SHIZUKU_CHECK_TIMEOUT_MS = ShizukuState.CHECK_TIMEOUT_MS;
     /** How old a "Shizuku is running" answer may be when the MOD screen shows again before it is asked again. */
     private static final long SHIZUKU_RECHECK_MS = 30_000;
     // The guest gives each service up to three minutes while its process lives and reports a failure at once; this window is
@@ -403,6 +403,10 @@ public final class MainActivity extends Activity {
     private boolean shizukuChecking;
     private long shizukuCheckedAt;
     private long shizukuOperationId;
+    /** Shizuku checks in a row that got no usable answer: two mean Termux did not run them (ShizukuState.next). */
+    private int shizukuNoAnswers;
+    /** FLAG_KEEP_SCREEN_ON is set while a MOD command runs. */
+    private boolean keepingScreenOn;
     private boolean shizukuPrompt;
     private boolean shizukuRecheck;
     private boolean modRestoring;
@@ -751,6 +755,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (ScreenRefresh.shownChanged(renderedScreen == screen, renderedSignature, signature)) refreshSkipLogged = false;
+        keepScreenOnWhileModRuns();
         renderedSignature = signature;
         renderedAt = renderNow;
         boolean exploring = touchExploring();
@@ -974,7 +979,7 @@ public final class MainActivity extends Activity {
             .add(dependencyBusy).add(dependencyStatus).add(setupFailed).add(setupFinished).add(noClientDismissed)
             .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(unBusy).add(unFilesDone)
             .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
-            .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(collectingClientLog)
+            .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(shizukuNoAnswers).add(collectingClientLog)
             .add(exportPhase).add(exportStep)
             // Installs finish behind the installer's dialog without onStart: the buttons that wait on them must follow.
             .add(installed(Dependencies.Kind.SHIZUKU.packageName)).add(InstallResultReceiver.pending(this))
@@ -2709,7 +2714,9 @@ public final class MainActivity extends Activity {
             install.setEnabled(canInstallAppUpdate());
             trailing = install;
         }
-        String shizukuSub = shizukuStatusText(shizukuState);
+        // Two checks in a row without an answer: Termux did not run them, so the row says to open Termux, as the button does.
+        boolean shizukuNeedsTermux = shizukuState.next(shizukuNoAnswers) == ShizukuState.Next.OPEN_TERMUX;
+        String shizukuSub = shizukuNeedsTermux ? getString(R.string.mod_shizuku_no_answer_termux) : shizukuStatusText(shizukuState);
         int shizukuColor = shizukuState == ShizukuState.MISSING || shizukuState == ShizukuState.STOPPED
             || shizukuState == ShizukuState.UNAUTHORIZED ? pal.boot : shizukuState == ShizukuState.RUNNING ? pal.up : pal.sub;
         content.addView(w.row("Shizuku", shizukuSub, shizukuColor, trailing, shizuku ? () -> { shizukuPrompt = true; checkShizuku(); } : null));
@@ -2738,21 +2745,29 @@ public final class MainActivity extends Activity {
         boolean primaryEnabled = wait == ModFlow.Wait.NONE;
         Runnable primaryAction;
         int waitLine = 0;
+        // The step the screen offers, for the log: an exported log then says where a user stopped on the way to "Apply".
+        String modStep;
         if (modBusy) {
+            modStep = "busy " + (modRestoring ? "restoring" : "applying");
             // The running command's own progress, whatever Termux or Shizuku report meanwhile: its answer decides.
             primaryLabel = getString(modLabelRes);
             primaryAction = () -> { };
         } else if (!termuxInstalled) {
+            modStep = "install Termux";
             primaryLabel = stripNumber(getString(R.string.step_termux_missing));
             primaryEnabled &= canInstallAppUpdate();
             primaryAction = () -> installDependency(Dependencies.Kind.TERMUX);
         } else if (termuxDisabled) {
+            modStep = "enable Termux (disabled in Android settings)";
             primaryLabel = getString(R.string.mod_step_termux_enable);
             primaryAction = () -> openAppSettings(TERMUX_PACKAGE);
         } else if (!termuxPerm) {
+            modStep = "allow Termux commands (" + TERMUX_RUN_PERMISSION + " not granted)";
             primaryLabel = getString(R.string.mod_step_termux_perm);
             primaryAction = this::requestTermuxPermissionWithFallback;
         } else if (!termuxReady) {
+            modStep = "finish setup (Termux answered " + termuxStatusReady + (termuxStatusAssumed ? ", assumed" : "")
+                + ", server installed " + runtimeStatusInstalled + ")";
             primaryLabel = getString(R.string.mod_step_finish_setup);
             primaryAction = () -> {
                 getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", false).apply();
@@ -2761,22 +2776,40 @@ public final class MainActivity extends Activity {
                 refreshWizard();
             };
         } else if (!shizuku) {
+            modStep = "install Shizuku";
             primaryLabel = dependencyBusy ? dependencyStatus : getString(R.string.install_shizuku);
             primaryEnabled &= canInstallAppUpdate();
             primaryAction = () -> installDependency(Dependencies.Kind.SHIZUKU);
         } else if (shizukuChecking) {
+            modStep = "checking Shizuku";
             primaryLabel = getString(R.string.shizuku_checking);
             primaryEnabled = false;
             primaryAction = () -> { };
+        } else if (shizukuNeedsTermux) {
+            // Termux ran none of the last checks (a phone that keeps it from starting in the background): opening it once
+            // lets it run commands, and the check is asked again when the user comes back (onStart).
+            modStep = "open Termux (" + shizukuNoAnswers + " Shizuku checks without an answer)";
+            primaryLabel = getString(R.string.fix_open_termux);
+            primaryAction = () -> {
+                LauncherLog.event("mod", "MOD screen opens Termux after " + shizukuNoAnswers + " unanswered Shizuku checks");
+                shizukuRecheck = true;
+                runFix(ErrorHints.Fix.OPEN_TERMUX);
+            };
         } else if (shizukuState == ShizukuState.UNKNOWN) {
+            modStep = "check Shizuku again (no answer)";
             // No answer is not a refusal: the cause may be Termux, so ask again instead of sending the user to Shizuku.
             primaryLabel = getString(R.string.wiz_recheck);
             primaryAction = () -> { shizukuPrompt = true; checkShizuku(); };
         } else if (shizukuState != ShizukuState.RUNNING) {
+            modStep = "open Shizuku (" + shizukuState + ")";
             primaryLabel = getString(shizukuState == ShizukuState.STOPPED ? R.string.mod_step_shizuku_open : R.string.mod_step_shizuku_allow);
             primaryAction = this::launchShizuku;
         } else {
-            if (modLabelRes == R.string.apply_mods && appliedMods().notApplied) {
+            boolean gmOn = prefs.getBoolean("gm", false);
+            boolean luaOn = prefs.getBoolean("lua", false);
+            boolean gateOn = prefs.getBoolean("gate", false);
+            ModSelection.Applied appliedNow = appliedMods();
+            if (modLabelRes == R.string.apply_mods && appliedNow.notApplied) {
                 body.addView(w.paragraph(getString(R.string.mods_not_applied), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
             }
             waitLine = ModFlow.waitMessage(wait);
@@ -2786,6 +2819,7 @@ public final class MainActivity extends Activity {
             ErrorHints.Fix leading = errorText != null && errorText == errorFixText && ModFlow.fixLeads(errorFix)
                 ? errorFix : ErrorHints.Fix.NONE;
             if (leading != ErrorHints.Fix.NONE) {
+                modStep = "fix " + leading + " first (error " + lastErrorCode + ")";
                 primaryLabel = getString(fixLabel(leading));
                 primaryAction = () -> {
                     LauncherLog.event("mod", "MOD screen main button runs the fix " + leading + " of error " + lastErrorCode);
@@ -2793,7 +2827,15 @@ public final class MainActivity extends Activity {
                     render();
                     runFix(leading);
                 };
+            } else if (ModFlow.nothingToApply(gmOn, luaOn, gateOn, appliedNow)) {
+                // Every switch is off and nothing is applied: "Apply" would end in "Applied" with nothing changed.
+                modStep = "turn on a MOD (every switch is off, nothing applied)";
+                primaryLabel = getString(modLabelRes);
+                primaryEnabled = false;
+                primaryAction = () -> { };
+                if (waitLine == 0) waitLine = R.string.mod_turn_one_on;
             } else {
+                modStep = "apply (" + (wait == ModFlow.Wait.NONE ? "ready" : "waiting for " + wait) + ")";
                 primaryLabel = getString(modLabelRes);
                 primaryAction = () -> {
                     String mode = prefs.getBoolean("gate", false) ? (customServer() ? "remote" : "local") : "off";
@@ -2803,6 +2845,9 @@ public final class MainActivity extends Activity {
                 };
             }
         }
+        LogDetail.changed("mod", "mod-step", modStep + "|" + primaryEnabled, "MOD screen step: " + modStep
+            + (primaryEnabled ? "" : " (button disabled)") + "; Shizuku " + shizukuState + " (checked "
+            + (shizukuCheckedAt == 0 ? "never" : (SystemClock.elapsedRealtime() - shizukuCheckedAt) / 1000 + " s ago") + ")");
         Button apply = w.wide(UiKit.PRIMARY, primaryLabel, primaryAction);
         apply.setEnabled(primaryEnabled);
         body.addView(apply);
@@ -5484,6 +5529,13 @@ public final class MainActivity extends Activity {
                 return;
             }
             logDispatch("jp.cradle.link.MOD_RESULT", modArguments, true, null);
+            // What the command was sent for, so an exported log shows which game, build and helpers a failure met.
+            LauncherLog.event("mod", "MOD " + (restoring ? "restore" : "apply") + " sent for " + gamePackage + " (region " + region.name
+                + ", version " + info.versionName + " / code " + info.getLongVersionCode() + ", installed at " + info.firstInstallTime
+                + ", updated at " + info.lastUpdateTime + "); Shizuku " + ShizukuState.of(true, shizukuChecking, shizukuRunning,
+                    shizukuUnauthorized) + " checked " + (SystemClock.elapsedRealtime() - shizukuCheckedAt) / 1000 + " s ago; Termux "
+                + (TermuxBattery.limited(this) ? "battery-limited (Android may pause it while the screen is off)" : "not battery-limited")
+                + "; gate state before: " + (previousGate == null ? "none" : ModSelection.GATE_PENDING.equals(previousGate) ? "pending" : "applied"));
             modBusy = true;
             modRestoring = restoring;
             getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putBoolean(BUSY_MOD + ".restoring", restoring).apply();
@@ -5505,6 +5557,19 @@ public final class MainActivity extends Activity {
             if (markedPending) restoreGateState(gamePackage, previousGate, "MOD command not sent");
             reportError("MOD_CLIENT", exception.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Keeps the screen on while a MOD command runs. Building MODs takes minutes; with the screen timing out after 30 s the
+     * phone sleeps, and phones that pause or close background apps on a dark screen (MIUI, ColorOS, One UI) stall or end
+     * Termux's build, whose answer then never comes. Only the launcher's own window, and only while it shows.
+     */
+    private void keepScreenOnWhileModRuns() {
+        if (modBusy == keepingScreenOn) return;
+        keepingScreenOn = modBusy;
+        if (modBusy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        LauncherLog.event("mod", "screen kept on while the MOD command runs: " + modBusy);
     }
 
     /**
@@ -5858,7 +5923,9 @@ public final class MainActivity extends Activity {
             shizukuRunning = null;
             ui.postDelayed(() -> {
                 if (shizukuChecking && shizukuOperationId == operationId) {
-                    LauncherLog.event("timer", "Shizuku check got no answer after " + timerAge("shizuku"));
+                    shizukuNoAnswers++;
+                    LauncherLog.event("timer", "Shizuku check got no answer after " + timerAge("shizuku") + " (" + shizukuNoAnswers
+                        + " in a row; a late answer to it is still used)");
                     shizukuChecking = false;
                     shizukuRunning = null;
                     if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
@@ -6164,21 +6231,34 @@ public final class MainActivity extends Activity {
             return;
         }
         if (SHIZUKU_ACTION.equals(intent.getAction())) {
-            if (!shizukuChecking || intent.getLongExtra("operationId", 0) != shizukuOperationId) {
-                ignoredResult(SHIZUKU_ACTION, shizukuChecking ? "answer to an older check" : "no check is waiting (it timed out)");
+            // The latest check's answer is used even after the wait for it ended: it is the one that names the cause.
+            if (!ShizukuState.useAnswer(intent.getLongExtra("operationId", 0), shizukuOperationId, modBusy)) {
+                ignoredResult(SHIZUKU_ACTION, modBusy ? "a MOD command started since; its own answer decides"
+                    : "answer to an older check");
                 return;
             }
+            boolean late = !shizukuChecking;
             intent.setAction(null);
             Bundle result = intent.getBundleExtra("result");
             shizukuChecking = false;
+            String answer = null;
             if (result != null && result.getInt("exitCode", -1) == 0) {
-                String answer = result.getString("stdout", "").trim();
+                answer = result.getString("stdout", "").trim();
                 shizukuRunning = answer.equals("running") ? Boolean.TRUE : answer.equals("stopped") ? Boolean.FALSE : null;
                 shizukuUnauthorized = answer.equals("unknown");
             } else {
                 shizukuRunning = null;
                 shizukuUnauthorized = false;
             }
+            boolean usable = shizukuRunning != null || shizukuUnauthorized;
+            shizukuNoAnswers = usable ? 0 : late ? shizukuNoAnswers : shizukuNoAnswers + 1;
+            timersArmed.remove("shizuku");
+            ShizukuState seenState = ShizukuState.of(true, false, shizukuRunning, shizukuUnauthorized);
+            LauncherLog.event("mod", "Shizuku check (rish -c id through Termux) answered "
+                + (result == null ? "with no result" : "exit " + result.getInt("exitCode", -1) + ", \""
+                    + (answer == null ? "" : clip(answer, 40)) + "\"")
+                + (late ? " after the launcher stopped waiting" : "") + " in " + (SystemClock.elapsedRealtime() - shizukuCheckedAt) + " ms -> " + seenState
+                + ", next step " + seenState.next(shizukuNoAnswers) + (usable ? "" : " (" + shizukuNoAnswers + " without an answer in a row)"));
             intent.removeExtra("result");
             // A MOD change that failed because Shizuku was stopped or refused Termux can run now: its error goes.
             if (Boolean.TRUE.equals(shizukuRunning)) clearRecoveredError(ErrorHints.Recovery.SHIZUKU_RUNNING);

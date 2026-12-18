@@ -127,6 +127,15 @@ final class ModFlow {
         }
     }
 
+    /**
+     * Every MOD switch is off and the records show nothing applied: "Apply" would only restore an original game, which ends
+     * in "Applied" while nothing changed. The button waits for a switch instead. An unknown record (an older version saved
+     * only the gate) keeps the button, since a restore may still be needed.
+     */
+    static boolean nothingToApply(boolean gm, boolean lua, boolean gate, ModSelection.Applied applied) {
+        return !gm && !lua && !gate && applied != null && applied.known && !applied.notApplied && !applied.gm && !applied.lua;
+    }
+
     /** What a failed MOD command says about Shizuku, so the screen shows the Shizuku step instead of a stale "running". */
     enum Shizuku { UNCHANGED, STOPPED, UNAUTHORIZED }
 

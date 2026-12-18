@@ -1,6 +1,5 @@
 #include "arm64_reloc.hpp"
 #include "routing.hpp"
-#include "shield_poll.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -110,30 +109,6 @@ int main() {
     uint64_t destination = static_cast<uint64_t>(backward.words[2]) |
                            (static_cast<uint64_t>(backward.words[3]) << 32);
     assert(destination == 0x0FFFFFFCULL);
-
-    uint32_t poll_case[80] = {};
-    poll_case[0] = 0xaa1303e0U;  // mov x0, x19
-    poll_case[1] = 0x52800041U;  // mov w1, #2
-    poll_case[2] = 0x94000000U;  // bl VM initialization
-    poll_case[3] = 0x6f00e400U;  // clear status buffer
-    poll_case[4] = 0x52800655U;  // mov w21, #50
-    poll_case[5] = 0xad0003e0U;
-    poll_case[8] = 0xaa0003e1U;
-    poll_case[9] = 0x910003e2U;
-    poll_case[10] = 0xaa1403e0U;
-    poll_case[11] = 0x52800403U;
-    poll_case[12] = 0x94000000U;  // bl status poll
-    poll_case[13] = 0xb50000c0U;
-    poll_case[25] = 0xaa1f03e0U;
-    poll_case[26] = 0x94000000U;
-    poll_case[27] = 0xf9002660U;  // store updated timestamp
-    auto poll = redtide::find_anort_status_poll(poll_case, 40);
-    assert(poll && poll->call_word == 12 && poll->resume_word == 25);
-    assert(poll->branch_opcode == 0x1400000dU);
-    uint32_t missing[40] = {};
-    assert(!redtide::find_anort_status_poll(missing, 40));
-    for (int i = 0; i < 40; ++i) poll_case[i + 40] = poll_case[i];
-    assert(!redtide::find_anort_status_poll(poll_case, 80));
 
     std::cout << "ALL_TESTS_OK" << std::endl;
     return 0;

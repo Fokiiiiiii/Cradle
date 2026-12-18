@@ -703,6 +703,28 @@ fn apk_path(path: &Path) -> bool {
         && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-~=+".contains(&b))
 }
 
+/// The most game app files read for the packaged index (a base APK, config splits and asset packs).
+const MAX_APKS: usize = 64;
+
+/// The game app files `pm path` gave that may be read: only safe paths (apk_path), at most MAX_APKS. They only help to
+/// explain a missing Lua bundle, so an unusual one, or one too many, is left out with a note and never fails detection.
+fn game_apks(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let (mut kept, mut unusual, mut extra) = (Vec::new(), 0usize, 0usize);
+    for path in paths {
+        if !apk_path(&path) {
+            unusual += 1;
+        } else if kept.len() >= MAX_APKS {
+            extra += 1;
+        } else {
+            kept.push(path);
+        }
+    }
+    if unusual + extra > 0 {
+        diag(format!("detect game app files: {} used, {unusual} with an unusual path and {extra} beyond {MAX_APKS} left out", kept.len()));
+    }
+    kept
+}
+
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let first = args.next().context("usage: ascnet-moddetect <matrix-dir> [cache-file] [game-apk...] | --verify <bundle>")?;
@@ -774,8 +796,7 @@ fn run() -> Result<()> {
     let root = PathBuf::from(first);
     let cache = args.next().map(PathBuf::from);
     // The game app's own files (`pm path`): only read, for its packaged index, when no Lua bundle is in the folder.
-    let apks: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    if apks.len() > 16 || apks.iter().any(|apk| !apk_path(apk)) { bail!("invalid game app path"); }
+    let apks = game_apks(args.map(PathBuf::from));
     let path = detect(&root, cache.as_deref(), &apks)?;
     println!("{}", path.file_name().context("bundle name missing")?.to_string_lossy());
     Ok(())
@@ -968,6 +989,16 @@ mod tests {
         for path in ["base.apk", "/data/app/../base.apk", "/data/app/x/base.zip", "/data/app/x y/base.apk", "/data/app/x;rm/base.apk"] {
             assert!(!apk_path(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn unusual_or_surplus_game_app_paths_are_left_out_not_fatal() {
+        let good = |n: usize| PathBuf::from(format!("/data/app/x/split_{n}.apk"));
+        let given = vec![good(0), PathBuf::from("/data/app/x y/base.apk"), PathBuf::from("relative.apk"), good(1)];
+        assert_eq!(game_apks(given), vec![good(0), good(1)]);
+        let many: Vec<_> = (0..MAX_APKS + 5).map(good).collect();
+        assert_eq!(game_apks(many.clone()), many[..MAX_APKS].to_vec());
+        assert!(game_apks(Vec::new()).is_empty());
     }
 
     use bundle::fixtures::{index48, index49, lua, lua48, other, sha1_hex};

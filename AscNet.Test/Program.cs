@@ -437,6 +437,7 @@ namespace AscNet.Test
                     ValidateSecurityValidationConcurrency();
                     return;
                 }
+                if (args.Contains("--p2p-only")) { ValidateP2P(); return; }
                 if (args.Contains("--dbtool-only"))
                 {
                     ValidateDbTool();

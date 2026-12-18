@@ -32,6 +32,8 @@ final class LocalSdkApk {
     static final String ORIGINAL_MAIN = "lib/arm64-v8a/libmain_orig.so";
     private static final String NATIVE_ASSET = "local-router/arm64-v8a/libred_tide.so";
     private static final String SHIELD_ASSET = "local-router/arm64-v8a/libred_tide_shield.so";
+    static final String GADGET_LIBRARY = "lib/arm64-v8a/libfrida-gadget.so";
+    private static final String GADGET_SHA256 = "4b7d3eaf5d5a3dc605bd460a6b4d38bae5db7aeb1b09a216e22ed5886782f4b2";
     private static final String KEY_ALIAS = "cradle-local-game-apk";
     private static final String LOCAL_ORIGIN = "http://127.0.0.1:8080";
 
@@ -64,6 +66,21 @@ final class LocalSdkApk {
         return asset(context, SHIELD_ASSET, "Local ARM64 shield");
     }
 
+    static byte[] gadget(Context context) throws IOException, GeneralSecurityException {
+        File directory = context.getExternalFilesDir(null);
+        File file = directory == null ? null : new File(directory, "libfrida-gadget.so");
+        if (file == null || file.length() < 64 || file.length() > 64L * 1024 * 1024) {
+            throw new IOException("Diagnostic Frida Gadget is missing or too large");
+        }
+        byte[] data = Files.readAllBytes(file.toPath());
+        if (!GADGET_SHA256.equals(OfficialApkInstaller.hexDigest(data)) ||
+            data[0] != 0x7f || data[1] != 'E' || data[2] != 'L' || data[3] != 'F' ||
+            data[4] != 2 || data[5] != 1 || (data[18] & 0xff) != 183 || data[19] != 0) {
+            throw new IOException("Diagnostic Frida Gadget failed verification");
+        }
+        return data;
+    }
+
     private static byte[] asset(Context context, String name, String label) throws IOException {
         try (InputStream input = context.getAssets().open(name)) {
             ByteArrayOutputStream content = new ByteArrayOutputStream();
@@ -93,12 +110,20 @@ final class LocalSdkApk {
     }
 
     static void patch(File source, File target, boolean base, byte[] router, byte[] shield) throws IOException {
+        patch(source, target, base, router, shield, null);
+    }
+
+    static void patch(File source, File target, boolean base, byte[] router, byte[] shield, byte[] gadget) throws IOException {
         try (ZipFile zip = new ZipFile(source)) {
-            rewrite(zip, target, base ? revisedConfig(zip) : null, router, shield);
+            rewrite(zip, target, base ? revisedConfig(zip) : null, router, shield, gadget);
         }
     }
 
     static void refresh(File source, File target, byte[] router, byte[] shield) throws IOException {
+        refresh(source, target, router, shield, null);
+    }
+
+    static void refresh(File source, File target, byte[] router, byte[] shield, byte[] gadget) throws IOException {
         try (ZipFile zip = new ZipFile(source)) {
             boolean anogs = zip.getEntry(RedTidePatcher.LIB_ANOGS) != null;
             boolean tersafe = zip.getEntry(RedTidePatcher.LIB_TERSAFE) != null;
@@ -109,7 +134,8 @@ final class LocalSdkApk {
                     || (tersafe && zip.getEntry(RedTidePatcher.LIB_TERSAFE_ORIG) == null)) {
                 throw new IOException("Patched ARM64 game libraries are incomplete");
             }
-            if (ZipCopy.rewrite(source, target, name -> refreshedEntry(name, router, shield))) return;
+            boolean hasGadget = zip.getEntry(GADGET_LIBRARY) != null;
+            if (ZipCopy.rewrite(source, target, name -> refreshedEntry(name, router, shield, gadget, hasGadget))) return;
             byte[] buffer = new byte[64 * 1024];
             try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
                 var entries = zip.entries();
@@ -118,6 +144,9 @@ final class LocalSdkApk {
                     String name = original.getName();
                     if (NATIVE_MAIN.equals(name)) {
                         writeStored(output, name, router);
+                        if (gadget != null && !hasGadget) writeStored(output, GADGET_LIBRARY, gadget);
+                    } else if (GADGET_LIBRARY.equals(name) && gadget != null) {
+                        writeStored(output, name, gadget);
                     } else if (RedTidePatcher.LIB_ANOGS.equals(name) || RedTidePatcher.LIB_TERSAFE.equals(name)) {
                         writeStored(output, name, shield);
                     } else {
@@ -144,7 +173,7 @@ final class LocalSdkApk {
         }
     }
 
-    static void enableGwpAsan(File source, File target) throws IOException {
+    static void enableDebuggable(File source, File target) throws IOException {
         byte[] manifest;
         try (ZipFile zip = new ZipFile(source)) {
             ZipEntry entry = zip.getEntry("AndroidManifest.xml");
@@ -164,8 +193,18 @@ final class LocalSdkApk {
         }
     }
 
-    private static List<ZipCopy.Out> refreshedEntry(String name, byte[] router, byte[] shield) {
-        if (NATIVE_MAIN.equals(name)) return List.of(new ZipCopy.Out(name, router, true));
+    private static List<ZipCopy.Out> refreshedEntry(String name, byte[] router, byte[] shield,
+                                                   byte[] gadget, boolean hasGadget) {
+        if (NATIVE_MAIN.equals(name)) {
+            if (gadget != null && !hasGadget) {
+                return List.of(new ZipCopy.Out(name, router, true),
+                    new ZipCopy.Out(GADGET_LIBRARY, gadget, true));
+            }
+            return List.of(new ZipCopy.Out(name, router, true));
+        }
+        if (GADGET_LIBRARY.equals(name) && gadget != null) {
+            return List.of(new ZipCopy.Out(name, gadget, true));
+        }
         if (RedTidePatcher.LIB_ANOGS.equals(name) || RedTidePatcher.LIB_TERSAFE.equals(name)) {
             return List.of(new ZipCopy.Out(name, shield, true));
         }
@@ -206,6 +245,14 @@ final class LocalSdkApk {
     }
 
     static void rewrite(ZipFile source, File target, byte[] config, byte[] router, byte[] shield) throws IOException {
+        rewrite(source, target, config, router, shield, null);
+    }
+
+    static void rewrite(ZipFile source, File target, byte[] config, byte[] router, byte[] shield,
+                        byte[] gadget) throws IOException {
+        if (gadget != null && (router == null || source.getEntry(GADGET_LIBRARY) != null)) {
+            throw new IOException("Diagnostic Gadget requires a clean ARM64 split");
+        }
         if (config != null && source.getEntry(SDK_CONFIG) == null) throw new IOException("Base APK has no SDK configuration");
         if (router != null && (source.getEntry(NATIVE_MAIN) == null || source.getEntry(ORIGINAL_MAIN) != null)) {
             throw new IOException("Clean ARM64 game loader is required");
@@ -215,7 +262,7 @@ final class LocalSdkApk {
             throw new IOException("Clean anti-tamper libraries are required");
         }
         File file = new File(source.getName());
-        if (ZipCopy.rewrite(file, target, name -> edits(name, config, router, shield))) return;
+        if (ZipCopy.rewrite(file, target, name -> edits(name, config, router, shield, gadget))) return;
         byte[] buffer = new byte[64 * 1024];
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target.toPath()))) {
             var entries = source.entries();
@@ -252,6 +299,7 @@ final class LocalSdkApk {
                 output.closeEntry();
                 if (nativeMain) {
                     writeStored(output, NATIVE_MAIN, router);
+                    if (gadget != null) writeStored(output, GADGET_LIBRARY, gadget);
                 }
                 if (anogs) {
                     writeStored(output, RedTidePatcher.LIB_ANOGS, shield);
@@ -276,9 +324,15 @@ final class LocalSdkApk {
         output.closeEntry();
     }
 
-    private static List<ZipCopy.Out> edits(String name, byte[] config, byte[] router, byte[] shield) {
+    private static List<ZipCopy.Out> edits(String name, byte[] config, byte[] router, byte[] shield,
+                                           byte[] gadget) {
         if (config != null && SDK_CONFIG.equals(name)) return List.of(new ZipCopy.Out(name, config, false));
         if (router != null && NATIVE_MAIN.equals(name)) {
+            if (gadget != null) {
+                return List.of(new ZipCopy.Out(ORIGINAL_MAIN, null, true),
+                    new ZipCopy.Out(NATIVE_MAIN, router, true),
+                    new ZipCopy.Out(GADGET_LIBRARY, gadget, true));
+            }
             return List.of(new ZipCopy.Out(ORIGINAL_MAIN, null, true), new ZipCopy.Out(NATIVE_MAIN, router, true));
         }
         if (shield != null && RedTidePatcher.LIB_ANOGS.equals(name)) {

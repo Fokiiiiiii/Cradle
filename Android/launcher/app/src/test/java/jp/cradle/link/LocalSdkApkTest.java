@@ -152,6 +152,31 @@ public final class LocalSdkApkTest {
         assertThrows(IOException.class, () -> LocalSdkApk.refresh(original, second, updatedRouter, updatedShield));
     }
 
+    @Test
+    public void addsAndRefreshesDiagnosticGadgetOnce() throws Exception {
+        File original = files.newFile("gadget-original.apk");
+        File first = files.newFile("gadget-first.apk");
+        File second = files.newFile("gadget-second.apk");
+        File third = files.newFile("gadget-third.apk");
+        byte[] oldLoader = {1};
+        byte[] oldShield = {2};
+        byte[] gadget = {3, 4};
+        byte[] updatedGadget = {5, 6};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, LocalSdkApk.NATIVE_MAIN, oldLoader);
+            entry(zip, RedTidePatcher.LIB_ANOGS, oldShield);
+        }
+        LocalSdkApk.patch(original, first, false, new byte[]{7}, new byte[]{8}, gadget);
+        LocalSdkApk.refresh(first, second, new byte[]{9}, new byte[]{10}, updatedGadget);
+        LocalSdkApk.refresh(second, third, new byte[]{11}, new byte[]{12}, updatedGadget);
+        try (ZipFile patched = new ZipFile(third)) {
+            assertArrayEquals(oldLoader, read(patched, LocalSdkApk.ORIGINAL_MAIN));
+            assertArrayEquals(oldShield, read(patched, RedTidePatcher.LIB_ANOGS_ORIG));
+            assertArrayEquals(updatedGadget, read(patched, LocalSdkApk.GADGET_LIBRARY));
+            assertEquals(1, patched.stream().filter(e -> e.getName().equals(LocalSdkApk.GADGET_LIBRARY)).count());
+        }
+    }
+
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content);

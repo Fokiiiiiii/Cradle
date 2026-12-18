@@ -22,12 +22,12 @@ public final class GwpAsanManifestTest {
         byte[] source = manifest();
         byte[] changed = GwpAsanManifest.enable(source);
         ByteBuffer xml = ByteBuffer.wrap(changed).order(ByteOrder.LITTLE_ENDIAN);
-        assertEquals(0x01010616, xml.getInt(128 + 8 + 4));
-        assertEquals(2, xml.getInt(184 + 4));
-        assertEquals(1, xml.getInt(204 + 4));
-        assertEquals(0x10, changed[204 + 15] & 0xff);
-        assertEquals(1, xml.getInt(204 + 16));
-        assertEquals("gwpAsanMode", string(changed, 48 + 26));
+        assertEquals(0x0101000f, xml.getInt(128 + 8 + 4));
+        assertEquals(1, xml.getInt(184 + 4));
+        assertEquals(2, xml.getInt(204 + 4));
+        assertEquals(0x12, changed[184 + 15] & 0xff);
+        assertEquals(-1, xml.getInt(184 + 16));
+        assertEquals("debuggable", string(changed, 48 + 26));
         assertEquals("allowBackup", string(source, 48 + 26));
         assertEquals(0x010103af, xml.getInt(128 + 8 + 8));
     }
@@ -35,6 +35,19 @@ public final class GwpAsanManifestTest {
     @Test public void acceptsAlreadyEnabledManifest() throws Exception {
         byte[] once = GwpAsanManifest.enable(manifest());
         assertArrayEquals(once, GwpAsanManifest.enable(once));
+    }
+
+    @Test public void upgradesAlreadyGwpEnabledManifest() throws Exception {
+        byte[] source = manifest();
+        ByteBuffer xml = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN);
+        putString(xml, 74, "gwpAsanMode");
+        xml.putInt(140, 0x01010616);
+        byte[] backup = source.clone();
+        System.arraycopy(backup, 204, source, 184, 20);
+        System.arraycopy(backup, 184, source, 204, 20);
+        source[204 + 15] = 0x10;
+        xml.putInt(204 + 16, 1);
+        assertArrayEquals(GwpAsanManifest.enable(manifest()), GwpAsanManifest.enable(source));
     }
 
     @Test public void rewritesOnlyTheManifestZipEntry() throws Exception {
@@ -49,10 +62,10 @@ public final class GwpAsanManifestTest {
             out.write(unchanged);
             out.closeEntry();
         }
-        LocalSdkApk.enableGwpAsan(source, target);
+        LocalSdkApk.enableDebuggable(source, target);
         try (ZipFile zip = new ZipFile(target)) {
             try (var input = zip.getInputStream(zip.getEntry("AndroidManifest.xml"))) {
-                assertEquals("gwpAsanMode", string(input.readAllBytes(), 48 + 26));
+                assertEquals("debuggable", string(input.readAllBytes(), 48 + 26));
             }
             try (var input = zip.getInputStream(zip.getEntry("res/raw/data.bin"))) {
                 assertArrayEquals(unchanged, input.readAllBytes());

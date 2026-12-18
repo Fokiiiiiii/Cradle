@@ -5,8 +5,10 @@ import java.io.IOException;
 final class GwpAsanManifest {
     private static final int ALLOW_BACKUP = 0x01010280;
     private static final int GWP_ASAN = 0x01010616;
+    private static final int DEBUGGABLE = 0x0101000f;
     private static final String OLD_NAME = "allowBackup";
-    private static final String NEW_NAME = "gwpAsanMode";
+    private static final String GWP_NAME = "gwpAsanMode";
+    private static final String NEW_NAME = "debuggable";
 
     private GwpAsanManifest() { }
 
@@ -28,10 +30,13 @@ final class GwpAsanManifest {
         // shortcut: this diagnostic build accepts the game's UTF-16 AXML only; revise if its encoding changes.
         int applicationName = findString(xml, pool, poolSize, stringCount, stringsStart, "application");
         int backupName = findString(xml, pool, poolSize, stringCount, stringsStart, OLD_NAME);
-        int gwpName = findString(xml, pool, poolSize, stringCount, stringsStart, NEW_NAME);
-        if (applicationName < 0 || (backupName < 0) == (gwpName < 0)) throw invalid();
-        boolean enabled = gwpName >= 0;
-        int targetName = enabled ? gwpName : backupName;
+        int gwpName = findString(xml, pool, poolSize, stringCount, stringsStart, GWP_NAME);
+        int debugName = findString(xml, pool, poolSize, stringCount, stringsStart, NEW_NAME);
+        int states = (backupName >= 0 ? 1 : 0) + (gwpName >= 0 ? 1 : 0) + (debugName >= 0 ? 1 : 0);
+        if (applicationName < 0 || states != 1) throw invalid();
+        boolean enabled = debugName >= 0;
+        int targetName = enabled ? debugName : gwpName >= 0 ? gwpName : backupName;
+        int sourceId = enabled ? DEBUGGABLE : gwpName >= 0 ? GWP_ASAN : ALLOW_BACKUP;
 
         int map = pool + poolSize;
         if (u16(xml, map) != 0x180 || u16(xml, map + 2) != 8) throw invalid();
@@ -39,8 +44,7 @@ final class GwpAsanManifest {
         if (mapSize < 8 || map % 4 != 0 || (mapSize - 8) % 4 != 0 ||
             map + (long) mapSize > xml.length) throw invalid();
         int idCount = (mapSize - 8) / 4;
-        if (targetName >= idCount || u32(xml, map + 8 + targetName * 4) !=
-            (enabled ? GWP_ASAN : ALLOW_BACKUP)) throw invalid();
+        if (targetName >= idCount || u32(xml, map + 8 + targetName * 4) != sourceId) throw invalid();
 
         int appCount = 0;
         int attrStart = -1;
@@ -82,7 +86,7 @@ final class GwpAsanManifest {
                     if (elementName == applicationName) {
                         if (name < 0 || name >= idCount) throw invalid();
                         int id = u32(xml, map + 8 + name * 4);
-                        if (id < lastId || (id == GWP_ASAN && name != targetName)) throw invalid();
+                        if (id < lastId || ((id == GWP_ASAN || id == DEBUGGABLE) && name != targetName)) throw invalid();
                         lastId = id;
                     }
                 }
@@ -91,27 +95,30 @@ final class GwpAsanManifest {
         }
         if (appCount != 1 || target < 0 || u32(xml, target + 8) != -1 ||
             u16(xml, target + 12) != 8 ||
-            (xml[target + 15] & 0xff) != (enabled ? 0x10 : 0x12) ||
-            u32(xml, target + 16) != (enabled ? 1 : -1)) throw invalid();
+            (xml[target + 15] & 0xff) != (gwpName >= 0 ? 0x10 : 0x12) ||
+            u32(xml, target + 16) != (gwpName >= 0 ? 1 : -1)) throw invalid();
         if (enabled) return xml;
 
-        int nameAt = stringPosition(xml, pool, poolSize, stringsStart, backupName);
+        int nameAt = stringPosition(xml, pool, poolSize, stringsStart, targetName);
+        put16(xml, nameAt, NEW_NAME.length());
         for (int i = 0; i < NEW_NAME.length(); i++) {
             put16(xml, nameAt + 2 + 2 * i, NEW_NAME.charAt(i));
         }
-        put32(xml, map + 8 + backupName * 4, GWP_ASAN);
-        xml[target + 15] = 0x10;
-        put32(xml, target + 16, 1);
+        put16(xml, nameAt + 2 + 2 * NEW_NAME.length(), 0);
+        put32(xml, map + 8 + targetName * 4, DEBUGGABLE);
+        xml[target + 15] = 0x12;
+        put32(xml, target + 16, -1);
 
         byte[] attribute = new byte[20];
         System.arraycopy(xml, target, attribute, 0, 20);
         int insertion = attrIndex;
-        while (insertion + 1 < attrCount) {
-            int next = attrStart + (insertion + 1) * 20;
-            int name = u32(xml, next + 4);
-            if (name < 0 || name >= idCount || u32(xml, map + 8 + name * 4) >= GWP_ASAN) break;
-            System.arraycopy(xml, next, xml, attrStart + insertion * 20, 20);
-            insertion++;
+        while (insertion > 0) {
+            int previous = attrStart + (insertion - 1) * 20;
+            int name = u32(xml, previous + 4);
+            if (name < 0 || name >= idCount) throw invalid();
+            if (u32(xml, map + 8 + name * 4) <= DEBUGGABLE) break;
+            System.arraycopy(xml, previous, xml, attrStart + insertion * 20, 20);
+            insertion--;
         }
         System.arraycopy(attribute, 0, xml, attrStart + insertion * 20, 20);
         return xml;

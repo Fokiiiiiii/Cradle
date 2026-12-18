@@ -244,6 +244,33 @@ static uintptr_t fwd_sym(const char* name, uintptr_t a, uintptr_t b, uintptr_t c
     return fn ? fn(a, b, c, d, e, f) : 0;
 }
 
+static void load_diagnostic_gadget() {
+    char enabled[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.redtide.frida", enabled);
+    if (strcmp(enabled, "1") != 0) return;
+    Dl_info info{};
+    if (!dladdr(reinterpret_cast<void*>(&load_diagnostic_gadget), &info) || !info.dli_fname) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "Frida library path unavailable");
+        return;
+    }
+    char path[512];
+    strncpy(path, info.dli_fname, sizeof(path) - 1);
+    path[sizeof(path) - 1] = 0;
+    char* slash = strrchr(path, '/');
+    constexpr char name[] = "libfrida-gadget.so";
+    if (!slash || strlen(name) + 1 > sizeof(path) - static_cast<size_t>(slash + 1 - path)) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "Frida library path too long");
+        return;
+    }
+    strcpy(slash + 1, name);
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "loading diagnostic Frida Gadget");
+    if (!dlopen(path, RTLD_NOW | RTLD_LOCAL)) {
+        const char* error = dlerror();
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "Frida Gadget unavailable: %s",
+                            error ? error : "unknown");
+    }
+}
+
 }  // namespace
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
@@ -271,6 +298,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
             __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot start anort signal guard");
         }
     }
+    load_diagnostic_gadget();
     void* h = load_orig();
     if (!h) return JNI_VERSION_1_6;
     auto fn = reinterpret_cast<jint (*)(JavaVM*, void*)>(dlsym(h, "JNI_OnLoad"));

@@ -117,6 +117,8 @@ final class OfficialApkInstaller {
             var localKey = localPatch ? LocalSdkApk.key() : null;
             byte[] router = localPatch ? LocalSdkApk.router(context) : null;
             byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
+            byte[] gadget = localPatch && "JP".equals(ClientPackages.region(packageName))
+                ? LocalSdkApk.gadget(context) : null;
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);
@@ -170,8 +172,12 @@ final class OfficialApkInstaller {
                                 boolean nativeMain = LocalSdkApk.hasNativeMain(source);
                                 if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
                                 nativePatched |= nativeMain;
+                                if (nativeMain && gadget != null) {
+                                    FreeSpace.require(source.length() + 2L * gadget.length,
+                                        context.getCacheDir().getUsableSpace());
+                                }
                                 File input = source;
-                                boolean diagnosticBase = refresh && part.split().isEmpty()
+                                boolean diagnosticBase = part.split().isEmpty()
                                     && "JP".equals(ClientPackages.region(packageName));
                                 if (diagnosticBase && nativeMain) {
                                     throw new IOException("Diagnostic build expects a separate ARM64 split");
@@ -179,13 +185,23 @@ final class OfficialApkInstaller {
                                 if ((!refresh && part.split().isEmpty()) || nativeMain || diagnosticBase) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    if (diagnosticBase) {
-                                        LocalSdkApk.enableGwpAsan(source, patchedBase);
+                                    if (diagnosticBase && !refresh) {
+                                        FreeSpace.require(source.length() * 2, context.getCacheDir().getUsableSpace());
+                                        File prepared = File.createTempFile("local-base-", ".apk", context.getCacheDir());
+                                        try {
+                                            LocalSdkApk.patch(source, prepared, true, null);
+                                            LocalSdkApk.enableDebuggable(prepared, patchedBase);
+                                        } finally {
+                                            deleteWorkFile(prepared);
+                                        }
+                                    } else if (diagnosticBase) {
+                                        LocalSdkApk.enableDebuggable(source, patchedBase);
                                     } else if (refresh) {
-                                        LocalSdkApk.refresh(source, patchedBase, router, shield);
+                                        LocalSdkApk.refresh(source, patchedBase, router, shield, gadget);
                                     } else {
                                         LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
-                                            nativeMain ? router : null, nativeMain ? shield : null);
+                                            nativeMain ? router : null, nativeMain ? shield : null,
+                                            nativeMain ? gadget : null);
                                     }
                                     if (!(borrowed && source == selected)) deleteWorkFile(source);
                                     input = patchedBase;
@@ -434,7 +450,7 @@ final class OfficialApkInstaller {
         }
     }
 
-    private static String hexDigest(byte[] cert) throws GeneralSecurityException {
+    static String hexDigest(byte[] cert) throws GeneralSecurityException {
         StringBuilder hex = new StringBuilder(64);
         for (byte value : MessageDigest.getInstance("SHA-256").digest(cert)) {
             hex.append(String.format(Locale.ROOT, "%02x", value & 255));

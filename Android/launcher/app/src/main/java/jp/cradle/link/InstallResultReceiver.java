@@ -207,7 +207,15 @@ public final class InstallResultReceiver extends BroadcastReceiver {
             if (!recordConfirmation(context, id, confirm)) return;
             if (MainActivity.foreground) {
                 LogDetail.event("install", "install session " + id + ": showing the system confirmation now");
-                context.startActivity(confirm);
+                try {
+                    context.startActivity(confirm);
+                } catch (RuntimeException refused) {
+                    // A crash here ended the launcher mid-install (a vendor installer missing, or Android blocking the start
+                    // as the launcher left the screen): the notification still takes the user to the same question.
+                    LogDetail.event("install", "install session " + id + ": confirmation could not be shown (" + LogDetail.brief(refused)
+                        + "); posting a notification instead");
+                    notifyUser(context, confirmation);
+                }
             } else {
                 LogDetail.event("install", "install session " + id + ": launcher in background, posting a notification");
                 notifyUser(context, confirmation);
@@ -238,13 +246,19 @@ public final class InstallResultReceiver extends BroadcastReceiver {
             return;
         }
         LogDetail.event("install", "notifications " + (manager.areNotificationsEnabled() ? "enabled" : "DISABLED (the user will not see it)"));
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_installs), NotificationManager.IMPORTANCE_DEFAULT));
-        manager.notify(NOTIFICATION_ID, new Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Infinite Loop")
-            .setContentText(context.getString(R.string.notify_install_confirm))
-            .setContentIntent(confirmation)
-            .setAutoCancel(true)
-            .build());
+        try {
+            manager.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_installs), NotificationManager.IMPORTANCE_DEFAULT));
+            manager.notify(NOTIFICATION_ID, new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Infinite Loop")
+                .setContentText(context.getString(R.string.notify_install_confirm))
+                .setContentIntent(confirmation)
+                .setAutoCancel(true)
+                .build());
+        } catch (RuntimeException refused) {
+            // Some vendor builds refuse notifications with an exception instead of dropping them; the launcher shows the
+            // confirmation again when it is opened (resume), so nothing is lost.
+            LogDetail.event("install", "confirmation notification refused: " + LogDetail.brief(refused));
+        }
     }
 }

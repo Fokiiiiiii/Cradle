@@ -3715,7 +3715,18 @@ public final class MainActivity extends Activity {
         dialog.getWindow().setSoftInputMode(showKeyboard
             ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
             : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        dialog.show();
+        // A result that arrives as the screen closes (back pressed, task removed) must not open a window on it: that is a
+        // BadTokenException crash, or a leaked window.
+        if (isFinishing() || isDestroyed()) {
+            LauncherLog.event("ui", "dialog '" + named + "' not shown: the screen is closing");
+            return dialog;
+        }
+        try {
+            dialog.show();
+        } catch (android.view.WindowManager.BadTokenException closed) {
+            logThrowable("ui", "dialog '" + named + "' not shown: the screen's window is gone", closed);
+            return dialog;
+        }
         if (logged) LauncherLog.event("ui", "dialog '" + named + "' shown on " + screen);
         fitDialog(dialog);
         shownDialogs.add(new java.lang.ref.WeakReference<>(dialog));
@@ -5260,7 +5271,12 @@ public final class MainActivity extends Activity {
         getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("bootstrapOpened", true).apply();
         Toast.makeText(this, R.string.copied_paste, Toast.LENGTH_LONG).show();
         Intent termux = getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
-        if (termux != null) startActivity(termux);
+        try {
+            if (termux != null) startActivity(termux);
+        } catch (ActivityNotFoundException | SecurityException blocked) {
+            // Termux disabled or blocked by a vendor's app lock: the command is copied; the wizard's step stays to open it.
+            logThrowable("wizard", "Termux could not be opened after copying the command", blocked);
+        }
         refreshWizard();
     }
 
@@ -5348,7 +5364,13 @@ public final class MainActivity extends Activity {
         boolean notificationsNeeded = android.os.Build.VERSION.SDK_INT >= 33
             && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED;
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
-        Intent consent = vpnAnswered ? null : VpnService.prepare(this);
+        Intent consent;
+        try {
+            consent = vpnAnswered ? null : VpnService.prepare(this);
+        } catch (RuntimeException blocked) {
+            vpnBlocked(blocked, "at the PLAY tap");
+            return false;
+        }
         PlayGate.Step step = PlayGate.next(notificationsNeeded, setup.getBoolean("notificationsAsked", false),
             installed(clientPackage(selectedRegion())), consent != null, playQuestion != 0);
         switch (step) {
@@ -6987,14 +7009,39 @@ public final class MainActivity extends Activity {
             refreshWizard();
             return;
         }
-        Intent prepare = VpnService.prepare(this);
+        Intent prepare;
+        try {
+            prepare = VpnService.prepare(this);
+        } catch (RuntimeException blocked) {
+            vpnBlocked(blocked, "before the relay start");
+            return;
+        }
         LauncherLog.event("vpn", prepare != null ? "VPN consent needed: asking" : "VPN consent already given: starting relay");
         LogFlow.step(playFlow, prepare != null ? "asking for VPN consent" : "starting the relay VPN");
         if (prepare != null) {
-            startActivityForResult(prepare, VPN_REQUEST);
+            try {
+                startActivityForResult(prepare, VPN_REQUEST);
+            } catch (RuntimeException unavailable) {
+                // Some phones leave Android's VPN consent screen out, or a work profile blocks it.
+                vpnBlocked(unavailable, "opening the consent screen");
+            }
         } else {
             startRelayVpn();
         }
+    }
+
+    /**
+     * Android refused to let any VPN be asked for: VpnService.prepare throws IllegalStateException ("Unavailable in lockdown
+     * mode") while another app's always-on VPN blocks every other VPN, and a phone without the consent screen or a work
+     * profile's policy refuses too. Without this the PLAY tap crashed the launcher. The play stops with the VPN error,
+     * whose button opens the VPN settings where the other VPN is turned off.
+     */
+    private void vpnBlocked(RuntimeException error, String where) {
+        logThrowable("vpn", "VPN consent could not be asked " + where + " (another app's always-on VPN or a policy blocks it)", error);
+        playFlow = LogFlow.end(playFlow, "stopped: Android refused the VPN consent " + where);
+        playStep = 0;
+        reportError("VPN_DENIED", "VPN unavailable: " + ErrorHints.describe(error));
+        refreshWizard();
     }
 
     @Override

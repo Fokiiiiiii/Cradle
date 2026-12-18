@@ -293,6 +293,18 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void aVpnThatAndroidWillNotEvenAskForPointsToTheVpnSettings() {
+        // VpnService.prepare throws while another app's always-on VPN is in lockdown; the launcher reports that as
+        // VPN_DENIED with the exception, and the button opens the VPN settings where the other VPN is turned off.
+        String lockdown = "VPN unavailable: " + ErrorHints.describe(new IllegalStateException("Unavailable in lockdown mode"));
+        assertEquals("VPN unavailable: IllegalStateException: Unavailable in lockdown mode", lockdown);
+        assertEquals(R.string.err_vpn_denied, ErrorHints.messageFor("VPN_DENIED", lockdown));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("VPN_DENIED", lockdown));
+        String noScreen = "VPN unavailable: " + ErrorHints.describe(new RuntimeException("No Activity found to handle Intent"));
+        assertEquals(ErrorHints.Fix.VPN_SETTINGS, ErrorHints.fixFor("VPN_DENIED", noScreen));
+    }
+
+    @Test
     public void aStaleGameServerConnectionSaysToApplyTheModsAgainAndOpensThem() {
         String detail = "The applied game server connection does not match this game or server setting";
         assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", detail));

@@ -194,6 +194,8 @@
     <string name="diag_part_up">%1$s：執行中</string>
     <string name="diag_part_down">%1$s：已停止</string>
     <string name="diag_part_unknown">%1$s：檢查中…</string>
+    <string name="diag_card_local">本機伺服器</string>
+    <string name="diag_part_starting">%1$s：啟動中…</string>
     <string name="diag_next">下一步：%1$s</string>
     <string name="diag_next_update">請等待更新完成。</string>
     <string name="diag_next_setup">請點按「開始安裝」，然後依照指示操作。</string>
@@ -216,6 +218,7 @@
     <string name="custom_server">自訂伺服器</string>
     <string name="custom_server_note">開啟後，所選地區的登入會指向下方位址，只建立遊戲連線，不啟動本機的遊戲伺服器。預設關閉。</string>
     <string name="public_address_hint">http://host:port</string>
+    <string name="public_address_label">自訂伺服器位址</string>
     <string name="public_address_invalid">請輸入 https://host:port 或 http://[IPv6]:port 格式的位址。</string>
     <string name="public_address_not_saved">新位址無效，未儲存。</string>
     <string name="region">地區</string>
@@ -243,6 +246,11 @@
     <string name="account_status_creating">正在建立帳號…</string>
     <string name="account_status_deleting">正在刪除帳號…</string>
     <string name="account_status_changing">正在儲存變更…</string>
+    <string name="account_none">還沒有帳號</string>
+    <string name="account_in_use">使用中</string>
+    <string name="account_server_local">本機伺服器</string>
+    <string name="account_server_custom">自訂伺服器 · %1$s</string>
+    <string name="account_status_ready">點一下要使用的帳號。</string>
     <string name="account_start_to_switch">請啟動伺服器以切換帳號。</string>
     <string name="theme">主題</string>
     <string name="theme_system">跟隨裝置</string>
@@ -268,6 +276,9 @@
     <string name="ex_install">安裝與更新</string>
     <string name="ex_app">應用程式與診斷結果</string>
     <string name="ex_zip">建立 zip</string>
+    <string name="ex_writing">正在建立 zip…</string>
+    <string name="ex_steps">步驟</string>
+    <string name="ex_contents">zip 內容</string>
     <string name="ex_go">匯出為 zip</string>
     <string name="ex_where">儲存位置：Download/InfiniteLoop</string>
     <string name="ex_includes">所有記錄將打包為一個 zip。</string>
@@ -302,6 +313,7 @@
     <string name="un_failed">刪除失敗。請匯出記錄並傳送檔案。</string>
     <string name="cancel">取消</string>
     <string name="wiz_title">設定精靈</string>
+    <string name="wiz_step_of">第 %1$d 步，共 %2$d 步</string>
     <string name="wiz_seg_termux">Termux</string>
     <string name="wiz_seg_allow">授權</string>
     <string name="wiz_seg_paste">貼上</string>
@@ -309,6 +321,7 @@
     <string name="wiz_t_termux">安裝 Termux</string>
     <string name="wiz_t_allow">允許控制 Termux</string>
     <string name="wiz_t_paste">貼上指令</string>
+    <string name="wiz_command_label">要貼到 Termux 的指令</string>
     <string name="wiz_t_confirm">已經貼上了嗎？</string>
     <string name="wiz_t_install">正在安裝伺服器</string>
     <string name="wiz_t_install_failed">無法安裝伺服器</string>
@@ -388,6 +401,12 @@
     <string name="client_files_checked_at">上次檢查：%1$s</string>
     <string name="client_files_confirm">請再檢查一次，確認所有檔案都已齊全。</string>
     <string name="settings_game_connection">遊戲連線</string>
+    <string name="connection_local">登入連線到本機伺服器。</string>
+    <string name="connection_custom">登入連線到 %1$s。本機伺服器不會啟動。</string>
+    <string name="connection_custom_needs_address">請在下方輸入自訂伺服器位址。</string>
+    <string name="connection_proxy_invalid">外部連線代理無法使用，請在下方修改。</string>
+    <string name="connection_section_server">伺服器</string>
+    <string name="connection_section_network">網路</string>
     <string name="home_shortcut_add">釘選</string>
     <string name="home_shortcut_remove">取消釘選</string>
     <string name="home_shortcut_hint">右滑釘選或取消釘選</string>

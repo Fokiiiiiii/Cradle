@@ -194,6 +194,8 @@
     <string name="diag_part_up">%1$s：動作中</string>
     <string name="diag_part_down">%1$s：停止中</string>
     <string name="diag_part_unknown">%1$s：確認中…</string>
+    <string name="diag_card_local">このスマホのサーバー</string>
+    <string name="diag_part_starting">%1$s：起動中…</string>
     <string name="diag_next">次にすること：%1$s</string>
     <string name="diag_next_update">更新が終わるまでお待ちください。</string>
     <string name="diag_next_setup">「セットアップ」をタップし、表示される手順に従ってください。</string>
@@ -216,6 +218,7 @@
     <string name="custom_server">カスタムサーバー</string>
     <string name="custom_server_note">オンにすると、選んだ地域のログインを下のアドレスに向け、ゲーム接続だけを開始します。この端末のゲームサーバーは起動しません。初期設定はオフです。</string>
     <string name="public_address_hint">http://host:port</string>
+    <string name="public_address_label">カスタムサーバーのアドレス</string>
     <string name="public_address_invalid">https://host:port または http://[IPv6]:port の形式で入力してください。</string>
     <string name="public_address_not_saved">新しいアドレスは正しくないため、保存されませんでした。</string>
     <string name="region">地域</string>
@@ -243,6 +246,11 @@
     <string name="account_status_creating">アカウントを作成中…</string>
     <string name="account_status_deleting">アカウントを削除中…</string>
     <string name="account_status_changing">変更を保存中…</string>
+    <string name="account_none">アカウントはまだありません</string>
+    <string name="account_in_use">使用中</string>
+    <string name="account_server_local">このスマホのサーバー</string>
+    <string name="account_server_custom">カスタムサーバー · %1$s</string>
+    <string name="account_status_ready">使うアカウントをタップしてください。</string>
     <string name="account_start_to_switch">アカウントを切り替えるにはサーバーを起動してください。</string>
     <string name="theme">テーマ</string>
     <string name="theme_system">端末に合わせる</string>
@@ -268,6 +276,9 @@
     <string name="ex_install">インストールと更新</string>
     <string name="ex_app">アプリと診断結果</string>
     <string name="ex_zip">zip を作成</string>
+    <string name="ex_writing">zip を書き出し中…</string>
+    <string name="ex_steps">手順</string>
+    <string name="ex_contents">zip の中身</string>
     <string name="ex_go">zip に書き出す</string>
     <string name="ex_where">保存先：Download/InfiniteLoop</string>
     <string name="ex_includes">すべてのログを 1 つの zip にまとめます。</string>
@@ -302,6 +313,7 @@
     <string name="un_failed">削除に失敗しました。ログを書き出してファイルを送ってください。</string>
     <string name="cancel">キャンセル</string>
     <string name="wiz_title">セットアップ</string>
+    <string name="wiz_step_of">ステップ %1$d / %2$d</string>
     <string name="wiz_seg_termux">Termux</string>
     <string name="wiz_seg_allow">許可</string>
     <string name="wiz_seg_paste">貼り付け</string>
@@ -309,6 +321,7 @@
     <string name="wiz_t_termux">Termux をインストール</string>
     <string name="wiz_t_allow">Termux の操作を許可</string>
     <string name="wiz_t_paste">コマンドを貼り付け</string>
+    <string name="wiz_command_label">Termux に貼り付けるコマンド</string>
     <string name="wiz_t_confirm">貼り付けましたか？</string>
     <string name="wiz_t_install">サーバーをインストール中</string>
     <string name="wiz_t_install_failed">サーバーをインストールできませんでした</string>
@@ -388,6 +401,12 @@
     <string name="client_files_checked_at">最終確認: %1$s</string>
     <string name="client_files_confirm">すべてのファイルが揃ったか、もう一度確認してください。</string>
     <string name="settings_game_connection">ゲームの接続</string>
+    <string name="connection_local">ログインはこのスマホのサーバーにつながります。</string>
+    <string name="connection_custom">ログインは %1$s につながります。このスマホのサーバーは起動しません。</string>
+    <string name="connection_custom_needs_address">下にカスタムサーバーのアドレスを入力してください。</string>
+    <string name="connection_proxy_invalid">外部通信用プロキシが使えません。下で直してください。</string>
+    <string name="connection_section_server">サーバー</string>
+    <string name="connection_section_network">ネットワーク</string>
     <string name="home_shortcut_add">ピン留め</string>
     <string name="home_shortcut_remove">外す</string>
     <string name="home_shortcut_hint">右にスワイプすると、最初の画面にピン留め・解除できます。</string>

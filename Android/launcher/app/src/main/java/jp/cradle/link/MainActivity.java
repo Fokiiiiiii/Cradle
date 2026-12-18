@@ -995,6 +995,8 @@ public final class MainActivity extends Activity {
             .add(installed(TERMUX_PACKAGE)).add(packageDisabled(TERMUX_PACKAGE))
             // The selected game's build (its version shows on the home, settings, MOD and game screens) and the custom server.
             .add(selectedGameBuild()).add(customServer()).add(getSharedPreferences("public-server", MODE_PRIVATE).getString("address", ""))
+            // The game connection card names the outbound proxy (or that it cannot be used).
+            .add(outboundProxy())
             .toString();
     }
 
@@ -1024,9 +1026,11 @@ public final class MainActivity extends Activity {
         if (errorText == null || !ScreenErrors.shared(screen.name(), addressError)) return;
         LinearLayout box = w.column();
         box.setPadding(w.dp(20), w.dp(14), w.dp(20), w.dp(14));
-        TextView error = w.paragraph(errorText, pal.bad);
-        box.addView(error);
-        addErrorFix(box, error);
+        // The same status line as the screens' cards: a dot in the problem colour, the message, its fix right under it.
+        TextView error = w.addStatusLine(box, toneColor(StatusTone.BAD), errorText, pal.bad, 0);
+        LinearLayout fixes = w.statusDetails();
+        box.addView(fixes);
+        addStatusFix(fixes, error);
         content.addView(box);
         content.addView(w.divider());
     }
@@ -1286,65 +1290,78 @@ public final class MainActivity extends Activity {
 
     private void renderWizard() {
         content.addView(w.topBar(getString(R.string.wiz_title), true, null, null, null, null));
-        boolean installing = updatePhase != Phase.IDLE;
-        int index;
+        WizardView.State state = new WizardView.State();
+        state.base = wizardBase;
+        state.step = wizardStep;
+        state.finished = setupFinished;
+        state.installing = updatePhase != Phase.IDLE;
+        state.failed = setupFailed;
+        state.deviceUnsupported = errorText != null && errorText.startsWith(getString(R.string.err_device_abi));
+        state.dependencyBusy = dependencyBusy;
+        state.canInstallApp = canInstallAppUpdate();
+        state.distributionLoading = distributionLoading;
+        state.error = errorText != null;
+        WizardView view = WizardView.of(state);
+        LogDetail.changed("setup", "wizard-view", view.title + " " + view.primary + " " + view.primaryEnabled,
+            "Setup screen: " + view.title + ", step " + view.stepNumber + ", main button " + view.primary
+            + (view.primaryEnabled ? "" : " (disabled)"));
         int titleRes;
         CharSequence hint;
-        int currentState = UiKit.STATE_NOW;
-        switch (wizardBase) {
-            case TERMUX_MISSING: index = 0; titleRes = R.string.wiz_t_termux; hint = getString(R.string.step_termux_missing_hint); break;
-            case TERMUX_PERMISSION: index = 1; titleRes = R.string.wiz_t_allow; hint = getString(R.string.step_termux_permission_hint); break;
-            case TERMUX_BOOTSTRAP: index = 2; titleRes = R.string.wiz_t_paste; hint = getString(R.string.step_termux_bootstrap_hint); break;
-            case TERMUX_CONFIRM: index = 2; titleRes = R.string.wiz_t_confirm; hint = getString(R.string.step_termux_confirm_hint); break;
-            case RUNTIME: index = 3; titleRes = R.string.wiz_t_server; hint = getString(R.string.step_runtime_hint); break;
-            default: index = 4; titleRes = R.string.wiz_t_noclient; hint = getString(R.string.step_no_client_hint); break;
+        switch (view.title) {
+            case TERMUX: titleRes = R.string.wiz_t_termux; hint = getString(R.string.step_termux_missing_hint); break;
+            case ALLOW: titleRes = R.string.wiz_t_allow; hint = getString(R.string.step_termux_permission_hint); break;
+            case PASTE: titleRes = R.string.wiz_t_paste; hint = getString(R.string.step_termux_bootstrap_hint); break;
+            case CONFIRM: titleRes = R.string.wiz_t_confirm; hint = getString(R.string.step_termux_confirm_hint); break;
+            case SERVER: titleRes = R.string.wiz_t_server; hint = getString(R.string.step_runtime_hint); break;
+            case READY: titleRes = R.string.wiz_t_ready; hint = getString(R.string.step_play_hint); break;
+            case INSTALLING:
+                titleRes = R.string.wiz_t_install;
+                hint = updatePhase == Phase.INSTALLING ? updateDetail : getString(R.string.checking_server);
+                break;
+            case FAILED: titleRes = R.string.wiz_t_install_failed; hint = errorText == null ? "" : errorText; break;
+            default: titleRes = R.string.wiz_t_noclient; hint = getString(R.string.step_no_client_hint); break;
         }
-        boolean failedView = false;
-        if (setupFinished) {
-            index = 4;
-            titleRes = R.string.wiz_t_ready;
-            hint = getString(R.string.step_play_hint);
-        } else if (installing) {
-            index = 3;
-            titleRes = R.string.wiz_t_install;
-            hint = updatePhase == Phase.INSTALLING ? updateDetail : getString(R.string.checking_server);
-            currentState = UiKit.STATE_BOOT;
-        } else if (setupFailed) {
-            index = 3;
-            // This is the first install: "update failed" would name something the player never started.
-            titleRes = R.string.wiz_t_install_failed;
-            hint = errorText == null ? "" : errorText;
-            currentState = UiKit.STATE_BAD;
-            failedView = true;
+        boolean failedView = view.title == WizardView.Title.FAILED;
+
+        // One card: which step this is, what it is called, what to do (or what went wrong), and the steps so far.
+        UiKit.Band band = w.card();
+        if (view.stepNumber > 0) band.addView(w.caption(getString(R.string.wiz_step_of, view.stepNumber, WizardView.STEPS)));
+        band.addView(w.headline(getString(titleRes)), w.params(Widgets.MATCH, Widgets.WRAP, view.stepNumber > 0 ? 6 : 8, 0));
+        TextView hintView;
+        LinearLayout failure = null;
+        if (failedView) {
+            // What failed, as every screen's status line says it; its fix sits right under it.
+            hintView = w.addStatusLine(band, toneColor(StatusTone.BAD), hint, pal.bad, 14);
+            failure = w.statusDetails();
+            band.addView(failure);
+        } else {
+            hintView = w.paragraph(hint, pal.sub);
+            band.addView(hintView, w.params(Widgets.MATCH, Widgets.WRAP, 10, 0));
         }
-        UiKit.Band band = new UiKit.Band(this, pal);
-        band.setPadding(w.dp(20), w.dp(26), w.dp(20), w.dp(40));
-        band.addView(w.headline(getString(titleRes)));
-        TextView hintView = w.paragraph(hint, failedView ? pal.bad : pal.sub);
         if (updatePhase == Phase.INSTALLING) runtimeDetail = hintView;
-        band.addView(hintView, w.params(Widgets.MATCH, Widgets.WRAP, 10, 0));
         UiKit.Chain chain = new UiKit.Chain(this, pal);
         if (updatePhase == Phase.INSTALLING) runtimeChain = chain;
         String[] names = {getString(R.string.wiz_seg_termux), getString(R.string.wiz_seg_allow), getString(R.string.wiz_seg_paste), getString(R.string.wiz_seg_server)};
-        int[] states = new int[4];
-        for (int segment = 0; segment < 4; segment++) {
-            states[segment] = segment < index ? UiKit.STATE_UP : segment == index ? currentState : UiKit.STATE_OFF;
+        int currentState = view.current == StatusTone.WORKING ? UiKit.STATE_BOOT : view.current == StatusTone.BAD ? UiKit.STATE_BAD : UiKit.STATE_NOW;
+        int[] states = new int[WizardView.STEPS];
+        for (int segment = 0; segment < WizardView.STEPS; segment++) {
+            states[segment] = segment < view.segment ? UiKit.STATE_UP : segment == view.segment ? currentState : UiKit.STATE_OFF;
         }
-        float[] fills = {-1f, -1f, -1f, installing && updatePhase == Phase.INSTALLING ? updateFraction : -1f};
+        float[] fills = {-1f, -1f, -1f, view.phases && updatePhase == Phase.INSTALLING ? updateFraction : -1f};
         chain.set(names, states, fills);
-        band.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 22, 0));
-        content.addView(band, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
+        band.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 20, 0));
+        content.addView(band, w.cardParams());
 
-        LinearLayout body = padded(14);
-        if (installing) {
+        LinearLayout body = padded(16);
+        if (view.phases) {
             runtimePhases = body;
             String[] phases = {getString(R.string.wiz_ph_prepare), getString(R.string.wiz_ph_ubuntu), getString(R.string.wiz_ph_system),
                 getString(R.string.wiz_ph_python), getString(R.string.wiz_ph_deploy)};
             for (int phase = 0; phase < phases.length; phase++) {
-                int state = installPhase < 0 ? UiKit.STATE_OFF : phase < installPhase ? UiKit.STATE_UP : phase == installPhase ? UiKit.STATE_BOOT : UiKit.STATE_OFF;
-                body.addView(phaseRow(phases[phase], state));
+                int phaseState = installPhase < 0 ? UiKit.STATE_OFF : phase < installPhase ? UiKit.STATE_UP : phase == installPhase ? UiKit.STATE_BOOT : UiKit.STATE_OFF;
+                body.addView(phaseRow(phases[phase], phaseState));
             }
-        } else if (setupFinished) {
+        } else if (view.primary == WizardView.Primary.GET_STARTED) {
             body.addView(w.wide(UiKit.PRIMARY, getString(R.string.wiz_start), () -> {
                 setupFinished = false;
                 notice = null;
@@ -1354,11 +1371,10 @@ public final class MainActivity extends Activity {
                 // The same path as the home PLAY button, so the player does not have to press PLAY again.
                 if (home.playsOnGetStarted() && screen == Screen.MAIN && !fullScreenWizard) onPrimary();
             }));
-        } else if (setupFailed) {
+        } else if (failedView) {
             // The fix the message names (Free up space, Fix in Termux, Allow...), and a long press copies the error.
-            addErrorFix(body, hintView);
-            // A phone that cannot run the server gets no "Try again": it would only fail the same way.
-            if (errorText == null || !errorText.startsWith(getString(R.string.err_device_abi))) {
+            addStatusFix(failure, hintView);
+            if (view.primary == WizardView.Primary.RETRY) {
                 body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), () -> {
                     setupFailed = false;
                     errorText = null;
@@ -1367,10 +1383,12 @@ public final class MainActivity extends Activity {
             }
             body.addView(w.wide(UiKit.OUTLINE, getString(R.string.export_logs), () -> go(Screen.EXPORT)));
         } else {
-            if (wizardBase == SetupFlow.Step.TERMUX_BOOTSTRAP) {
+            if (view.command) {
                 TextView command = w.mono(SetupFlow.BOOTSTRAP_COMMAND, 11, pal.sub);
                 command.setPadding(w.dp(12), w.dp(10), w.dp(12), w.dp(10));
                 command.setBackground(UiKit.rect(pal.tonal, w.dp(pal.asc ? 2 : 6), 0, 0));
+                // The button copies it; TalkBack says what the box is instead of spelling out the command.
+                command.setContentDescription(getString(R.string.wiz_command_label));
                 body.addView(command, w.params(Widgets.MATCH, Widgets.WRAP, 0, 14));
             }
             boolean checking = wizardStep == SetupFlow.Step.CHECKING;
@@ -1380,22 +1398,20 @@ public final class MainActivity extends Activity {
                 : stripNumber(getString(wizardStep.labelRes));
             Button primary = w.wide(UiKit.PRIMARY, label, this::onWizard);
             if (dependencyBusy) dependencyButton = primary;
-            // While a check runs the button says so and takes no second tap; its answer moves the wizard on.
-            // BUSY (a start or an update runs) has nothing to press: greyed out, never a button that does nothing.
-            primary.setEnabled(!dependencyBusy && !checking && wizardStep != SetupFlow.Step.BUSY && (wizardStep != SetupFlow.Step.TERMUX_MISSING || canInstallAppUpdate())
-                && !(wizardStep == SetupFlow.Step.NO_CLIENT && distributionLoading));
+            primary.setEnabled(view.primaryEnabled);
             body.addView(primary);
-            if (dependencyBusy) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
-            else if (errorText != null) {
+            if (view.dependencyBar) body.addView(thinBar("dependency", dependencyFraction), w.params(Widgets.MATCH, w.dp(6), 0, 10));
+            else if (view.stepError) {
                 // A failed download or permission step says why right under the button that retries it.
-                TextView error = w.paragraph(errorText, pal.bad);
-                body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
-                addErrorFix(body, error);
+                TextView error = w.addStatusLine(body, toneColor(StatusTone.BAD), errorText, pal.bad, 6);
+                LinearLayout fixes = w.statusDetails();
+                body.addView(fixes);
+                addStatusFix(fixes, error);
             }
-            if (wizardBase == SetupFlow.Step.TERMUX_CONFIRM) {
-                body.addView(w.wide(UiKit.OUTLINE, getString(R.string.wiz_recopy), this::copyBootstrap));
+            if (view.recopy) {
+                body.addView(w.wide(UiKit.OUTLINE, getString(R.string.wiz_recopy), this::copyBootstrap), w.params(Widgets.MATCH, Widgets.WRAP, 6, 10));
             }
-            if (!dependencyBusy) {
+            if (view.skip) {
                 Button skip = w.button(UiKit.LINK, getString(R.string.skip_setup), () -> {
                     if (wizardBase == SetupFlow.Step.NO_CLIENT) noClientDismissed = true;
                     else getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("setupSkipped", true).apply();
@@ -1408,7 +1424,7 @@ public final class MainActivity extends Activity {
             }
         }
         // Every setup screen can send its logs, not only the failed install: a stuck step is reported from where it is.
-        if (!failedView) {
+        if (!view.exportButton) {
             Button export = w.button(UiKit.LINK, getString(R.string.export_logs), () -> go(Screen.EXPORT));
             export.setTextSize(13);
             export.setTextColor(pal.sub);
@@ -1418,6 +1434,22 @@ public final class MainActivity extends Activity {
             body.addView(export, exportParams);
         }
         content.addView(body);
+    }
+
+    /**
+     * The current error's fix under a status line (in a card, or under a button): addErrorFix gives its button a bottom
+     * margin for a list, so here it sits right under the message instead.
+     */
+    private void addStatusFix(LinearLayout lines, TextView status) {
+        // addErrorFix speaks a new error once; a live region on the rebuilt line would speak it again.
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+        int before = lines.getChildCount();
+        addErrorFix(lines, status);
+        if (lines.getChildCount() > before && lines.getChildAt(before) instanceof Button) {
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) lines.getChildAt(before).getLayoutParams();
+            params.topMargin = w.dp(10);
+            params.bottomMargin = 0;
+        }
     }
 
     private static String stripNumber(String label) {
@@ -2838,6 +2870,32 @@ public final class MainActivity extends Activity {
 
     private void renderRegion() {
         addSubScreenBar(getString(R.string.settings_game_connection));
+        SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean("enabled", false);
+        String proxy = outboundProxy();
+        String origin = customAddress();
+        ConnectionView view = ConnectionView.of(enabled, origin != null, proxy != null);
+        LogDetail.changed("connection", "connection-view", view.status.name(), "Game connection screen: " + view.status);
+
+        // One card: the game PLAY opens and where its login goes; the choices below change it.
+        UiKit.Band card = w.card();
+        RegionProfile shown = selectedRegion();
+        card.addView(gameHeader(shown, gameInfo(clientPackage(shown))));
+        String where;
+        switch (view.status) {
+            case CUSTOM: where = getString(R.string.connection_custom, origin); break;
+            case CUSTOM_ADDRESS: where = getString(R.string.connection_custom_needs_address); break;
+            case PROXY_INVALID: where = getString(R.string.connection_proxy_invalid); break;
+            default: where = getString(R.string.connection_local); break;
+        }
+        w.addStatusLine(card, toneColor(view.tone), where, view.tone == StatusTone.BAD ? pal.bad : pal.ink, 18);
+        if (proxy != null && !proxy.isEmpty()) {
+            LinearLayout lines = w.statusDetails();
+            card.addView(lines);
+            w.statusDetail(lines, getString(R.string.outbound_proxy) + " · " + proxy, pal.sub);
+        }
+        content.addView(card, w.cardParams());
+
         content.addView(w.section(getString(R.string.region)));
         content.addView(w.divider());
         // Each region says whether its game is on the phone, so picking one without it is not a surprise.
@@ -2850,13 +2908,14 @@ public final class MainActivity extends Activity {
                 index == selectedRegionIndex, () -> chooseRegion(position)));
             content.addView(w.divider());
         }
-        SharedPreferences prefs = getSharedPreferences("public-server", MODE_PRIVATE);
-        boolean enabled = prefs.getBoolean("enabled", false);
-        LinearLayout body = padded(18);
+        content.addView(w.section(getString(R.string.connection_section_server)));
+        content.addView(w.divider());
+        LinearLayout body = padded(14);
         EditText address = accountField(getString(R.string.public_address_hint));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         address.setText(typedAddress());
+        address.setId(View.generateViewId());
         TextView hint = w.paragraph(getString(R.string.public_address_invalid), pal.bad);
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         address.addTextChangedListener(new android.text.TextWatcher() {
@@ -2868,16 +2927,20 @@ public final class MainActivity extends Activity {
                 hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
             }
         });
-        address.setOnEditorActionListener((view, action, event) -> {
-            if (view == addressField) commitAddress();
+        address.setOnEditorActionListener((field, action, event) -> {
+            if (field == addressField) commitAddress();
             return false;
         });
-        address.setOnFocusChangeListener((view, focused) -> {
-            if (!focused && view == addressField) commitAddress();
+        address.setOnFocusChangeListener((field, focused) -> {
+            if (!focused && field == addressField) commitAddress();
         });
         addressField = address;
         content.addView(w.toggleRow(getString(R.string.custom_server), getString(R.string.custom_server_note), enabled, this::setCustomServer));
         content.addView(w.divider());
+        // The field's own label: its hint disappears once something is typed, and TalkBack reads the label with it.
+        TextView label = w.caption(getString(R.string.public_address_label));
+        label.setLabelFor(address.getId());
+        body.addView(label, w.params(Widgets.MATCH, Widgets.WRAP, 0, 6));
         body.addView(address);
         hint.setVisibility(addressHintShown() ? View.VISIBLE : View.GONE);
         body.addView(hint, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
@@ -2885,12 +2948,14 @@ public final class MainActivity extends Activity {
         // at the top of the screen with its fix button.
         content.addView(body);
         content.addView(w.divider());
-        String proxy = outboundProxy();
+        content.addView(w.section(getString(R.string.connection_section_network)));
+        content.addView(w.divider());
         String status = proxy == null ? getString(R.string.outbound_proxy_invalid)
             : proxy.isEmpty() ? getString(R.string.outbound_direct) : proxy;
         content.addView(w.row(getString(R.string.outbound_proxy), status,
             proxy == null ? pal.bad : pal.sub, w.chevronBox(), this::showOutboundProxyDialog));
         content.addView(w.divider());
+        content.addView(w.space(24));
     }
 
     private void setCustomServer(boolean checked) {
@@ -2921,23 +2986,52 @@ public final class MainActivity extends Activity {
 
     private void renderAccount() {
         addSubScreenBar(getString(R.string.set_account));
-        content.addView(w.section(getString(R.string.player)));
         boolean databaseUp = runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null;
         AccountScreen state = accountScreen(databaseUp);
         AccountGuard.Delete deletion = accountDeletion();
         boolean canDelete = deletion == AccountGuard.Delete.ALLOWED && !state.busy;
-        addAccountStatus(state);
+        // With the local server stopped, adding an account starts it: the database comes up with it.
+        boolean startable = !databaseUp && !customServer() && !servicesReady();
+        AccountView view = AccountView.of(state, databaseUp, customServer(), startDeadline != 0, startable);
+        LogDetail.changed("account", "account-view", view.status + " " + state.status + " " + view.primary,
+            "Account screen: " + view.status + " (" + state.status + "), main button " + view.primary);
+
+        // One card: the account in use, which server keeps it, and what the list can do now.
+        UiKit.Band card = w.card();
+        int selected = playerNames.indexOf(playerCurrent);
+        String current = selected >= 0 && selected < playerLabels.size() ? playerLabels.get(selected) : null;
+        card.addView(w.cardTitle(current != null ? current : getString(R.string.account_none)));
+        String server = customServer() ? getString(R.string.account_server_custom,
+            getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "").trim())
+            : getString(R.string.account_server_local);
+        card.addView(w.caption(current != null ? getString(R.string.account_in_use) + " · " + server : server),
+            w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        addAccountStatus(card, view, state);
+        content.addView(card, w.cardParams());
+
+        // The one main button: start the server when that is what the list waits for.
+        LinearLayout body = padded(16);
+        if (view.primary == AccountView.Primary.START_SERVER) {
+            boolean idle = startDeadline == 0 && updatePhase == Phase.IDLE && !maintenanceRequested && !accountChanging && !accountDeleting;
+            Button start = w.wide(UiKit.PRIMARY, getString(startDeadline != 0 ? (stopping ? R.string.stopping : R.string.starting)
+                : R.string.start_server), this::startServerForAccounts);
+            start.setEnabled(idle);
+            body.addView(start);
+        }
+        if (body.getChildCount() > 0) content.addView(body);
+
+        content.addView(w.section(getString(R.string.player)));
         SwipeRow.Group group = new SwipeRow.Group();
         content.addView(w.divider());
         for (int index = 0; index < playerNames.size(); index++) {
             String name = playerNames.get(index);
             String label = playerLabels.get(index);
-            boolean current = name.equals(playerCurrent);
+            boolean isCurrent = name.equals(playerCurrent);
             // A row switches only while the server's database answers; otherwise the status line says what to do.
-            LinearLayout row = w.radioRow(label, null, current, current || !state.rowsEnabled ? null : () -> selectPlayer(name));
-            if (!current && !state.rowsEnabled) w.disabled(row);
+            LinearLayout row = w.radioRow(label, null, isCurrent, isCurrent || !state.rowsEnabled ? null : () -> selectPlayer(name));
+            if (!isCurrent && !state.rowsEnabled) w.disabled(row);
             // The account in use cannot be deleted, so its row neither slides nor reacts to a long press.
-            content.addView(current || !canDelete ? row
+            content.addView(isCurrent || !canDelete ? row
                 : new SwipeRow(this, pal, w, row, getString(R.string.un_delete), group, () -> confirmDeleteAccount(name, label)));
             content.addView(w.divider());
         }
@@ -2948,7 +3042,6 @@ public final class MainActivity extends Activity {
             content.addView(why);
             content.addView(w.divider());
         }
-        int selected = playerNames.indexOf(playerCurrent);
         if (databaseUp && selected >= 0) {
             LinearLayout edit = w.row(getString(R.string.account_edit), playerCurrent, pal.sub, w.chevronBox(), !state.rowsEnabled ? null : () -> {
                 if (!accountChanging && !playerSyncing && !maintenanceRequested) {
@@ -2959,37 +3052,19 @@ public final class MainActivity extends Activity {
             content.addView(edit);
             content.addView(w.divider());
         }
-        // With the local server stopped, adding an account starts it: the database comes up with it.
-        boolean startable = !databaseUp && !customServer() && !servicesReady();
-        if (customServer()) {
-            // Another server keeps its own accounts: nothing here can add one, so no row pretends it can.
-            LinearLayout remote = padded(10);
-            remote.addView(w.paragraph(getString(R.string.account_remote_managed), pal.sub));
-            content.addView(remote);
-        } else {
+        // Another server keeps its own accounts: nothing here can add one, so no row pretends it can (the card says so).
+        if (!customServer()) {
             boolean addable = !state.busy && (databaseUp || startable);
-            LinearLayout add = w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub, null,
-                !addable ? null : () -> {
+            LinearLayout add = w.row(getString(R.string.account_add), databaseUp ? null : getString(R.string.account_needs_server), pal.sub,
+                null, !addable ? null : () -> {
                     if (databaseUp) showAddAccountDialog();
                     else if (startable) startServerForAccounts();
                 });
             if (!addable) w.disabled(add);
             content.addView(add);
+            content.addView(w.divider());
         }
-        content.addView(w.divider());
-        LinearLayout body = padded(14);
-        // The new account is in the list now: say so here too, not only on the home screen.
-        if (notice != null && notice.equals(getString(R.string.account_created_select))) {
-            body.addView(w.paragraph(notice, pal.ink));
-        }
-        if (startable) {
-            boolean idle = startDeadline == 0 && updatePhase == Phase.IDLE && !maintenanceRequested && !accountChanging && !accountDeleting;
-            Button start = w.wide(UiKit.PRIMARY, getString(startDeadline != 0 ? (stopping ? R.string.stopping : R.string.starting)
-                : R.string.start_server), this::startServerForAccounts);
-            start.setEnabled(idle);
-            body.addView(start, w.params(Widgets.MATCH, Widgets.WRAP, body.getChildCount() > 0 ? 12 : 0, 0));
-        }
-        if (body.getChildCount() > 0) content.addView(body);
+        content.addView(w.space(24));
     }
 
     private AccountScreen accountScreen(boolean databaseUp) {
@@ -2999,8 +3074,11 @@ public final class MainActivity extends Activity {
             creating, accountChanging, databaseUp, customServer(), startDeadline != 0, playerNames.size() > 1);
     }
 
-    /** What the account screen is waiting for, in one line with a slim progress bar while it waits. */
-    private void addAccountStatus(AccountScreen state) {
+    /**
+     * The account card's status: what runs (with a slim progress bar while it waits) or what the list can do now, and
+     * under it a just-created account's note.
+     */
+    private void addAccountStatus(LinearLayout card, AccountView view, AccountScreen state) {
         int message;
         switch (state.status) {
             case LOADING: message = R.string.account_status_loading; break;
@@ -3008,21 +3086,26 @@ public final class MainActivity extends Activity {
             case CREATING: message = R.string.account_status_creating; break;
             case DELETING: message = R.string.account_status_deleting; break;
             case CHANGING: message = R.string.account_status_changing; break;
-            case START_TO_SWITCH: message = R.string.account_start_to_switch; break;
-            default: return;
+            default:
+                switch (view.status) {
+                    case REMOTE: message = R.string.account_remote_managed; break;
+                    case STARTING: message = stopping ? R.string.stopping : R.string.starting; break;
+                    case READY: message = R.string.account_status_ready; break;
+                    case START_TO_SWITCH: message = R.string.account_start_to_switch; break;
+                    default: message = R.string.account_needs_server; break;
+                }
         }
-        LinearLayout box = w.column();
-        box.setPadding(w.dp(20), w.dp(4), w.dp(20), w.dp(12));
-        TextView line = w.paragraph(getString(message), state.busy ? pal.ink : pal.sub);
-        line.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        box.addView(line);
+        w.addStatusLine(card, toneColor(view.tone), getString(message), pal.ink, 18);
+        LinearLayout lines = w.statusDetails();
+        card.addView(lines);
         if (state.busy) {
             android.widget.ProgressBar progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setIndeterminate(true);
             progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            box.addView(progress, w.params(Widgets.MATCH, w.dp(4), 8, 0));
+            lines.addView(progress, w.params(Widgets.MATCH, w.dp(4), 10, 0));
         }
-        content.addView(box);
+        // The new account is in the list now: say so here too, not only on the home screen.
+        if (notice != null && notice.equals(getString(R.string.account_created_select))) w.statusDetail(lines, notice, pal.ink);
     }
 
     /** The main screen's Start Server, from the account screen. */
@@ -3477,17 +3560,35 @@ public final class MainActivity extends Activity {
 
     private void renderDiagnostics() {
         addSubScreenBar(getString(R.string.diagnostics));
+        // One card: which server this is, its state as the home screen says it, and each of its parts.
+        UiKit.Band card = w.card();
+        boolean custom = customServer();
+        card.addView(w.cardTitle(getString(custom ? R.string.custom_server : R.string.diag_card_local)));
+        String where = custom ? getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "").trim() : currentVersion();
+        if (!where.isEmpty()) card.addView(w.caption(where), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        StatusTone tone = SummaryTone.server(updatePhase != Phase.IDLE || startDeadline != 0, lastTimedOut, onlineServices < 0,
+            servicesReady(), onlineServices > 0 && !remoteStopped());
+        w.addStatusLine(card, toneColor(tone), getString(headlineRes()), tone == StatusTone.BAD ? pal.bad : pal.ink, 18);
+        LinearLayout parts = w.statusDetails();
         String[] names = chainNames();
+        boolean starting = startDeadline != 0 && !stopping;
         for (int group = 0; group < names.length; group++) {
-            content.addView(w.divider());
-            boolean up = groupUp(group);
-            TextView status = w.text(onlineServices < 0 ? "…" : getString(up ? R.string.svc_up : R.string.svc_down), 13, up ? pal.up : pal.sub);
-            status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            content.addView(w.row(names[group], null, pal.sub, status, null));
+            DiagnosticsView.Part part = DiagnosticsView.part(onlineServices >= 0, groupUp(group), starting, lastTimedOut);
+            int words;
+            switch (part) {
+                case CHECKING: words = R.string.diag_part_unknown; break;
+                case UP: words = R.string.diag_part_up; break;
+                case STARTING: words = R.string.diag_part_starting; break;
+                default: words = R.string.diag_part_down; break;
+            }
+            w.addFactLine(parts, toneColor(DiagnosticsView.tone(part)), getString(words, names[group]));
         }
-        content.addView(w.divider());
-        LinearLayout body = padded(18);
-        body.addView(w.wide(UiKit.OUTLINE, getString(R.string.run_diag), () -> {
+        card.addView(parts, w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        content.addView(card, w.cardParams());
+
+        // The one main button: run the checks and say the next step; stopping the server is the quieter second.
+        LinearLayout body = padded(16);
+        body.addView(w.wide(UiKit.PRIMARY, getString(R.string.run_diag), () -> {
             checkServices();
             showDiagnosticsSummary();
         }));
@@ -3497,9 +3598,14 @@ public final class MainActivity extends Activity {
         }
         content.addView(body);
         content.addView(w.divider());
+        // The logs to send to whoever helps, and removing everything: quieter rows under the checks.
+        content.addView(w.row(getString(R.string.export_logs), null, pal.sub, w.iconBox(UiKit.Icon.TRAY, pal.sub),
+            () -> go(Screen.EXPORT)));
+        content.addView(w.divider());
         content.addView(w.row(getString(R.string.set_uninstall), null, pal.sub, w.chevronBox(),
             () -> go(Screen.UNINSTALL)));
         content.addView(w.divider());
+        content.addView(w.space(24));
     }
 
     /** What works, what does not and the one next step, in plain words; the English details go to the exported logs. */
@@ -3568,25 +3674,54 @@ public final class MainActivity extends Activity {
 
     private void renderExport() {
         addSubScreenBar(getString(R.string.ex_title));
-        if (exportPhase == 2 && exportResult != null) {
-            UiKit.Band band = new UiKit.Band(this, pal);
-            band.setPadding(w.dp(20), w.dp(26), w.dp(20), w.dp(40));
-            band.addView(w.headline(getString(R.string.ex_done)));
-            band.addView(w.mono(exportResult.name, 12, pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 14, 0));
-            if (exportResult.failures > 0) band.addView(w.text(getString(R.string.ex_partial, exportResult.failures), 13, pal.sub));
-            band.addView(w.text(LogZip.size(exportResult.size) + " · Download/InfiniteLoop", 13, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
-            // Many errors say "send the file": this says to whom.
-            band.addView(w.paragraph(getString(R.string.ex_send_hint), pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
-            content.addView(band, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
-            LinearLayout body = padded(14);
-            body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_share), this::shareZip));
-            body.addView(w.wide(UiKit.OUTLINE, getString(R.string.ex_open), () -> openFolder("Download/InfiniteLoop")));
-            content.addView(body);
-            return;
+        boolean written = exportResult != null;
+        ExportView view = ExportView.of(exportPhase, exportStep, written, written ? exportResult.failures : 0);
+        LogDetail.changed("export", "export-view", view.status + " " + view.primary,
+            "Export screen: " + view.status + ", main button " + view.primary);
+
+        // One card: what the export does now (or did), with the written zip's name, size and where it went.
+        UiKit.Band card = w.card();
+        String title;
+        switch (view.status) {
+            case COLLECTING: title = getString(R.string.collecting_log); break;
+            case WRITING: title = getString(R.string.ex_writing); break;
+            case FAILED: title = getString(R.string.ex_failed); break;
+            case DONE: case PARTIAL: title = getString(R.string.ex_done); break;
+            default: title = getString(R.string.ex_includes); break;
         }
+        w.addStatusLine(card, toneColor(view.tone), title, view.tone == StatusTone.BAD ? pal.bad : pal.ink, 0);
+        LinearLayout lines = w.statusDetails();
+        card.addView(lines);
+        if (view.status == ExportView.Status.DONE || view.status == ExportView.Status.PARTIAL) {
+            TextView name = w.mono(exportResult.name, 12, pal.ink);
+            lines.addView(name, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
+            w.statusDetail(lines, LogZip.size(exportResult.size) + " · Download/InfiniteLoop", pal.sub);
+            if (view.status == ExportView.Status.PARTIAL) w.statusDetail(lines, getString(R.string.ex_partial, exportResult.failures), toneColor(StatusTone.ATTENTION));
+            // Many errors say "send the file": this says to whom.
+            w.statusDetail(lines, getString(R.string.ex_send_hint), pal.ink);
+        } else if (view.status == ExportView.Status.READY) {
+            w.statusDetail(lines, getString(R.string.ex_where), pal.sub);
+        }
+        content.addView(card, w.cardParams());
+
+        // The one main button for the phase; nothing to press while the zip is written.
+        LinearLayout body = padded(16);
+        switch (view.primary) {
+            case WRITE: body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_go), this::startExport)); break;
+            case RETRY: body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), this::startExport)); break;
+            case SHARE:
+                body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_share), this::shareZip));
+                body.addView(w.wide(UiKit.OUTLINE, getString(R.string.ex_open), () -> openFolder("Download/InfiniteLoop")));
+                break;
+            default: break;
+        }
+        if (body.getChildCount() > 0) content.addView(body);
+
         String[] names = {getString(R.string.ex_client), getString(R.string.ex_server), getString(R.string.ex_install), getString(R.string.ex_app)};
-        if (exportPhase == 1 || exportPhase == 3) {
+        if (view.steps) {
+            // The steps of a running or failed export, each with its mark (the failed one in the problem colour).
             String[] steps = {names[0], names[1], names[2], names[3], getString(R.string.ex_zip)};
+            content.addView(w.section(getString(R.string.ex_steps)));
             content.addView(w.divider());
             for (int row = 0; row < steps.length; row++) {
                 int state = exportPhase == 3 && row == exportStep ? UiKit.STATE_BAD
@@ -3596,28 +3731,17 @@ public final class MainActivity extends Activity {
                 content.addView(line);
                 content.addView(w.divider());
             }
-            LinearLayout body = padded(14);
-            if (exportPhase == 1 && exportStep == 0) body.addView(w.paragraph(getString(R.string.collecting_log), pal.sub));
-            if (exportPhase == 3) {
-                body.addView(w.paragraph(getString(R.string.ex_failed), pal.bad));
-                body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_retry), this::startExport), w.params(Widgets.MATCH, Widgets.WRAP, 14, 0));
-            }
-            content.addView(body);
-            return;
-        }
-        TextView lead = w.paragraph(getString(R.string.ex_includes), pal.sub);
-        lead.setPadding(w.dp(20), w.dp(8), w.dp(20), w.dp(14));
-        content.addView(lead);
-        content.addView(w.divider());
-        for (int row = 0; row < names.length; row++) {
-            String size = exportSizes != null && row > 0 ? LogZip.size(exportSizes[row - 1]) : "";
-            content.addView(w.row(names[row], null, pal.sub, w.mono(size, 12, pal.sub), null));
+        } else if (view.status == ExportView.Status.READY) {
+            // What goes into the zip, with each part's size once it is known.
+            content.addView(w.section(getString(R.string.ex_contents)));
             content.addView(w.divider());
+            for (int row = 0; row < names.length; row++) {
+                String size = exportSizes != null && row > 0 ? LogZip.size(exportSizes[row - 1]) : "";
+                content.addView(w.row(names[row], null, pal.sub, w.mono(size, 12, pal.sub), null));
+                content.addView(w.divider());
+            }
         }
-        LinearLayout body = padded(18);
-        body.addView(w.wide(UiKit.PRIMARY, getString(R.string.ex_go), this::startExport));
-        body.addView(w.paragraph(getString(R.string.ex_where), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
-        content.addView(body);
+        content.addView(w.space(24));
     }
 
     private void renderUninstall() {

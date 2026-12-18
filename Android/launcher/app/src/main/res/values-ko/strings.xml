@@ -194,6 +194,8 @@
     <string name="diag_part_up">%1$s: 실행 중</string>
     <string name="diag_part_down">%1$s: 중지됨</string>
     <string name="diag_part_unknown">%1$s: 확인 중…</string>
+    <string name="diag_card_local">이 휴대폰의 서버</string>
+    <string name="diag_part_starting">%1$s: 시작 중…</string>
     <string name="diag_next">다음 할 일: %1$s</string>
     <string name="diag_next_update">업데이트가 끝날 때까지 기다려 주세요.</string>
     <string name="diag_next_setup">설치하기를 탭하고 안내에 따라 주세요.</string>
@@ -216,6 +218,7 @@
     <string name="custom_server">사용자 지정 서버</string>
     <string name="custom_server_note">켜면 선택한 지역의 로그인을 아래 주소로 연결하고 게임 연결만 시작합니다. 이 휴대폰의 게임 서버는 시작되지 않습니다. 기본값은 끔입니다.</string>
     <string name="public_address_hint">http://host:port</string>
+    <string name="public_address_label">사용자 지정 서버 주소</string>
     <string name="public_address_invalid">https://host:port 또는 http://[IPv6]:port 형식으로 입력하세요.</string>
     <string name="public_address_not_saved">새 주소가 올바르지 않아 저장되지 않았습니다.</string>
     <string name="region">지역</string>
@@ -243,6 +246,11 @@
     <string name="account_status_creating">계정을 만드는 중…</string>
     <string name="account_status_deleting">계정을 삭제하는 중…</string>
     <string name="account_status_changing">변경 사항을 저장하는 중…</string>
+    <string name="account_none">아직 계정이 없습니다</string>
+    <string name="account_in_use">사용 중</string>
+    <string name="account_server_local">이 휴대폰의 서버</string>
+    <string name="account_server_custom">사용자 지정 서버 · %1$s</string>
+    <string name="account_status_ready">사용할 계정을 탭하세요.</string>
     <string name="account_start_to_switch">계정을 바꾸려면 서버를 시작하세요.</string>
     <string name="theme">테마</string>
     <string name="theme_system">기기 설정에 따르기</string>
@@ -268,6 +276,9 @@
     <string name="ex_install">설치 및 업데이트</string>
     <string name="ex_app">앱 및 진단 결과</string>
     <string name="ex_zip">zip 만들기</string>
+    <string name="ex_writing">zip 만드는 중…</string>
+    <string name="ex_steps">단계</string>
+    <string name="ex_contents">zip에 들어가는 것</string>
     <string name="ex_go">zip으로 내보내기</string>
     <string name="ex_where">저장 위치: Download/InfiniteLoop</string>
     <string name="ex_includes">모든 로그를 하나의 zip으로 묶습니다.</string>
@@ -302,6 +313,7 @@
     <string name="un_failed">삭제하지 못했습니다. 로그를 내보내 파일을 보내 주세요.</string>
     <string name="cancel">취소</string>
     <string name="wiz_title">설정</string>
+    <string name="wiz_step_of">%2$d단계 중 %1$d단계</string>
     <string name="wiz_seg_termux">Termux</string>
     <string name="wiz_seg_allow">허용</string>
     <string name="wiz_seg_paste">붙여넣기</string>
@@ -309,6 +321,7 @@
     <string name="wiz_t_termux">Termux 설치</string>
     <string name="wiz_t_allow">Termux 제어 허용</string>
     <string name="wiz_t_paste">명령어 붙여넣기</string>
+    <string name="wiz_command_label">Termux에 붙여넣을 명령어</string>
     <string name="wiz_t_confirm">붙여넣었나요?</string>
     <string name="wiz_t_install">서버 설치 중</string>
     <string name="wiz_t_install_failed">서버를 설치하지 못했습니다</string>
@@ -388,6 +401,12 @@
     <string name="client_files_checked_at">마지막 확인: %1$s</string>
     <string name="client_files_confirm">모든 파일이 갖춰졌는지 다시 확인하세요.</string>
     <string name="settings_game_connection">게임 연결</string>
+    <string name="connection_local">이 휴대폰의 서버로 로그인합니다.</string>
+    <string name="connection_custom">%1$s(으)로 로그인합니다. 이 휴대폰의 서버는 시작하지 않습니다.</string>
+    <string name="connection_custom_needs_address">아래에 사용자 지정 서버 주소를 입력하세요.</string>
+    <string name="connection_proxy_invalid">외부 연결 프록시를 사용할 수 없습니다. 아래에서 고치세요.</string>
+    <string name="connection_section_server">서버</string>
+    <string name="connection_section_network">네트워크</string>
     <string name="home_shortcut_add">고정</string>
     <string name="home_shortcut_remove">해제</string>
     <string name="home_shortcut_hint">오른쪽으로 밀어 고정 또는 해제</string>

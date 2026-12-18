@@ -205,6 +205,8 @@
     <string name="diag_part_up">%1$s: running</string>
     <string name="diag_part_down">%1$s: stopped</string>
     <string name="diag_part_unknown">%1$s: checking…</string>
+    <string name="diag_card_local">Server on this phone</string>
+    <string name="diag_part_starting">%1$s: starting…</string>
     <string name="diag_next">Next: %1$s</string>
     <string name="diag_next_update">Wait for the update to finish.</string>
     <string name="diag_next_setup">Tap Set up and follow the steps.</string>
@@ -227,6 +229,7 @@
     <string name="custom_server">Custom server</string>
     <string name="custom_server_note">When on, the selected region’s login goes to the address below and only the game connection starts. The game server on this phone does not start. Off by default.</string>
     <string name="public_address_hint">http://host:port</string>
+    <string name="public_address_label">Custom server address</string>
     <string name="public_address_invalid">Enter an address such as https://host:port or http://[IPv6]:port.</string>
     <string name="public_address_not_saved">The new address wasn\'t saved because it isn\'t valid.</string>
     <string name="region">Region</string>
@@ -254,6 +257,11 @@
     <string name="account_status_creating">Creating the account…</string>
     <string name="account_status_deleting">Deleting the account…</string>
     <string name="account_status_changing">Saving the change…</string>
+    <string name="account_none">No account yet</string>
+    <string name="account_in_use">In use</string>
+    <string name="account_server_local">On this phone\'s server</string>
+    <string name="account_server_custom">Custom server · %1$s</string>
+    <string name="account_status_ready">Tap an account to use it.</string>
     <string name="account_start_to_switch">Start the server to switch accounts.</string>
     <string name="theme">Theme</string>
     <string name="theme_system">Follow device</string>
@@ -279,6 +287,9 @@
     <string name="ex_install">Install and update</string>
     <string name="ex_app">App and diagnostics</string>
     <string name="ex_zip">Create zip</string>
+    <string name="ex_writing">Writing the zip…</string>
+    <string name="ex_steps">Steps</string>
+    <string name="ex_contents">In the zip</string>
     <string name="ex_go">Write to zip</string>
     <string name="ex_where">Saved to Download/InfiniteLoop</string>
     <string name="ex_includes">Everything below goes into one zip.</string>
@@ -313,6 +324,7 @@
     <string name="un_failed">Deleting failed. Export the logs and send the file.</string>
     <string name="cancel">Cancel</string>
     <string name="wiz_title">Setup</string>
+    <string name="wiz_step_of">Step %1$d of %2$d</string>
     <string name="wiz_seg_termux">Termux</string>
     <string name="wiz_seg_allow">Allow</string>
     <string name="wiz_seg_paste">Paste</string>
@@ -320,6 +332,7 @@
     <string name="wiz_t_termux">Install Termux</string>
     <string name="wiz_t_allow">Allow Termux control</string>
     <string name="wiz_t_paste">Paste the command</string>
+    <string name="wiz_command_label">The command to paste in Termux</string>
     <string name="wiz_t_confirm">Did you paste it?</string>
     <string name="wiz_t_install">Installing the server</string>
     <string name="wiz_t_install_failed">The server could not be installed</string>
@@ -388,6 +401,12 @@
     <string name="client_files_checked_at">Last checked: %1$s</string>
     <string name="client_files_confirm">Check again to make sure every file is in place.</string>
     <string name="settings_game_connection">Game connection</string>
+    <string name="connection_local">Login goes to the server on this phone.</string>
+    <string name="connection_custom">Login goes to %1$s. The server on this phone does not start.</string>
+    <string name="connection_custom_needs_address">Enter the custom server\'s address below.</string>
+    <string name="connection_proxy_invalid">The outbound proxy can\'t be used. Fix it below.</string>
+    <string name="connection_section_server">Server</string>
+    <string name="connection_section_network">Network</string>
     <string name="home_shortcut_add">Pin</string>
     <string name="home_shortcut_remove">Unpin</string>
     <string name="home_shortcut_hint">Swipe right to pin or unpin.</string>

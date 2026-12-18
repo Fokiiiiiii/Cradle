@@ -200,6 +200,8 @@
     <string name="diag_part_up">%1$s：运行中</string>
     <string name="diag_part_down">%1$s：已停止</string>
     <string name="diag_part_unknown">%1$s：检查中…</string>
+    <string name="diag_card_local">本机服务器</string>
+    <string name="diag_part_starting">%1$s：启动中…</string>
     <string name="diag_next">下一步：%1$s</string>
     <string name="diag_next_update">请等待更新完成。</string>
     <string name="diag_next_setup">请点按“开始安装”，然后按提示操作。</string>
@@ -222,6 +224,7 @@
     <string name="custom_server">自定义服务器</string>
     <string name="custom_server_note">开启后，所选地区的登录将指向下方地址，只建立游戏连接，不启动本机的游戏服务器。默认关闭。</string>
     <string name="public_address_hint">http://host:port</string>
+    <string name="public_address_label">自定义服务器地址</string>
     <string name="public_address_invalid">请输入 https://host:port 或 http://[IPv6]:port 格式的地址。</string>
     <string name="public_address_not_saved">新地址无效，未保存。</string>
     <string name="region">地区</string>
@@ -249,6 +252,11 @@
     <string name="account_status_creating">正在创建账号…</string>
     <string name="account_status_deleting">正在删除账号…</string>
     <string name="account_status_changing">正在保存更改…</string>
+    <string name="account_none">还没有账号</string>
+    <string name="account_in_use">使用中</string>
+    <string name="account_server_local">本机服务器</string>
+    <string name="account_server_custom">自定义服务器 · %1$s</string>
+    <string name="account_status_ready">点按要使用的账号。</string>
     <string name="account_start_to_switch">请启动服务器以切换账号。</string>
     <string name="theme">主题</string>
     <string name="theme_system">跟随设备</string>
@@ -274,6 +282,9 @@
     <string name="ex_install">安装与更新</string>
     <string name="ex_app">应用与诊断结果</string>
     <string name="ex_zip">生成 zip</string>
+    <string name="ex_writing">正在生成 zip…</string>
+    <string name="ex_steps">步骤</string>
+    <string name="ex_contents">zip 中包含</string>
     <string name="ex_go">导出为 zip</string>
     <string name="ex_where">保存位置：Download/InfiniteLoop</string>
     <string name="ex_includes">所有日志将打包为一个 zip。</string>
@@ -308,6 +319,7 @@
     <string name="un_failed">删除失败。请导出日志并发送文件。</string>
     <string name="cancel">取消</string>
     <string name="wiz_title">设置向导</string>
+    <string name="wiz_step_of">第 %1$d 步，共 %2$d 步</string>
     <string name="wiz_seg_termux">Termux</string>
     <string name="wiz_seg_allow">授权</string>
     <string name="wiz_seg_paste">粘贴</string>
@@ -315,6 +327,7 @@
     <string name="wiz_t_termux">安装 Termux</string>
     <string name="wiz_t_allow">允许控制 Termux</string>
     <string name="wiz_t_paste">粘贴命令</string>
+    <string name="wiz_command_label">要粘贴到 Termux 的命令</string>
     <string name="wiz_t_confirm">已经粘贴了吗？</string>
     <string name="wiz_t_install">正在安装服务器</string>
     <string name="wiz_t_install_failed">无法安装服务器</string>
@@ -394,6 +407,12 @@
     <string name="client_files_checked_at">上次检查：%1$s</string>
     <string name="client_files_confirm">请再检查一次，确认所有文件都已齐全。</string>
     <string name="settings_game_connection">游戏连接</string>
+    <string name="connection_local">登录连接到本机服务器。</string>
+    <string name="connection_custom">登录连接到 %1$s。本机服务器不会启动。</string>
+    <string name="connection_custom_needs_address">请在下方输入自定义服务器地址。</string>
+    <string name="connection_proxy_invalid">外部连接代理无法使用，请在下方修改。</string>
+    <string name="connection_section_server">服务器</string>
+    <string name="connection_section_network">网络</string>
     <string name="home_shortcut_add">固定</string>
     <string name="home_shortcut_remove">取消固定</string>
     <string name="home_shortcut_hint">右滑固定或取消固定</string>

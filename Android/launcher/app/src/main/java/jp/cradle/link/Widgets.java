@@ -289,6 +289,37 @@ final class Widgets {
         return params(MATCH, WRAP, 8, 0);
     }
 
+    /** A card's title: what the card is about (an account, the server), in the display face and a heading for TalkBack. */
+    TextView cardTitle(CharSequence value) {
+        TextView view = text(value, 20, palette.ink);
+        view.setTypeface(UiKit.display(palette));
+        view.setLineSpacing(0, 1.1f);
+        view.setAccessibilityHeading(true);
+        return view;
+    }
+
+    /**
+     * A short fact under a card's status line (a server part and its state): a small dot in its tone and the words,
+     * lined up with the status text and read by TalkBack as one item.
+     */
+    LinearLayout addFactLine(LinearLayout parent, int dotColor, CharSequence value) {
+        LinearLayout line = new LinearLayout(context);
+        line.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams dotParams = params(dp(8), dp(8));
+        dotParams.topMargin = dp(6);
+        dotParams.rightMargin = dp(10);
+        View mark = dot(dotColor);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        line.addView(mark, dotParams);
+        TextView words = text(value, 14, palette.ink);
+        words.setLineSpacing(0, 1.2f);
+        LinearLayout.LayoutParams wordsParams = params(0, WRAP);
+        wordsParams.weight = 1;
+        line.addView(words, wordsParams);
+        parent.addView(line, params(MATCH, WRAP, 8, 0));
+        return line;
+    }
+
     /** A card's small line saying which game or version it is about. */
     TextView caption(CharSequence value) {
         TextView view = text(value, 13, palette.sub);

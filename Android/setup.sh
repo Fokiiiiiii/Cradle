@@ -1992,7 +1992,7 @@ case ${1:-} in
         install -m 0700 "$0" "$stage/setup.sh"
         install -m 0700 "$script_dir/runtime/"{modctl.py,clientcdn.py,moddetect-aarch64,outbound_proxy.py} "$stage/runtime/"
         install -m 0700 "$script_dir/runtime/rish/rish" "$stage/rish/"
-        install -m 0600 "$script_dir/runtime/rish/"{rish_shizuku.dex,LICENSE} "$stage/rish/"
+        install -m 0400 "$script_dir/runtime/rish/"{rish_shizuku.dex,LICENSE} "$stage/rish/"
         install -m 0700 "$script_dir/pgr_gm_bundle.py" "$stage/builder/"
         install -m 0600 "$script_dir/pgr_bundles.py" "$stage/builder/"
         install -m 0700 "$script_dir/pgr_prerelease.py" "$stage/builder/"

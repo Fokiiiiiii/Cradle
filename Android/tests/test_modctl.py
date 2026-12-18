@@ -1606,6 +1606,68 @@ class RealDeviceRouteTests(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         self.assertRegex(result.stdout, r"^CRADLE_DIAG step: shell uid [0-9]+ .*" + str(self.target) + r"=[0-9]+:[0-9]+/[0-7]+/8 .*missing=absent")
 
+    def test_discover_names_a_scan_that_outlasts_rish_and_bounds_the_detector(self):
+        client = Mock()
+        client.run.side_effect = RuntimeError("rish timed out after 900s; stdout: ''; stderr: ''")
+        with self.assertRaises(RuntimeError) as raised:
+            modctl.discover_bundle(client, "script")
+        # Not "rish timed out", which the launcher reads as Shizuku not running.
+        self.assertEqual(modctl.SCAN_TIMEOUT, str(raised.exception))
+        self.assertNotIn("rish", str(raised.exception))
+        self.assertIn("apply MODs again", str(raised.exception))
+        script = detector_script(PACKAGE, "0" * 64)
+        self.assertIn(f"CRADLE_DETECT_BUDGET={modctl.DETECT_BUDGET} '", script)
+        self.assertLess(modctl.DETECT_BUDGET + 120, modctl.DISCOVER_TIMEOUT)
+
+    def missing_index(self, package: str, *, data: dict | None = None, pm: str | None = None, ls: str | None = None) -> str:
+        """Runs the detector script for `package` against a fake shared storage with no index for it: `data` names the other
+        builds that have one; `pm` and `ls` replace those commands. Returns the detector's reason."""
+        with tempfile.TemporaryDirectory() as directory:
+            storage = Path(directory) / "data"
+            for build in data or ():
+                matrix = storage / build / "files" / "document" / "matrix"
+                matrix.mkdir(parents=True)
+                (matrix / "index").write_bytes(b"index")
+            tools = Path(directory) / "bin"
+            tools.mkdir()
+            for name, body in (("pm", pm), ("ls", ls)):
+                if body is not None:
+                    (tools / name).write_text("#!/bin/sh\n" + body)
+                    (tools / name).chmod(0o755)
+            script = detector_script(package, "0" * 64).replace("/sdcard/Android/data/", f"{storage}/")
+            env = dict(os.environ, PATH=f"{tools}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False, env=env)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn(modctl.DIAG + "discover: ", result.stdout)
+            with self.assertRaises(RuntimeError) as raised:
+                detected_bundle(result.stdout)
+            return str(raised.exception)
+
+    def test_a_missing_index_says_where_the_game_data_is(self):
+        jp, play_jp, en = "com.kurogame.punishing.grayraven.jp", "com.herogame.gplay.punishing.grayraven.jp", "com.kurogame.punishing.grayraven.en"
+        self.assertIn(modctl.NO_INDEX, self.missing_index(jp))
+        # Another build of the same region holds the data: name it.
+        reason = self.missing_index(jp, data={play_jp, en})
+        self.assertIn(modctl.NO_INDEX_OTHER_COPY + ": " + play_jp, reason)
+        # Only another region's game has data.
+        self.assertIn(modctl.NO_INDEX_OTHER_REGION + ": " + en, self.missing_index(jp, data={en}))
+        # The game is installed for another Android user (work profile, second space, app clone), which this shell cannot see.
+        users = ("if [ \"$1 $2\" = 'list users' ]; then printf 'Users:\\n\\tUserInfo{0:Owner:c13} running\\n"
+                 "\\tUserInfo{999:XSpace:801010}\\n'; exit 0; fi\n"
+                 f"if [ \"$1 $2 $3 $4\" = 'path --user 999 {jp}' ]; then echo package:/data/app/x/base.apk; exit 0; fi\nexit 1\n")
+        reason = self.missing_index(jp, data={en}, pm=users)
+        self.assertIn(modctl.NO_INDEX_OTHER_USER + " (user 999)", reason)
+        # Every one of them still starts with the reason the launcher already knows (nothing changed in the game).
+        for text in (modctl.NO_INDEX_OTHER_COPY, modctl.NO_INDEX_OTHER_USER, modctl.NO_INDEX_OTHER_REGION):
+            self.assertTrue(text.startswith("game resource index is missing; "), text)
+        self.assertTrue(all(modctl.PACKAGE.fullmatch(build) for build in modctl.GAME_BUILDS))
+        self.assertEqual(24, len(set(modctl.GAME_BUILDS)))
+
+    def test_a_refused_game_folder_is_not_called_a_missing_download(self):
+        reason = self.missing_index(PACKAGE, ls="echo \"ls: $3: Permission denied\" >&2; exit 1\n")
+        self.assertIn(modctl.NO_INDEX_ACCESS, reason)
+        self.assertNotIn("finish the game download", reason)
+
     def test_discover_allows_a_slow_first_scan(self):
         client = Mock()
         client.run.return_value = "e6b53fac297abd1a.uab"

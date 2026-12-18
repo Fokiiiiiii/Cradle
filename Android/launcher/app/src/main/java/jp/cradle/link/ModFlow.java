@@ -59,7 +59,10 @@ final class ModFlow {
         // modctl: rish never reached Shizuku, so no command ran ("unavailable" is printed only for that).
         "\"unavailable\": true",
         // modctl discover: the game still runs, or its resource index is missing.
-        "close pgr before changing mods", "game resource index is missing"};
+        "close pgr before changing mods", "game resource index is missing",
+        // moddetect only reads the game's files: refused access, an index it cannot read, a scan that ran out of time.
+        "cannot be read by shizuku", "format this mod checker does not know", "checking the game files takes long",
+        "checking the game files took longer", "the game is still downloading or updating"};
 
     /**
      * Whether a failed MOD command's output proves that it stopped before it changed the game's files, so that the gate

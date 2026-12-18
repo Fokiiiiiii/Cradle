@@ -7,7 +7,10 @@ package jp.cradle.link;
  * reboot that clock starts again, and a deadline further ahead than its whole timeout counts as passed.
  */
 final class BusyDeadline {
-    /** A MOD build and apply: the longest seen take a few minutes; this leaves a wide margin. */
+    /**
+     * A MOD build and apply: the longest seen take a few minutes; this leaves a wide margin. While the screen shows, a run
+     * that Termux lost is noticed much sooner by asking Termux ({@link ModLiveness}); this is the end for everything else.
+     */
     static final long MOD_MS = 30 * 60_000L;
     /** Client files: from the last progress that moved, since a large download can run much longer than any fixed limit. */
     static final long CLIENT_FILES_MS = 30 * 60_000L;

@@ -26,6 +26,7 @@
     <string name="mod_wait_game_files">ゲームファイルを確認・更新中です。終わるとMODを適用できます。</string>
     <string name="mod_wait_game_install">ゲームをインストール中です。終わるとMODを適用できます。</string>
     <string name="mod_wait_other">別の処理を実行中です。終わるとMODを適用できます。</string>
+    <string name="mod_termux_silent">Termuxが応答していません。閉じている可能性があります。Termuxを開いてから、ここに戻ってください。</string>
     <string name="mod_wait_region">MODを変更中です。終わってから地域を変更してください。</string>
     <string name="install_shizuku">Shizukuをインストール（MODに必要）</string>
     <string name="export_logs">ログを書き出す</string>
@@ -95,6 +96,7 @@
     <string name="err_mod_server">サーバーがまだ一度も起動されていません。「サーバーを起動」をタップし、起動が終わったらMODを適用してください。</string>
     <string name="err_mod_gate">MODを適用した後に、ゲームまたはサーバー設定が変わりました。MODをもう一度適用してから遊んでください。</string>
     <string name="err_mod_gate_unfinished">前回のMODの変更が最後まで終わっていません。MODをもう一度適用するか元に戻してから遊んでください。</string>
+    <string name="err_mod_interrupted">Termuxが閉じたため、MODの変更が途中で止まりました。もう一度試してください。</string>
     <string name="err_mod_client">ゲームがインストールされていません。「ゲームを入手」をタップしてください。</string>
     <string name="err_update_failed">サーバーの更新に失敗しました。通信状況を確認してもう一度試すか、ログを書き出してファイルを送ってください。</string>
     <string name="err_install_failed">サーバーをインストールできませんでした。通信状況を確認してから「もう一度試す」をタップしてください。もう一度失敗した場合は「ログを書き出す」をタップしてファイルを送ってください。</string>

@@ -97,11 +97,15 @@ public final class MainActivity extends Activity {
     private static final String SETUP_PATH = "/data/data/com.termux/files/home/.local/share/infinite-loop/setup.sh";
     private static final String UNINSTALL_ACTION = "jp.cradle.link.UNINSTALL_RESULT";
     private static final String MOD_RESULT_ACTION = "jp.cradle.link.MOD_RESULT";
+    /** The answer to `setup.sh mod-alive`, asked while a MOD command's own answer is awaited; see {@link ModLiveness}. */
+    private static final String MOD_ALIVE_ACTION = "jp.cradle.link.MOD_ALIVE";
     /** Deadlines (elapsedRealtime) of the Termux commands that hold a button busy; see {@link BusyDeadline}. */
     private static final String BUSY_DEADLINES = "busy-deadlines";
     private static final String BUSY_MOD = "mod";
     private static final String BUSY_CLIENT_FILES = "clientFiles";
     private static final String BUSY_UNINSTALL = "uninstall";
+    /** Suffix of the key that keeps a busy command's {@link ModLiveness} state beside its deadline. */
+    private static final String BUSY_LIVENESS = ".liveness";
     private static final String SHIZUKU_ACTION = "jp.cradle.link.SHIZUKU_RESULT";
     private static final String RUNTIME_STATE_ACTION = "jp.cradle.link.RUNTIME_STATE";
     private static final String STACK_START_ACTION = "jp.cradle.link.STACK_START_RESULT";
@@ -437,6 +441,7 @@ public final class MainActivity extends Activity {
     /** Client files went quiet past their deadline: one more progress check was asked before the button is freed. */
     private boolean clientFilesLastCheck;
     private final Runnable busyDeadlineCheck = this::checkBusyDeadlines;
+    private final Runnable modLivenessCheck = this::checkModLiveness;
 
     private final Runnable updateProgressPoll = new Runnable() {
         @Override
@@ -977,7 +982,7 @@ public final class MainActivity extends Activity {
             .add(runtimeState.mode).add(runtimeState.address).add(runtimeState.databasePassword != null).add(vpnConnected)
             .add(appUpdating).add(availableTag).add(updateChecking).add(updateCheckFailed).add(appCheckFailed)
             .add(dependencyBusy).add(dependencyStatus).add(setupFailed).add(setupFinished).add(noClientDismissed)
-            .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(unBusy).add(unFilesDone)
+            .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(modTermuxSilent()).add(unBusy).add(unFilesDone)
             .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
             .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(shizukuNoAnswers).add(collectingClientLog)
             .add(exportPhase).add(exportStep)
@@ -2856,6 +2861,14 @@ public final class MainActivity extends Activity {
             reason.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             body.addView(reason, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
         }
+        if (modTermuxSilent()) {
+            // Termux answered none of the last MOD checks: the wait goes on (its answer may still come), and opening Termux is
+            // the one thing to do; the main button above stays disabled while the command is awaited.
+            TextView silent = w.paragraph(getString(R.string.mod_termux_silent), pal.sub);
+            silent.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            body.addView(silent, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+            body.addView(w.small(getString(R.string.fix_open_termux), this::openTermuxForModCheck), w.params(Widgets.WRAP, Widgets.WRAP, 8, 0));
+        }
         content.addView(body);
     }
 
@@ -3227,6 +3240,11 @@ public final class MainActivity extends Activity {
         shownRestore = restore;
         boolean idle = modWait() == ModFlow.Wait.NONE;
         String title = getString(R.string.un_mod);
+        // A MOD command is awaited but Termux answered none of the last checks: opening Termux is the step to take.
+        if (modTermuxSilent()) {
+            return unRow(title, getString(R.string.mod_termux_silent), false, getString(R.string.fix_open_termux), true,
+                this::openTermuxForModCheck);
+        }
         switch (restore) {
             case DONE: return unRow(title, null, true, null, false, null);
             case NO_GAME: return unRow(title, getString(R.string.un_mod_no_game), false, getString(R.string.un_run), false, () -> { });
@@ -3992,7 +4010,7 @@ public final class MainActivity extends Activity {
     }
 
     private void clearBusyDeadline(String key) {
-        getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().remove(key)
+        getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().remove(key).remove(key + BUSY_LIVENESS)
             .remove(key + ClientFilesJob.JOB).remove(key + ClientFilesJob.REGION).remove(key + ClientFilesJob.OPERATION).apply();
     }
 
@@ -4074,6 +4092,7 @@ public final class MainActivity extends Activity {
         long next = BusyDeadline.untilNext(now, deadlines.getLong(BUSY_MOD, 0), deadlines.getLong(BUSY_CLIENT_FILES, 0),
             deadlines.getLong(BUSY_UNINSTALL, 0));
         if (next >= 0) ui.postDelayed(busyDeadlineCheck, Math.min(next, BusyDeadline.MOD_MS) + 1_000);
+        checkModLiveness();
     }
 
     private void expireModCommand() {
@@ -4083,8 +4102,156 @@ public final class MainActivity extends Activity {
         modBusy = false;
         clearBusyDeadline(BUSY_MOD);
         TermuxResultReceiver.clear(this, MOD_RESULT_ACTION);
+        TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
         modLabelRes = restoring ? R.string.apply_mods : R.string.ex_retry;
         reportError("TERMUX_NO_ANSWER", "MOD " + (restoring ? "restore" : "apply") + " result timed out");
+    }
+
+    /**
+     * Asks Termux, while the screen shows and a MOD command's answer is awaited, whether that command still runs
+     * ({@link ModLiveness}): a Termux that was force-stopped or killed under it never sends its answer, and the button would
+     * read "Building…" until the deadline. Two "over" answers in a row end the wait as interrupted; questions that get no
+     * answer only add the "Termux may be closed" line. Runs again by itself until the command's answer or that end.
+     */
+    private void checkModLiveness() {
+        ui.removeCallbacks(modLivenessCheck);
+        if (destroyed || !visible || !modBusy) return;
+        SharedPreferences deadlines = getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE);
+        long expires = deadlines.getLong(BUSY_MOD, 0);
+        if (expires <= 0) return;
+        long now = SystemClock.elapsedRealtime();
+        long sentAt = expires - BusyDeadline.MOD_MS;
+        ModLiveness live = ModLiveness.restore(deadlines.getString(BUSY_MOD + BUSY_LIVENESS, null), now);
+        boolean outstanding = getSharedPreferences("termux-operations", MODE_PRIVATE).contains(MOD_ALIVE_ACTION);
+        if (live.probeOverdue(now, outstanding)) {
+            boolean wasSilent = live.termuxSilent();
+            live = live.unanswered();
+            outstanding = false;
+            TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
+            deadlines.edit().putString(BUSY_MOD + BUSY_LIVENESS, live.save()).apply();
+            LauncherLog.event("mod", "MOD check (setup.sh mod-alive) got no answer from Termux in " + seconds(now - live.lastProbeAt)
+                + " -> " + live + (live.termuxSilent() ? "; the screen says Termux may be closed and offers to open it" : "")
+                + " (the MOD command is still awaited)");
+            if (live.termuxSilent() != wasSilent) render();
+        }
+        if (live.probeDue(sentAt, now, outstanding)) {
+            live = sendModAliveProbe(live, now);
+            outstanding = getSharedPreferences("termux-operations", MODE_PRIVATE).contains(MOD_ALIVE_ACTION);
+        }
+        ui.postDelayed(modLivenessCheck, Math.max(1_000, live.nextCheckAt(sentAt, outstanding) - now + 500));
+    }
+
+    /** Sends `setup.sh mod-alive` to Termux for the awaited MOD command; returns the state with the question noted. */
+    private ModLiveness sendModAliveProbe(ModLiveness live, long now) {
+        String channel = getSharedPreferences("termux-operations", MODE_PRIVATE).getString(MOD_RESULT_ACTION, null);
+        ModLiveness asked = live.probeSent(now);
+        SharedPreferences deadlines = getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE);
+        if (channel == null) {
+            // No answer channel: the next onStart frees the button (nothing could deliver an answer); do not ask about it.
+            LauncherLog.event("mod", "MOD check not sent: no MOD answer is awaited any more");
+            deadlines.edit().putString(BUSY_MOD + BUSY_LIVENESS, asked.save()).apply();
+            return asked;
+        }
+        if (!installed(TERMUX_PACKAGE) || packageDisabled(TERMUX_PACKAGE)
+                || checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            // Nothing can ask Termux: as good as a question it did not answer (only the hint; the wait goes on).
+            asked = asked.unanswered();
+            deadlines.edit().putString(BUSY_MOD + BUSY_LIVENESS, asked.save()).apply();
+            LauncherLog.event("mod", "MOD check could not be sent (Termux missing, disabled or not allowed) -> " + asked);
+            render();
+            return asked;
+        }
+        Intent command = new Intent("com.termux.RUN_COMMAND");
+        command.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService");
+        command.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+        command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[] {SETUP_PATH, "mod-alive"});
+        command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+        command.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Infinite Loop MOD check");
+        // The MOD command it asks about: an answer that comes after that command answered, or after another one was sent,
+        // is about a run nobody waits for.
+        Intent result = new Intent(MOD_ALIVE_ACTION).putExtra("modChannel", channel);
+        command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
+        String[] arguments = command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS");
+        try {
+            if (startForegroundService(command) == null) {
+                logDispatch(MOD_ALIVE_ACTION, arguments, false, "startForegroundService returned null");
+                TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
+                asked = asked.unanswered();
+            } else {
+                logDispatch(MOD_ALIVE_ACTION, arguments, true, null);
+            }
+        } catch (RuntimeException notSent) {
+            logThrowable("termux", "MOD check not sent", notSent);
+            TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
+            asked = asked.unanswered();
+        }
+        deadlines.edit().putString(BUSY_MOD + BUSY_LIVENESS, asked.save()).apply();
+        LauncherLog.event("mod", "MOD check (setup.sh mod-alive) asked " + seconds(now - (deadlines.getLong(BUSY_MOD, 0) - BusyDeadline.MOD_MS))
+            + " after the MOD " + (modRestoring ? "restore" : "apply") + " was sent -> " + asked);
+        if (asked.termuxSilent() != live.termuxSilent()) render();
+        return asked;
+    }
+
+    /** The answer to a MOD check: counts it, and ends the wait as interrupted after two "over" answers in a row. */
+    private void handleModAlive(Intent intent) {
+        intent.setAction(null);
+        Bundle result = intent.getBundleExtra("result");
+        intent.removeExtra("result");
+        String channel = intent.getStringExtra("modChannel");
+        String awaited = getSharedPreferences("termux-operations", MODE_PRIVATE).getString(MOD_RESULT_ACTION, null);
+        if (!modBusy || channel == null || !channel.equals(awaited)) {
+            ignoredResult(MOD_ALIVE_ACTION, !modBusy ? "no MOD command is awaited any more (its own answer came first)"
+                : "it is about another MOD command");
+            return;
+        }
+        boolean succeeded = result != null && result.getInt("exitCode", -1) == 0
+            && result.getInt("err", Activity.RESULT_OK) == Activity.RESULT_OK;
+        ModLiveness.Answer answer = ModLiveness.parse(succeeded, result == null ? null : result.getString("stdout", ""));
+        SharedPreferences deadlines = getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE);
+        long now = SystemClock.elapsedRealtime();
+        ModLiveness before = ModLiveness.restore(deadlines.getString(BUSY_MOD + BUSY_LIVENESS, null), now);
+        ModLiveness live = before.answered(answer.run);
+        deadlines.edit().putString(BUSY_MOD + BUSY_LIVENESS, live.save()).apply();
+        LauncherLog.event("mod", "MOD check answered " + answer.describe() + (before.lastProbeAt == 0 ? ""
+            : " in " + (now - before.lastProbeAt) + " ms") + " -> " + live
+            + (live.interrupted() ? "" : answer.run == ModLiveness.Run.ENDED ? "; asking once more before giving up on the answer"
+                : "; still waiting for the MOD command's answer"));
+        if (live.interrupted()) {
+            endModInterrupted(answer.describe());
+            return;
+        }
+        if (before.termuxSilent() != live.termuxSilent()) render();
+        checkModLiveness();
+    }
+
+    /**
+     * The awaited MOD command is over and its answer will never come (Termux was closed under it). The button is free with
+     * "Try again"; the gate state stays pending, so PLAY still asks to apply or restore. The MOD answer channel stays open:
+     * a real answer that still comes (a run that ended just then) is handled as usual and decides over this.
+     */
+    private void endModInterrupted(String why) {
+        boolean restoring = modRestoring;
+        LauncherLog.event("mod", "MOD " + (restoring ? "restore" : "apply") + " was interrupted: Termux says the run is over ("
+            + why + ") and no answer came; the button offers to try again (the gate state stays pending; a late answer still counts)");
+        modBusy = false;
+        clearBusyDeadline(BUSY_MOD);
+        TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
+        ui.removeCallbacks(modLivenessCheck);
+        modLabelRes = restoring ? R.string.apply_mods : R.string.ex_retry;
+        reportError("MOD_INTERRUPTED", "MOD " + (restoring ? "restore" : "apply") + " interrupted: " + why);
+    }
+
+    /** Termux ran none of the last MOD checks while the MOD command is awaited: the screen offers to open it. */
+    private boolean modTermuxSilent() {
+        if (!modBusy) return false;
+        return ModLiveness.restore(getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).getString(BUSY_MOD + BUSY_LIVENESS, null),
+            SystemClock.elapsedRealtime()).termuxSilent();
+    }
+
+    /** Opens Termux from the "Termux may be closed" line; the next MOD check is asked when the screen shows again. */
+    private void openTermuxForModCheck() {
+        LauncherLog.event("mod", "Termux opened from the MOD screen: it answered none of the last MOD checks");
+        runFix(ErrorHints.Fix.OPEN_TERMUX);
     }
 
     private void expireClientFiles(long now) {
@@ -5538,7 +5705,10 @@ public final class MainActivity extends Activity {
                 + "; gate state before: " + (previousGate == null ? "none" : ModSelection.GATE_PENDING.equals(previousGate) ? "pending" : "applied"));
             modBusy = true;
             modRestoring = restoring;
-            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putBoolean(BUSY_MOD + ".restoring", restoring).apply();
+            // A new command starts its checks afresh: what an earlier one counted, or asked, is not about it.
+            getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putBoolean(BUSY_MOD + ".restoring", restoring)
+                .remove(BUSY_MOD + BUSY_LIVENESS).apply();
+            TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
             armBusyDeadline(BUSY_MOD, BusyDeadline.MOD_MS);
             errorText = null;
             modLabelRes = restoring ? R.string.restoring : R.string.building;
@@ -6360,13 +6530,24 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+        if (MOD_ALIVE_ACTION.equals(intent.getAction())) {
+            handleModAlive(intent);
+            return;
+        }
         if (!"jp.cradle.link.MOD_RESULT".equals(intent.getAction())) {
             if (intent.getAction() != null) ignoredResult(intent.getAction(), "nothing waits for it now (phase=" + updatePhase + ")");
             return;
         }
         intent.setAction(null);
+        if (!modBusy) {
+            // After the wait was ended as interrupted (ModLiveness), or delivered to a new screen: the answer still decides.
+            LauncherLog.event("mod", "MOD answer came while no MOD command was shown as running (ended as interrupted, or a new "
+                + "screen); it is used as usual");
+        }
         modBusy = false;
         clearBusyDeadline(BUSY_MOD);
+        TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
+        ui.removeCallbacks(modLivenessCheck);
         boolean restoringResult = intent.getBooleanExtra("modRestoring", false);
         String modCommandPackage = intent.getStringExtra("modCommandPackage");
         // "Applied" on the MOD screen only for the game it shows (the region cannot change while a command runs).

@@ -170,7 +170,7 @@ public class ErrorHintsTest {
         String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
             "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
             "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
-            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "MOD_INTERRUPTED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
             "SERVER_INSTALL_FAILED"};
         for (String code : codes) {
             assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
@@ -190,6 +190,14 @@ public class ErrorHintsTest {
     public void anUnfinishedModCommandAsksToApplyOrRestoreFromTheModSettings() {
         assertEquals(R.string.err_mod_gate_unfinished, ErrorHints.messageFor("MOD_GATE_UNFINISHED", "The last MOD apply or restore failed"));
         assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE_UNFINISHED", null));
+    }
+
+    @Test
+    public void aModChangeCutOffByAClosedTermuxOffersOnlyTryAgain() {
+        // The MOD screen's own button reads "Try again": no second button (logs to send) beside the message.
+        assertEquals(R.string.err_mod_interrupted, ErrorHints.messageFor("MOD_INTERRUPTED", "MOD apply interrupted: run ended"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_INTERRUPTED", "MOD apply interrupted: run ended"));
+        assertEquals(false, ModFlow.fixLeads(ErrorHints.fixFor("MOD_INTERRUPTED", null)));
     }
 
     @Test

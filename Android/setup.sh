@@ -1591,6 +1591,47 @@ mod_lock_record() {
     fi
     mod_lock_holder_gone=1
 }
+# What `setup.sh mod-alive` prints about the run recorded in the MOD lock $1 (see mod_lock_record), for a launcher whose
+# answer never came (Termux was force-stopped or killed under the run). "mod-run=running": the recorded run is a mod-apply
+# still alive (its PID with the same start time, not a zombie; one whose command line names no MOD command counts too).
+# "mod-run=ended": it is gone, or it is another MOD-lock command, so the answer the launcher waits for will never come.
+# "mod-run=none": nothing is recorded. Then, for the log only, the command found, the last step the MOD log $2 names and
+# how long ago that log was written. Read only: it takes no lock, so it never delays or refuses a MOD command, and it starts
+# nothing but grep, tail and stat.
+mod_lock_alive() {
+    local holder= started= stat= state=none command= line= phase= arg mtime= now= age=
+    local -a fields args
+    { read -r holder started < "$1"; } 2>/dev/null || true
+    if [[ $holder =~ ^[0-9]+$ && $started =~ ^[0-9]+$ ]]; then
+        state=ended
+        if { read -r stat < "/proc/$holder/stat"; } 2>/dev/null; then
+            read -r -a fields <<< "${stat##*) }"
+            if [[ ${fields[19]:-} == "$started" && ${fields[0]:-} != Z ]]; then
+                args=()
+                { mapfile -d '' -t args < "/proc/$holder/cmdline"; } 2>/dev/null || args=()
+                # Only another MOD-lock command named on its command line is not the awaited run; a command line that cannot
+                # be read, or names none of them, leaves the live run with that start time taken as the one.
+                command=unknown
+                for arg in "${args[@]}"; do
+                    case $arg in mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply) command=$arg; break ;; esac
+                done
+                [[ $command != mod-apply && $command != unknown ]] || state=running
+            fi
+        fi
+    fi
+    if [[ -f $2 ]]; then
+        line=$(grep -a '^phase=' -- "$2" 2>/dev/null | tail -n 1) || line=
+        phase=${line#phase=}
+        phase=${phase%% status=*}
+        mtime=$(stat -c %Y -- "$2" 2>/dev/null) || mtime=
+        printf -v now '%(%s)T' -1
+        [[ ! $mtime =~ ^[0-9]+$ ]] || age=$(( now - mtime ))
+    fi
+    printf 'mod-run=%s\n' "$state"
+    [[ -z $command ]] || printf 'command=%s\n' "$command"
+    [[ -z $phase ]] || printf 'phase=%.80s\n' "$phase"
+    [[ -z $age ]] || printf 'log-age=%s\n' "$age"
+}
 # Sets lock_holders to the processes other than this one that hold the lock on $1: those whose open file shows the lock in
 # its fdinfo. A process that only waits for the lock (another MOD command, a client-files job) has it open too, but holds
 # nothing, and is left alone.
@@ -1717,6 +1758,12 @@ case ${1:-} in
         [[ $# == 2 && $2 =~ ^[0-9a-f]{32}$ ]] || die 'Invalid CDN progress request'
         status_file="$HOME/.cache/infinite-loop-logs/.cdn-$2.progress"
         [[ ! -s $status_file ]] || cat -- "$status_file"
+        exit 0
+        ;;
+    mod-alive)
+        # Asked by the launcher every minute or so while it waits for a MOD apply or restore (see mod_lock_alive).
+        [[ $# == 1 ]] || die 'Usage: bash setup.sh mod-alive'
+        mod_lock_alive "$HOME/.cache/infinite-loop-mod.lock" "$HOME/.cache/infinite-loop-logs/mod-apply.log"
         exit 0
         ;;
 esac
@@ -2271,5 +2318,5 @@ case ${1:-} in
             echo unknown
         fi
         ;;
-    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-apply <package> <gm:0|1> <lua:0|1>|shizuku-status}' ;;
+    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-apply <package> <gm:0|1> <lua:0|1>|mod-alive|shizuku-status}' ;;
 esac

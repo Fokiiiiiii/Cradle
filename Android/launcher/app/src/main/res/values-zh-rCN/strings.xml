@@ -26,6 +26,7 @@
     <string name="mod_wait_game_files">正在检查或更新游戏文件。完成后即可应用模组。</string>
     <string name="mod_wait_game_install">正在安装游戏。完成后即可应用模组。</string>
     <string name="mod_wait_other">正在执行其他操作。完成后即可应用模组。</string>
+    <string name="mod_termux_silent">Termux 没有响应，可能已被关闭。请打开 Termux，然后回到这里。</string>
     <string name="mod_wait_region">正在更改模组。完成后再更改地区。</string>
     <string name="install_shizuku">安装 Shizuku（模组需要）</string>
     <string name="export_logs">导出日志</string>
@@ -95,6 +96,7 @@
     <string name="err_mod_server">服务器还从未启动过。请点按“启动服务器”，等服务器运行后再应用模组。</string>
     <string name="err_mod_gate">应用模组后，游戏或服务器设置已更改。请重新应用模组，然后再开始游戏。</string>
     <string name="err_mod_gate_unfinished">上次的模组更改没有完成。请重新应用或还原模组，然后再开始游戏。</string>
+    <string name="err_mod_interrupted">Termux 已关闭，模组更改中途停止了。请再试一次。</string>
     <string name="err_mod_client">未安装游戏。请点按“获取游戏”。</string>
     <string name="err_update_failed">服务器更新失败。请检查网络连接后再试一次，或导出日志并发送文件。</string>
     <string name="err_install_failed">无法安装服务器。请检查网络连接，然后点按“重试”。如果再次失败，请点按“导出日志”并发送文件。</string>

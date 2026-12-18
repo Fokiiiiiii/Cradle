@@ -26,6 +26,8 @@ final class ErrorHints {
             case "MOD_CLIENT": return R.string.err_mod_client;
             case "MOD_GATE": return R.string.err_mod_gate;
             case "MOD_GATE_UNFINISHED": return R.string.err_mod_gate_unfinished;
+            // Termux was closed under a MOD change (ModLiveness): "Try again" is the one action, no logs to send.
+            case "MOD_INTERRUPTED": return R.string.err_mod_interrupted;
             case "TERMUX_NO_ANSWER": return R.string.err_termux_no_answer;
             case "UPDATE_FAILED": return updateFailed(text);
             case "SERVER_INSTALL_FAILED": {

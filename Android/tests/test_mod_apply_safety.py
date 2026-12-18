@@ -448,5 +448,122 @@ class ModCommandTests(unittest.TestCase):
                 holder.stdout.close()
 
 
+
+@unittest.skipUnless(BASH and shutil.which("flock") and Path("/proc/self/stat").exists(), "needs bash, flock and /proc")
+class ModAliveTests(unittest.TestCase):
+    """`setup.sh mod-alive`: what the launcher asks when a MOD command's answer is overdue (Termux closed under the run)."""
+
+    PACKAGE = "com.kurogame.gplay.punishing.grayraven.en"
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.lock = self.home / ".cache/infinite-loop-mod.lock"
+        self.lock.parent.mkdir(parents=True)
+        self.log = self.home / ".cache/infinite-loop-logs/mod-apply.log"
+
+    def ask(self, *extra):
+        began = time.monotonic()
+        result = subprocess.run([BASH, str(ANDROID / "setup.sh"), "mod-alive", *extra], capture_output=True, text=True,
+                                timeout=30, env=dict(os.environ, HOME=str(self.home)))
+        self.assertLess(time.monotonic() - began, 10, "the check must answer at once")
+        return result
+
+    def answer(self):
+        result = self.ask()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+
+    def start_run(self, command="mod-apply"):
+        """A MOD command as Termux runs it: `bash setup.sh <command> ...`, which takes and records the MOD lock (the trailing
+        command keeps bash from replacing itself with sleep, as the real wrapper, with work after its pipeline, never does)."""
+        script = (PRELUDE + functions("mod_lock_record", "mod_lock_holders", "mod_operation_lock")
+                  + f"mod_operation_lock {shlex.quote(str(self.lock))}\necho held\nsleep 30\ntrue\n")
+        arguments = [] if command is None else ["setup.sh", command, self.PACKAGE, "1", "0"]
+        run = subprocess.Popen([BASH, "-c", script, *arguments], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(self.stop, run)
+        self.assertEqual("held", run.stdout.readline().strip())
+        return run
+
+    @staticmethod
+    def stop(run):
+        if run.poll() is None:
+            run.kill()
+        run.wait()
+        run.stdout.close()
+
+    def test_nothing_recorded_means_no_run_is_alive(self):
+        self.assertEqual("none", self.answer()["mod-run"])
+        self.lock.write_text("")
+        self.assertEqual("none", self.answer()["mod-run"])
+
+    def test_a_running_mod_apply_is_reported_alive_and_left_alone(self):
+        run = self.start_run()
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("phase=Detecting client Lua bundle status=ok\n2026-01-31T12:34:56.789+0900 [mod] x\n"
+                            "phase=Building selected MODs status=ok\n")
+        answer = self.answer()
+        self.assertEqual("running", answer["mod-run"])
+        self.assertEqual("mod-apply", answer["command"])
+        self.assertEqual("Building selected MODs", answer["phase"])
+        self.assertRegex(answer["log-age"], r"^-?[0-9]+$")
+        # Read only: the run keeps its lock and its record.
+        self.assertIsNone(run.poll())
+        self.assertEqual(str(run.pid), self.lock.read_text().split()[0])
+        busy = subprocess.run([BASH, "-c", f"exec 6>>{shlex.quote(str(self.lock))}; flock -n 6"], timeout=10)
+        self.assertEqual(1, busy.returncode, "the check must not have released or taken the run's lock")
+
+    def test_a_run_killed_with_termux_is_reported_over(self):
+        run = self.start_run()
+        run.send_signal(signal.SIGKILL)
+        run.wait()
+        self.assertEqual("ended", self.answer()["mod-run"])
+
+    def test_a_reused_pid_is_not_the_recorded_run(self):
+        # Our own PID with another start time: the recorded run ended and something else got its number.
+        self.lock.write_text(f"{os.getpid()} 1\n")
+        self.assertEqual("ended", self.answer()["mod-run"])
+
+    def test_another_kind_of_job_holding_the_lock_is_not_the_awaited_mod_change(self):
+        self.start_run("cdn-audit")
+        answer = self.answer()
+        self.assertEqual("ended", answer["mod-run"])
+        self.assertEqual("cdn-audit", answer["command"])
+
+    def test_a_live_run_whose_command_line_names_no_command_is_never_called_over(self):
+        # Ending the wait on a run that still works would only make the user apply twice: when in doubt, it runs.
+        self.start_run(None)
+        answer = self.answer()
+        self.assertEqual("running", answer["mod-run"])
+        self.assertEqual("unknown", answer["command"])
+
+    def test_a_malformed_request_is_refused(self):
+        result = self.ask("extra")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("Usage: bash setup.sh mod-alive", result.stderr)
+
+    def test_the_check_takes_no_lock_and_writes_no_log(self):
+        dispatch = SETUP[SETUP.index("    mod-alive)\n"):]
+        dispatch = dispatch[:dispatch.index(";;")]
+        self.assertNotIn("flock", dispatch)
+        # It answers before the locks of the MOD commands and before the logged run (which would truncate mod-apply.log).
+        self.assertLess(SETUP.index("    mod-alive)\n"), SETUP.index("if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then"))
+        for line in SETUP.splitlines():
+            if "mod_operation_lock" in line or "component_lock" in line or line.lstrip().startswith(("mod-probe|", "install|")):
+                self.assertNotIn("mod-alive", line)
+        self.assertFalse(self.log.exists())
+        self.answer()
+        self.assertFalse(self.log.exists())
+
+    def test_the_launcher_asks_it_and_reads_the_answer_it_prints(self):
+        java = (ANDROID / "launcher/app/src/main/java/jp/cradle/link")
+        activity = (java / "MainActivity.java").read_text(encoding="utf-8")
+        liveness = (java / "ModLiveness.java").read_text(encoding="utf-8")
+        self.assertIn('new String[] {SETUP_PATH, "mod-alive"}', activity)
+        for key in ('"mod-run"', '"command"', '"phase"', '"log-age"', '"running"', '"ended"', '"none"'):
+            self.assertIn(key, liveness)
+
+
 if __name__ == "__main__":
     unittest.main()

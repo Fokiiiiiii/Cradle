@@ -26,6 +26,7 @@
     <string name="mod_wait_game_files">The game\'s files are being checked or updated. You can apply MODs when that finishes.</string>
     <string name="mod_wait_game_install">The game is being installed. You can apply MODs when that finishes.</string>
     <string name="mod_wait_other">Another task is running. You can apply MODs when it finishes.</string>
+    <string name="mod_termux_silent">Termux is not answering and may be closed. Open Termux, then come back here.</string>
     <string name="mod_wait_region">MODs are being changed. Change the region when that finishes.</string>
     <string name="install_shizuku">Install Shizuku (needed for MODs)</string>
     <string name="export_logs">Export Logs</string>
@@ -106,6 +107,7 @@
     <string name="err_mod_server">The server has never been started. Tap Start Server, wait until it is running, then apply MODs.</string>
     <string name="err_mod_gate">The game or its server setting changed after the MODs were applied. Apply the MODs again, then play.</string>
     <string name="err_mod_gate_unfinished">The last MOD change did not finish. Apply the MODs again or restore them, then play.</string>
+    <string name="err_mod_interrupted">The MOD change was interrupted because Termux closed. Try it again.</string>
     <string name="err_mod_client">The game is not installed. Tap Get the game.</string>
     <string name="err_update_failed">The server update failed. Check your connection, then try again, or tap Export Logs and send the file.</string>
     <string name="err_install_failed">The server could not be installed. Check your connection, then tap Try again. If it fails again, tap Export Logs and send the file.</string>

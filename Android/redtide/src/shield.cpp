@@ -194,8 +194,8 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
                 WrapArg* wa = new WrapArg{fn, arg, &g_f6_tid};
                 return g_orig_pcreate(t, a, wrapped_thread_entry, wa);
             }
-            __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "NOP thread vfn=%p", vfn);
-            return g_orig_pcreate(t, a, nop_thread_entry, nullptr);
+            __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "A/B pass-through thread vfn=%p", vfn);
+            return g_orig_pcreate(t, a, fn, arg);
         }
     }
     return g_orig_pcreate(t, a, fn, arg);

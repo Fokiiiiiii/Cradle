@@ -144,6 +144,26 @@ final class LocalSdkApk {
         }
     }
 
+    static void enableGwpAsan(File source, File target) throws IOException {
+        byte[] manifest;
+        try (ZipFile zip = new ZipFile(source)) {
+            ZipEntry entry = zip.getEntry("AndroidManifest.xml");
+            if (entry == null || entry.getSize() <= 0 || entry.getSize() > 512 * 1024) {
+                throw new IOException("Diagnostic game manifest is missing or too large");
+            }
+            manifest = new byte[(int) entry.getSize()];
+            try (java.io.DataInputStream input = new java.io.DataInputStream(zip.getInputStream(entry))) {
+                input.readFully(manifest);
+                if (input.read() != -1) throw new IOException("Diagnostic game manifest size changed");
+            }
+        }
+        byte[] changed = GwpAsanManifest.enable(manifest);
+        if (!ZipCopy.rewrite(source, target, name -> List.of(new ZipCopy.Out(name,
+                "AndroidManifest.xml".equals(name) ? changed : null, rawResource(name))))) {
+            throw new IOException("Diagnostic APK rewrite is unsupported");
+        }
+    }
+
     private static List<ZipCopy.Out> refreshedEntry(String name, byte[] router, byte[] shield) {
         if (NATIVE_MAIN.equals(name)) return List.of(new ZipCopy.Out(name, router, true));
         if (RedTidePatcher.LIB_ANOGS.equals(name) || RedTidePatcher.LIB_TERSAFE.equals(name)) {

@@ -309,6 +309,8 @@ public final class MainActivity extends Activity {
     private long vpnStartDeadline;
     /** The relay already got its one automatic retry since it last connected. */
     private boolean relayRetried;
+    /** Android refused the relay start because the launcher was in the background: tried once more on return. */
+    private boolean relayStartPending;
     private boolean playSawStart;
     private RuntimeUpdate runtimeUpdate;
     private boolean runtimeMetadataChecking;
@@ -7694,6 +7696,7 @@ public final class MainActivity extends Activity {
         track(changes, "vpnConnected", vpnConnected, null);
         track(changes, "vpnStartDeadline", vpnStartDeadline, deadline(vpnStartDeadline, now));
         track(changes, "relayRetried", relayRetried, null);
+        track(changes, "relayStartPending", relayStartPending, null);
         track(changes, "playWaitingForProbe", playWaitingForProbe, null);
         track(changes, "preloadPlayRegion", preloadPlayRegion, null);
         track(changes, "preloadWaitingForProbe", preloadWaitingForProbe, null);
@@ -7935,6 +7938,21 @@ public final class MainActivity extends Activity {
         if (playQuestion != 0) {
             LauncherLog.event("play", "No answer came for " + requestName(playQuestion) + "; PLAY can be tapped again");
             playQuestion = 0;
+        }
+        resumePendingRelayStart();
+    }
+
+    /** A relay start Android refused while the launcher was in the background runs once, now that it is in front. */
+    private void resumePendingRelayStart() {
+        if (!relayStartPending) return;
+        boolean connected = GameProxyVpnService.isConnectedFor(clientPackage(selectedRegion()));
+        if (RelayStart.retryOnReturn(true, playStep, connected, destroyed)) {
+            LauncherLog.event("vpn", "Back in front: starting the relay that was refused in the background");
+            startRelayVpn();
+        } else {
+            relayStartPending = false;
+            LauncherLog.event("vpn", "Back in front: the relay start refused in the background is no longer needed (play="
+                + playStep + ", connected=" + connected + ")");
         }
     }
 
@@ -8284,6 +8302,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startRelayVpn() {
+        relayStartPending = false;
         try {
             Intent service = new Intent(this, GameProxyVpnService.class).putExtra("gamePackage", clientPackage(selectedRegion()));
             if (startForegroundService(service) == null) throw new IllegalStateException("VPN service unavailable");
@@ -8293,6 +8312,17 @@ public final class MainActivity extends Activity {
             ui.removeCallbacks(updateVpnButton);
             if (visible) ui.postDelayed(updateVpnButton, PollPlan.vpnRefreshMs(playStep, vpnStartDeadline));
         } catch (RuntimeException exception) {
+            if (RelayStart.waitForReturn(exception, playStep)) {
+                // Android 12+ refuses a foreground-service start while the launcher is in the background (the quiet retry
+                // a second after a failed start, with the user gone meanwhile). Nothing is wrong with the server, so no
+                // "restart the server" error: the start runs once more when the launcher is in front again.
+                relayStartPending = true;
+                vpnStartDeadline = 0;
+                LauncherLog.event("vpn", "Relay start refused while the launcher is in the background ("
+                    + exception.getClass().getSimpleName() + "): starting it again when the launcher is back");
+                LogFlow.step(playFlow, "relay start waits for the launcher to be in front again");
+                return;
+            }
             logThrowable("vpn", "Relay VPN service could not start", exception);
             playStep = RuntimeState.playStepAfterVpnFailure(playStep);
             reportError("RELAY_DISPATCH", ErrorHints.describe(exception));

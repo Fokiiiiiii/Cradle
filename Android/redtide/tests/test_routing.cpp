@@ -1,5 +1,6 @@
 #include "arm64_reloc.hpp"
 #include "routing.hpp"
+#include "shield_thread_probe.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -109,6 +110,28 @@ int main() {
     uint64_t destination = static_cast<uint64_t>(backward.words[2]) |
                            (static_cast<uint64_t>(backward.words[3]) << 32);
     assert(destination == 0x0FFFFFFCULL);
+
+    uint32_t sleep_code[80] = {};
+    sleep_code[0] = 0xa9bd7bfdU;
+    sleep_code[1] = 0xf9000bf5U;
+    sleep_code[2] = 0xa9024ff4U;
+    sleep_code[3] = 0x910003fdU;
+    sleep_code[11] = 0xf9402909U;
+    sleep_code[12] = 0x5280014aU;
+    sleep_code[13] = 0x92400929U;
+    sleep_code[14] = 0x9baa2120U;
+    sleep_code[17] = 0x52800ca0U;
+    assert(redtide::find_anort_sleep(sleep_code, 40) == 0);
+    for (int i = 0; i < 40; ++i) sleep_code[i + 40] = sleep_code[i];
+    assert(!redtide::find_anort_sleep(sleep_code, 80));
+    uint32_t f6_code[] = {0xa9ba7bfdU, 0xa9016ffcU, 0xa90267faU, 0xa9035ff8U,
+        0xa90457f6U, 0xa9054ff4U, 0x910003fdU, 0xd103c3ffU,
+        0x5297cfb9U, 0x5296cca2U};
+    assert(redtide::is_f6_scheduler(f6_code, 10));
+    f6_code[9] = 0;
+    assert(!redtide::is_f6_scheduler(f6_code, 10));
+    uint32_t vm_code[] = {0xd1002000U, 0x2a1f03e1U};
+    assert(redtide::is_vm_entry(vm_code, 2));
 
     std::cout << "ALL_TESTS_OK" << std::endl;
     return 0;

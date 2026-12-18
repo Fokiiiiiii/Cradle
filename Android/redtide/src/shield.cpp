@@ -1,5 +1,7 @@
 #include <android/log.h>
 #include <atomic>
+#include <cerrno>
+#include <new>
 #include <dlfcn.h>
 #include <elf.h>
 #include <jni.h>
@@ -8,15 +10,114 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
+#include "arm64_hook.hpp"
+#include "shield_thread_probe.hpp"
 
 namespace {
+
+using pcreate_fn = int (*)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
+using sleep_fn = int (*)(uintptr_t, uintptr_t);
+
+struct WrappedThread {
+    void* (*entry)(void*);
+    void* argument;
+    std::atomic<pid_t>* tid;
+    std::atomic<uintptr_t>* context;
+};
+
+static std::atomic<void*> g_orig_pcreate{nullptr};
+static std::atomic<void*> g_orig_sleep{nullptr};
+static std::atomic<pid_t> g_f6_tid{0};
+static std::atomic<pid_t> g_vm_tid{0};
+static std::atomic<uintptr_t> g_f6_context{0};
+static std::atomic<bool> g_f6_sleep_logged{false};
+static std::atomic<bool> g_vm_sleep_logged{false};
+static std::atomic<int> g_stop_mode{0};
 
 static std::atomic<void*> g_orig{nullptr};
 static std::atomic<uintptr_t> g_anort_base{0};
 static std::atomic<uintptr_t> g_anort_size{0};
 
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*);
+
+static void* wrapped_thread_entry(void* data) {
+    auto* wrapped = static_cast<WrappedThread*>(data);
+    auto entry = wrapped->entry;
+    void* argument = wrapped->argument;
+    auto* tid = wrapped->tid;
+    auto* context = wrapped->context;
+    delete wrapped;
+    if (context) context->store(reinterpret_cast<uintptr_t>(argument), std::memory_order_release);
+    tid->store(gettid(), std::memory_order_release);
+    void* result = entry(argument);
+    tid->store(0, std::memory_order_release);
+    if (context) context->store(0, std::memory_order_release);
+    return result;
+}
+
+static int hook_pcreate(pthread_t* thread, const pthread_attr_t* attrs, void* (*entry)(void*), void* arg) {
+    auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));
+    if (!original) return EAGAIN;
+    Dl_info image{};
+    if (!entry || !arg || !dladdr(reinterpret_cast<void*>(entry), &image) ||
+        !image.dli_fname || !strstr(image.dli_fname, "libanort.so")) {
+        return original(thread, attrs, entry, arg);
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(image.dli_fbase);
+    const uintptr_t vtable = *reinterpret_cast<const uintptr_t*>(arg);
+    Dl_info table_image{};
+    if (!dladdr(reinterpret_cast<void*>(vtable), &table_image) ||
+        reinterpret_cast<uintptr_t>(table_image.dli_fbase) != base) {
+        return original(thread, attrs, entry, arg);
+    }
+    const auto* callback = *reinterpret_cast<const uint32_t* const*>(vtable + 0x10);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(callback);
+    Dl_info code_end{};
+    if (address < base || address + 39 < address ||
+        !dladdr(reinterpret_cast<void*>(address + 39), &code_end) ||
+        code_end.dli_fbase != image.dli_fbase) {
+        return original(thread, attrs, entry, arg);
+    }
+    const bool f6 = redtide::is_f6_scheduler(callback, 10);
+    const bool vm = redtide::is_vm_entry(callback, 2);
+    if (!f6 && !vm) return original(thread, attrs, entry, arg);
+
+    auto* wrapped = new (std::nothrow) WrappedThread{entry, arg,
+        f6 ? &g_f6_tid : &g_vm_tid, f6 ? &g_f6_context : nullptr};
+    if (!wrapped) return original(thread, attrs, entry, arg);
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "tracked %s thread vfn_rva=0x%lx",
+                        f6 ? "F6" : "VM", static_cast<unsigned long>(address - base));
+    const int result = original(thread, attrs, wrapped_thread_entry, wrapped);
+    if (result != 0) delete wrapped;
+    return result;
+}
+
+static int hook_sleep(uintptr_t request, uintptr_t remaining) {
+    const pid_t tid = gettid();
+    const bool f6 = tid != 0 && tid == g_f6_tid.load(std::memory_order_acquire);
+    const bool vm = tid != 0 && tid == g_vm_tid.load(std::memory_order_acquire);
+    const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
+    if ((f6 && !g_f6_sleep_logged.exchange(true)) || (vm && !g_vm_sleep_logged.exchange(true))) {
+        const uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+        __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "%s first sleep caller_rva=0x%lx",
+                            f6 ? "F6" : "VM", static_cast<unsigned long>(caller - base));
+    }
+    const int mode = g_stop_mode.load(std::memory_order_acquire);
+    if (f6 && mode == 1) {
+        const uintptr_t context = g_f6_context.load(std::memory_order_acquire);
+        if (context) __atomic_store_n(reinterpret_cast<uint8_t*>(context + 8), 0, __ATOMIC_RELEASE);
+        g_f6_tid.store(0, std::memory_order_release);
+        g_f6_context.store(0, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "stopped F6 after first sleep, mode=%d", mode);
+        pthread_exit(nullptr);
+    }
+    auto original = reinterpret_cast<sleep_fn>(g_orig_sleep.load(std::memory_order_acquire));
+    return original ? original(request, remaining) : -ENOSYS;
+}
+
+
 
 static uint32_t* find_anort_signal_registration_call() {
     const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
@@ -61,11 +162,32 @@ static bool patch_anort_signal_initializer() {
     return true;
 }
 
+static bool install_anort_sleep_hook() {
+    if (g_orig_sleep.load(std::memory_order_acquire)) return true;
+    const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
+    const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
+    const auto match = redtide::find_anort_sleep(
+        reinterpret_cast<const uint32_t*>(base), size / sizeof(uint32_t));
+    if (!match) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort sleep function missing or ambiguous");
+        return false;
+    }
+    void* target = reinterpret_cast<void*>(base + *match * sizeof(uint32_t));
+    if (!redtide::install_inline_hook(target, reinterpret_cast<void*>(hook_sleep), &g_orig_sleep)) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "cannot hook anort sleep function");
+        return false;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "hooked anort sleep rva=0x%lx",
+                        static_cast<unsigned long>(*match * sizeof(uint32_t)));
+    return true;
+}
+
 static void* watch_anort_load(void*) {
     for (int attempt = 0; attempt < 5000; ++attempt) {
         dl_iterate_phdr(phdr_cb, nullptr);
         if (g_anort_base.load(std::memory_order_acquire)) {
             patch_anort_signal_initializer();
+            install_anort_sleep_hook();
             return nullptr;
         }
         usleep(1000);
@@ -125,12 +247,25 @@ static uintptr_t fwd_sym(const char* name, uintptr_t a, uintptr_t b, uintptr_t c
 }  // namespace
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
+    char mode[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.redtide.mode", mode);
+    const int stop_mode = mode[0] == '1' && mode[1] == 0 ? 1 : 0;
+    g_stop_mode.store(stop_mode, std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "selective thread diagnostic mode=%d", stop_mode);
+    void* create = dlsym(RTLD_DEFAULT, "pthread_create");
+    if (!create || !redtide::install_inline_hook(create, reinterpret_cast<void*>(hook_pcreate), &g_orig_pcreate)) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "pthread_create tracking unavailable");
+    }
     dl_iterate_phdr(phdr_cb, nullptr);
     if (g_anort_base.load(std::memory_order_acquire)) {
         patch_anort_signal_initializer();
+        install_anort_sleep_hook();
     } else {
         pthread_t thread;
-        if (pthread_create(&thread, nullptr, watch_anort_load, nullptr) == 0) {
+        auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));
+        const int started = original ? original(&thread, nullptr, watch_anort_load, nullptr)
+                                     : pthread_create(&thread, nullptr, watch_anort_load, nullptr);
+        if (started == 0) {
             pthread_detach(thread);
         } else {
             __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot start anort signal guard");

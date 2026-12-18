@@ -19,6 +19,8 @@ if(ANDROID)
     target_link_libraries(red_tide PRIVATE log dl)
 
     add_library(red_tide_shield SHARED
+        src/arm64_reloc.cpp
+        src/arm64_hook.cpp
         src/shield.cpp
     )
     target_compile_options(red_tide_shield PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti)

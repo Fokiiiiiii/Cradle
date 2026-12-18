@@ -48,8 +48,9 @@ bool set_page_protection(void* addr, size_t len, int protection) {
 
 }
 
-bool install_inline_hook(void* target, void* replacement, std::atomic<void*>* original_out) {
-    if (!target || !replacement || !original_out) {
+static bool install_inline_hook_impl(void* target, void* replacement,
+                                     std::atomic<void*>* atomic_out, void** plain_out) {
+    if (!target || !replacement || (!atomic_out && !plain_out)) {
         return false;
     }
     auto* src = reinterpret_cast<const uint32_t*>(target);
@@ -74,13 +75,22 @@ bool install_inline_hook(void* target, void* replacement, std::atomic<void*>* or
     if (!set_page_protection(target, 16, PROT_READ | PROT_WRITE | PROT_EXEC)) {
         return false;
     }
-    original_out->store(tramp, std::memory_order_release);
+    if (atomic_out) atomic_out->store(tramp, std::memory_order_release);
+    else __atomic_store_n(plain_out, tramp, __ATOMIC_RELEASE);
     std::memcpy(target, stub.data(), 16);
     __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + 16);
     if (!set_page_protection(target, 16, PROT_READ | PROT_EXEC)) {
         __android_log_print(ANDROID_LOG_WARN, "RedTide", "inline hook page could not be restored RX");
     }
     return true;
+}
+
+bool install_inline_hook(void* target, void* replacement, std::atomic<void*>* original_out) {
+    return install_inline_hook_impl(target, replacement, original_out, nullptr);
+}
+
+bool install_inline_hook(void* target, void* replacement, void** original_out) {
+    return install_inline_hook_impl(target, replacement, nullptr, original_out);
 }
 
 }

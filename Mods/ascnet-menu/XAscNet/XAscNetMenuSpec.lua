@@ -339,7 +339,6 @@ return require("XCommon/Json").decode([==[
          "kind": "number",
          "label": "f.characterId",
          "lookup": "owned-character",
-         "hint": "f.characterId.hint",
          "sample": "1021001",
          "regex": "^[0-9]+$|^all$"
         },
@@ -385,7 +384,6 @@ return require("XCommon/Json").decode([==[
          "kind": "number",
          "label": "f.characterId",
          "lookup": "owned-character",
-         "hint": "f.characterId.hint",
          "sample": "1021001",
          "regex": "^[0-9]+$|^all$"
         },
@@ -917,7 +915,7 @@ return require("XCommon/Json").decode([==[
          "kind": "number",
          "label": "f.cubRecord",
          "lookup": "owned-cub",
-         "hint": "f.cubRecord.hint",
+         "hint": "f.recordId.hint",
          "sample": "1",
          "regex": "^([0-9]+|all|templates)$"
         },
@@ -954,7 +952,7 @@ return require("XCommon/Json").decode([==[
          "kind": "number",
          "label": "f.cubRecord",
          "lookup": "owned-cub",
-         "hint": "f.cubRecord.hint",
+         "hint": "f.recordId.hint",
          "sample": "1",
          "regex": "^([0-9]+|all|templates)$"
         },
@@ -983,7 +981,7 @@ return require("XCommon/Json").decode([==[
          "kind": "number",
          "label": "f.cubRecord",
          "lookup": "owned-cub",
-         "hint": "f.cubRecord.hint",
+         "hint": "f.recordId.hint",
          "sample": "1",
          "regex": "^([0-9]+|all|templates)$"
         },

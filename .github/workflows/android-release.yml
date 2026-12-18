@@ -278,9 +278,10 @@ jobs:
         env:
           SENTRY_DSN_ANDROID: ${{ secrets.SENTRY_DSN_ANDROID }}
           SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
+          SENTRY_DSN_REDTIDE: ${{ secrets.SENTRY_DSN_REDTIDE }}
         run: |
           set -euo pipefail
-          [[ -n "${SENTRY_DSN_ANDROID//[[:space:]]/}" && -n "${SENTRY_DSN_SERVER//[[:space:]]/}" ]] || { echo 'Sentry DSNs are missing.' >&2; exit 1; }
+          [[ -n "${SENTRY_DSN_ANDROID//[[:space:]]/}" && -n "${SENTRY_DSN_SERVER//[[:space:]]/}" && -n "${SENTRY_DSN_REDTIDE//[[:space:]]/}" ]] || { echo 'Sentry DSNs are missing.' >&2; exit 1; }
           git fetch --depth 1 origin sentry-overlay
           git show FETCH_HEAD:apply.sh | bash
 

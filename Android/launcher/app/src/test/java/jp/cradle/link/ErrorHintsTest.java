@@ -34,6 +34,32 @@ public class ErrorHintsTest {
     }
 
     @Test
+    public void eachLuaBundleDetectionFailureGetsTheMatchingHint() {
+        String trailer = "\nphase=Detecting client Lua bundle status=failed exit=1 line=1897 command=return 1";
+        String json = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: detector failed (exit 1)\\nmoddetect: ";
+        String inPackage = json + "the Lua bundle is only inside the game app (in-package, no copy in its data folder), so MODs cannot be "
+            + "applied to this game version yet (84873 game files are only in the app)\"}" + trailer;
+        assertEquals(R.string.err_mod_lua_in_package, ErrorHints.messageFor("MOD_APPLY", inPackage));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("MOD_APPLY", inPackage));
+        String download = json + "no Lua bundle in the game folder (12 needed game files are not in it: still to download); "
+            + "open the game once, finish its data download, then try again\"}" + trailer;
+        assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", download));
+        String unknown = json + "no Lua bundle in the game folder (12 needed game files are not in it: still to download, or inside "
+            + "the game app); open the game once, finish its data download, then try again\"}" + trailer;
+        assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", unknown));
+        String unlisted = json + "the Lua bundle 0123456789abcdef.uab is not in the game index yet; open the game once, finish its "
+            + "data download, then try again\"}" + trailer;
+        assertEquals(R.string.err_mod_resources_missing, ErrorHints.messageFor("MOD_APPLY", unlisted));
+        String mismatch = json + "the game Lua bundle does not match the game index and no saved original matches it: "
+            + "0123456789abcdef.uab: bundle and backup do not match index\"}" + trailer;
+        assertEquals(R.string.err_mod_generic, ErrorHints.messageFor("MOD_APPLY", mismatch));
+        assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("MOD_APPLY", mismatch));
+        String ambiguous = json + "more than one game file is the Lua bundle and none of them can be ruled out: "
+            + "0123456789abcdef.uab, 00112233445566ff.uab\"}" + trailer;
+        assertEquals(R.string.err_mod_generic, ErrorHints.messageFor("MOD_APPLY", ambiguous));
+    }
+
+    @Test
     public void modChecksBeforeTheGameStopsHaveTheirOwnHints() {
         String trailer = "\nphase=initializing status=failed exit=1 line=1790 command=die";
         String space = "No space left on device: 120 MB free in /sdcard/Download/InfiniteLoop/mod-staging, 256 MB needed to change MODs." + trailer;

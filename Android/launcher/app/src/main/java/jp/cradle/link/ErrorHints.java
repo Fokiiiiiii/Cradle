@@ -82,6 +82,7 @@ final class ErrorHints {
         // Installing the server again puts the missing files (or the proxy helper of a newer server) back.
         if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update) return Fix.UPDATE_SERVER;
         if (hint == R.string.err_server_timeout || hint == R.string.err_termux_no_answer || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
+            || hint == R.string.err_mod_lua_in_package
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_install_failed
             || hint == R.string.err_generic) return Fix.EXPORT_LOGS;
         return Fix.NONE;
@@ -288,6 +289,11 @@ final class ErrorHints {
     private static int modApply(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
         if (detail.contains("game resource index is missing")) return R.string.err_mod_resources_missing;
+        // The Lua bundle is only inside the game app (never copied to its data folder): finishing a download cannot help.
+        if (detail.contains("Lua bundle is only inside the game app")) return R.string.err_mod_lua_in_package;
+        // The game's Lua file is changed without a matching saved original, or several files claim it: the logs say which.
+        if (detail.contains("game Lua bundle does not match the game index")
+            || detail.contains("more than one game file is the Lua bundle")) return R.string.err_mod_generic;
         // The detector found no Lua bundle in the game folder: its data download is not finished (or still updating).
         if (detail.contains("valid Lua Matrix bundle, found 0") || detail.contains("not in the game index yet")
             || detail.contains("no Lua bundle in the game folder")) return R.string.err_mod_resources_missing;

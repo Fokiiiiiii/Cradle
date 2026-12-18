@@ -29,6 +29,9 @@ SOURCE_STAGING = "/sdcard/Download/InfiniteLoop/mod-staging/source"
 DETECTOR_SHARED = "/sdcard/Download/InfiniteLoop/moddetect-aarch64"
 DETECTOR_EXECUTABLE = "/data/local/tmp/infinite-loop-moddetect"
 PGR_RUNNING = "PGR_RUNNING"
+# The game's physical bundle names, as moddetect's safe_name accepts them: `<16 hex>.uab` (4.9) or `<sha1>.uab` (4.8).
+# Only such a name is ever put into a device script.
+BUNDLE_NAME = re.compile(r"(?:[0-9a-f]{16}|[0-9a-f]{40})\.uab")
 
 # User-facing failures of the MOD scripts (the launcher maps them by substring: keep them stable).
 NO_SPACE = "No space left for MODs: free up at least {} MB of storage and try again."
@@ -166,7 +169,7 @@ def remove_script(package_name: str) -> str:
 def bundle_target(package_name: str, bundle_name: str) -> str:
     if not PACKAGE.fullmatch(package_name):
         raise ValueError(f"unsupported package: {package_name}")
-    if not re.fullmatch(r"[0-9a-f]{16}\.uab", bundle_name):
+    if not BUNDLE_NAME.fullmatch(bundle_name):
         raise ValueError(f"invalid bundle name: {bundle_name}")
     return f"/sdcard/Android/data/{package_name}/files/document/matrix/{bundle_name}"
 
@@ -218,7 +221,13 @@ def detector_script(package_name: str, expected_hash: str) -> str:
         + "if ! chmod 0755 \"$tmp\" 2>/dev/null; then echo 'DETECTOR_ERROR: cannot make detector executable'; exit 0; fi; "
         + f"if ! mv -f \"$tmp\" '{DETECTOR_EXECUTABLE}' 2>/dev/null; then echo 'DETECTOR_ERROR: cannot install detector'; exit 0; fi; "
         + "trap - EXIT; status=0; "
-        + f"output=$('{DETECTOR_EXECUTABLE}' '{root}' '{cache}' 2>&1) || status=$?; "
+        # The game app's own files: when no Lua bundle is in the data folder, the detector reads the app's packaged index
+        # to tell a bundle that is only inside the app from a download that has not finished.
+        + "if command -v timeout >/dev/null 2>&1; then listing=$(timeout 30 pm path '" + package_name + "' 2>/dev/null) || true; "
+        + "else listing=$(pm path '" + package_name + "' 2>/dev/null) || true; fi; apks=''; "
+        + "for candidate in $listing; do case \"$candidate\" in package:/*.apk) apks=\"$apks ${candidate#package:}\" ;; esac; done; "
+        + f"echo \"{DIAG}discover: game app files:$apks\"; "
+        + f"output=$('{DETECTOR_EXECUTABLE}' '{root}' '{cache}' $apks 2>&1) || status=$?; "
         + "if [ \"$status\" -ne 0 ]; then printf 'DETECTOR_ERROR: detector failed (exit %s)\\n%s\\n' \"$status\" \"$output\"; exit 0; fi; "
         + "printf '%s\\n' \"$output\""
     )
@@ -228,13 +237,20 @@ def detected_bundle(output: str) -> str:
     lines = output.splitlines()
     for index, line in enumerate(lines):
         if line.startswith("DETECTOR_ERROR: "):
-            raise RuntimeError("\n".join(lines[index:])[:4096])
+            # Progress lines of a long scan would push the detector's reason past the length kept: drop them.
+            kept = [text for text in lines[index:] if text.strip() and not re.match(r"Scanning \d", text)]
+            text = "\n".join(kept)
+            if len(text) > 4096:
+                # The first line says that the detector failed, the last ones why.
+                head = kept[0][:200]
+                text = head + "\n...\n" + text[-(4096 - len(head) - 5):]
+            raise RuntimeError(text)
     if PGR_RUNNING in lines:
         raise RuntimeError("Close PGR before changing MODs.")
     matches = [
         line.strip()
         for line in output.splitlines()
-        if re.fullmatch(r"[0-9a-f]{16}\.uab", line.strip())
+        if BUNDLE_NAME.fullmatch(line.strip())
     ]
     if len(matches) != 1:
         raise ValueError(f"invalid detector output: {output.strip()!r}")
@@ -296,6 +312,10 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
         f"rm -f '{rollback}'; else "
         f"i=0; while [ -e '{rollback}.ascnet-preserved.'$i ] || [ -L '{rollback}.ascnet-preserved.'$i ]; do i=$((i + 1)); done; "
         f"mv '{rollback}' '{rollback}.ascnet-preserved.'$i; fi; fi; "
+        # Copies kept by earlier killed installs are full-size: they go once the game file or the saved original matches
+        # the current index (the detector checks that and keeps them otherwise, and logs what it removed). Freeing space
+        # never fails the operation.
+        f"'{DETECTOR_EXECUTABLE}' --prune-preserved '{root}' '{bundle_name}' || true; "
     )
 
 

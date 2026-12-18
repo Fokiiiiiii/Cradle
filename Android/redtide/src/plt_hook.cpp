@@ -41,7 +41,7 @@ bool is_unity_library(const char* name) {
 }
 
 bool patch_got_slot(void** slot, void* replacement) {
-    if (!slot || __atomic_load_n(slot, __ATOMIC_ACQUIRE) == replacement) {
+    if (!slot || *slot == replacement) {
         return false;
     }
     long ps = sysconf(_SC_PAGESIZE);
@@ -50,7 +50,7 @@ bool patch_got_slot(void** slot, void* replacement) {
     if (mprotect(reinterpret_cast<void*>(page), page_size, PROT_READ | PROT_WRITE) != 0) {
         return false;
     }
-    __atomic_store_n(slot, replacement, __ATOMIC_RELEASE);
+    *slot = replacement;
     return true;
 }
 

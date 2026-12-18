@@ -1,0 +1,67 @@
+package jp.cradle.link;
+
+/**
+ * What the MOD screen's status card says: one status with its tone, and which MODs its "on" line names (see
+ * ModViewTest). The main button is still chosen by the MOD screen's own steps; this only decides the words above it, so
+ * the card never says "ready" while the button asks for Termux or Shizuku.
+ */
+final class ModView {
+    /** The first thing missing before MODs can be applied, in the order of the card's chain. */
+    enum Need { NONE, TERMUX, SETUP, SHIZUKU }
+
+    enum Status {
+        APPLYING,
+        RESTORING,
+        /** The last MOD command or a check failed: its message is the status, with its fix. */
+        PROBLEM,
+        /** Termux is missing, disabled or not allowed to run commands. */
+        NEEDS_TERMUX,
+        /** Termux is ready but the server (which builds the MODs) is not installed yet. */
+        NEEDS_SETUP,
+        /** Shizuku is missing, stopped, not allowed or did not answer. */
+        NEEDS_SHIZUKU,
+        /** The switches differ from what the game's files hold, or the last command did not finish. */
+        NOT_APPLIED,
+        /** What the switches say is what the game's files hold, and at least one MOD is on. */
+        APPLIED,
+        /** Every switch is off and the game's files hold no MOD. */
+        NOTHING_ON
+    }
+
+    final Status status;
+    final StatusTone tone;
+    /** For APPLIED: the MODs the "on" line names, in the order of the switches. */
+    final boolean gm;
+    final boolean lua;
+    final boolean gate;
+
+    private ModView(Status status, StatusTone tone, boolean gm, boolean lua, boolean gate) {
+        this.status = status;
+        this.tone = tone;
+        this.gm = gm;
+        this.lua = lua;
+        this.gate = gate;
+    }
+
+    private static ModView of(Status status, StatusTone tone) {
+        return new ModView(status, tone, false, false, false);
+    }
+
+    /**
+     * @param busy a MOD apply or restore runs ({@code restoring} says which)
+     * @param error an error is shown on the MOD screen
+     * @param applied what the launcher's records say the game's files hold, against the switches (null: not known)
+     */
+    static ModView of(boolean busy, boolean restoring, Need need, boolean error, boolean gmOn, boolean luaOn, boolean gateOn,
+                      ModSelection.Applied applied) {
+        if (busy) return of(restoring ? Status.RESTORING : Status.APPLYING, StatusTone.WORKING);
+        if (error) return of(Status.PROBLEM, StatusTone.BAD);
+        if (need == Need.TERMUX) return of(Status.NEEDS_TERMUX, StatusTone.ATTENTION);
+        if (need == Need.SETUP) return of(Status.NEEDS_SETUP, StatusTone.ATTENTION);
+        if (need == Need.SHIZUKU) return of(Status.NEEDS_SHIZUKU, StatusTone.ATTENTION);
+        if (applied == null || applied.notApplied) return of(Status.NOT_APPLIED, StatusTone.ATTENTION);
+        // Nothing differs: what is on is what is applied.
+        if (!gmOn && !luaOn && !gateOn) return of(Status.NOTHING_ON, StatusTone.NEUTRAL);
+        return new ModView(Status.APPLIED, StatusTone.GOOD, gmOn, luaOn, gateOn);
+    }
+}

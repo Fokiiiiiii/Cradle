@@ -16,15 +16,21 @@ def method(source, name):
 
 class UpdateScreenTests(unittest.TestCase):
     def test_home_and_update_screen_share_the_actions_and_download_progress(self):
-        for screen in ("renderMain", "renderUpdates"):
-            self.assertIn("renderUpdateActions();", method(ACTIVITY, screen))
+        self.assertIn("renderUpdateActions();", method(ACTIVITY, "renderMain"))
         actions = method(ACTIVITY, "renderUpdateActions")
-        for text in ("this::installAppUpdate", "this::requestRuntimeUpdate", 'thinBar("app", appFraction)',
-                     "R.string.server_revision", "action.setEnabled(canInstallAppUpdate())"):
+        for text in ("this::installAppUpdate", 'thinBar("app", appFraction)', "action.setEnabled(canInstallAppUpdate())",
+                     "serverUpdateRow()"):
             self.assertIn(text, actions)
+        server = method(ACTIVITY, "serverUpdateRow")
+        for text in ("this::requestRuntimeUpdate", "R.string.server_revision", "canRequestRuntimeUpdate()"):
+            self.assertIn(text, server)
+        # The update screen offers the same actions (one of them as its main button) with the same download progress.
+        updates = method(ACTIVITY, "renderUpdates")
+        for text in ("this::installAppUpdate", "update.setEnabled(canInstallAppUpdate())", 'thinBar("app", appFraction)',
+                     "this::requestRuntimeUpdate", "update.setEnabled(canRequestRuntimeUpdate())", "serverUpdateRow()",
+                     "R.string.update_last_success", "R.string.server_revision"):
+            self.assertIn(text, updates)
         self.assertIn("HomeSetting.UPDATES, updateSummary()", method(ACTIVITY, "renderSettings"))
-        for text in ("R.string.update_last_success", "R.string.server_revision"):
-            self.assertIn(text, method(ACTIVITY, "renderUpdates"))
 
     def test_manual_check_refreshes_both_release_sources_and_bypasses_auto_cooldown(self):
         self.assertIn("checkUpdates(true)", method(ACTIVITY, "renderUpdates"))

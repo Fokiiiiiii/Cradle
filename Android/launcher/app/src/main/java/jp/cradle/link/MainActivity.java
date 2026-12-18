@@ -992,7 +992,15 @@ public final class MainActivity extends Activity {
             // Installs finish behind the installer's dialog without onStart: the buttons that wait on them must follow.
             .add(installed(Dependencies.Kind.SHIZUKU.packageName)).add(InstallResultReceiver.pending(this))
             .add(installed(TERMUX_PACKAGE)).add(packageDisabled(TERMUX_PACKAGE))
+            // The selected game's build (its version shows on the home, settings, MOD and game screens) and the custom server.
+            .add(selectedGameBuild()).add(customServer()).add(getSharedPreferences("public-server", MODE_PRIVATE).getString("address", ""))
             .toString();
+    }
+
+    /** When the selected region's game was last installed or updated; -1 when it is not installed. */
+    private long selectedGameBuild() {
+        android.content.pm.PackageInfo game = gameInfo(clientPackage(selectedRegion()));
+        return game == null ? -1 : game.lastUpdateTime;
     }
 
     private LinearLayout padded(float top) {
@@ -1070,7 +1078,6 @@ public final class MainActivity extends Activity {
 
     private void renderMain() {
         content.addView(w.topBar("Infinite Loop", true, null, () -> go(Screen.SETTINGS), null, getString(R.string.settings)));
-        renderUpdateActions();
         UiKit.Band band = new UiKit.Band(this, pal);
         band.setPadding(w.dp(20), w.dp(22), w.dp(20), w.dp(28));
         LinearLayout head = new LinearLayout(this);
@@ -1116,6 +1123,7 @@ public final class MainActivity extends Activity {
             chain.set(chainNames(), chainStates());
         }
         band.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 18, 0));
+        addHomeFacts(band);
         String detail = null;
         int detailColor = pal.sub;
         if (updatePhase == Phase.INSTALLING) detail = updateDetail;
@@ -1142,6 +1150,10 @@ public final class MainActivity extends Activity {
             actions.addView(w.wide(UiKit.OUTLINE, getString(R.string.stop_server), this::stopServerByUser));
         }
         content.addView(actions);
+        // Updates sit under the main button: they never push PLAY down, and their rows say what each one updates.
+        int beforeUpdates = content.getChildCount();
+        renderUpdateActions();
+        if (content.getChildCount() > beforeUpdates) content.addView(w.divider(), beforeUpdates);
 
         String account = null;
         int index = playerNames.indexOf(playerCurrent);
@@ -1154,6 +1166,59 @@ public final class MainActivity extends Activity {
             () -> go(Screen.EXPORT)));
         content.addView(w.divider());
         renderPinnedSettings();
+    }
+
+    /**
+     * The home card's facts under the server's parts: the game PLAY opens (its icon, region and version, or that it is
+     * missing), the custom server when one is on, and whether the game connection is on now.
+     */
+    private void addHomeFacts(LinearLayout band) {
+        RegionProfile region = selectedRegion();
+        android.content.pm.PackageInfo game = gameInfo(clientPackage(region));
+        LinearLayout facts = w.column();
+        LinearLayout gameRow = new LinearLayout(this);
+        gameRow.setGravity(Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.Drawable drawable = game == null ? null : gameIcon(game);
+        if (drawable != null) {
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            android.graphics.drawable.Drawable.ConstantState state = drawable.getConstantState();
+            image.setImageDrawable(state == null ? drawable : state.newDrawable(getResources()));
+            image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams iconParams = w.params(w.dp(20), w.dp(20));
+            iconParams.rightMargin = w.dp(8);
+            gameRow.addView(image, iconParams);
+        }
+        String line = gameLine(region, game);
+        TextView gameText = w.text(line, 13, game == null ? pal.boot : pal.sub);
+        gameText.setLineSpacing(0, 1.15f);
+        LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
+        textParams.weight = 1;
+        gameRow.addView(gameText, textParams);
+        // Read as one item that says what the line is about.
+        gameText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        gameRow.setContentDescription(getString(R.string.home_game, line));
+        gameRow.setScreenReaderFocusable(true);
+        facts.addView(gameRow);
+        if (customServer()) {
+            String address = getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "").trim();
+            facts.addView(w.caption(address.isEmpty() ? getString(R.string.custom_server)
+                : getString(R.string.custom_server) + " · " + address), w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
+        }
+        if (vpnConnected) {
+            LinearLayout vpn = new LinearLayout(this);
+            vpn.setGravity(Gravity.CENTER_VERTICAL);
+            View dot = w.dot(pal.up);
+            dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams dotParams = w.params(w.dp(8), w.dp(8));
+            dotParams.leftMargin = drawable != null ? w.dp(6) : 0;
+            dotParams.rightMargin = w.dp(drawable != null ? 14 : 8);
+            vpn.addView(dot, dotParams);
+            LinearLayout.LayoutParams vpnText = w.params(0, Widgets.WRAP);
+            vpnText.weight = 1;
+            vpn.addView(w.caption(getString(R.string.home_vpn_on)), vpnText);
+            facts.addView(vpn, w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
+        }
+        band.addView(facts, w.params(Widgets.MATCH, Widgets.WRAP, 16, 0));
     }
 
     private View thinBar(String key, float fraction) {
@@ -1392,18 +1457,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private View settingShortcut(HomeSetting setting, CharSequence detail) {
+    /** A settings row with what it is set to (or what needs the user there, in {@code detailColor}). */
+    private View settingShortcut(HomeSetting setting, CharSequence detail, int detailColor) {
         FrameLayout slot = new FrameLayout(this);
-        fillSettingShortcut(slot, setting, detail);
+        fillSettingShortcut(slot, setting, detail, detailColor);
         return slot;
     }
 
-    private void fillSettingShortcut(FrameLayout slot, HomeSetting setting, CharSequence detail) {
+    private void fillSettingShortcut(FrameLayout slot, HomeSetting setting, CharSequence detail, int detailColor) {
         boolean pinned = homeShortcuts().getBoolean(setting.screen.name(), false);
         View trailing = pinned ? w.trailingGroup(w.dot(pal.brand), w.chevronBox()) : w.chevronBox();
-        View row = w.row(getString(setting.title), detail, pal.sub, trailing, () -> go(setting.screen));
+        View row = w.row(getString(setting.title), detail, detailColor, trailing, () -> go(setting.screen));
         slot.removeAllViews();
-        slot.addView(shortcutSwipe(setting, row, pinned, () -> fillSettingShortcut(slot, setting, detail)),
+        slot.addView(shortcutSwipe(setting, row, pinned, () -> fillSettingShortcut(slot, setting, detail, detailColor)),
             new FrameLayout.LayoutParams(Widgets.MATCH, Widgets.WRAP));
     }
 
@@ -1420,7 +1486,9 @@ public final class MainActivity extends Activity {
     private void renderSettings() {
         addSubScreenBar(getString(R.string.settings));
         content.addView(w.section(getString(R.string.settings_game_group)));
-        content.addView(settingShortcut(HomeSetting.FILES, clientFilesSummary()));
+        RegionProfile region = selectedRegion();
+        content.addView(settingShortcut(HomeSetting.FILES, clientFilesSummary(),
+            toneText(SummaryTone.files(region.name.equals(clientCdnApplying), gameInfo(clientPackage(region)) != null))));
         content.addView(w.divider());
         // From what was applied, never from the switches alone: a switch only saves a choice.
         ModSelection.Applied applied = appliedMods();
@@ -1429,21 +1497,24 @@ public final class MainActivity extends Activity {
         if (applied.lua) enabled.add(getString(R.string.lua_mods));
         String modSummary = modBusy ? getString(modRestoring ? R.string.restoring : R.string.building)
             : applied.notApplied ? getString(R.string.mods_not_applied) : enabled.isEmpty() ? null : String.join(" · ", enabled);
-        content.addView(settingShortcut(HomeSetting.MODS, modSummary));
+        content.addView(settingShortcut(HomeSetting.MODS, modSummary, toneText(SummaryTone.mods(modBusy, applied.notApplied))));
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.settings_connection_group)));
-        String destination = selectedRegion().name;
+        String destination = region.name;
         if (customServer()) destination += " · " + getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "");
-        content.addView(settingShortcut(HomeSetting.CONNECTION, destination));
+        content.addView(settingShortcut(HomeSetting.CONNECTION, destination, pal.sub));
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.settings_launcher_group)));
-        content.addView(settingShortcut(HomeSetting.DISPLAY, themeLabel(Palette.theme(this)) + " · " + languageLabel()));
+        content.addView(settingShortcut(HomeSetting.DISPLAY, themeLabel(Palette.theme(this)) + " · " + languageLabel(), pal.sub));
         content.addView(w.divider());
-        content.addView(settingShortcut(HomeSetting.UPDATES, updateSummary()));
+        content.addView(settingShortcut(HomeSetting.UPDATES, updateSummary(), toneText(SummaryTone.updates(updatesView()))));
         content.addView(w.divider());
-        content.addView(settingShortcut(HomeSetting.DIAGNOSTICS, null));
+        // The server's state as the home screen's headline says it: the place to look when it is not running.
+        content.addView(settingShortcut(HomeSetting.DIAGNOSTICS, getString(headlineRes()), toneText(SummaryTone.server(
+            updatePhase != Phase.IDLE || startDeadline != 0, lastTimedOut, onlineServices < 0, servicesReady(),
+            onlineServices > 0 && !remoteStopped()))));
         content.addView(w.divider());
         LinearLayout hint = padded(12);
         hint.addView(w.paragraph(getString(R.string.home_shortcut_hint), pal.sub));
@@ -1457,10 +1528,7 @@ public final class MainActivity extends Activity {
             return getString(clientCdnOperation == null ? R.string.client_cdn_applying : "repair".equals(clientCdnOperation)
                 ? R.string.client_audit_repairing : R.string.client_audit_checking, region.name);
         }
-        android.content.pm.PackageInfo game = gameInfo(clientPackage(region));
-        if (game == null) return region.name + " · " + getString(R.string.region_not_installed);
-        String version = game.versionName == null ? "" : game.versionName.trim();
-        return version.isEmpty() ? region.name : getString(R.string.client_manage_version, region.name, version);
+        return gameLine(region, gameInfo(clientPackage(region)));
     }
 
     private String updateSummary() {
@@ -1473,6 +1541,21 @@ public final class MainActivity extends Activity {
         if (runtimeOutdated()) return getString(R.string.update_server, currentVersion());
         if (updateCheckFailed) return getString(R.string.update_check_failed);
         return getString(updateChecked ? R.string.up_to_date : R.string.update_unchecked);
+    }
+
+    /** The update screen's state; the settings row colours its summary by the same answer. */
+    private UpdatesView updatesView() {
+        UpdatesView.State state = new UpdatesView.State();
+        state.appDownloading = appUpdating;
+        state.installPending = InstallResultReceiver.pending(this);
+        state.serverInstalling = updatePhase == Phase.INSTALLING;
+        state.serverBusy = updatePhase != Phase.IDLE;
+        state.checking = updateChecking || runtimeMetadataChecking;
+        state.appAvailable = availableTag != null;
+        state.serverOutdated = runtimeOutdated();
+        state.checkFailed = updateCheckFailed;
+        state.checked = updateChecked;
+        return UpdatesView.of(state);
     }
 
     private boolean canInstallAppUpdate() {
@@ -1488,15 +1571,22 @@ public final class MainActivity extends Activity {
             content.addView(w.row(getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), currentVersion()), null, pal.sub, action, null));
         }
         if (appUpdating) content.addView(thinBar("app", appFraction));
-        if (runtimeOutdated() && updatePhase == Phase.IDLE) {
-            Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdateByUser);
-            // A MOD change builds with the server's files: the update waits for its answer.
-            action.setEnabled(startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging
-                && !modBusy);
-            UpdateChecker.ServerBuild build = cachedServerBuild();
-            String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
-            content.addView(w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null));
-        }
+        if (runtimeOutdated() && updatePhase == Phase.IDLE) content.addView(serverUpdateRow());
+    }
+
+    /** The server update as a row: what it updates to, the published revision, and its own small button. */
+    private View serverUpdateRow() {
+        Button action = w.small(getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action), this::requestRuntimeUpdateByUser);
+        action.setEnabled(canRequestRuntimeUpdate());
+        UpdateChecker.ServerBuild build = cachedServerBuild();
+        String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
+        return w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null);
+    }
+
+    /** Whether the server update can start now; a MOD change builds with the server's files, so it waits for its answer. */
+    private boolean canRequestRuntimeUpdate() {
+        return startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging
+            && !modBusy;
     }
 
     private void renderUpdates() {
@@ -1507,37 +1597,85 @@ public final class MainActivity extends Activity {
         String version = runtime.isEmpty() || runtime.equals(appVersion) ? appVersion : appVersion + " · " + runtime;
         String revision = setup.getString("serverRevision", "");
         if (revision.matches("[0-9a-f]{40}")) version += " · " + getString(R.string.server_revision, revision.substring(0, 12));
-        LinearLayout panel = padded(20);
-        String detail = version;
-        // A running server update gets its own live line, percent and bar below instead of a line that is never redrawn.
-        boolean installing = updatePhase == Phase.INSTALLING && !appUpdating && !InstallResultReceiver.pending(this);
-        if (!installing && ((availableTag == null && !runtimeOutdated()) || updateChecking || updatePhase != Phase.IDLE || updateCheckFailed)) {
-            detail += "\n" + (updateCheckFailed && !updateChecking ? getString(R.string.update_check_failed) : updateSummary());
+        UpdatesView view = updatesView();
+        LogDetail.changed("update", "updates-view", view.status + " " + view.primary + " " + view.serverRow,
+            "Update screen: " + view.status + ", main button " + view.primary + (view.serverRow ? ", server update row" : ""));
+
+        // One card: the installed versions and the update state, with a running server update's step, percent and bar.
+        UiKit.Band card = w.card();
+        TextView name = w.text("Infinite Loop", 20, pal.ink);
+        name.setTypeface(UiKit.display(pal));
+        name.setAccessibilityHeading(true);
+        card.addView(name);
+        card.addView(w.caption(version), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        String status;
+        switch (view.status) {
+            case DOWNLOADING: status = getString(R.string.downloading); break;
+            case INSTALLING: status = getString(R.string.progress_install); break;
+            case UPDATING_SERVER: status = getString(R.string.st_updating); break;
+            case CHECKING: status = getString(runtimeMetadataChecking ? R.string.checking_server : R.string.progress_check); break;
+            case APP_AVAILABLE: status = getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), appVersion); break;
+            case SERVER_AVAILABLE: status = getString(R.string.update_server, appVersion); break;
+            case CHECK_FAILED: status = getString(R.string.update_check_failed); break;
+            case UP_TO_DATE: status = getString(R.string.up_to_date); break;
+            default: status = getString(R.string.update_unchecked);
         }
-        long lastSuccess = getSharedPreferences("app-update", MODE_PRIVATE).getLong("lastSuccess", 0);
-        if (lastSuccess > 0) detail += "\n" + getString(R.string.update_last_success,
-            java.text.DateFormat.getDateTimeInstance().format(new Date(lastSuccess)));
-        panel.addView(w.paragraph(detail, pal.ink), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
+        w.addStatusLine(card, toneColor(view.tone), status, view.tone == StatusTone.BAD ? pal.bad : pal.ink, 18);
+        LinearLayout lines = w.statusDetails();
+        card.addView(lines);
         if (updatePhase == Phase.INSTALLING) {
-            // The same step, elapsed time and percent as the home screen, kept current by updateRuntimeProgress.
+            // The same step and percent as the home screen, kept current by updateRuntimeProgress.
             LinearLayout line = new LinearLayout(this);
             line.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
             textParams.weight = 1;
             updatesDetail = w.paragraph(updateDetail, pal.sub);
             line.addView(updatesDetail, textParams);
-            updatesPercent = w.text(ServerUpdateFlow.percent(updateFraction), 13, pal.sub);
-            line.addView(updatesPercent);
-            panel.addView(line, w.params(Widgets.MATCH, Widgets.WRAP, 0, 8));
+            updatesPercent = w.text(ServerUpdateFlow.percent(updateFraction), 14, pal.sub);
+            LinearLayout.LayoutParams percentParams = w.params(Widgets.WRAP, Widgets.WRAP);
+            percentParams.leftMargin = w.dp(12);
+            line.addView(updatesPercent, percentParams);
+            lines.addView(line, w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
             updatesProgress = new UiKit.Progress(this, pal, 6);
             updatesProgress.set("runtime", updateFraction);
-            panel.addView(updatesProgress, w.params(Widgets.MATCH, w.dp(6), 0, 12));
+            updatesProgress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            lines.addView(updatesProgress, w.params(Widgets.MATCH, w.dp(6), 12, 0));
         }
-        Button check = w.wide(UiKit.OUTLINE, getString(R.string.settings_check_updates), () -> checkUpdates(true));
-        check.setEnabled(!updateChecking && !appUpdating && !runtimeMetadataChecking && updatePhase == Phase.IDLE);
-        panel.addView(check);
-        content.addView(panel);
-        renderUpdateActions();
+        long lastSuccess = getSharedPreferences("app-update", MODE_PRIVATE).getLong("lastSuccess", 0);
+        if (lastSuccess > 0) w.statusDetail(lines, getString(R.string.update_last_success,
+            java.text.DateFormat.getDateTimeInstance().format(new Date(lastSuccess))), pal.sub);
+        content.addView(card, w.cardParams());
+
+        // The one main button: the launcher's update, else the server's, else a check; the check stays as a quiet link.
+        LinearLayout actions = padded(16);
+        boolean canCheck = !updateChecking && !appUpdating && !runtimeMetadataChecking && updatePhase == Phase.IDLE;
+        if (view.primary == UpdatesView.Action.APP_UPDATE) {
+            int label = appUpdating ? R.string.downloading : InstallResultReceiver.pending(this) ? R.string.progress_install : R.string.update_action;
+            Button update = w.wide(UiKit.PRIMARY, getString(label), this::installAppUpdate);
+            update.setEnabled(canInstallAppUpdate());
+            actions.addView(update);
+            if (appUpdating) actions.addView(thinBar("app", appFraction), w.params(Widgets.MATCH, w.dp(6), 2, 12));
+        } else if (view.primary == UpdatesView.Action.SERVER_UPDATE) {
+            Button update = w.wide(UiKit.PRIMARY, getString(runtimeMetadataChecking ? R.string.checking_server : R.string.update_action),
+                this::requestRuntimeUpdateByUser);
+            update.setEnabled(canRequestRuntimeUpdate());
+            actions.addView(update);
+        } else {
+            Button check = w.wide(UiKit.PRIMARY, getString(R.string.settings_check_updates), () -> checkUpdates(true));
+            check.setEnabled(canCheck);
+            actions.addView(check);
+        }
+        if (view.checkLink) {
+            Button check = w.wide(UiKit.LINK, getString(R.string.settings_check_updates), () -> checkUpdates(true));
+            check.setEnabled(canCheck);
+            actions.addView(check);
+        }
+        content.addView(actions);
+        if (view.serverRow) {
+            content.addView(w.divider());
+            content.addView(serverUpdateRow());
+            content.addView(w.divider());
+        }
     }
 
     private String outboundProxy() {
@@ -1745,6 +1883,28 @@ public final class MainActivity extends Activity {
         return gameIcon;
     }
 
+    /** The selected game in one line: its region and version, or that it is not installed. */
+    private String gameLine(RegionProfile region, android.content.pm.PackageInfo game) {
+        if (game == null) return region.name + " · " + getString(R.string.region_not_installed);
+        String version = game.versionName == null ? "" : game.versionName.trim();
+        return version.isEmpty() ? region.name : getString(R.string.client_manage_version, region.name, version);
+    }
+
+    /** A status dot's colour: one colour per tone on every screen. */
+    private int toneColor(StatusTone tone) {
+        switch (tone) {
+            case GOOD: return pal.up;
+            case ATTENTION: case WORKING: return pal.boot;
+            case BAD: return pal.bad;
+            default: return pal.sub;
+        }
+    }
+
+    /** A row's second line: coloured only when it needs the user, failed, or runs as it should; quiet otherwise. */
+    private int toneText(StatusTone tone) {
+        return tone == StatusTone.WORKING || tone == StatusTone.NEUTRAL ? pal.sub : toneColor(tone);
+    }
+
     /** Which game this screen is about: its icon and name as installed, its region and version, or that it is missing. */
     private View gameHeader(RegionProfile region, android.content.pm.PackageInfo game) {
         LinearLayout head = new LinearLayout(this);
@@ -1779,10 +1939,7 @@ public final class MainActivity extends Activity {
         title.setLineSpacing(0, 1.1f);
         title.setAccessibilityHeading(true);
         texts.addView(title);
-        String version = game == null || game.versionName == null ? "" : game.versionName.trim();
-        String line = game == null ? region.name + " · " + getString(R.string.region_not_installed)
-            : version.isEmpty() ? region.name : getString(R.string.client_manage_version, region.name, version);
-        texts.addView(w.text(line, 13, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        texts.addView(w.text(gameLine(region, game), 13, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
         LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
         textParams.weight = 1;
         textParams.leftMargin = w.dp(14);
@@ -1837,41 +1994,19 @@ public final class MainActivity extends Activity {
                 android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME
                     | android.text.format.DateUtils.FORMAT_ABBREV_MONTH)));
         }
-        int tone;
-        switch (view.tone) {
-            case GOOD: tone = pal.up; break;
-            case ATTENTION: case WORKING: tone = pal.boot; break;
-            case BAD: tone = pal.bad; break;
-            default: tone = pal.sub;
-        }
         boolean bad = view.status == ClientFilesView.Status.PROBLEM
             || (notice != null && notice.error() && view.status == ClientFilesView.Status.NOT_INSTALLED);
-        LinearLayout line = new LinearLayout(this);
-        line.setGravity(Gravity.TOP);
-        View dot = w.dot(tone);
-        LinearLayout.LayoutParams dotParams = w.params(w.dp(10), w.dp(10));
-        dotParams.topMargin = w.dp(5);
-        dotParams.rightMargin = w.dp(10);
-        line.addView(dot, dotParams);
-        TextView status = w.text(title, 16, view.status == ClientFilesView.Status.PROBLEM ? pal.bad : pal.ink);
-        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        status.setLineSpacing(0, 1.2f);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout.LayoutParams statusParams = w.params(0, Widgets.WRAP);
-        statusParams.weight = 1;
-        line.addView(status, statusParams);
-        block.addView(line);
+        w.addStatusLine(block, toneColor(StatusTone.valueOf(view.tone.name())), title,
+            view.status == ClientFilesView.Status.PROBLEM ? pal.bad : pal.ink, 0);
+        LinearLayout lines = w.statusDetails();
+        block.addView(lines);
         for (String detail : details) {
             boolean error = bad && notice != null && detail.equals(notice.message());
-            TextView text = w.paragraph(detail, error ? pal.bad : pal.sub);
-            text.setPadding(w.dp(20), 0, 0, 0);
-            block.addView(text, w.params(Widgets.MATCH, Widgets.WRAP, 6, 0));
+            w.statusDetail(lines, detail, error ? pal.bad : pal.sub);
         }
         if (notice != null && notice.error() && notice.fix() != ErrorHints.Fix.NONE) {
             ErrorHints.Fix fix = notice.fix();
-            LinearLayout.LayoutParams fixParams = w.params(Widgets.WRAP, Widgets.WRAP, 10, 0);
-            fixParams.leftMargin = w.dp(20);
-            block.addView(w.small(getString(fixLabel(fix)), () -> runFix(fix)), fixParams);
+            lines.addView(w.small(getString(fixLabel(fix)), () -> runFix(fix)), w.params(Widgets.WRAP, Widgets.WRAP, 10, 0));
         }
     }
 
@@ -2949,46 +3084,16 @@ public final class MainActivity extends Activity {
             segStates[1] = UiKit.STATE_UP;
             segStates[2] = modBusy ? UiKit.STATE_BOOT : UiKit.STATE_NOW;
         }
-        UiKit.Band chainBand = new UiKit.Band(this, pal);
-        chainBand.setPadding(w.dp(18), w.dp(14), w.dp(18), w.dp(14));
-        UiKit.Chain chain = new UiKit.Chain(this, pal);
-        chain.set(new String[] {getString(R.string.mod_seg_termux), getString(R.string.mod_seg_shizuku), getString(R.string.mod_seg_apply)},
-            segStates, new float[] {-1f, -1f, -1f});
-        chainBand.addView(chain);
-        content.addView(chainBand, w.params(Widgets.MATCH, Widgets.WRAP, 0, 0));
-
-        content.addView(w.divider());
-        View trailing = null;
-        if (!shizuku) {
-            Button install = w.small(dependencyBusy ? dependencyStatus : getString(R.string.install), () -> installDependency(Dependencies.Kind.SHIZUKU));
-            if (dependencyBusy) dependencyButton = install;
-            install.setEnabled(canInstallAppUpdate());
-            trailing = install;
-        }
         // Two checks in a row without an answer: Termux did not run them, so the row says to open Termux, as the button does.
         boolean shizukuNeedsTermux = shizukuState.next(shizukuNoAnswers) == ShizukuState.Next.OPEN_TERMUX;
         String shizukuSub = shizukuNeedsTermux ? getString(R.string.mod_shizuku_no_answer_termux) : shizukuStatusText(shizukuState);
         int shizukuColor = shizukuState == ShizukuState.MISSING || shizukuState == ShizukuState.STOPPED
             || shizukuState == ShizukuState.UNAUTHORIZED ? pal.boot : shizukuState == ShizukuState.RUNNING ? pal.up : pal.sub;
-        content.addView(w.row("Shizuku", shizukuSub, shizukuColor, trailing, shizuku ? () -> { shizukuPrompt = true; checkShizuku(); } : null));
-        if (dependencyBusy) content.addView(thinBar("dependency", dependencyFraction));
-        content.addView(w.divider());
         SharedPreferences prefs = getSharedPreferences("client-mods", MODE_PRIVATE);
-        content.addView(modToggle(R.string.gm_menu, prefs, "gm"));
-        content.addView(w.divider());
-        content.addView(modToggle(R.string.lua_mods, prefs, "lua"));
-        content.addView(w.divider());
-        content.addView(modToggle(R.string.gate_mod, prefs, "gate"));
-        content.addView(w.divider());
-        content.addView(w.row(getString(R.string.open_lua_folder), getString(R.string.mod_folder_where), pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
-            () -> openFolder("Download/InfiniteLoop/mod-staging")));
-        content.addView(w.divider());
-        LinearLayout body = padded(18);
-        if (errorText != null) {
-            TextView error = w.paragraph(errorText, pal.bad);
-            body.addView(error, w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-            addErrorFix(body, error);
-        }
+        boolean gmOn = prefs.getBoolean("gm", false);
+        boolean luaOn = prefs.getBoolean("lua", false);
+        boolean gateOn = prefs.getBoolean("gate", false);
+        ModSelection.Applied appliedNow = appliedMods();
 
         String primaryLabel;
         // Another job that changes the same files, or holds the same lock, comes first; the line under the button says which.
@@ -2996,6 +3101,7 @@ public final class MainActivity extends Activity {
         boolean primaryEnabled = wait == ModFlow.Wait.NONE;
         Runnable primaryAction;
         int waitLine = 0;
+        boolean primaryInstallsShizuku = false;
         // The step the screen offers, for the log: an exported log then says where a user stopped on the way to "Apply".
         String modStep;
         if (modBusy) {
@@ -3031,6 +3137,7 @@ public final class MainActivity extends Activity {
             primaryLabel = dependencyBusy ? dependencyStatus : getString(R.string.install_shizuku);
             primaryEnabled &= canInstallAppUpdate();
             primaryAction = () -> installDependency(Dependencies.Kind.SHIZUKU);
+            primaryInstallsShizuku = true;
         } else if (shizukuChecking) {
             modStep = "checking Shizuku";
             primaryLabel = getString(R.string.shizuku_checking);
@@ -3056,13 +3163,6 @@ public final class MainActivity extends Activity {
             primaryLabel = getString(shizukuState == ShizukuState.STOPPED ? R.string.mod_step_shizuku_open : R.string.mod_step_shizuku_allow);
             primaryAction = this::launchShizuku;
         } else {
-            boolean gmOn = prefs.getBoolean("gm", false);
-            boolean luaOn = prefs.getBoolean("lua", false);
-            boolean gateOn = prefs.getBoolean("gate", false);
-            ModSelection.Applied appliedNow = appliedMods();
-            if (modLabelRes == R.string.apply_mods && appliedNow.notApplied) {
-                body.addView(w.paragraph(getString(R.string.mods_not_applied), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 0, 12));
-            }
             waitLine = ModFlow.waitMessage(wait);
             // A failure whose fix must come first (start Shizuku, free space, install the server again...): that fix is the
             // one button, since applying again before it would fail the same way. Tapping it takes the error away, so the
@@ -3096,26 +3196,107 @@ public final class MainActivity extends Activity {
                 };
             }
         }
-        LogDetail.changed("mod", "mod-step", modStep + "|" + primaryEnabled, "MOD screen step: " + modStep
-            + (primaryEnabled ? "" : " (button disabled)") + "; Shizuku " + shizukuState + " (checked "
+        ModView.Need need = !termuxInstalled || termuxDisabled || !termuxPerm ? ModView.Need.TERMUX
+            : !termuxReady ? ModView.Need.SETUP : shizukuState != ShizukuState.RUNNING ? ModView.Need.SHIZUKU : ModView.Need.NONE;
+        ModView view = ModView.of(modBusy, modRestoring, need, errorText != null, gmOn, luaOn, gateOn, appliedNow);
+        LogDetail.changed("mod", "mod-step", modStep + "|" + primaryEnabled + "|" + view.status, "MOD screen step: " + modStep
+            + (primaryEnabled ? "" : " (button disabled)") + ", card " + view.status + "; Shizuku " + shizukuState + " (checked "
             + (shizukuCheckedAt == 0 ? "never" : (SystemClock.elapsedRealtime() - shizukuCheckedAt) / 1000 + " s ago") + ")");
+
+        // One card: which game the MODs are for, the steps before applying them, and what is true now.
+        UiKit.Band card = w.card();
+        RegionProfile region = selectedRegion();
+        card.addView(w.caption(gameLine(region, gameInfo(clientPackage(region)))));
+        UiKit.Chain chain = new UiKit.Chain(this, pal);
+        chain.set(new String[] {getString(R.string.mod_seg_termux), getString(R.string.mod_seg_shizuku), getString(R.string.mod_seg_apply)},
+            segStates, new float[] {-1f, -1f, -1f});
+        card.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+        addModStatus(card, view, shizukuSub, shizukuColor);
+        content.addView(card, w.cardParams());
+
+        LinearLayout actions = padded(16);
         Button apply = w.wide(UiKit.PRIMARY, primaryLabel, primaryAction);
         apply.setEnabled(primaryEnabled);
-        body.addView(apply);
+        if (primaryInstallsShizuku && dependencyBusy) dependencyButton = apply;
+        actions.addView(apply);
         if (waitLine != 0) {
             TextView reason = w.paragraph(getString(waitLine), pal.sub);
             reason.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            body.addView(reason, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+            actions.addView(reason, w.params(Widgets.MATCH, Widgets.WRAP, 2, 0));
         }
         if (modTermuxSilent()) {
             // Termux answered none of the last MOD checks: the wait goes on (its answer may still come), and opening Termux is
             // the one thing to do; the main button above stays disabled while the command is awaited.
             TextView silent = w.paragraph(getString(R.string.mod_termux_silent), pal.sub);
             silent.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            body.addView(silent, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
-            body.addView(w.small(getString(R.string.fix_open_termux), this::openTermuxForModCheck), w.params(Widgets.WRAP, Widgets.WRAP, 8, 0));
+            actions.addView(silent, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
+            actions.addView(w.small(getString(R.string.fix_open_termux), this::openTermuxForModCheck), w.params(Widgets.WRAP, Widgets.WRAP, 8, 0));
         }
-        content.addView(body);
+        content.addView(actions);
+
+        // The switches only save a choice; the button above applies them.
+        content.addView(w.divider());
+        content.addView(w.section(getString(R.string.mod_section_choose)));
+        content.addView(w.divider());
+        content.addView(modToggle(R.string.gm_menu, prefs, "gm"));
+        content.addView(w.divider());
+        content.addView(modToggle(R.string.lua_mods, prefs, "lua"));
+        content.addView(w.divider());
+        content.addView(modToggle(R.string.gate_mod, prefs, "gate"));
+        content.addView(w.divider());
+
+        // Quieter rows: Shizuku's own state (a tap checks it again, or installs it), and where the MOD files are kept.
+        content.addView(w.section(getString(R.string.mod_section_more)));
+        content.addView(w.divider());
+        LinearLayout shizukuRow = w.row("Shizuku", shizuku || !dependencyBusy ? shizukuSub : dependencyStatus, shizukuColor,
+            w.chevronBox(), shizuku ? () -> { shizukuPrompt = true; checkShizuku(); } : () -> installDependency(Dependencies.Kind.SHIZUKU));
+        if (!shizuku && !canInstallAppUpdate()) w.disabled(shizukuRow);
+        content.addView(shizukuRow);
+        if (dependencyBusy) content.addView(thinBar("dependency", dependencyFraction));
+        content.addView(w.divider());
+        content.addView(w.row(getString(R.string.open_lua_folder), getString(R.string.mod_folder_where), pal.sub, w.iconBox(UiKit.Icon.FOLDER, pal.sub),
+            () -> openFolder("Download/InfiniteLoop/mod-staging")));
+        content.addView(w.divider());
+        content.addView(w.space(24));
+    }
+
+    /** The MOD card's status: a coloured dot with what is true now, and under it the error's fix or Shizuku's state. */
+    private void addModStatus(LinearLayout card, ModView view, String shizukuSub, int shizukuColor) {
+        String title;
+        switch (view.status) {
+            case APPLYING: title = getString(R.string.mod_status_applying); break;
+            case RESTORING: title = getString(R.string.mod_status_restoring); break;
+            case PROBLEM: title = errorText; break;
+            case NEEDS_TERMUX: title = getString(R.string.mod_status_needs_termux); break;
+            case NEEDS_SETUP: title = getString(R.string.mod_status_needs_setup); break;
+            case NEEDS_SHIZUKU: title = getString(R.string.mod_status_needs_shizuku); break;
+            case NOT_APPLIED: title = getString(R.string.mods_not_applied); break;
+            case APPLIED: {
+                List<String> on = new ArrayList<>();
+                if (view.gm) on.add(getString(R.string.gm_menu));
+                if (view.lua) on.add(getString(R.string.lua_mods));
+                if (view.gate) on.add(getString(R.string.gate_mod));
+                title = getString(R.string.mod_status_applied, String.join(" · ", on));
+                break;
+            }
+            default: title = getString(R.string.mod_status_none);
+        }
+        TextView status = w.addStatusLine(card, toneColor(view.tone), title,
+            view.status == ModView.Status.PROBLEM ? pal.bad : pal.ink, 16);
+        LinearLayout lines = w.statusDetails();
+        card.addView(lines);
+        // The error's own fix button (unless the main button is that fix), and long press to copy its report.
+        if (view.status == ModView.Status.PROBLEM) addErrorFix(lines, status);
+        if (view.status == ModView.Status.NEEDS_SHIZUKU) w.statusDetail(lines, shizukuSub, shizukuColor == pal.up ? pal.sub : shizukuColor);
+        if (lines.getChildCount() > 0) {
+            // addErrorFix gives its button a bottom margin for a list; in the card it sits under the message instead.
+            View first = lines.getChildAt(0);
+            if (first instanceof Button) {
+                LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) first.getLayoutParams();
+                params.topMargin = w.dp(10);
+                params.bottomMargin = 0;
+            }
+        }
     }
 
     /**

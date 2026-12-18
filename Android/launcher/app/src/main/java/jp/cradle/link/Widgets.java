@@ -274,6 +274,66 @@ final class Widgets {
         button.setPadding(button.getPaddingLeft(), dp(8), button.getPaddingRight(), dp(8));
     }
 
+    /**
+     * The card a screen opens with (see the game management screen): what this screen is about and its state, followed
+     * by the screen's one main button. One padding for every screen, so the cards line up when moving between them.
+     */
+    UiKit.Band card() {
+        UiKit.Band band = new UiKit.Band(context, palette);
+        band.setPadding(dp(20), dp(18), dp(20), dp(22));
+        return band;
+    }
+
+    /** Where a card sits: full width, just under the top bar. */
+    LinearLayout.LayoutParams cardParams() {
+        return params(MATCH, WRAP, 8, 0);
+    }
+
+    /** A card's small line saying which game or version it is about. */
+    TextView caption(CharSequence value) {
+        TextView view = text(value, 13, palette.sub);
+        view.setLineSpacing(0, 1.15f);
+        return view;
+    }
+
+    /**
+     * A status line in a card: a coloured dot and what is true now, in medium text that is read out when it changes. The
+     * text wraps at a large font size; the dot stays on its first line. Returns the text, for a fix button or a long press.
+     */
+    TextView addStatusLine(LinearLayout parent, int dotColor, CharSequence title, int titleColor, float top) {
+        LinearLayout line = new LinearLayout(context);
+        line.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams dotParams = params(dp(10), dp(10));
+        dotParams.topMargin = dp(5);
+        dotParams.rightMargin = dp(10);
+        View mark = dot(dotColor);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        line.addView(mark, dotParams);
+        TextView status = text(title, 16, titleColor);
+        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        status.setLineSpacing(0, 1.2f);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusParams = params(0, WRAP);
+        statusParams.weight = 1;
+        line.addView(status, statusParams);
+        parent.addView(line, params(MATCH, WRAP, top, 0));
+        return status;
+    }
+
+    /** The lines under a status line, lined up with its text past the dot. */
+    LinearLayout statusDetails() {
+        LinearLayout details = column();
+        details.setPadding(dp(20), 0, 0, 0);
+        return details;
+    }
+
+    /** A line under a status line: what it means or what to do. */
+    TextView statusDetail(LinearLayout details, CharSequence value, int color) {
+        TextView view = paragraph(value, color);
+        details.addView(view, params(MATCH, WRAP, 6, 0));
+        return view;
+    }
+
     TextView paragraph(CharSequence value, int color) {
         TextView view = text(value, 14, color);
         view.setLineSpacing(0, 1.25f);

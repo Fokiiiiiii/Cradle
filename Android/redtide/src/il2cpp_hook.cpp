@@ -99,7 +99,13 @@ void hooked_internal_set_url(void* self, void* url_str, void* method_info) {
             if (rewritten.has_value()) {
                 void* repl = g_string_new(rewritten->c_str());
                 if (repl) {
-                    __android_log_print(ANDROID_LOG_INFO, "RedTide", "Routed Unity request to loopback");
+                    std::string_view route(*rewritten);
+                    if (route.starts_with(g_il2_cfg.origin)) route.remove_prefix(g_il2_cfg.origin.size());
+                    auto query = route.find_first_of("?#");
+                    if (query != std::string_view::npos) route = route.substr(0, query);
+                    const int route_size = static_cast<int>(route.size() > 160 ? 160 : route.size());
+                    __android_log_print(ANDROID_LOG_INFO, "RedTide",
+                                        "Routed Unity request to loopback path=%.*s", route_size, route.data());
                     url_str = repl;
                 }
             }

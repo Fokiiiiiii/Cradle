@@ -239,8 +239,8 @@ fn state(path: &Path, entry: &bundle::Entry) -> Result<&'static str> {
 
 // User-facing endings of a failed detection (the launcher maps them by substring: keep them stable).
 const FINISH_DOWNLOAD: &str = "open the game once, finish its data download, then try again";
-const IN_PACKAGE: &str = "the Lua bundle is only inside the game app (in-package, no copy in its data folder), \
-                          so MODs cannot be applied to this game version yet";
+const IN_PACKAGE: &str = "the Lua bundle is only inside the game app (in-package, no copy in its data folder); \
+                          open the game once and try again, and export the logs if this stays";
 const MISMATCH: &str = "the game Lua bundle does not match the game index and no saved original matches it";
 const AMBIGUOUS: &str = "more than one game file is the Lua bundle and none of them can be ruled out";
 const NO_ACCESS: &str = "the game folder cannot be read by Shizuku (permission denied)";

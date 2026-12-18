@@ -682,8 +682,8 @@ system_bind=()
     def test_detector_reason_survives_a_long_scan(self):
         progress = "".join(f"Scanning {n}/90000\n" for n in range(1, 90000, 1000)) * 3
         output = ("DETECTOR_ERROR: detector failed (exit 1)\nScanning 90000 bundle candidates\n" + progress
-                  + "moddetect: the Lua bundle is only inside the game app (in-package, no copy in its data folder), "
-                  + "so MODs cannot be applied to this game version yet (84873 game files are only in the app)\n")
+                  + "moddetect: the Lua bundle is only inside the game app (in-package, no copy in its data folder); "
+                  + "open the game once and try again, and export the logs if this stays (84873 game files are only in the app)\n")
         with self.assertRaises(RuntimeError) as raised:
             detected_bundle(output)
         message = str(raised.exception)

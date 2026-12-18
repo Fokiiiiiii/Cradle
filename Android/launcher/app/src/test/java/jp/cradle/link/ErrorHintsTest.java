@@ -37,8 +37,8 @@ public class ErrorHintsTest {
     public void eachLuaBundleDetectionFailureGetsTheMatchingHint() {
         String trailer = "\nphase=Detecting client Lua bundle status=failed exit=1 line=1897 command=return 1";
         String json = "{\"ok\": false, \"error\": \"DETECTOR_ERROR: detector failed (exit 1)\\nmoddetect: ";
-        String inPackage = json + "the Lua bundle is only inside the game app (in-package, no copy in its data folder), so MODs cannot be "
-            + "applied to this game version yet (84873 game files are only in the app)\"}" + trailer;
+        String inPackage = json + "the Lua bundle is only inside the game app (in-package, no copy in its data folder); open the game once and try again, and export the logs if this stays "
+            + "(84873 game files are only in the app)\"}" + trailer;
         assertEquals(R.string.err_mod_lua_in_package, ErrorHints.messageFor("MOD_APPLY", inPackage));
         assertEquals(ErrorHints.Fix.EXPORT_LOGS, ErrorHints.fixFor("MOD_APPLY", inPackage));
         String download = json + "no Lua bundle in the game folder (12 needed game files are not in it: still to download); "

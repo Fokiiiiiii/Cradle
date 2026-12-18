@@ -136,7 +136,7 @@
     <string name="err_mod_generic">应用模组失败。请导出日志并发送文件。</string>
     <string name="err_mod_running">游戏正在运行。请完全关闭游戏后，再更改模组。</string>
     <string name="err_mod_resources_missing">请启动游戏并完成数据下载，然后重试。</string>
-    <string name="err_mod_lua_in_package">此游戏版本的 Lua 文件仍只在游戏应用内部，暂时无法加入模组。游戏未作任何更改。请导出日志并发送文件。</string>
+    <string name="err_mod_lua_in_package">未在游戏数据文件夹中找到 Lua 文件（它在游戏应用内部）。游戏未作任何更改。请先启动一次游戏，然后重试。如果仍然出现，请导出日志并发送文件。</string>
     <string name="err_mod_no_access">Shizuku 无法读取游戏文件。请点按“打开 Shizuku”，先停止再重新启动，然后重新应用模组。如果再次出现，请导出日志并发送文件。</string>
     <string name="err_mod_scan_continue">在此设备上检查游戏文件需要较长时间。请重新应用模组，检查会从中断处继续。</string>
     <string name="err_mod_index_unknown">Infinite Loop 暂不支持此游戏版本的文件列表格式，因此无法加入模组。游戏未作任何更改。请导出日志并发送文件。</string>

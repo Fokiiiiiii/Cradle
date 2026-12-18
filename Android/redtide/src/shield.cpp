@@ -21,6 +21,7 @@ struct WrapArg {
     volatile pid_t* tid_slot;
 };
 
+static void* g_orig = nullptr;
 static pcreate_fn g_orig_pcreate = nullptr;
 static sys_fn g_raw_sys = nullptr;
 static volatile pid_t g_vm_tid = 0;
@@ -32,10 +33,66 @@ static uintptr_t g_anort_base = 0;
 static uintptr_t g_anort_size = 0;
 static uintptr_t g_fb0_off = 0;
 static uintptr_t g_c_off = 0;
+static uintptr_t tail_dbg = 0;
 static int g_patched = 0;
+static int g_anort_fault_patched = 0;
+static int g_anort_fault_search_logged = 0;
 
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*);
 static const uint8_t* find_bytes(const uint8_t* hay, size_t hay_len, const uint8_t* needle, size_t needle_len);
+
+static uint8_t* find_anort_fault_initializer() {
+    if (!g_anort_base) return nullptr;
+    const auto* code = reinterpret_cast<const uint32_t*>(g_anort_base);
+    size_t words = (g_anort_size > 0 ? g_anort_size : 0x150000) / sizeof(uint32_t);
+    static constexpr uint32_t mmap_setup[] = {
+        0x52820001u, // mov w1, #0x1000
+        0x528000e2u, // mov w2, #7
+        0x52800443u, // mov w3, #0x22
+        0x12800004u, // mov w4, #-1
+        0xaa1f03e5u, // mov x5, xzr
+    };
+    for (size_t i = 0; i + sizeof(mmap_setup) / sizeof(mmap_setup[0]) < words; ++i) {
+        if (memcmp(code + i, mmap_setup, sizeof(mmap_setup)) != 0) continue;
+        size_t begin = i > 0x800 ? i - 0x800 : 0;
+        for (size_t candidate = i; candidate >= begin; --candidate) {
+            if (code[candidate] == 0xa9bc7bfdu) {
+                return reinterpret_cast<uint8_t*>(const_cast<uint32_t*>(code + candidate));
+            }
+            if (candidate == 0) break;
+        }
+    }
+    return nullptr;
+}
+
+static bool patch_anort_fault_initializer() {
+    if (g_anort_fault_patched || !g_anort_base) return g_anort_fault_patched != 0;
+    auto* target = find_anort_fault_initializer();
+    if (!target) {
+        if (!g_anort_fault_search_logged) {
+            g_anort_fault_search_logged = 1;
+            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort fault initializer pattern not found");
+        }
+        return false;
+    }
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+    uintptr_t page = reinterpret_cast<uintptr_t>(target) & ~(static_cast<uintptr_t>(page_size) - 1U);
+    if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort fault initializer");
+        return false;
+    }
+    static constexpr uint32_t patch[] = {0x52800000u, 0xd65f03c0u};
+    memcpy(target, patch, sizeof(patch));
+    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + sizeof(patch)));
+    if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort patch page could not be restored RX");
+    }
+    g_anort_fault_patched = 1;
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "patched libanort fault initializer rva=0x%lx",
+                        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - g_anort_base));
+    return true;
+}
 
 static const uint8_t* find_bytes(const uint8_t* hay, size_t hay_len, const uint8_t* needle, size_t needle_len) {
     if (!hay || hay_len < needle_len) return nullptr;
@@ -121,19 +178,24 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
     Dl_info di = {};
     dladdr(reinterpret_cast<void*>(fn), &di);
     if (di.dli_fname && (strstr(di.dli_fname, "libanort.so") || strstr(di.dli_fname, "libtprt.so")) && arg) {
+        dl_iterate_phdr(phdr_cb, nullptr);
+        patch_anort_fault_initializer();
         uintptr_t vt = *reinterpret_cast<uintptr_t*>(arg);
         if (vt > 0x10000 && vt < 0x800000000000ULL) {
             void* vfn = *reinterpret_cast<void**>(vt + 0x10);
             if (is_vm_vfunc(vfn)) {
+                __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "VM thread vfn=%p", vfn);
                 __atomic_store_n(&g_seen_vm, 1, __ATOMIC_RELEASE);
                 WrapArg* wa = new WrapArg{fn, arg, &g_vm_tid};
                 return g_orig_pcreate(t, a, wrapped_thread_entry, wa);
             }
             if (!__atomic_load_n(&g_seen_vm, __ATOMIC_ACQUIRE)) {
+                __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "F6 thread vfn=%p", vfn);
                 WrapArg* wa = new WrapArg{fn, arg, &g_f6_tid};
                 return g_orig_pcreate(t, a, wrapped_thread_entry, wa);
             }
-            return g_orig_pcreate(t, a, nop_thread_entry, nullptr);
+            __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "A/B pass-through thread vfn=%p", vfn);
+            return g_orig_pcreate(t, a, fn, arg);
         }
     }
     return g_orig_pcreate(t, a, fn, arg);
@@ -178,6 +240,7 @@ static bool resolve_offsets() {
                     uintptr_t uoff = decode_ldr64_uoff(ldr);
                     if (uoff) {
                         g_fb0_off = (page + uoff) - g_anort_base;
+                        tail_dbg = static_cast<uintptr_t>(tail - base);
                         break;
                     }
                 }
@@ -209,11 +272,23 @@ static bool resolve_offsets() {
 }
 
 static void* watch_thread(void*) {
-    for (int i = 0; i < 2000 && !g_patched; ++i) {
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "watch_thread started");
+    int logged_res = 0;
+    for (;;) {
         if (!g_anort_base) {
             dl_iterate_phdr(phdr_cb, nullptr);
         }
-        if (g_anort_base && resolve_offsets()) {
+        patch_anort_fault_initializer();
+        if (g_anort_base) {
+            bool ok = resolve_offsets();
+            if (!logged_res) {
+                logged_res = 1;
+                __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                    "anort base=0x%lx size=0x%lx ok=%d tail=0x%lx fb0=0x%lx c=0x%lx",
+                    (unsigned long)g_anort_base, (unsigned long)g_anort_size, ok ? 1 : 0,
+                    (unsigned long)(tail_dbg), (unsigned long)g_fb0_off, (unsigned long)g_c_off);
+            }
+            if (ok) {
             uintptr_t fb0 = *reinterpret_cast<volatile uintptr_t*>(g_anort_base + g_fb0_off);
             if (fb0 > 0x10000) {
                 uint64_t idx = *reinterpret_cast<volatile uint64_t*>(fb0 + 0x50) & 7u;
@@ -234,9 +309,12 @@ static void* watch_thread(void*) {
                             sl[9] = ck;
                         }
                         g_patched = 1;
+                        __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "patched fb0=0x%lx c=0x%lx",
+                            (unsigned long)g_fb0_off, (unsigned long)g_c_off);
                         break;
                     }
                 }
+            }
             }
         }
         usleep(1000);
@@ -244,10 +322,36 @@ static void* watch_thread(void*) {
     return nullptr;
 }
 
+static void* load_orig() {
+    if (g_orig) return g_orig;
+    Dl_info info = {};
+    if (dladdr(reinterpret_cast<void*>(&load_orig), &info) && info.dli_fname) {
+        char path[512];
+        strncpy(path, info.dli_fname, sizeof(path) - 1);
+        path[sizeof(path) - 1] = 0;
+        char* slash = strrchr(path, '/');
+        if (slash) {
+            const char* base = slash + 1;
+            const char* orig_name = (strcmp(base, "libtersafe2.so") == 0) ? "libtersafe2_orig.so" : "libanogs_orig.so";
+            strcpy(slash + 1, orig_name);
+            g_orig = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+        }
+    }
+    return g_orig;
+}
+
+static uintptr_t fwd_sym(const char* name, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) {
+    void* h = load_orig();
+    auto fn = reinterpret_cast<uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t)>(
+        h ? dlsym(h, name) : nullptr);
+    return fn ? fn(a, b, c, d, e, f) : 0;
+}
+
 }  // namespace
 
-extern "C" jint JNI_OnLoad(JavaVM*, void*) {
+extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     dl_iterate_phdr(phdr_cb, nullptr);
+    patch_anort_fault_initializer();
     void* p = dlsym(RTLD_DEFAULT, "pthread_create");
     void* tr = nullptr;
     if (p && redtide::install_inline_hook(p, reinterpret_cast<void*>(hook_pcreate), &tr)) {
@@ -257,11 +361,14 @@ extern "C" jint JNI_OnLoad(JavaVM*, void*) {
             pthread_detach(th);
         }
     }
-    return JNI_VERSION_1_6;
+    void* h = load_orig();
+    if (!h) return JNI_VERSION_1_6;
+    auto fn = reinterpret_cast<jint (*)(JavaVM*, void*)>(dlsym(h, "JNI_OnLoad"));
+    return fn ? fn(vm, reserved) : JNI_VERSION_1_6;
 }
 
-#define FWD(name) extern "C" __attribute__((visibility("default"))) uintptr_t name(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t) { \
-    return 0; \
+#define FWD(name) extern "C" __attribute__((visibility("default"))) uintptr_t name(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) { \
+    return fwd_sym(#name, a, b, c, d, e, f); \
 }
 
 FWD(AnoSDKInit)

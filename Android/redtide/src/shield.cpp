@@ -9,14 +9,10 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include "arm64_hook.hpp"
 
 namespace {
 
-using pcreate_fn = int (*)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
-
-static pcreate_fn g_orig_pcreate = nullptr;
-static void* g_orig = nullptr;
+static std::atomic<void*> g_orig{nullptr};
 static std::atomic<uintptr_t> g_anort_base{0};
 static std::atomic<uintptr_t> g_anort_size{0};
 
@@ -36,7 +32,16 @@ static uint8_t* find_anort_signal_initializer() {
         const size_t begin = i > 0x800 ? i - 0x800 : 0;
         for (size_t candidate = i; candidate >= begin; --candidate) {
             if (code[candidate] == 0xa9bc7bfdu) {
-                return reinterpret_cast<uint8_t*>(const_cast<uint32_t*>(code + candidate));
+                bool registers_signals = false;
+                for (size_t pc = candidate; pc < i; ++pc) {
+                    if (code[pc] == 0x528010c0u) { // mov w0, #134 (rt_sigaction)
+                        registers_signals = true;
+                        break;
+                    }
+                }
+                if (registers_signals) {
+                    return reinterpret_cast<uint8_t*>(const_cast<uint32_t*>(code + candidate));
+                }
             }
             if (candidate == 0) break;
         }
@@ -81,52 +86,6 @@ static void* watch_anort_load(void*) {
     return nullptr;
 }
 
-static bool is_anort_status_monitor_vfn(const void* vfn) {
-    const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
-    const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
-    if (!vfn || !base || size < 5 * sizeof(uint32_t)) return false;
-    Dl_info image{};
-    if (!dladdr(vfn, &image) || !image.dli_fname || !strstr(image.dli_fname, "libanort.so") ||
-        reinterpret_cast<uintptr_t>(image.dli_fbase) != base) return false;
-    const uintptr_t address = reinterpret_cast<uintptr_t>(vfn);
-    if (address < base || address - base > size - 2 * sizeof(uint32_t)) return false;
-    const auto* code = reinterpret_cast<const uint32_t*>(address);
-    if (code[0] != 0xd1002000u || (code[1] & 0xfc000000u) != 0x14000000u) return false;
-
-    int64_t branch_words = code[1] & 0x03ffffffu;
-    if (branch_words & 0x02000000) branch_words -= 0x04000000;
-    const intptr_t target = static_cast<intptr_t>(address) + sizeof(uint32_t) + branch_words * sizeof(uint32_t);
-    if (target < static_cast<intptr_t>(base) ||
-        static_cast<uintptr_t>(target) - base > size - 5 * sizeof(uint32_t)) return false;
-
-    static constexpr uint32_t polling_worker_prologue[] = {
-        0xd10443ffu, 0xa90e7bfdu, 0xa90f57fcu, 0xa9104ff4u, 0x910383fdu
-    };
-    return memcmp(reinterpret_cast<const void*>(target), polling_worker_prologue,
-                  sizeof(polling_worker_prologue)) == 0;
-}
-
-static void* suppressed_poll_worker(void*) {
-    return nullptr;
-}
-
-static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg) {
-    Dl_info image{};
-    dladdr(reinterpret_cast<void*>(fn), &image);
-    if (image.dli_fname && (strstr(image.dli_fname, "libanort.so") || strstr(image.dli_fname, "libtprt.so")) && arg) {
-        dl_iterate_phdr(phdr_cb, nullptr);
-        const uintptr_t vtable = *reinterpret_cast<uintptr_t*>(arg);
-        if (vtable > 0x10000 && vtable < 0x800000000000ULL) {
-            void* vfn = *reinterpret_cast<void**>(vtable + 0x10);
-            if (is_anort_status_monitor_vfn(vfn)) {
-                __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "stopped identified libanort poll worker vfn=%p", vfn);
-                return g_orig_pcreate(t, a, suppressed_poll_worker, nullptr);
-            }
-        }
-    }
-    return g_orig_pcreate(t, a, fn, arg);
-}
-
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*) {
     if (!info->dlpi_name || !strstr(info->dlpi_name, "libanort.so") ||
         g_anort_base.load(std::memory_order_acquire)) return 0;
@@ -148,7 +107,7 @@ static int phdr_cb(struct dl_phdr_info* info, size_t, void*) {
 }
 
 static void* load_orig() {
-    if (g_orig) return g_orig;
+    if (void* handle = g_orig.load(std::memory_order_acquire)) return handle;
     Dl_info info = {};
     if (dladdr(reinterpret_cast<void*>(&load_orig), &info) && info.dli_fname) {
         char path[512];
@@ -158,11 +117,14 @@ static void* load_orig() {
         if (slash) {
             const char* base = slash + 1;
             const char* orig_name = (strcmp(base, "libtersafe2.so") == 0) ? "libtersafe2_orig.so" : "libanogs_orig.so";
-            strcpy(slash + 1, orig_name);
-            g_orig = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+            const size_t remaining = sizeof(path) - static_cast<size_t>((slash + 1) - path);
+            if (strlen(orig_name) + 1 <= remaining) {
+                strcpy(slash + 1, orig_name);
+                g_orig.store(dlopen(path, RTLD_NOW | RTLD_GLOBAL), std::memory_order_release);
+            }
         }
     }
-    return g_orig;
+    return g_orig.load(std::memory_order_acquire);
 }
 
 static uintptr_t fwd_sym(const char* name, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f) {
@@ -176,17 +138,15 @@ static uintptr_t fwd_sym(const char* name, uintptr_t a, uintptr_t b, uintptr_t c
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     dl_iterate_phdr(phdr_cb, nullptr);
-    void* p = dlsym(RTLD_DEFAULT, "pthread_create");
-    void* tr = nullptr;
-    if (p && redtide::install_inline_hook(p, reinterpret_cast<void*>(hook_pcreate), &tr)) {
-        g_orig_pcreate = reinterpret_cast<pcreate_fn>(tr);
-    }
     if (g_anort_base.load(std::memory_order_acquire)) {
         patch_anort_signal_initializer();
     } else {
-        const pcreate_fn create = g_orig_pcreate ? g_orig_pcreate : reinterpret_cast<pcreate_fn>(p);
         pthread_t thread;
-        if (create && create(&thread, nullptr, watch_anort_load, nullptr) == 0) pthread_detach(thread);
+        if (pthread_create(&thread, nullptr, watch_anort_load, nullptr) == 0) {
+            pthread_detach(thread);
+        } else {
+            __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot start anort signal guard");
+        }
     }
     void* h = load_orig();
     if (!h) return JNI_VERSION_1_6;

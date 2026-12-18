@@ -1,6 +1,8 @@
 #include "arm64_hook.hpp"
 #include "arm64_reloc.hpp"
 
+#include <android/log.h>
+
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -36,17 +38,17 @@ void* alloc_exec(size_t bytes) {
     return out;
 }
 
-bool set_page_rwx(void* addr, size_t len) {
+bool set_page_protection(void* addr, size_t len, int protection) {
     long ps = sysconf(_SC_PAGESIZE);
     size_t page_size = ps > 0 ? static_cast<size_t>(ps) : 4096U;
     uintptr_t start = reinterpret_cast<uintptr_t>(addr) & ~(page_size - 1U);
     uintptr_t end = (reinterpret_cast<uintptr_t>(addr) + len + page_size - 1U) & ~(page_size - 1U);
-    return mprotect(reinterpret_cast<void*>(start), end - start, PROT_READ | PROT_WRITE | PROT_EXEC) == 0;
+    return mprotect(reinterpret_cast<void*>(start), end - start, protection) == 0;
 }
 
 }
 
-bool install_inline_hook(void* target, void* replacement, void** original_out) {
+bool install_inline_hook(void* target, void* replacement, std::atomic<void*>* original_out) {
     if (!target || !replacement || !original_out) {
         return false;
     }
@@ -69,12 +71,15 @@ bool install_inline_hook(void* target, void* replacement, void** original_out) {
     if (stub.size() != 4) {
         return false;
     }
-    if (!set_page_rwx(target, 16)) {
+    if (!set_page_protection(target, 16, PROT_READ | PROT_WRITE | PROT_EXEC)) {
         return false;
     }
-    *original_out = tramp;
+    original_out->store(tramp, std::memory_order_release);
     std::memcpy(target, stub.data(), 16);
     __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + 16);
+    if (!set_page_protection(target, 16, PROT_READ | PROT_EXEC)) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTide", "inline hook page could not be restored RX");
+    }
     return true;
 }
 

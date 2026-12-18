@@ -1193,7 +1193,6 @@ namespace AscNet.GameServer.Handlers.BigWorld
                     SeedBtNodesFromQuest(rt, quest);
                     if (quest.DynamicData?.QuestState == QuestInProgress
                         || quest.DynamicData?.Steps.Values.Any(s => s.StepState == StepInProgress) == true)
-                    if (quest.DynamicData?.QuestState == QuestInProgress)
                         StartReplicatedQuestBt(session, quest);
                 }
                 List<(Theatre5DlcQuest Quest, DlcQuestObjectiveTable Cfg, Theatre5DlcQuestStepObjective Objective)> running = Data(session).ActiveQuests.Values

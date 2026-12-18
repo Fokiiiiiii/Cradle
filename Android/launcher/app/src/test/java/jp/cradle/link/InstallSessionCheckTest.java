@@ -24,7 +24,7 @@ public final class InstallSessionCheckTest {
     public void aSessionStillBeingWrittenIsLeftToTheSweep() {
         Action action = InstallSessionCheck.decide(true, true, false, false, false, false, 0, true, T0, 0, T0 + InstallSessionCheck.INSTALLING_MS * 2);
         assertEquals(Action.WAIT, action);
-        assertEquals("not pending: nothing to poll", -1, InstallSessionCheck.nextCheck(action, false));
+        assertEquals("poll the reservation until the sweep or commit resolves it", InstallSessionCheck.POLL_MS, InstallSessionCheck.nextCheck(action));
     }
 
     @Test
@@ -76,10 +76,10 @@ public final class InstallSessionCheckTest {
 
     @Test
     public void onlyAPendingSessionIsPolled() {
-        assertEquals(InstallSessionCheck.POLL_MS, InstallSessionCheck.nextCheck(Action.WAIT, true));
-        assertEquals(InstallSessionCheck.POLL_MS, InstallSessionCheck.nextCheck(Action.REOPEN, true));
-        assertEquals(-1, InstallSessionCheck.nextCheck(Action.ABANDON, true));
-        assertEquals(-1, InstallSessionCheck.nextCheck(Action.CLEAR, false));
-        assertEquals(-1, InstallSessionCheck.nextCheck(Action.NONE, false));
+        assertEquals(InstallSessionCheck.POLL_MS, InstallSessionCheck.nextCheck(Action.WAIT));
+        assertEquals(InstallSessionCheck.POLL_MS, InstallSessionCheck.nextCheck(Action.REOPEN));
+        assertEquals(-1, InstallSessionCheck.nextCheck(Action.ABANDON));
+        assertEquals(-1, InstallSessionCheck.nextCheck(Action.CLEAR));
+        assertEquals(-1, InstallSessionCheck.nextCheck(Action.NONE));
     }
 }

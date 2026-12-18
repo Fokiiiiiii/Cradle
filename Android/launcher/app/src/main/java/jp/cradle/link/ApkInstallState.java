@@ -5,10 +5,10 @@ final class ApkInstallState {
 
     private ApkInstallState() { }
 
-    static Action resume(boolean installed, boolean sessionExists, boolean sealed, boolean promptActive, boolean focused) {
+    static Action resume(boolean installed, boolean sessionExists, boolean sealed, boolean promptActive, boolean focused, boolean ready) {
         if (!sessionExists) return Action.CANCEL;
         if (sealed) return Action.CLEAR;
-        if (!installed) return Action.INSTALL;
+        if (ready || !installed) return Action.INSTALL;
         return promptActive || !focused ? Action.WAIT : Action.CANCEL;
     }
 }

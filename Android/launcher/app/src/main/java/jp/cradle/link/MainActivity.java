@@ -10,6 +10,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
@@ -130,6 +131,10 @@ public final class MainActivity extends Activity {
     private static final long CLIENT_LOG_TIMEOUT_MS = 60_000;
     private static final long ACCOUNT_CREATE_TIMEOUT_MS = 60_000;
     private static final ExecutorService ACCOUNT_EXECUTOR = Executors.newSingleThreadExecutor();
+    // These jobs outlive an Activity and are single-flight across rotation and repeated polls.
+    private static final InstallSessionWork INSTALL_SWEEP_WORK = new InstallSessionWork(InstallSessionWork.THREAD);
+    private static final InstallSessionWork INSTALL_STATUS_WORK = new InstallSessionWork(InstallSessionWork.THREAD);
+    private static final InstallSessionWork GAME_INSTALL_WORK = new InstallSessionWork(InstallSessionWork.THREAD);
     private static final int[] SERVICE_PORTS = {27017, 8080, 2335, 18084};
     private static final String[] LANGUAGE_TAGS = {"", "ja", "en", "ko", "zh-CN", "zh-TW"};
     private static final String[] LANGUAGE_NAMES = {null, "日本語", "English", "한국어", "简体中文", "繁體中文"};
@@ -156,7 +161,8 @@ public final class MainActivity extends Activity {
     };
     private int officialPreparedSession = -1;
     private final List<java.lang.ref.WeakReference<Dialog>> shownDialogs = new ArrayList<>();
-    private boolean uninstallPromptActive;
+    private volatile boolean uninstallPromptActive;
+    private volatile boolean windowFocused;
     private final ExecutorService accountExecutor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean destroyed;
@@ -216,26 +222,48 @@ public final class MainActivity extends Activity {
      * Watches the recorded install session while the launcher is in front: shows its confirmation again, or abandons a
      * session nobody will finish so the install and update buttons never stay disabled.
      */
-    private final Runnable installSessionCheck = new Runnable() {
-        @Override public void run() {
-            if (destroyed || !visible) return;
-            long next = InstallResultReceiver.resumePending(MainActivity.this, hasWindowFocus());
-            if (next >= 0) ui.postDelayed(this, next);
-        }
-    };
+    private final Runnable installSessionCheck = this::checkInstallSession;
     private final SharedPreferences.OnSharedPreferenceChangeListener installStateChanged = (state, key) -> {
         if (InstallResultReceiver.FAILURE_KEY.equals(key)) {
             if (MainActivity.this.visible) showInstallFailure();
             return;
         }
-        if ((key == null || "id".equals(key)) && MainActivity.this.visible) {
+        if (!MainActivity.this.visible) return;
+        if (key == null || "id".equals(key)) {
             // A new session to watch, or one that ended: look again soon (see InstallSessionCheck).
-            ui.removeCallbacks(installSessionCheck);
-            ui.postDelayed(installSessionCheck, InstallSessionCheck.POLL_MS);
+            scheduleInstallSessionCheck(InstallSessionCheck.POLL_MS);
         }
-        if ((key == null || "id".equals(key)) && MainActivity.this.visible &&
-                (screen == Screen.MAIN || screen == Screen.SETTINGS || screen == Screen.UPDATES)) render();
+        if ((key == null || "id".equals(key) || "session".equals(key)) &&
+                (screen == Screen.MAIN || screen == Screen.SETTINGS || screen == Screen.UPDATES || screen == Screen.CLIENT_CHECK || screen == Screen.MOD)) render();
     };
+
+    private void scheduleInstallSessionCheck(long delay) {
+        ui.removeCallbacks(installSessionCheck);
+        if (visible && InstallResultReceiver.pending(this)) ui.postDelayed(installSessionCheck, delay);
+    }
+
+    private void checkInstallSession() {
+        if (destroyed || !visible) return;
+        int id = InstallResultReceiver.recordedId(this);
+        if (id < 0) return;
+        Context app = getApplicationContext();
+        boolean focused = hasWindowFocus();
+        if (!INSTALL_STATUS_WORK.start(() -> {
+            PackageInstaller.SessionInfo session;
+            try {
+                session = app.getPackageManager().getPackageInstaller().getSessionInfo(id);
+            } catch (RuntimeException error) {
+                LogDetail.event("install", "install session " + id + " check failed: " + LogDetail.brief(error));
+                postIfActive(() -> scheduleInstallSessionCheck(InstallSessionCheck.POLL_MS));
+                return;
+            }
+            postIfActive(() -> {
+                if (!visible) return;
+                long next = InstallResultReceiver.resumePending(this, id, session, focused && hasWindowFocus());
+                if (next >= 0) scheduleInstallSessionCheck(next);
+            });
+        })) scheduleInstallSessionCheck(InstallSessionCheck.POLL_MS);
+    }
     private boolean appCheckFailed;
     private boolean updateCheckFailed;
     private boolean updateChecked;
@@ -359,7 +387,7 @@ public final class MainActivity extends Activity {
     private long playAfterRestartAt;
     private RuntimeState runtimeState = RuntimeState.read("");
     private long runtimeProbeAt = -1;
-    private boolean visible;
+    private volatile boolean visible;
     private boolean probing;
     private long lastServiceCheckAt;
     private long startDeadline;
@@ -588,7 +616,8 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         LauncherLog.init(this);
         runtimeUpdate = new RuntimeUpdate(this);
-        AppUpdater.sweepOrphanSessions(getApplicationContext());
+        Context app = getApplicationContext();
+        INSTALL_SWEEP_WORK.start(() -> AppUpdater.sweepOrphanSessions(app));
         pal = Palette.of(this);
         w = new Widgets(this, pal);
         if (savedInstanceState != null) {
@@ -989,7 +1018,7 @@ public final class MainActivity extends Activity {
             .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(modTermuxSilent()).add(unBusy).add(unFilesDone)
             .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
             .add(clientAuditNotice).add(clientCdnNotice).add(clientAuditRegion).add(clientAuditPlan != null).add(clientAuditMissing)
-            .add(clientCdnFreshRegion).add(localApkWorking).add(officialApkWorking)
+            .add(clientCdnFreshRegion).add(localApkWorking).add(officialApkWorking).add(officialApkState().getInt("session", -1))
             .add(shizukuChecking).add(shizukuRunning).add(shizukuUnauthorized).add(shizukuNoAnswers).add(collectingClientLog)
             .add(exportPhase).add(exportStep)
             // Installs finish behind the installer's dialog without onStart: the buttons that wait on them must follow.
@@ -2177,7 +2206,7 @@ public final class MainActivity extends Activity {
     private ClientFilesGate.Reason clientFilesGate() {
         boolean termuxInstalled = installed(TERMUX_PACKAGE);
         return ClientFilesGate.check(clientCdnApplying != null || clientCdnWorking != null,
-            officialApkWorking || modBusy || updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0,
+            officialApkWorking || officialApkState().getInt("session", -1) >= 0 || modBusy || updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0,
             termuxInstalled, termuxInstalled && packageDisabled(TERMUX_PACKAGE), termuxStatusReady && runtimeStatusInstalled);
     }
 
@@ -2206,24 +2235,12 @@ public final class MainActivity extends Activity {
     private void chooseGameApks(String requestedPackage, boolean localPatch) {
         if (officialApkWorking || appUpdating || dependencyBusy || modBusy || clientCdnApplying != null || InstallResultReceiver.pending(this)) return;
         if (uninstallPromptActive) return;
+        if (officialApkState().getInt("session", -1) >= 0) {
+            resumePendingGameInstall();
+            return;
+        }
         String packageName = requestedPackage;
         apkFlow = LogFlow.restart(apkFlow, localPatch ? "apk-patch" : "apk-official", "package " + packageName);
-        int waiting = officialApkState().getInt("session", -1);
-        if (waiting >= 0) {
-            String waitingPackage = officialApkState().getString("package", "");
-            if (!waitingPackage.isEmpty() && OfficialApkInstaller.installed(this, waitingPackage) == null &&
-                    getPackageManager().getPackageInstaller().getSessionInfo(waiting) != null) {
-                try {
-                    OfficialApkInstaller.commit(this, waiting, waitingPackage);
-                    apkFlow = LogFlow.end(apkFlow, "resumed the prepared install session " + waiting + ": handed to the installer");
-                    return;
-                } catch (IOException | RuntimeException error) {
-                    android.util.Log.w("CradleApkSwap", "Cannot resume prepared APK", error);
-                }
-            }
-            OfficialApkInstaller.abandon(this, waiting);
-            officialApkState().edit().clear().apply();
-        }
         officialApkState().edit().remove("staged").apply();
         if (!getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, R.string.allow_install_return, Toast.LENGTH_LONG).show();
@@ -2390,7 +2407,7 @@ public final class MainActivity extends Activity {
     private synchronized void offerOfficialInstall(OfficialApkInstaller.Plan plan) {
         if (destroyed) {
             apkFlow = LogFlow.end(apkFlow, "staged session " + plan.sessionId() + " abandoned: the screen was closed");
-            OfficialApkInstaller.abandon(getApplicationContext(), plan.sessionId());
+            abandonPreparedGameInstall(plan.sessionId());
             return;
         }
         officialPreparedSession = plan.sessionId();
@@ -2416,7 +2433,7 @@ public final class MainActivity extends Activity {
         dialog.setOnDismissListener(ignored -> {
             if (!accepted[0]) {
                 apkFlow = LogFlow.end(apkFlow, "not installed: the confirmation was dismissed or the install could not start");
-                OfficialApkInstaller.abandon(this, plan.sessionId());
+                abandonPreparedGameInstall(plan.sessionId());
                 officialPreparedSession = -1;
                 officialApkState().edit().remove("staged").apply();
                 officialApkWorking = false;
@@ -2441,11 +2458,11 @@ public final class MainActivity extends Activity {
             return false;
         }
         try {
+            if (!officialApkState().edit().putInt("session", plan.sessionId())
+                    .putString("package", plan.packageName()).putBoolean("ready", !plan.needsUninstall()).commit()) {
+                throw new IOException("Cannot save install state");
+            }
             if (plan.needsUninstall()) {
-                if (!officialApkState().edit().putInt("session", plan.sessionId())
-                        .putString("package", plan.packageName()).commit()) {
-                    throw new IOException("Cannot save install state");
-                }
                 Intent uninstall = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + plan.packageName()));
                 uninstall.putExtra(Intent.EXTRA_RETURN_RESULT, true);
                 uninstallPromptActive = true;
@@ -2454,21 +2471,22 @@ public final class MainActivity extends Activity {
                     LogFlow.step(apkFlow, "asked Android to uninstall the current game first");
                 } catch (RuntimeException error) {
                     uninstallPromptActive = false;
-                    officialApkState().edit().remove("session").remove("package").apply();
+                    officialApkState().edit().remove("session").remove("package").remove("ready").apply();
                     throw error;
                 }
-            } else {
-                OfficialApkInstaller.commit(this, plan.sessionId(), plan.packageName());
-                apkFlow = LogFlow.end(apkFlow, "session " + plan.sessionId() + " handed to the installer");
             }
             officialPreparedSession = -1;
             officialApkState().edit().remove("staged").apply();
             officialApkWorking = false;
             ui.removeCallbacks(apkInstallPoll);
             ui.postDelayed(apkInstallPoll, 1500);
+            if (!plan.needsUninstall()) resumePendingGameInstall();
             render();
             return true;
         } catch (IOException | RuntimeException error) {
+            if (officialApkState().getInt("session", -1) == plan.sessionId()) {
+                officialApkState().edit().remove("session").remove("package").remove("ready").apply();
+            }
             LogFlow.step(apkFlow, "install could not start: " + LogDetail.brief(error));
             Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
             return false;
@@ -2487,32 +2505,60 @@ public final class MainActivity extends Activity {
         int session = state.getInt("session", -1);
         String packageName = state.getString("package", "");
         if (session < 0 || packageName.isEmpty()) return;
-        android.content.pm.PackageInstaller.SessionInfo info = getPackageManager().getPackageInstaller().getSessionInfo(session);
-        boolean installed = OfficialApkInstaller.installed(this, packageName) != null;
-        ApkInstallState.Action action = ApkInstallState.resume(installed, info != null,
-            info != null && info.isSealed(), uninstallPromptActive, hasWindowFocus());
-        if (action == ApkInstallState.Action.WAIT) return;
-        if (action == ApkInstallState.Action.CLEAR) {
-            apkFlow = LogFlow.end(apkFlow, "pending install of session " + session + " cleared (" + (installed ? "game installed" : "session gone") + ")");
-            state.edit().remove("session").remove("package").apply();
-            return;
-        }
-        try {
-            if (action == ApkInstallState.Action.INSTALL) {
-                OfficialApkInstaller.commit(this, session, packageName);
-                apkFlow = LogFlow.end(apkFlow, "session " + session + " handed to the installer after the uninstall");
-            } else {
-                OfficialApkInstaller.abandon(this, session);
-                apkFlow = LogFlow.end(apkFlow, "session " + session + " abandoned (" + action + ")");
+        Context app = getApplicationContext();
+        GAME_INSTALL_WORK.start(() -> {
+            if (!visible || state.getInt("session", -1) != session) return;
+            // If the uninstall dialog was in front when the query started, do not cancel on that old answer
+            // just because the launcher gained focus while Binder was busy. The next poll asks again.
+            boolean promptWasActive = uninstallPromptActive;
+            boolean wasFocused = windowFocused;
+            PackageInstaller.SessionInfo info;
+            boolean installed;
+            try {
+                info = app.getPackageManager().getPackageInstaller().getSessionInfo(session);
+                installed = OfficialApkInstaller.installed(app, packageName) != null;
+            } catch (RuntimeException error) {
+                LogDetail.changed("install", "game-session-query", session + ":" + LogDetail.brief(error),
+                    "game session " + session + " check failed: " + LogDetail.brief(error));
+                return; // Unknown is not a missing session; retry on the next poll.
             }
-        } catch (IOException | RuntimeException error) {
-            apkFlow = LogFlow.end(apkFlow, "session " + session + " could not be committed: " + LogDetail.brief(error));
-            OfficialApkInstaller.abandon(this, session);
-            Toast.makeText(this, R.string.official_apk_prepare_failed, Toast.LENGTH_LONG).show();
-        }
-        state.edit().remove("session").remove("package").apply();
-        officialApkWorking = false;
-        render();
+            if (!visible || state.getInt("session", -1) != session) return;
+            boolean ready = state.getBoolean("ready", false);
+            ApkInstallState.Action action = ApkInstallState.resume(installed, info != null,
+                info != null && info.isSealed(), promptWasActive || uninstallPromptActive,
+                wasFocused && windowFocused, ready);
+            if (action == ApkInstallState.Action.WAIT) return;
+            try {
+                if (action == ApkInstallState.Action.INSTALL) {
+                    OfficialApkInstaller.commit(app, session, packageName);
+                    apkFlow = LogFlow.end(apkFlow, "session " + session + " handed to the installer");
+                } else if (action == ApkInstallState.Action.CANCEL) {
+                    if (!OfficialApkInstaller.abandon(app, session)) return;
+                    if (info == null && (ready || !installed)) {
+                        InstallResultReceiver.recordPreparedFailure(app, packageName, "prepared install session is gone");
+                    }
+                    apkFlow = LogFlow.end(apkFlow, "session " + session + " abandoned (" + action + ")");
+                } else {
+                    apkFlow = LogFlow.end(apkFlow, "session " + session + " already handed to the installer");
+                }
+            } catch (IOException | RuntimeException error) {
+                apkFlow = LogFlow.end(apkFlow, "session " + session + " could not be completed: " + LogDetail.brief(error));
+                if (!OfficialApkInstaller.abandon(app, session)) return; // Keep the journal for recovery.
+                InstallResultReceiver.recordPreparedFailure(app, packageName, LogDetail.brief(error));
+            }
+            // The journal remains set during the Binder call, including across Activity recreation.
+            // Do not clear a newer install's state when a delayed result comes back.
+            if (state.getInt("session", -1) != session) return;
+            state.edit().remove("session").remove("package").remove("ready").apply();
+            postIfActive(() -> {
+                if (visible) render();
+            });
+        });
+    }
+
+    private void abandonPreparedGameInstall(int session) {
+        Context app = getApplicationContext();
+        InstallSessionWork.THREAD.execute(() -> OfficialApkInstaller.abandon(app, session));
     }
 
     private void openClientDistribution(RegionProfile region) {
@@ -3448,7 +3494,7 @@ public final class MainActivity extends Activity {
     /** What a MOD apply or restore waits for before it may start (the same answer disables its buttons and guards the command). */
     private ModFlow.Wait modWait() {
         return ModFlow.waitFor(modBusy, updatePhase != Phase.IDLE, unBusy != 0, clientCdnApplying != null || clientCdnWorking != null,
-            officialApkWorking, dependencyBusy || runtimeMetadataChecking);
+            officialApkWorking || officialApkState().getInt("session", -1) >= 0, dependencyBusy || runtimeMetadataChecking);
     }
 
     /**
@@ -8090,6 +8136,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        windowFocused = hasFocus;
         LauncherLog.event("life", "window focus " + (hasFocus ? "gained" : "lost") + " screen=" + screen);
         // Back in front after the system installer (or from elsewhere) with Termux now installed: the next question follows.
         if (hasFocus) askTermuxPermissionIfJustInstalled("launcher in front");
@@ -8496,6 +8543,7 @@ public final class MainActivity extends Activity {
         }
         explainServerDrop(setupState);
         getSharedPreferences("install-session", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(installStateChanged);
+        officialApkState().registerOnSharedPreferenceChangeListener(installStateChanged);
         // A moment after coming back, so an installer result on its way arrives before the confirmation is shown again.
         ui.removeCallbacks(installSessionCheck);
         ui.postDelayed(installSessionCheck, 1_500);
@@ -8522,8 +8570,10 @@ public final class MainActivity extends Activity {
             + " changingConfigurations=" + isChangingConfigurations() + busyFlags());
         commitAddress(false);
         getSharedPreferences("install-session", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(installStateChanged);
+        officialApkState().unregisterOnSharedPreferenceChangeListener(installStateChanged);
         ui.removeCallbacks(installSessionCheck);
         visible = false;
+        windowFocused = false;
         lastServiceCheckAt = 0;
         foreground = false;
         TermuxResultReceiver.detach(this);
@@ -8628,7 +8678,7 @@ public final class MainActivity extends Activity {
             + " screen=" + screen + busyFlags());
         destroyed = true;
         if (officialPreparedSession >= 0) {
-            OfficialApkInstaller.abandon(this, officialPreparedSession);
+            abandonPreparedGameInstall(officialPreparedSession);
             officialApkState().edit().remove("staged").apply();
             officialPreparedSession = -1;
         }

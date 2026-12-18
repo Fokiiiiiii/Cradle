@@ -16,7 +16,7 @@ final class InstallSessionCheck {
     static final long INSTALLING_MS = 30 * 60_000L;
     /** How often the confirmation is shown again when the user comes back to the launcher without answering it. */
     static final int MAX_REOPEN = 2;
-    /** How often the launcher looks again while a session is pending and the launcher is in front. */
+    /** How often the launcher reconciles a recorded session while it is in front. */
     static final long POLL_MS = 30_000L;
 
     enum Action {
@@ -62,8 +62,8 @@ final class InstallSessionCheck {
     }
 
     /** Whether the launcher should look again later (and how soon), or -1 when nothing is left to wait for. */
-    static long nextCheck(Action action, boolean sealed) {
-        return sealed && (action == Action.WAIT || action == Action.REOPEN) ? POLL_MS : -1;
+    static long nextCheck(Action action) {
+        return action == Action.WAIT || action == Action.REOPEN ? POLL_MS : -1;
     }
 
     static boolean passed(long since, long now, long timeout) {

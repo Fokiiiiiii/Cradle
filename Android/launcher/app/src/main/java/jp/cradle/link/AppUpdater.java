@@ -325,7 +325,7 @@ final class AppUpdater {
      * sessions itself after days. Kept: a session sent to the installer, one an APK replacement holds across the uninstall
      * of the old game, and one still being written in this process.
      */
-    static void sweepOrphanSessions(Context context) {
+    static synchronized void sweepOrphanSessions(Context context) {
         if (!sessionsSwept.compareAndSet(false, true)) return;
         try {
             PackageInstaller installer = context.getPackageManager().getPackageInstaller();

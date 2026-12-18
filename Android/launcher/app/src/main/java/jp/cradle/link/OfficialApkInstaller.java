@@ -435,14 +435,18 @@ final class OfficialApkInstaller {
         return hex.toString();
     }
 
-    static void abandon(Context context, int id) {
-        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
-        if (id < 0) return;
-        AppUpdater.releaseGameSession(id);
-        if (installer.getSessionInfo(id) == null) return;
+    static boolean abandon(Context context, int id) {
+        if (id < 0) return true;
         try {
-            installer.abandonSession(id);
-        } catch (SecurityException | IllegalStateException ignored) { }
+            PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+            if (installer.getSessionInfo(id) != null) installer.abandonSession(id);
+            return true;
+        } catch (RuntimeException error) {
+            LogDetail.event("install", "game session " + id + " could not be abandoned: " + LogDetail.brief(error));
+            return false;
+        } finally {
+            AppUpdater.releaseGameSession(id);
+        }
     }
 
     static void commit(Context context, int id, String packageName) throws IOException {

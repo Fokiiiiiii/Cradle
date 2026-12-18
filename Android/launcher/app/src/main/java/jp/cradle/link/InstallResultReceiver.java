@@ -40,29 +40,41 @@ public final class InstallResultReceiver extends BroadcastReceiver {
         return saved;
     }
 
-    static synchronized boolean clearSession(Context context, int id) {
-        SharedPreferences preferences = state(context);
-        int recorded = preferences.getInt("id", -1);
-        if (recorded != id) {
-            LogDetail.event("install", "install session " + id + " not cleared: the recorded session is " + recorded);
-            return false;
+    static synchronized void recordPreparedFailure(Context context, String packageName, String detail) {
+        if (!pending(context)) state(context).edit().putString(FAILURE_KEY,
+            InstallFailure.detail(InstallFailure.FAILURE, packageName, detail)).apply();
+    }
+
+    static boolean clearSession(Context context, int id) {
+        return finishSession(context, id, null);
+    }
+
+    private static boolean finishSession(Context context, int id, String failure) {
+        synchronized (InstallResultReceiver.class) {
+            SharedPreferences preferences = state(context);
+            int recorded = preferences.getInt("id", -1);
+            if (recorded != id) {
+                LogDetail.event("install", "install session " + id + " not cleared: the recorded session is " + recorded);
+                return false;
+            }
+            SharedPreferences.Editor edit = preferences.edit().remove("id").remove("waiting").remove("confirmation")
+                .remove(COMMITTED_KEY).remove(ASKED_KEY).remove(REOPENED_KEY);
+            if (failure != null) edit.putString(FAILURE_KEY, failure);
+            edit.apply();
         }
-        preferences.edit().remove("id").remove("waiting").remove("confirmation")
-            .remove(COMMITTED_KEY).remove(ASKED_KEY).remove(REOPENED_KEY).apply();
-        clearNotification(context);
+        // No installer/notification IPC while holding the session journal lock.
+        if (!pending(context)) clearNotification(context);
         LogDetail.event("install", "install session " + id + " cleared");
         return true;
     }
 
-    static synchronized boolean pending(Context context) {
-        int id = state(context).getInt("id", -1);
-        if (id < 0) return false;
-        PackageInstaller.SessionInfo session = context.getPackageManager().getPackageInstaller().getSessionInfo(id);
-        boolean pending = session != null && session.isSealed();
-        LogDetail.changed("install", "install-pending", id + ":" + (session == null ? "gone" : session.isSealed() ? "sealed" : "open"),
-            "install session " + id + " is " + (session == null ? "gone from the installer" : session.isSealed()
-                ? "sealed (waiting for the installer)" : "open (not yet committed)") + " -> pending=" + pending);
-        return pending;
+    static int recordedId(Context context) {
+        return state(context).getInt("id", -1);
+    }
+
+    /** UI and tap guards read only the journal. An unknown or not-yet-sealed session is still reserved. */
+    static boolean pending(Context context) {
+        return recordedId(context) >= 0;
     }
 
     private static synchronized boolean recordConfirmation(Context context, int id, Intent confirmation) {
@@ -84,12 +96,11 @@ public final class InstallResultReceiver extends BroadcastReceiver {
      * answering again, and abandons a session nobody will finish so the install and update buttons work again (see
      * {@link InstallSessionCheck}). Returns how soon to look again, or -1 when nothing is pending.
      */
-    static long resumePending(Context context, boolean focused) {
+    static long resumePending(Context context, int id, PackageInstaller.SessionInfo session, boolean focused) {
         SharedPreferences preferences = state(context);
-        int id = preferences.getInt("id", -1);
-        if (id < 0) return -1;
+        // The asynchronous query can return after the installer answered or a newer session was recorded.
+        if (preferences.getInt("id", -1) != id) return pending(context) ? InstallSessionCheck.POLL_MS : -1;
         long now = SystemClock.elapsedRealtime();
-        PackageInstaller.SessionInfo session = context.getPackageManager().getPackageInstaller().getSessionInfo(id);
         boolean waiting = preferences.getBoolean("waiting", false);
         // Recorded by an older version without these times: the deadlines start now.
         if (preferences.getLong(COMMITTED_KEY, 0) <= 0 || (waiting && preferences.getLong(ASKED_KEY, 0) <= 0)) {
@@ -131,31 +142,49 @@ public final class InstallResultReceiver extends BroadcastReceiver {
                     LogDetail.event("install", "resume: install session " + id + " confirmation shown again (" + (reopened + 1) + "x)");
                 } catch (RuntimeException error) {
                     LogDetail.event("install", "resume: install session " + id + " confirmation could not be shown: " + LogDetail.brief(error));
-                    abandon(context, id, session);
-                    return -1;
+                    abandonLater(context, id, session);
+                    return InstallSessionCheck.POLL_MS;
                 }
                 break;
             case ABANDON:
-                abandon(context, id, session);
-                return -1;
+                abandonLater(context, id, session);
+                return InstallSessionCheck.POLL_MS;
             default:
                 break;
         }
-        return InstallSessionCheck.nextCheck(action, sealed);
+        return InstallSessionCheck.nextCheck(action);
     }
 
-    /** Gives up a session nobody will finish, and leaves the plain "did not finish, try again" for the error area. */
-    private static void abandon(Context context, int id, PackageInstaller.SessionInfo session) {
+    /** Abandoning also uses Binder; keep the reservation until Android confirms the request. */
+    private static void abandonLater(Context context, int id, PackageInstaller.SessionInfo session) {
+        Context app = context.getApplicationContext();
         String packageName = session == null ? null : session.getAppPackageName();
-        try {
-            context.getPackageManager().getPackageInstaller().abandonSession(id);
-        } catch (RuntimeException error) {
-            LogDetail.event("install", "install session " + id + " could not be abandoned: " + LogDetail.brief(error));
-        }
-        if (!clearSession(context, id)) return;
-        LogDetail.event("install", "install session " + id + " abandoned: no answer from the installer; the install buttons work again");
-        state(context).edit().putString(FAILURE_KEY, InstallFailure.detail(InstallFailure.TIMEOUT, packageName,
-            "no answer from the installer; abandoned by the launcher")).apply();
+        boolean wasInstalling = session != null && session.getProgress() > 0.81f;
+        long asked = state(context).getLong(ASKED_KEY, 0);
+        int reopened = state(context).getInt(REOPENED_KEY, 0);
+        InstallSessionWork.THREAD.execute(() -> {
+            if (recordedId(app) != id) return;
+            try {
+                PackageInstaller installer = app.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionInfo current = installer.getSessionInfo(id);
+                if (recordedId(app) != id || state(app).getLong(ASKED_KEY, 0) != asked ||
+                        state(app).getInt(REOPENED_KEY, 0) != reopened) return;
+                if (current == null) {
+                    clearSession(app, id);
+                    return;
+                }
+                // The installer may finally have started installing while the abandonment was queued.
+                if (!current.isSealed() || !wasInstalling && current.getProgress() > 0.81f) return;
+                installer.abandonSession(id);
+            } catch (RuntimeException error) {
+                LogDetail.event("install", "install session " + id + " could not be abandoned: " + LogDetail.brief(error));
+                return; // A later successful query/result will reconcile the journal; never guess that it is gone.
+            }
+            if (finishSession(app, id, InstallFailure.detail(InstallFailure.TIMEOUT, packageName,
+                    "no answer from the installer; abandoned by the launcher"))) {
+                LogDetail.event("install", "install session " + id + " abandoned: no answer from the installer; the install buttons work again");
+            }
+        });
     }
 
     /** The name of a {@link PackageInstaller} status code, for the log. */

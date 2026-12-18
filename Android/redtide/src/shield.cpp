@@ -126,16 +126,6 @@ static uintptr_t fwd_sym(const char* name, uintptr_t a, uintptr_t b, uintptr_t c
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     dl_iterate_phdr(phdr_cb, nullptr);
-    if (g_anort_base.load(std::memory_order_acquire)) {
-        patch_anort_signal_initializer();
-    } else {
-        pthread_t thread;
-        if (pthread_create(&thread, nullptr, watch_anort_load, nullptr) == 0) {
-            pthread_detach(thread);
-        } else {
-            __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot start anort signal guard");
-        }
-    }
     void* h = load_orig();
     if (!h) return JNI_VERSION_1_6;
     auto fn = reinterpret_cast<jint (*)(JavaVM*, void*)>(dlsym(h, "JNI_OnLoad"));

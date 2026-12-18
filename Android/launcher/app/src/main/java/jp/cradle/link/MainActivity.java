@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
     private static final int NOTIFICATION_PERMISSION_REQUEST = 21;
     /** The VPN consent asked at the PLAY tap (see {@link #askPlayQuestions}); {@link #VPN_REQUEST} is the later fallback. */
     private static final int PLAY_VPN_REQUEST = 22;
+    private static final int DB_TOOL_REQUEST = 23;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
     private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
@@ -1141,6 +1142,17 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.set_account), account, pal.sub, w.chevronBox(),
             () -> go(Screen.ACCOUNT)));
+        content.addView(w.divider());
+        // The database tool needs this phone's server up and answering; until then the row says what to do.
+        boolean dbTool = !customServer() && runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null
+            && servicesReady() && !busy;
+        LinearLayout data = w.row(getString(R.string.dbtool_title), dbTool ? null : getString(R.string.dbtool_needs_server), pal.sub,
+            w.chevronBox(), !dbTool ? null : () -> DbToolAccess.open(this, runtimeState.databasePassword, DB_TOOL_REQUEST, () -> {
+                errorText = getString(R.string.dbtool_unavailable);
+                render();
+            }));
+        if (!dbTool) w.disabled(data);
+        content.addView(data);
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.export_logs), null, pal.sub, w.iconBox(UiKit.Icon.TRAY, pal.sub),
             () -> go(Screen.EXPORT)));
@@ -6582,6 +6594,15 @@ public final class MainActivity extends Activity {
             prepareOfficialApks(resultCode == RESULT_OK ? data : null);
         } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
             completeOfficialUninstall(resultCode);
+        } else if (requestCode == DB_TOOL_REQUEST) {
+            // After an import the server must restart before it uses the new data; the player chose to do that now.
+            if (resultCode == RESULT_OK && data != null && data.getBooleanExtra(DbToolActivity.EXTRA_RESTART, false)) {
+                restartServer(false);
+                if (startDeadline == 0) {
+                    notice = getString(R.string.dbtool_restart_manual);
+                    render();
+                }
+            }
         } else if (requestCode == PLAY_VPN_REQUEST) {
             playQuestion = 0;
             if (resultCode == RESULT_OK) {
@@ -7117,6 +7138,7 @@ public final class MainActivity extends Activity {
             case CLIENT_CDN_PERMISSION_REQUEST: return "CLIENT_CDN_PERMISSION";
             case NOTIFICATION_PERMISSION_REQUEST: return "NOTIFICATION_PERMISSION";
             case PLAY_VPN_REQUEST: return "PLAY_VPN";
+            case DB_TOOL_REQUEST: return "DB_TOOL";
             default: return "request";
         }
     }

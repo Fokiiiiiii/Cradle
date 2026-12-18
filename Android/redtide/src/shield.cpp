@@ -174,6 +174,29 @@ static bool is_vm_vfunc(const void* vfn) {
     return vfn && memcmp(vfn, pat, sizeof(pat)) == 0;
 }
 
+static bool is_anort_status_monitor_vfn(const void* vfn) {
+    if (!vfn || !g_anort_base || g_anort_size < 5 * sizeof(uint32_t)) return false;
+    Dl_info image{};
+    if (!dladdr(vfn, &image) || !image.dli_fname || !strstr(image.dli_fname, "libanort.so") ||
+        reinterpret_cast<uintptr_t>(image.dli_fbase) != g_anort_base) return false;
+    const uintptr_t address = reinterpret_cast<uintptr_t>(vfn);
+    if (address < g_anort_base || address - g_anort_base > g_anort_size - 2 * sizeof(uint32_t)) return false;
+    const auto* code = reinterpret_cast<const uint32_t*>(address);
+    if (code[0] != 0xd1002000u || (code[1] & 0xfc000000u) != 0x14000000u) return false;
+
+    int64_t branch_words = code[1] & 0x03ffffffu;
+    if (branch_words & 0x02000000) branch_words -= 0x04000000;
+    const intptr_t target = static_cast<intptr_t>(address) + sizeof(uint32_t) + branch_words * sizeof(uint32_t);
+    if (target < static_cast<intptr_t>(g_anort_base) ||
+        static_cast<uintptr_t>(target) - g_anort_base > g_anort_size - 5 * sizeof(uint32_t)) return false;
+
+    static constexpr uint32_t polling_worker_prologue[] = {
+        0xd10443ffu, 0xa90e7bfdu, 0xa90f57fcu, 0xa9104ff4u, 0x910383fdu
+    };
+    return memcmp(reinterpret_cast<const void*>(target), polling_worker_prologue,
+                  sizeof(polling_worker_prologue)) == 0;
+}
+
 static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg) {
     Dl_info di = {};
     dladdr(reinterpret_cast<void*>(fn), &di);
@@ -183,6 +206,10 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
         uintptr_t vt = *reinterpret_cast<uintptr_t*>(arg);
         if (vt > 0x10000 && vt < 0x800000000000ULL) {
             void* vfn = *reinterpret_cast<void**>(vt + 0x10);
+            if (is_anort_status_monitor_vfn(vfn)) {
+                __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "NOP identified libanort poll worker vfn=%p", vfn);
+                return g_orig_pcreate(t, a, nop_thread_entry, nullptr);
+            }
             if (is_vm_vfunc(vfn)) {
                 __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "VM thread vfn=%p", vfn);
                 __atomic_store_n(&g_seen_vm, 1, __ATOMIC_RELEASE);
@@ -194,7 +221,7 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
                 WrapArg* wa = new WrapArg{fn, arg, &g_f6_tid};
                 return g_orig_pcreate(t, a, wrapped_thread_entry, wa);
             }
-            __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "A/B pass-through thread vfn=%p", vfn);
+            __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "unmatched libanort thread passed through vfn=%p", vfn);
             return g_orig_pcreate(t, a, fn, arg);
         }
     }

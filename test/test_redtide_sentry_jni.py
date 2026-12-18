@@ -10,6 +10,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class JniBootstrapTest(unittest.TestCase):
+    def test_xlua_lookup_monitor_uses_symbols_and_is_rate_limited(self):
+        source = (ROOT / "android/redtide_sentry_jni.cpp").read_text(encoding="utf-8")
+        self.assertIn('dlsym(handle, "obj_indexer")', source)
+        self.assertIn('dlsym(handle, "lua_type")', source)
+        self.assertIn('dlsym(handle, "lua_tolstring")', source)
+        self.assertIn("redtide::install_inline_hook(target", source)
+        self.assertIn("XLua obj_indexer lookup", source)
+        self.assertIn("250000000ULL", source)
+        self.assertIn("XLua lookup monitoring unavailable; game continues", source)
+
     def test_jni_failures_do_not_escape_to_game(self):
         java_home = Path(os.environ.get("JAVA_HOME", "/workspace/tools/jdk17"))
         java = java_home / "bin/java"

@@ -509,4 +509,6 @@
     <string name="dbtool_busy">Wait for the current step to finish.</string>
     <string name="dbtool_retry">Try again</string>
     <string name="dbtool_close">Close</string>
+    <string name="diagnostic_sign_saved">Signed APK saved</string>
+    <string name="diagnostic_sign_failed">Could not sign or save APK</string>
 </resources>

@@ -509,4 +509,6 @@
     <string name="dbtool_busy">请等待当前步骤完成。</string>
     <string name="dbtool_retry">重试</string>
     <string name="dbtool_close">关闭</string>
+    <string name="diagnostic_sign_saved">已保存签名后的 APK</string>
+    <string name="diagnostic_sign_failed">无法签名或保存 APK</string>
 </resources>

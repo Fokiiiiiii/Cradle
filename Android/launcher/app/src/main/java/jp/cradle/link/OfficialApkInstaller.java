@@ -284,7 +284,7 @@ final class OfficialApkInstaller {
     }
 
     /** The picked file's size if the provider says it, else 0 (the copy then finds out the hard way). */
-    private static long declaredLength(Context context, Uri uri) {
+    static long declaredLength(Context context, Uri uri) {
         try (var descriptor = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
             return descriptor == null ? 0 : Math.max(0, descriptor.getLength());
         } catch (IOException | RuntimeException unknown) {

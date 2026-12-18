@@ -509,4 +509,6 @@
     <string name="dbtool_busy">いまの処理が終わるまでお待ちください。</string>
     <string name="dbtool_retry">もう一度</string>
     <string name="dbtool_close">閉じる</string>
+    <string name="diagnostic_sign_saved">署名済み APK を保存しました</string>
+    <string name="diagnostic_sign_failed">APK の署名または保存に失敗しました</string>
 </resources>

@@ -509,4 +509,6 @@
     <string name="dbtool_busy">請等待目前步驟完成。</string>
     <string name="dbtool_retry">再試一次</string>
     <string name="dbtool_close">關閉</string>
+    <string name="diagnostic_sign_saved">已儲存簽署後的 APK</string>
+    <string name="diagnostic_sign_failed">無法簽署或儲存 APK</string>
 </resources>

@@ -87,6 +87,10 @@ While Android is handling an APK install, the launcher keeps the install buttons
 
 **Server.** After the app is updated, **Update server** appears when the installed server is older than the app. It downloads `Infinite-Loop-Android.zip` from the release `android-v<app version>`, checks it against that release's `SHA256SUMS`, and runs `setup.sh install` from it, the same as the manual steps above. The database and custom mods are kept, and the server restarts. Termux needs internet access, and the release must have both files attached.
 
+## Diagnostic APK signing
+
+On this diagnostic branch, `adb shell am start -n jp.cradle.link/.DiagnosticSignerActivity` opens a file picker. Pick an APK, then choose where to save the signed copy. The game signing key stays in AndroidKeyStore on the phone; the activity requires `android.permission.DUMP`, which the ADB shell has on the tested device. Remove this entry point before a public release.
+
 ## Logs
 
 **Export Logs** saves one text file with the app's recent events and these logs, when they exist:

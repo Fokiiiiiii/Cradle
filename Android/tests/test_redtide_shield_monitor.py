@@ -15,12 +15,16 @@ class RedTideShieldMonitorTests(unittest.TestCase):
         hook = source.split("static int hook_pcreate", 1)[1].split("static int phdr_cb", 1)[0]
 
         self.assertIn('strstr(image.dli_fname, "libanort.so")', matcher)
-        self.assertIn("reinterpret_cast<uintptr_t>(image.dli_fbase) != g_anort_base", matcher)
+        self.assertIn("reinterpret_cast<uintptr_t>(image.dli_fbase) != base", matcher)
         self.assertIn("branch_words", matcher)
         self.assertIn("polling_worker_prologue", matcher)
         self.assertIn("if (is_anort_status_monitor_vfn(vfn))", hook)
-        self.assertEqual(1, hook.count("nop_thread_entry"))
+        self.assertEqual(1, hook.count("suppressed_poll_worker"))
+        self.assertIn("static void* suppressed_poll_worker(void*) {\n    return nullptr;\n}", source)
         self.assertIn("return g_orig_pcreate(t, a, fn, arg);", hook)
+        self.assertNotIn("my_syscall", source)
+        self.assertNotIn("watch_thread", source)
+        self.assertNotIn("patch_anort_fault_initializer", source)
 
 
 if __name__ == "__main__":

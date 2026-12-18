@@ -24,7 +24,7 @@ internal static class SentryOverlay
                 {
                     var clean = new SentryEvent { Level = evt.Level, SentryExceptions = evt.SentryExceptions };
                     if (evt.SentryExceptions is null || !evt.SentryExceptions.Any()) clean.Message = "Server logged an error";
-                    foreach (string key in evt.SentryExceptions is not null && evt.SentryExceptions.Any() ? new[] { "packet_name", "packet_id", "payload_length" } : Array.Empty<string>())
+                    foreach (string key in evt.SentryExceptions is not null && evt.SentryExceptions.Any() ? new[] { "packet_name", "packet_id", "payload_length", "recent_packets" } : Array.Empty<string>())
                     {
                         if (evt.Extra.TryGetValue(key, out var value)) clean.SetExtra(key, value);
                     }
@@ -38,6 +38,7 @@ internal static class SentryOverlay
             });
         });
         AscNet.GameServer.SentryDispatchHook.Capture = Capture;
+        AscNet.GameServer.SentryDispatchHook.CaptureWithPayload = CaptureWithPayload;
         Console.SetOut(new SafeErrors(Console.Out));
     }
 
@@ -80,6 +81,20 @@ internal static class SentryOverlay
             evt.SetExtra("packet_name", name);
             evt.SetExtra("packet_id", id);
             evt.SetExtra("payload_length", length);
+            SentrySdk.CaptureEvent(evt);
+        }
+        catch { }
+    }
+
+    private static void CaptureWithPayload(Exception exception, string name, int id, int length, string recent)
+    {
+        try
+        {
+            var evt = SafeEvent(exception);
+            evt.SetExtra("packet_name", name);
+            evt.SetExtra("packet_id", id);
+            evt.SetExtra("payload_length", length);
+            evt.SetExtra("recent_packets", recent);
             SentrySdk.CaptureEvent(evt);
         }
         catch { }

@@ -11,5 +11,10 @@
     <Compile Include="../server/SentryOverlay.cs" />
     <Compile Include="Smoke.cs" />
     <Compile Include="../server/SentryDispatchHook.cs" />
+    <Compile Include="../server/SentryPayloadBridge.cs" />
+    <Compile Include="../server/SentryPayloadSanitizer.cs" />
+    <Compile Include="SentryPayloadIntegrationTest.cs" />
+    <Compile Include="SentryPayloadSanitizerTest.cs" />
+    <PackageReference Include="MessagePack" Version="3.1.9" />
   </ItemGroup>
 </Project>

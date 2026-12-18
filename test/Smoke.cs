@@ -1,5 +1,25 @@
 using Sentry;
 
+if (Environment.GetEnvironmentVariable("SMOKE_PAYLOAD_TEST") == "1")
+{
+    SentryPayloadSanitizerTest.Run();
+    SentryPayloadIntegrationTest.Run();
+    return;
+}
+
+if (Environment.GetEnvironmentVariable("SMOKE_PAYLOAD_EVENT") == "1")
+{
+    var owner = new object();
+    byte[] request = MessagePack.MessagePackSerializer.Serialize(new Dictionary<string, object> { ["StageId"] = 17, ["token"] = "private-payload-token" });
+    byte[] response = MessagePack.MessagePackSerializer.Serialize(new Dictionary<string, int> { ["Code"] = 200 });
+    AscNet.GameServer.SentryDispatchHook.Begin(owner, 1, "StageRequest", request, true);
+    AscNet.GameServer.SentryDispatchHook.Response(owner, 1, response);
+    AscNet.GameServer.SentryDispatchHook.End(owner);
+    AscNet.GameServer.SentryDispatchHook.CaptureForSession(owner, new InvalidOperationException("private-payload-error"), "StageRequest", 1, request.Length);
+    SentrySdk.FlushAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+    return;
+}
+
 SentrySdk.ConfigureScope(scope =>
 {
     scope.Request.Url = "https://example.invalid/private-request-scope";

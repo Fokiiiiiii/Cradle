@@ -37,11 +37,26 @@ assert run.returncode == 0, run.stdout + run.stderr
 assert revision.encode() in sent and b"smoke-release" not in sent, sent
 assert b"InvalidOperationException" in sent and b"ArgumentOutOfRangeException" in sent, sent
 assert b"LoginRequest" in sent and b"payload_length" in sent, sent
-assert b"Smoke.cs" in sent and b'"lineno":29' in sent and b'"lineno":33' in sent, sent
+source = (project / "Smoke.cs").read_text().splitlines()
+inner_line = next(i for i, line in enumerate(source, 1) if 'throw new ArgumentOutOfRangeException("private-inner-payload")' in line)
+outer_line = next(i for i, line in enumerate(source, 1) if 'throw new InvalidOperationException("private-password-payload", inner)' in line)
+assert b"Smoke.cs" in sent and f'"lineno":{inner_line}'.encode() in sent and f'"lineno":{outer_line}'.encode() in sent, sent
 assert sent.count(b"Server logged an error") == 1, sent
 assert b"private-password-payload" not in sent and b"private-inner-payload" not in sent and b"secret-log-payload" not in sent, sent
 for secret in (b"private-user-scope", b"private-extra-scope", b"private-tag-scope", b"private-breadcrumb-scope", b"private-packet-scope", b"private-request-scope"):
     assert secret not in sent, sent
+received.clear()
+payload = subprocess.run(["dotnet", "run", "--project", str(project), "--no-build"],
+                         env=dict(environment, SMOKE_PAYLOAD_EVENT="1"), capture_output=True, text=True, timeout=600)
+payload_sent = b"".join(received)
+assert payload.returncode == 0, payload.stdout + payload.stderr
+assert b"recent_packets" in payload_sent and b"StageId" in payload_sent and b"StageRequest" in payload_sent, payload_sent
+assert b"private-payload-token" not in payload_sent and b"private-payload-error" not in payload_sent, payload_sent
+received.clear()
+selftest = subprocess.run(["dotnet", "run", "--project", str(project), "--no-build"],
+                          env=dict(environment, SMOKE_PAYLOAD_TEST="1"), capture_output=True, text=True, timeout=600)
+assert selftest.returncode == 0, selftest.stdout + selftest.stderr
+assert not received
 received.clear()
 deep = subprocess.run(["dotnet", "run", "--project", str(pathlib.Path(__file__).parent), "--no-build"],
                       env=dict(environment, SMOKE_DEEP="1"), capture_output=True, text=True, timeout=600)

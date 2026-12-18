@@ -14,6 +14,7 @@ jobs:
     env:
       SENTRY_DSN_ANDROID: https://public@sentry.invalid/1
       SENTRY_DSN_SERVER: https://public@sentry.invalid/2
+      SENTRY_DSN_REDTIDE: https://public@sentry.invalid/3
     steps:
       - uses: actions/checkout@v5
 
@@ -21,8 +22,29 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Server smoke test
         run: python3 test/smoke.py
+
+      - name: Native symbol tests
+        run: |
+          python3 -m unittest discover -s test -p 'test_*native_symbols.py'
+          python3 -m unittest discover -s test -p 'test_integrate_native*.py'
+          python3 -m unittest discover -s test -p 'test_integrate_game_sentry_apk.py'
+          python3 -m unittest discover -s test -p 'test_extract_sentry_native.py'
+          python3 -m unittest discover -s test -p 'test_generate_native_sentry_config.py'
+          mkdir -p "$RUNNER_TEMP/apk-test"
+          javac -d "$RUNNER_TEMP/apk-test" android/GameSentryApk.java test/dexplanner/GameSentryApkTest.java
+          java -cp "$RUNNER_TEMP/apk-test" jp.cradle.link.GameSentryApkTest
+          curl -fsSL https://repo.maven.apache.org/maven2/io/sentry/sentry-native-ndk/0.17.7/sentry-native-ndk-0.17.7.aar -o "$RUNNER_TEMP/sentry.aar"
+          python3 android/extract_sentry_native.py --aar "$RUNNER_TEMP/sentry.aar" --output "$RUNNER_TEMP/sentry-native"
+          export SENTRY_NATIVE_INCLUDE="$RUNNER_TEMP/sentry-native/include"
+          python3 -m unittest discover -s test -p 'test_redtide_sentry_http.py'
+          python3 -m unittest discover -s test -p 'test_redtide_sentry_jni.py'
 
       - uses: actions/checkout@v5
         with:
@@ -39,10 +61,6 @@ jobs:
           test -f "$RUNNER_TEMP/server/Sentry.dll"
           test -s "$RUNNER_TEMP/server/AscNet.GameServer.pdb"
 
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
@@ -60,3 +78,36 @@ jobs:
             Android/launcher/app/build/outputs/apk/release/app-release.apk > manifest.txt
           grep -q 'sentry.invalid/1' manifest.txt
           grep -q 'SentryInitProvider' manifest.txt
+
+      - name: Verify packaged native symbols
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, tempfile, zipfile
+          from pathlib import Path
+          root = Path('Android/launcher/app/build')
+          symbols = root / 'local-router/release/symbols'
+          manifest = json.loads((symbols / 'manifest.json').read_text())
+          entries = {item['name']: item for item in manifest['libraries']}
+          assert set(entries) == {'libred_tide.so', 'libred_tide_shield.so'}
+          tool = Path(os.environ['ANDROID_HOME']) / 'ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf'
+          with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(root / 'outputs/apk/release/app-release.apk') as apk:
+              assert apk.read('assets/local-router/arm64-v8a/libcradle_sentry.so').startswith(b'\x7fELF')
+              for name, entry in entries.items():
+                  data = apk.read('assets/local-router/arm64-v8a/' + name)
+                  assert hashlib.sha256(data).hexdigest() == entry['binary_sha256']
+                  binary = Path(directory) / name
+                  binary.write_bytes(data)
+                  for path in (binary, symbols / (name + '.debug')):
+                      info = subprocess.check_output([str(tool), '-n', str(path)], text=True)
+                      assert re.findall(r'Build ID:\s*([0-9a-fA-F]+)', info) == [entry['build_id']]
+                  assert hashlib.sha256((symbols / (name + '.debug')).read_bytes()).hexdigest() == entry['debug_sha256']
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: redtide-symbols-${{ github.sha }}
+          path: |
+            Android/launcher/app/build/local-router/release/symbols/*.debug
+            Android/launcher/app/build/local-router/release/symbols/manifest.json
+          if-no-files-found: error
+          retention-days: 30

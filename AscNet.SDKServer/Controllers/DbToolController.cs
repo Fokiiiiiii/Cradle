@@ -15,7 +15,7 @@ namespace AscNet.SDKServer.Controllers
     /// hosting mode), only to this machine, and only with the token made at start-up (see <see cref="DbToolAccess"/>).
     /// No CORS headers are sent, so another site open in the same browser cannot read or call it.
     /// </summary>
-    public class DbToolController : IRegisterable
+    public partial class DbToolController : IRegisterable
     {
         public const long MaxImportBytes = 4L * 1024 * 1024 * 1024;
         private const string Prefix = "/dbtool";
@@ -86,6 +86,7 @@ namespace AscNet.SDKServer.Controllers
             Api(app, "POST", "/backups", CreateBackup);
             Api(app, "POST", "/backups/restore", RestoreBackup);
             Api(app, "DELETE", "/backups", DeleteBackup);
+            RegisterPlayerApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)
@@ -265,7 +266,7 @@ namespace AscNet.SDKServer.Controllers
                     parts.Add($"{key}={DocumentEditor.ToJson(v)}");
             if (doc.TryGetValue("player_data", out BsonValue pd) && pd.IsBsonDocument)
             {
-                if (pd.AsBsonDocument.TryGetValue("Id", out BsonValue id))
+                if (pd.AsBsonDocument.TryGetValue("_id", out BsonValue id) || pd.AsBsonDocument.TryGetValue("Id", out id))
                     parts.Add($"uid={DocumentEditor.ToJson(id)}");
                 if (pd.AsBsonDocument.TryGetValue("Name", out BsonValue name) && name.IsString)
                     parts.Add($"name={name.AsString}");
@@ -323,6 +324,7 @@ namespace AscNet.SDKServer.Controllers
                     ["collection"] = entry["collection"].AsString,
                     ["docId"] = DocumentEditor.ToJson(entry["doc_id"]),
                     ["undone"] = entry.GetValue("undone", false).ToBoolean(),
+                    ["note"] = entry.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null,
                 });
             await WriteJson(ctx, new { ok = true, items });
         }
@@ -343,11 +345,12 @@ namespace AscNet.SDKServer.Controllers
         {
             IMongoDatabase db = Common.Common.db;
             Dictionary<long, BsonDocument> players = new();
-            var projection = Builders<BsonDocument>.Projection.Include("player_data.Id").Include("player_data.Name")
+            var projection = Builders<BsonDocument>.Projection.Include("player_data._id").Include("player_data.Id").Include("player_data.Name")
                 .Include("player_data.Level").Include("player_data.HonorLevel");
             foreach (BsonDocument player in await db.GetCollection<BsonDocument>("players").Find(new BsonDocument()).Project(projection).ToListAsync())
-                if (player.GetValue("player_data", BsonNull.Value) is BsonDocument data && data.GetValue("Id", BsonNull.Value).IsNumeric)
-                    players[data["Id"].ToInt64()] = data;
+                if (player.GetValue("player_data", BsonNull.Value) is BsonDocument data
+                    && (data.GetValue("_id", BsonNull.Value).IsNumeric || data.GetValue("Id", BsonNull.Value).IsNumeric))
+                    players[PlayerEditor.IdOf(data)] = data;
             JsonArray items = new();
             var accountProjection = Builders<BsonDocument>.Projection.Include("uid").Include("username").Include("deletion_pending");
             foreach (BsonDocument account in await db.GetCollection<BsonDocument>("accounts").Find(new BsonDocument())

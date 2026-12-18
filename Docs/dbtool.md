@@ -69,6 +69,30 @@ Writes:
 After an import or restore through the editor the game stays closed until the server restarts, because the running
 server's caches no longer match the database.
 
+### Player page
+
+Opening a player shows profile (name, sign, level, honor level), currencies, bag, characters and equipment, with names
+from the game's tables (`Resources/table/share`). Search for something to add by name or id. There are no icons.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/catalog?kind=item\|character\|equip\|fashion` | id, name, type, quality (and max count for items) |
+| `GET /dbtool/api/player?uid=` | the player's page; reading changes nothing |
+| `POST /dbtool/api/player/profile` | `{uid, name?, sign?, level?, honorLevel?}` |
+| `POST /dbtool/api/player/item` | `{uid, id, count}`: sets the count, capped at the item's max; returns the stored count |
+| `POST /dbtool/api/player/item/remove` | `{uid, id}` |
+| `POST /dbtool/api/player/character` | `{uid, id}`: adds through `Character.AddCharacter` |
+| `POST /dbtool/api/player/character/set` | `{uid, id, level?, quality?, grade?}` |
+| `POST /dbtool/api/player/equip` | `{uid, id}`: adds through `Character.AddEquip`; returns `equipId` |
+| `POST /dbtool/api/player/equip/set` | `{uid, equipId, level?, breakthrough?}` |
+| `POST /dbtool/api/player/equip/remove` | `{uid, equipId}`; worn equipment is refused |
+
+These use the server's own helpers (`PlayerEditor` in `AscNet.Common/Database/Transfer/`), pass the same write gate as
+raw edits, and are journaled with a note, so the history page can undo them. Lowering a count is not recorded as
+spending. Weapon coatings (`coating-item`) are not set here. Adding a character does not give the rewards a GM command
+would (gather rewards, head portraits), because those need a live session. Errors are `400` with a code the page
+translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `already-owned`, `equipped`, ...).
+
 Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.
 
 Tests: `dotnet AscNet.Test.dll --dbtool-only`.

@@ -190,13 +190,20 @@ namespace AscNet.Common.Database.Transfer
             else
                 target.ReplaceOne(new BsonDocument("_id", id), before, new ReplaceOptions { IsUpsert = true });
             history.UpdateOne(new BsonDocument("_id", entryId), new BsonDocument("$set", new BsonDocument("undone", true)));
-            Journal(db, "undo", collection, id, current, before);
+            Record(db, "undo", collection, id, current, before, entry.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null);
         }
 
-        private static void Journal(IMongoDatabase db, string action, string collection, BsonValue id, BsonDocument? before, BsonDocument? after)
+        private static void Journal(IMongoDatabase db, string action, string collection, BsonValue id, BsonDocument? before, BsonDocument? after) =>
+            Record(db, action, collection, id, before, after, null);
+
+        /// <summary>
+        /// Journals one change made elsewhere (the player page writes through the server's own helpers), so the history
+        /// lists it and <see cref="Undo"/> can put the document back. <paramref name="note"/> says what changed.
+        /// </summary>
+        public static void Record(IMongoDatabase db, string action, string collection, BsonValue id, BsonDocument? before, BsonDocument? after, string? note)
         {
             IMongoCollection<BsonDocument> history = db.GetCollection<BsonDocument>(HistoryCollection);
-            history.InsertOne(new BsonDocument
+            BsonDocument entry = new()
             {
                 { "_id", ObjectId.GenerateNewId() },
                 { "at", DateTime.UtcNow },
@@ -205,7 +212,10 @@ namespace AscNet.Common.Database.Transfer
                 { "doc_id", id },
                 { "before", (BsonValue?)before ?? BsonNull.Value },
                 { "after", (BsonValue?)after ?? BsonNull.Value },
-            });
+            };
+            if (!string.IsNullOrEmpty(note))
+                entry["note"] = note;
+            history.InsertOne(entry);
             BsonDocument? oldest = history.Find(FilterDefinition<BsonDocument>.Empty).Sort(new BsonDocument("_id", -1))
                 .Skip(HistoryLimit).Limit(1).FirstOrDefault();
             if (oldest is not null)

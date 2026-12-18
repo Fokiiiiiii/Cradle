@@ -228,6 +228,7 @@ fn bind(app: &App, controller: &Shared) {
     s.on_cancel_patch_sync(act!(|c| c.cancel_patch_sync()));
     s.on_open_settings(act!(|c| c.open_settings()));
     s.on_open_files(act!(|c| c.open_files()));
+    s.on_open_data_tool(act!(|c| c.open_data_tool()));
     s.on_back(act!(|c| c.back()));
     s.on_close(act!(|c| c.request_close()));
     s.on_dialog_answer(act!(|c, yes: bool| c.answer(yes)));
@@ -425,6 +426,7 @@ fn render(weak: &Weak<App>, controller: &Shared) {
     }
     s.set_progress(home.progress.unwrap_or(-1.0));
     s.set_patch_sync(home.patch_sync);
+    s.set_data_tool(home.data_tool);
     s.set_activity(sync(
         s.get_activity(),
         view.activity.iter().map(|line| Activity { time: line.time.as_str().into(), msg: msg(&line.text) }).collect(),
@@ -663,6 +665,10 @@ fn msg(text: &c::Text) -> Msg {
         T::ServicesStopping => id(MsgId::ServicesStopping),
         T::ServicesStopped => id(MsgId::ServicesStopped),
         T::ServicesStopFailed => id(MsgId::ServicesStopFailed),
+        T::DataToolOpened => id(MsgId::DataToolOpened),
+        T::DataToolNotRunning => id(MsgId::DataToolNotRunning),
+        T::DataToolNotReady => id(MsgId::DataToolNotReady),
+        T::DataToolOpenFailed => id(MsgId::DataToolOpenFailed),
         T::FilesStarted(kind, region) => Msg { id: MsgId::FilesStarted, n: kind_index(*kind), m: region_index(*region), ..Default::default() },
         T::FilesPhase(phase) => Msg { id: MsgId::FilesPhase, n: phase_index(*phase), ..Default::default() },
         T::FilesDone { downloaded, .. } => with_a(MsgId::FilesDone, downloaded),

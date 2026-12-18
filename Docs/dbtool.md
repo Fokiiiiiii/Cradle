@@ -28,7 +28,8 @@ are never exported or replaced. Two exports of the same data have the same hashe
    imports the backup back.
 
 The backup folder is `<tool dir>/db-backups`. The tool dir is `ASCNET_DB_TOOL_DIR` (Android sets it to
-`~/.local/share/infinite-loop/dbtool` in the guest, beside the database) or the user's local application data `AscNet`
+`~/.local/share/infinite-loop/dbtool` in the guest, beside the database; the PC launcher sets it to
+`<launcher local root>/data/dbtool` for every server it starts) or the user's local application data `AscNet`
 folder.
 
 ## Command line
@@ -53,6 +54,11 @@ Served by the SDK server at `http://127.0.0.1:<http port>/dbtool/`. Off in publi
 - with `Authorization: Bearer <token>`. The token is new at every server start. It is written to
   `<tool dir>/dbtool-token` (line 1 token, line 2 HTTP port; mode 600) for the PC launcher and to the `dbtool_access`
   record for the Android launcher, which already signs in to MongoDB. The launcher opens `/dbtool/#t=<token>`.
+
+PC launcher: while the local server runs, Home shows **Data management** next to Game files. It reads the token file
+(only one written after it started that server, for that server's port; 64 lowercase hex characters), opens the
+address in the default browser and logs only the outcome, never the address. The server deletes the file when it
+stops cleanly. Code and tests: `AscNet.Launcher/src/dbtool.rs`.
 
 No CORS headers are sent, and the page has a strict Content-Security-Policy.
 

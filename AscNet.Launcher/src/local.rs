@@ -883,6 +883,12 @@ pub struct LocalRuntime {
     native: crate::mac::setup::Runtime,
     plan: crate::backend::Plan,
     origin: String,
+    /// The server's HTTP port, for the database tool's token file.
+    sdk_port: u16,
+    /// Where the server keeps the database tool's token file (see `dbtool`).
+    data_tool_dir: PathBuf,
+    /// When the launcher started the server; `None` when it found one already running.
+    server_started: Option<std::time::SystemTime>,
     _operation: Option<OperationPermit>,
 }
 
@@ -896,9 +902,21 @@ impl LocalRuntime {
             let root = root()?;
             validate_build(&root, build)?;
             let plan = crate::backend::plan(crate::backend::Ports { mongo: build.mongo_port, sdk: build.sdk_port, game: build.game_port }, use_running_mongo)?;
+            let started = std::time::SystemTime::now();
             let native = crate::mac::setup::Runtime::start(&root, build, &plan, progress)?;
-            let origin = format!("http://127.0.0.1:{}", plan.sdk_port(build.sdk_port));
-            Ok(Self { native, plan, origin, _operation: Some(operation) })
+            let sdk_port = plan.sdk_port(build.sdk_port);
+            let origin = format!("http://127.0.0.1:{sdk_port}");
+            // A server found running may be one an earlier launcher run started with the same tool dir.
+            let server_started = (plan.server == crate::backend::ServerPlan::Own).then_some(started);
+            Ok(Self {
+                native,
+                plan,
+                origin,
+                sdk_port,
+                data_tool_dir: crate::dbtool::directory(&root),
+                server_started,
+                _operation: Some(operation),
+            })
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
@@ -944,11 +962,14 @@ impl LocalRuntime {
             progress("Starting AscNet server");
             let origin = format!("http://127.0.0.1:{}", build.sdk_port);
             let server_log = RotatingLog::open(root.join("logs/server.log"), BACKEND_LOG_LIMIT)?;
+            let data_tool_dir = crate::dbtool::directory(&root);
+            let server_started = std::time::SystemTime::now();
             let mut server = OwnedChild(
                 Command::new(&build.dotnet)
                     .arg(build.server_directory.join("AscNet.dll"))
                     .args(["--urls", &origin])
                     .current_dir(&build.resource_directory)
+                    .env(crate::dbtool::DIRECTORY_ENV, &data_tool_dir)
                     .env("ASCNET_GATE_FALLBACK_USERNAME", "")
                     .env("ASCNET_PUBLIC_HTTP_ORIGIN", &origin)
                     .env("ASCNET_GAME_BIND_ADDRESS", "127.0.0.1")
@@ -974,6 +995,9 @@ impl LocalRuntime {
                 job,
                 plan: crate::backend::Plan::OWN,
                 origin,
+                sdk_port: build.sdk_port,
+                data_tool_dir,
+                server_started: Some(server_started),
                 _operation: Some(operation),
             })
         }
@@ -987,6 +1011,11 @@ impl LocalRuntime {
     /// What was started and what was found already running.
     pub fn plan(&self) -> crate::backend::Plan {
         self.plan
+    }
+
+    /// The database tool's address (token included: never log it), once the server has written its token file.
+    pub fn data_tool(&self) -> std::result::Result<crate::dbtool::Access, crate::dbtool::Unavailable> {
+        crate::dbtool::read(&self.data_tool_dir, self.sdk_port, self.server_started)
     }
 
     pub fn stop(&mut self) -> Result<()> {

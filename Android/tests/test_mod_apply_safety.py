@@ -213,7 +213,7 @@ class ModApplyTests(unittest.TestCase):
         self.trace = self.root / "trace"
         self.staging = self.root / "share/mod-staging"
         self.release = self.root / "termux/releases/runtime.1"
-        for path in ("runtime/modctl.py", "runtime/moddetect-aarch64", "rish/rish", "builder/pgr_gm_bundle.py",
+        for path in ("runtime/modctl.py", "runtime/moddetect-aarch64", "rish/rish", "rish/rish_shizuku.dex", "builder/pgr_gm_bundle.py",
                      "builder/pgr_bundles.py", "server/.runtime-verified"):
             (self.release / path).parent.mkdir(parents=True, exist_ok=True)
             (self.release / path).write_text("x\n")
@@ -306,6 +306,8 @@ system_bind=()
             ("server/.venv", ["0", "1"], "Server runtime is incomplete."),
             ("runtime/modctl.py", ["0", "0"], "Server runtime is incomplete."),
             ("rish/rish", ["0", "0"], "Server runtime is incomplete."),
+            # Without its dex, rish says so and stops: that is missing files, not Shizuku.
+            ("rish/rish_shizuku.dex", ["1", "0"], "Server runtime is incomplete."),
         )
         for missing, flags, reason in cases:
             with self.subTest(missing=missing):
@@ -321,6 +323,22 @@ system_bind=()
         result, calls = self.run_apply([en, "1", "0"])
         self.assertFailedWith(result, "Run install first.")
         self.assertEqual("", calls)
+
+    def test_termux_in_another_android_user_is_refused_before_the_game_is_stopped(self):
+        en = "com.kurogame.gplay.punishing.grayraven.en"
+        result, calls = self.run_apply([en, "1", "0"], env={"PATH": self.fake_proot_path()},
+                                       before='id() { [ "$1" = -u ] && echo 1010123; }\n')
+        self.assertFailedWith(result, "MODs can only be changed when Termux runs in the phone's main user "
+                                      "(not a work profile, second space or dual app).")
+        self.assertEqual("", calls)
+
+    def test_a_writable_rish_dex_is_made_read_only_before_rish_runs(self):
+        dex = self.release / "rish/rish_shizuku.dex"
+        dex.chmod(0o600)
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "1", "0"],
+                                       env={"PATH": self.fake_proot_path()})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(0o400, dex.stat().st_mode & 0o777)
 
     def fake_proot_path(self):
         bin_dir = self.root / "bin"

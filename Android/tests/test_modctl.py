@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -753,7 +754,7 @@ system_bind=()
         package_name = "com.herogame.gplay.punishing.grayraven.jp"
         calls = []
         with patch.object(modctl.RishClient, "connect", lambda self: calls.append("connect")), \
-             patch.object(modctl.RishClient, "run", lambda self, script, verify_exit=False: calls.append(("run", script, verify_exit)) or ""), \
+             patch.object(modctl.RishClient, "run", lambda self, script, verify_exit=False, label="command": calls.append(("run", script, verify_exit)) or ""), \
              patch.object(sys, "argv", ["modctl.py", "--rish", "/tmp/rish", "stop", "--package", package_name]):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -1388,6 +1389,109 @@ class StopAndShizukuTests(unittest.TestCase):
         self.assertIn("else rm -rf", status)
         self.assertIn("/.classic-lobby-*", status)
 
+
+
+class RealDeviceRouteTests(unittest.TestCase):
+    """The plain apply path as a phone runs it: rish's own notices, root-run Shizuku, and the diagnostics in the logs."""
+
+    setUp = ModFailureRouteTests.setUp
+    sh = ModFailureRouteTests.sh
+    stage = ModFailureRouteTests.stage
+    build = ModFailureRouteTests.build
+    leftovers = ModFailureRouteTests.leftovers
+
+    def test_rish_runs_through_android_shell_without_input_or_termux_preload(self):
+        client = RishClient("/data/data/com.termux/files/usr/var/rish/rish")
+        with patch("modctl.os.path.isfile", side_effect=lambda path: path == modctl.SYSTEM_SHELL), \
+             patch.dict(os.environ, {"LD_PRELOAD": "/data/data/com.termux/files/usr/lib/libtermux-exec.so",
+                                     "RISH_PRESERVE_ENV": "1"}), \
+             patch("modctl.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "ok\n"
+            run.return_value.stderr = ""
+            self.assertEqual("ok", client.run("id"))
+        args, kwargs = run.call_args
+        self.assertEqual([modctl.SYSTEM_SHELL, client.executable, "-c", "id"], args[0])
+        self.assertIs(subprocess.DEVNULL, kwargs["stdin"])
+        self.assertNotIn("LD_PRELOAD", kwargs["env"])
+        self.assertEqual("0", kwargs["env"]["RISH_PRESERVE_ENV"])
+        self.assertEqual("com.termux", kwargs["env"]["RISH_APPLICATION_ID"])
+
+    def test_writable_dex_is_made_read_only_before_rish_runs(self):
+        folder = self.root / "rish"
+        folder.mkdir()
+        dex = folder / "rish_shizuku.dex"
+        dex.write_bytes(b"dex")
+        dex.chmod(0o600)
+        RishClient(str(folder / "rish"))
+        self.assertEqual(0o400, dex.stat().st_mode & 0o777)
+
+    def test_rish_refusing_its_dex_is_reported_as_incomplete_files_not_shizuku(self):
+        self.assertEqual("rish cannot run: rish_shizuku.dex is missing",
+                         modctl.shizuku_reason("Cannot find /x/rish_shizuku.dex, please check the tutorial in Shizuku app"))
+        self.assertEqual("rish cannot run: rish_shizuku.dex is writable",
+                         modctl.shizuku_reason("On Android 14+, app_process cannot load writable dex.\nCannot remove the write permission of x."))
+        self.assertEqual("Shizuku is not running; open Shizuku and start it", modctl.shizuku_reason("Server is not running"))
+
+    def test_sha1_is_found_after_a_notice_rish_printed_first(self):
+        sha = "7e5a9a41ff89fb348c6af6b6fb2b98e98fee3159"
+        self.assertEqual(sha, modctl.device_sha1(f"On Android 14+, app_process cannot load writable dex.\n{sha}  /sdcard/index\n"))
+        self.assertIsNone(modctl.device_sha1("sha1sum: /sdcard/index: No such file or directory"))
+
+    def test_device_diagnostics_go_to_the_log_not_into_the_result(self):
+        marker = "__ASCNET_EXIT_" + "a" * 32 + "__:"
+        log = io.StringIO()
+        with patch("modctl.secrets.token_hex", return_value="a" * 32), patch("modctl.subprocess.run") as run, \
+             patch.dict(os.environ, {"CRADLE_MODCTL_TRACE": "1"}), contextlib.redirect_stderr(log):
+            run.return_value.returncode = 0
+            run.return_value.stdout = "CRADLE_DIAG discover: shell uid 2000\ne6b53fac297abd1a.uab\n" + marker + "0\n"
+            run.return_value.stderr = "CRADLE_DIAG note on stderr\n"
+            output = RishClient("rish").run("ignored", verify_exit=True, label="discover")
+        self.assertEqual("e6b53fac297abd1a.uab", output)
+        lines = log.getvalue().splitlines()
+        trace = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}[^ ]* \[[A-Za-z0-9._:/-]+\] "
+        self.assertTrue(lines and all(re.match(trace, line) for line in lines), lines)
+        self.assertTrue(any("[modctl/device] discover: shell uid 2000" in line for line in lines), lines)
+        self.assertTrue(any("[modctl/rish] discover: rish exit 0" in line for line in lines), lines)
+
+    def test_no_trace_lines_outside_a_logged_command(self):
+        log = io.StringIO()
+        with patch.dict(os.environ, {"CRADLE_MODCTL_TRACE": "0"}), contextlib.redirect_stderr(log):
+            modctl.trace("rish", "hidden")
+        self.assertEqual("", log.getvalue())
+
+    def test_install_keeps_working_when_cp_cannot_keep_the_owner(self):
+        # toybox cp -p run as root fails where the owner cannot be kept (shared storage): the rollback copy goes without it.
+        self.stage()
+        self.build()
+        fake_cp = 'cp() { if [ "$1" = -p ]; then echo "cp: chown: Operation not permitted" >&2; return 1; fi; command cp "$@"; }; '
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE), prefix=fake_cp)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("modded", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+
+    def test_install_names_a_file_the_game_could_not_read(self):
+        self.stage()
+        self.build()
+        fake_stat = 'stat() { if [ "$1" = -c ] && [ "$2" = %a ]; then echo 660; else command stat "$@"; fi; }; '
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE), prefix=fake_stat)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(modctl.UNREADABLE + " (mode 660)", result.stderr)
+        self.assertEqual("original", self.target.read_text())
+
+    def test_scripts_print_one_diagnostic_line_per_step(self):
+        self.assertIn(modctl.DIAG + "discover:", detector_script(PACKAGE, "0" * 64))
+        self.assertIn(modctl.DIAG + "stage:", stage_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(2, install_bundle_script(PACKAGE, BUNDLE).count(modctl.DIAG + "install:"))
+        result = self.sh(modctl.shell_diag("step", str(self.target), str(self.root / "missing")))
+        self.assertEqual(0, result.returncode)
+        self.assertRegex(result.stdout, r"^CRADLE_DIAG step: shell uid [0-9]+ .*" + str(self.target) + r"=[0-9]+:[0-9]+/[0-7]+/8 .*missing=absent")
+
+    def test_discover_allows_a_slow_first_scan(self):
+        client = Mock()
+        client.run.return_value = "e6b53fac297abd1a.uab"
+        self.assertEqual("e6b53fac297abd1a.uab", modctl.discover_bundle(client, "script"))
+        self.assertGreaterEqual(client.run.call_args.kwargs["timeout"], 900)
 
 if __name__ == "__main__":
     unittest.main()

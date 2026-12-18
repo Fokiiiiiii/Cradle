@@ -55,7 +55,7 @@ final class ModFlow {
         // setup.sh checks made before the game is stopped: package name, other jobs, server files, room, writable folder.
         "invalid game package name", "another mod operation is active", "another runtime update is still active",
         "server runtime is incomplete", "needed to change mods", "cannot write to /sdcard/download/infiniteloop",
-        "could not clear the mod working folder",
+        "could not clear the mod working folder", "termux runs in the phone's main user",
         // modctl: rish never reached Shizuku, so no command ran ("unavailable" is printed only for that).
         "\"unavailable\": true",
         // modctl discover: the game still runs, or its resource index is missing.

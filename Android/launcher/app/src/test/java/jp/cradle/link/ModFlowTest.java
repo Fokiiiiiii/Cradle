@@ -47,6 +47,9 @@ public class ModFlowTest {
         assertEquals(true, ModFlow.failedBeforeChange("{\"ok\": false, \"error\": \"Close PGR before changing MODs.\"}" + DETECT, true));
         assertEquals(true, ModFlow.failedBeforeChange("DETECTOR_ERROR: game resource index is missing" + DETECT, true));
         assertEquals(true, ModFlow.failedBeforeChange("Run install first." + DETECT, true));
+        // Termux in another Android user (work profile, second space, dual app): refused before the game is stopped.
+        assertEquals(true, ModFlow.failedBeforeChange("MODs can only be changed when Termux runs in the phone's main user "
+            + "(not a work profile, second space or dual app).\nphase=initializing status=failed exit=1 line=1808 command=die", false));
         assertEquals(true, ModFlow.failedBeforeChange("Start the server once before applying MODs." + BUILD, false));
         assertEquals(true, ModFlow.failedBeforeChange("Invalid gate address" + DETECT, false));
     }

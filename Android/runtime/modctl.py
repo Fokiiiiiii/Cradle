@@ -37,6 +37,7 @@ STALE_BUILD = "The prepared MOD files are for another game version; apply MODs a
 MISSING_GAME_FILE = "The game Lua file is missing; open the game and finish its data download, then try again."
 MISSING_DETECTOR = "The MOD checker is missing; apply MODs again."
 COPY_FAILED = "Copying the MOD file failed; check free storage and try again."
+UNREADABLE = "The game could not be given read access to the MOD file"
 RESTORE_FAILED = ("Could not restore the original game file: its saved copy is missing, damaged or from another game version. "
                   "Repair the game files, then try again.")
 SPACE_MARGIN_KIB = 64 * 1024
@@ -55,6 +56,55 @@ SHELL_HELPERS = (
     "mod_index() { if [ -f \"$1/index\" ]; then file=\"$1/index\"; else file=\"$1/InPkgIndex\"; fi; "
     "sum=$(sha1sum \"$file\") || return 1; echo \"${sum%% *}\"; }; "
 )
+
+
+# Lines a device script prints with this prefix are diagnostics for the exported logs, never part of a command's result:
+# RishClient.run takes them out of the output and writes them as trace lines.
+DIAG = "CRADLE_DIAG "
+
+
+def trace(topic: str, message: str) -> None:
+    """One diagnostic line on stderr, in setup.sh's trace format (its output filter keeps it out of what the launcher reads).
+
+    Written only while setup.sh runs a logged command (CRADLE_MODCTL_TRACE=1); never fails the caller."""
+    if os.environ.get("CRADLE_MODCTL_TRACE") != "1":
+        return
+    now = time.time()
+    local = time.localtime(now)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S", local) + f".{int(now * 1000) % 1000:03d}" + time.strftime("%z", local)
+    text = " | ".join(line for line in str(message).splitlines() if line.strip())[:2000]
+    try:
+        print(f"{stamp} [modctl/{topic}] {text}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def take_diagnostics(text: str) -> str:
+    """Traces the CRADLE_DIAG lines of a device script's output and returns the rest."""
+    kept = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith(DIAG):
+            trace("device", line[len(DIAG):].strip())
+        else:
+            kept.append(line)
+    return "".join(kept)
+
+
+def device_sha1(output: str) -> str | None:
+    """The SHA-1 a `sha1sum` printed: the first line that starts with one, so a notice printed before it cannot be taken for it."""
+    for line in output.splitlines():
+        match = re.match(r"([0-9a-f]{40})(?:\s|$)", line.strip())
+        if match:
+            return match.group(1)
+    return None
+
+
+def shell_diag(step: str, *paths: str) -> str:
+    """A device-script fragment that prints one diagnostic line: the shell's uid, SELinux context and Android SDK, and the owner,
+    mode and size of each path (a FUSE mount or a root-run Shizuku can leave files the game cannot read). Never fails the script."""
+    stats = " ".join(f"{path}=$(stat -c '%u:%g/%a/%s' {shlex.quote(path)} 2>/dev/null || echo absent)" for path in paths)
+    return (f"echo \"{DIAG}{step}: shell uid $(id -u 2>/dev/null) context $(id -Z 2>/dev/null) "
+            f"sdk $(getprop ro.build.version.sdk 2>/dev/null) {stats}\" || true; ")
 
 
 def shell_fail(message: str) -> str:
@@ -155,6 +205,7 @@ def detector_script(package_name: str, expected_hash: str) -> str:
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
     return (
         "set -u; "
+        + shell_diag("discover", f"/sdcard/Android/data/{package_name}", root, f"{root}/index", DETECTOR_SHARED)
         + f"if pidof '{package_name}' >/dev/null 2>&1; then echo '{PGR_RUNNING}'; exit 0; fi; "
         + f"if [ ! -s '{root}/index' ] && [ ! -s '{root}/InPkgIndex' ]; then echo 'DETECTOR_ERROR: game resource index is missing; finish the game download'; exit 0; fi; "
         + f"if [ ! -f '{DETECTOR_SHARED}' ]; then echo 'DETECTOR_ERROR: detector file is missing'; exit 0; fi; "
@@ -214,9 +265,14 @@ def publish_detector(source: Path, destination: Path) -> str:
     return digest
 
 
+# The first detection reads the header of every game file (tens of thousands) through the shared-storage mount: on a slow
+# phone that takes minutes, and running out of time there would be reported as Shizuku not answering.
+DISCOVER_TIMEOUT = 900
+
+
 def discover_bundle(client: RishClient, script: str) -> str:
     for attempt in range(2):
-        output = client.run(script, verify_exit=True)
+        output = client.run(script, verify_exit=True, timeout=DISCOVER_TIMEOUT, label="discover")
         if output.strip():
             return detected_bundle(output)
         if attempt == 0:
@@ -254,7 +310,7 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
     stamp = index_stamp(bundle_name)
     return (
-        "set -eu; " + SHELL_HELPERS + stopped_script(package_name)
+        "set -eu; " + SHELL_HELPERS + stopped_script(package_name) + shell_diag("install", root, source, target)
         + f"test -s '{source}' || {shell_fail(MISSING_BUILD)}; "
         f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; "
         f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
@@ -270,9 +326,11 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
         f"cp -f '{source}' '{temporary}'; "
         f"cmp -s '{source}' '{temporary}' || {shell_fail(COPY_FAILED)}; "
         f"chmod o+r '{temporary}'; "
-        f"case \"$(stat -c %a '{temporary}')\" in *[4567]) ;; *) exit 1 ;; esac; "
+        f"mode=$(stat -c %a '{temporary}'); "
+        f"case \"$mode\" in *[4567]) ;; *) echo \"{UNREADABLE} (mode $mode)\" >&2; exit 1 ;; esac; "
         f"'{DETECTOR_EXECUTABLE}' --verify '{temporary}'; "
-        f"cp -p '{target}' '{rollback_temp}'; "
+        f"cp -p '{target}' '{rollback_temp}' 2>/dev/null || cp -f '{target}' '{rollback_temp}'; "
+        f"chmod o+r '{rollback_temp}' 2>/dev/null || true; "
         f"cmp -s '{target}' '{rollback_temp}'; "
         f"mv '{rollback_temp}' '{rollback}'; "
         f"trap \"code=\\$?; rm -f '{temporary}'; "
@@ -282,7 +340,8 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
         + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX}'; """ if classic_verified else "")
         + f"mv -f '{temporary}' '{target}'; "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
-        f"rm -f '{rollback}'; trap - EXIT"
+        f"rm -f '{rollback}'; trap - EXIT; "
+        + shell_diag("install", source, target)
     )
 
 
@@ -293,10 +352,9 @@ def preload_mod_source(partner, package_name: str, bundle_name: str) -> tuple[Pa
     profiles = clientcdn.preload_compatibility_profiles(package_name).values()
     if not profiles:
         return None
-    output = partner.run(f"sha1sum {shlex.quote(str(index))}", verify_exit=True).split()
-    if not output or not clientcdn.SHA1.fullmatch(output[0]):
+    matrix_sha = device_sha1(partner.run(f"sha1sum {shlex.quote(str(index))}", verify_exit=True))
+    if not matrix_sha:
         raise RuntimeError("Could not identify the installed preload build")
-    matrix_sha = output[0]
     apk_version = clientcdn.installed_apk_version(partner, package_name)
     relative = f"matrix/{bundle_name}"
     matches = []
@@ -351,8 +409,7 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
         return False
     game = f"/sdcard/Android/data/{package_name}/files"
     matrix = CLASSIC_MATRIX
-    result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
-    if not result or result[0] != matrix:
+    if device_sha1(partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True)) != matrix:
         return False
 
     root = f"{game}/cradle"
@@ -365,8 +422,7 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
         verify_exit=True,
     ).strip()
     if status == "ready":
-        result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
-        return bool(result and result[0] == matrix)
+        return device_sha1(partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True)) == matrix
 
     setup = os.environ.get("CRADLE_CLIENT_SETUP")
     if not setup:
@@ -394,8 +450,7 @@ def prepare_classic_lobby(partner, package_name: str) -> bool:
             f"test ! -e {q(target)}; mv {q(incoming)} {q(target)}; trap - EXIT"
         )
         partner.run(script, verify_exit=True, timeout=120)
-    result = partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True).split()
-    return bool(result and result[0] == matrix)
+    return device_sha1(partner.run(f"sha1sum '{game}/document/matrix/index'", verify_exit=True)) == matrix
 
 
 def discard_staged_script(bundle_name: str) -> str:
@@ -423,7 +478,8 @@ def stage_bundle_script(package_name: str, bundle_name: str) -> str:
         f"index=$(mod_index '{root}'); "
         f"'{DETECTOR_EXECUTABLE}' --stage-original '{root}' '{bundle_name}' '{staged}'; "
         f"test -s '{staged}' || {shell_fail(COPY_FAILED)}; "
-        f"printf '%s\\n' \"$index\" > '{stamp}.tmp'; mv -f '{stamp}.tmp' '{stamp}'"
+        f"printf '%s\\n' \"$index\" > '{stamp}.tmp'; mv -f '{stamp}.tmp' '{stamp}'; "
+        + shell_diag("stage", target, staged)
     )
 
 
@@ -557,6 +613,11 @@ class ShizukuUnavailable(RuntimeError):
 
 
 def shizuku_reason(output: str) -> str:
+    # rish's own refusals, before Shizuku is asked anything: its dex is missing, or writable where Android 14+ refuses it.
+    if "rish_shizuku.dex" in output and "Cannot find" in output:
+        return "rish cannot run: rish_shizuku.dex is missing"
+    if "cannot load writable dex" in output or "Cannot remove the write permission" in output:
+        return "rish cannot run: rish_shizuku.dex is writable"
     if "Server is not running" in output:
         return "Shizuku is not running; open Shizuku and start it"
     if re.search(r"(?i)permission|not authorized|denied|securityexception", output):
@@ -564,9 +625,41 @@ def shizuku_reason(output: str) -> str:
     return "Shizuku did not answer"
 
 
+SYSTEM_SHELL = "/system/bin/sh"
+
+
+def rish_environment() -> dict:
+    """Termux's environment for rish, without what must not reach Android's own programs or the shell Shizuku starts."""
+    env = os.environ.copy()
+    env["RISH_APPLICATION_ID"] = "com.termux"
+    # The Shizuku shell keeps its own PATH (Termux's is unreadable to it), whatever a Termux profile exported.
+    env["RISH_PRESERVE_ENV"] = "0"
+    # Termux's exec helper library is not meant for app_process (a system program).
+    env.pop("LD_PRELOAD", None)
+    return env
+
+
 class RishClient:
     def __init__(self, executable: str):
         self.executable = executable
+        dex = os.path.join(os.path.dirname(executable), "rish_shizuku.dex")
+        try:
+            mode = os.stat(dex).st_mode & 0o777
+            if mode & 0o222:
+                # Android 14+ refuses a writable dex, and rish then prints a notice where a command's output is read.
+                os.chmod(dex, 0o400)
+                trace("rish", f"rish_shizuku.dex was mode {mode:o}; made it read-only")
+            trace("rish", f"termux uid {os.getuid()} (Android user {os.getuid() // 100000}); rish {executable}; "
+                          f"dex mode {os.stat(dex).st_mode & 0o777:o}")
+        except OSError as error:
+            trace("rish", f"rish_shizuku.dex beside {executable}: {error.strerror or error}")
+
+    def _command(self, script: str) -> list:
+        # Through Android's shell, rish (a script in Termux's private folder) never needs to be executable itself, which a
+        # Termux built for a newer Android cannot do with files there.
+        if os.path.isfile(SYSTEM_SHELL) and os.path.isabs(self.executable):
+            return [SYSTEM_SHELL, self.executable, "-c", script]
+        return [self.executable, "-c", script]
 
     def _invoke(self, script: str, env: dict, timeout: int):
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -574,7 +667,8 @@ class RishClient:
                 file.seek(0)
                 return file.read().decode("utf-8", errors="replace")
             try:
-                result = subprocess.run([self.executable, "-c", script], check=False,
+                # No input: a terminal inherited here would make rish join the command's error output into its output.
+                result = subprocess.run(self._command(script), check=False, stdin=subprocess.DEVNULL,
                                         stdout=stdout, stderr=stderr, env=env, timeout=timeout)
             except subprocess.TimeoutExpired as error:
                 raise subprocess.TimeoutExpired(error.cmd, error.timeout,
@@ -589,28 +683,33 @@ class RishClient:
 
         Only this check is retried, never a command that changes something: a failure here happens before anything ran.
         """
-        env = os.environ.copy()
-        env["RISH_APPLICATION_ID"] = "com.termux"
+        env = rish_environment()
         reason = "Shizuku did not answer"
         for attempt in range(attempts):
+            began = time.monotonic()
             try:
                 result = self._invoke("id", env, 20)
             except subprocess.TimeoutExpired:
                 reason = "Shizuku did not answer in time"
             except OSError as error:
+                trace("rish", f"connect: rish cannot run: {error.strerror or error}")
                 raise ShizukuUnavailable(f"rish cannot run: {error.strerror or error}") from None
             else:
                 stdout = result.stdout or ""
                 if result.returncode == 0 and re.search(r"\buid=(?:0|2000)\(", stdout):
+                    # uid 2000 (adb) or 0 (root) Shizuku: files it writes into the game's folder differ in owner.
+                    shown = next((line for line in stdout.splitlines() if "uid=" in line), "")
+                    trace("rish", f"connect: attempt {attempt + 1} ok after {int((time.monotonic() - began) * 1000)} ms; {shown[:300]}")
                     return
                 reason = shizuku_reason(stdout + "\n" + (result.stderr or ""))
+            trace("rish", f"connect: attempt {attempt + 1} failed after {int((time.monotonic() - began) * 1000)} ms: {reason}")
             if attempt + 1 < attempts:
                 time.sleep(delay)
         raise ShizukuUnavailable(reason)
 
-    def run(self, script: str, redact: bool = False, verify_exit: bool = False, timeout: int = 300, *, _retried: bool = False) -> str:
-        env = os.environ.copy()
-        env["RISH_APPLICATION_ID"] = "com.termux"
+    def run(self, script: str, redact: bool = False, verify_exit: bool = False, timeout: int = 300, *, _retried: bool = False,
+            label: str = "command") -> str:
+        env = rish_environment()
         original = script
         nonce = secrets.token_hex(16) if verify_exit else None
         if nonce:
@@ -618,11 +717,15 @@ class RishClient:
         def safe(value: str | bytes | None) -> str:
             value = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
             return redact_client_log(value) if redact else value
+        began = time.monotonic()
         try:
             result = self._invoke(script, env, timeout)
         except subprocess.TimeoutExpired as error:
+            trace("rish", f"{label}: timed out after {error.timeout} s")
             raise RuntimeError(f"rish timed out after {error.timeout}s; stdout: {safe(error.stdout)!r}; stderr: {safe(error.stderr)!r}") from None
-        stdout, stderr = result.stdout or "", result.stderr or ""
+        stdout, stderr = take_diagnostics(result.stdout or ""), take_diagnostics(result.stderr or "")
+        trace("rish", f"{label}: rish exit {result.returncode} after {int((time.monotonic() - began) * 1000)} ms "
+                      f"(output {len(stdout)} chars, errors {len(stderr)} chars)")
         if result.returncode != 0 and nonce and "__ASCNET_EXIT_" not in stdout + stderr:
             # rish ended before the command reported completion (Shizuku stopped or lost Termux's permission, often
             # during a long MOD build). Name that cause instead of a bare exit code: connect() raises ShizukuUnavailable
@@ -631,7 +734,7 @@ class RishClient:
             refused = re.search(r"(?i)server is not running|not authorized|securityexception", stdout + "\n" + stderr)
             self.connect()
             if refused and not _retried:
-                return self.run(original, redact, verify_exit, timeout, _retried=True)
+                return self.run(original, redact, verify_exit, timeout, _retried=True, label=label)
         if result.returncode != 0:
             stderr = safe(stderr)
             if stderr:
@@ -734,7 +837,7 @@ def main() -> int:
             print(json.dumps({"ok": True, "package": args.package, "output": output}))
             return 0
         if args.command == "stop":
-            connected_client(args.rish, args.verified).run(stop_package_script(args.package), verify_exit=True)
+            connected_client(args.rish, args.verified).run(stop_package_script(args.package), verify_exit=True, label="stop")
             print(json.dumps({"ok": True, "package": args.package, "stopped": True}))
             return 0
         if args.command == "install":
@@ -746,7 +849,7 @@ def main() -> int:
                 script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None, classic_verified=args.classic_verified)
             else:
                 script = install_script(args.package)
-            partner.run(script, verify_exit=True)
+            partner.run(script, verify_exit=True, label="install")
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": True}))
             return 0
         if args.command == "remove":
@@ -761,7 +864,7 @@ def main() -> int:
                     script = remove_bundle_script(args.package, args.bundle)
             else:
                 script = remove_script(args.package)
-            partner.run(script, verify_exit=True)
+            partner.run(script, verify_exit=True, label="restore")
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
             return 0
         if args.command == "classic-lobby":
@@ -776,7 +879,7 @@ def main() -> int:
             if compatible:
                 stage_preload_mod_source(partner, args.package, compatible[0], compatible[1])
             else:
-                partner.run(stage_bundle_script(args.package, args.bundle), verify_exit=True)
+                partner.run(stage_bundle_script(args.package, args.bundle), verify_exit=True, label="stage")
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":

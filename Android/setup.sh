@@ -21,6 +21,8 @@ trace_requested=${INFINITE_LOOP_TRACE:-}
 unset INFINITE_LOOP_TRACE
 trace_on=0
 [[ $trace_requested != 1 ]] || trace_on=1
+# modctl.py writes its own diagnostic lines, in this format, only into a logged command's log.
+export CRADLE_MODCTL_TRACE=$trace_on
 trace_side=termux
 trace_pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}[^ ]* \[[A-Za-z0-9._:/-]+\] '
 trace_s=0 trace_us=0 elapsed_ms=0 exit_text= signal= redacted= timed_failed= crash_reported=
@@ -1789,8 +1791,21 @@ mod_free_space() {
 mod_preflight() {
     local kind=$1 probe
     [[ -d $release/server || -f $active/runtime/modctl.py ]] || die 'Run install first.'
-    [[ -f $active/runtime/modctl.py && -f $active/rish/rish && -f $active/runtime/moddetect-aarch64 ]] \
-        || die 'Server runtime is incomplete.'
+    [[ -f $active/runtime/modctl.py && -f $active/rish/rish && -f $active/rish/rish_shizuku.dex \
+        && -f $active/runtime/moddetect-aarch64 ]] || die 'Server runtime is incomplete.'
+    # Android 14 and later refuse a writable dex, and rish then prints a notice where a command's output is read. A runtime
+    # installed before the dex was installed read-only is fixed here.
+    [[ ! -w $active/rish/rish_shizuku.dex ]] || chmod 0400 -- "$active/rish/rish_shizuku.dex" 2>/dev/null || true
+    # Shizuku's shell always belongs to Android user 0: Termux in a work profile, second space or dual app (another user) has
+    # other shared storage, so what it stages is not what the shell finds, and the other way round.
+    local uid dex_mode
+    uid=$(id -u 2>/dev/null) || uid=
+    dex_mode=$(stat -c %a -- "$active/rish/rish_shizuku.dex" 2>/dev/null) || dex_mode=
+    # (Android's version and ABIs are in the log's opening lines.)
+    trace mod "termux uid ${uid:-unknown} (Android user $(( ${uid:-0} / 100000 ))); rish dex mode ${dex_mode:-unknown};" \
+        "runtime ${active/#"$HOME"/~}; MOD working folder $mod_staging"
+    [[ ! $uid =~ ^[0-9]+$ ]] || (( uid < 100000 )) \
+        || die "MODs can only be changed when Termux runs in the phone's main user (not a work profile, second space or dual app)."
     if [[ $kind == apply ]]; then
         [[ -f $active/builder/pgr_gm_bundle.py && -f $active/builder/pgr_bundles.py ]] || die 'Server runtime is incomplete.'
         # The builder runs in the server's Python environment, made when the server was installed.
@@ -1902,6 +1917,7 @@ GATE_URL_CHECK
     # The build writes a new bundle beside the original, and installing it keeps a temporary copy and a rollback copy in the
     # game's folder: about three times the bundle more, checked now that its size is known and before any game file changes.
     source_kb=$(du -k -- "$staging/source/$bundle" 2>/dev/null | cut -f1) || source_kb=
+    trace mod "staged original $bundle as Termux sees it: ${source_kb:-unknown} KiB"
     [[ ! $source_kb =~ ^[0-9]+$ ]] || mod_free_space $(( source_kb * 3 / 1024 + 64 ))
     phase 'Building selected MODs' running
     local managed=()
@@ -1937,6 +1953,7 @@ GATE_URL_CHECK
         die "Building the selected MODs failed ($exit_text)."
     fi
     [[ -s $staging/bundles/$bundle ]] || die 'Building the selected MODs produced no bundle.'
+    trace mod "built $bundle: $(stat -c %s -- "$staging/bundles/$bundle" 2>/dev/null || echo unknown) bytes (gm=$gm lua=$lua gate=$gate_mode classic=$classic)"
     phase 'Installing selected MODs' running
     local classic_install=()
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)

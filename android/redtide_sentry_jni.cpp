@@ -1,22 +1,15 @@
 #include "redtide_sentry_jni.hpp"
 #include "redtide_sentry_http.hpp"
 #ifndef REDTIDE_SENTRY_TEST_CONFIG
-#include "arm64_hook.hpp"
-#include <android/log.h>
 #include "redtide_sentry_config.h"
 #endif
 
 #include <dlfcn.h>
 #include <sys/stat.h>
-#include <atomic>
 #include <cerrno>
-#include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <pthread.h>
 #include <string>
-#include <time.h>
 
 namespace {
 
@@ -77,80 +70,6 @@ bool resolve(JavaVM* vm) {
 
 sentry_http_client_t* create_client(void* data) { return data; }
 void free_client(sentry_http_client_t*) {}
-
-#ifndef REDTIDE_SENTRY_TEST_CONFIG
-using LuaType = int (*)(void*, int);
-using LuaToString = const char* (*)(void*, int, size_t*);
-using ObjIndexer = int (*)(void*);
-
-ObjIndexer original_obj_indexer = nullptr;
-LuaType lua_type_api = nullptr;
-LuaToString lua_tolstring_api = nullptr;
-std::atomic<std::uint64_t> last_lookup_breadcrumb_ns{0};
-
-bool safe_key(const char* key, size_t length) {
-    if (!key || length == 0 || length > 64) return false;
-    for (size_t i = 0; i < length; ++i) {
-        const unsigned char ch = static_cast<unsigned char>(key[i]);
-        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-              (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == ':' || ch == '-')) return false;
-    }
-    return true;
-}
-
-int monitored_obj_indexer(void* state) {
-    timespec now{};
-    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
-        const auto current = static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
-        auto previous = last_lookup_breadcrumb_ns.load(std::memory_order_relaxed);
-        if (current - previous >= 250000000ULL &&
-            last_lookup_breadcrumb_ns.compare_exchange_strong(previous, current, std::memory_order_relaxed)) {
-            char message[192]{};
-            const int object_type = lua_type_api(state, 1);
-            const int key_type = lua_type_api(state, 2);
-            size_t key_size = 0;
-            const char* key = key_type == 4 ? lua_tolstring_api(state, 2, &key_size) : nullptr;
-            if (safe_key(key, key_size)) {
-                std::snprintf(message, sizeof(message),
-                    "XLua obj_indexer lookup key=%.*s object_type=%d key_type=%d",
-                    static_cast<int>(key_size), key, object_type, key_type);
-            } else {
-                std::snprintf(message, sizeof(message),
-                    "XLua obj_indexer lookup object_type=%d key_type=%d", object_type, key_type);
-            }
-            api.add_breadcrumb(api.new_breadcrumb("default", message));
-        }
-    }
-    return original_obj_indexer(state);
-}
-
-void* watch_xlua(void*) {
-    const timespec delay{0, 250000000};
-    for (;;) {
-        void* handle = dlopen("libxlua.so", RTLD_NOW | RTLD_NOLOAD);
-        if (handle) {
-            void* target = dlsym(handle, "obj_indexer");
-            lua_type_api = reinterpret_cast<LuaType>(dlsym(handle, "lua_type"));
-            lua_tolstring_api = reinterpret_cast<LuaToString>(dlsym(handle, "lua_tolstring"));
-            if (target && lua_type_api && lua_tolstring_api &&
-                redtide::install_inline_hook(target, reinterpret_cast<void*>(&monitored_obj_indexer),
-                                             reinterpret_cast<void**>(&original_obj_indexer))) {
-                __android_log_print(ANDROID_LOG_INFO, "RedTide", "XLua lookup monitoring enabled");
-            } else {
-                __android_log_print(ANDROID_LOG_WARN, "RedTide", "XLua lookup monitoring unavailable; game continues");
-            }
-            return nullptr;
-        }
-        nanosleep(&delay, nullptr);
-    }
-}
-
-void start_xlua_monitor() {
-    pthread_t thread{};
-    if (pthread_create(&thread, nullptr, watch_xlua, nullptr) == 0) pthread_detach(thread);
-    else __android_log_print(ANDROID_LOG_WARN, "RedTide", "XLua lookup monitor thread unavailable; game continues");
-}
-#endif
 
 std::string files_dir(JNIEnv* env, std::string& package) {
     jclass thread = env->FindClass("android/app/ActivityThread");
@@ -235,8 +154,5 @@ bool redtide_sentry_initialize(JavaVM* vm) {
     api.set_tag("architecture", "arm64-v8a");
     if (!package.empty()) api.set_tag("game.package", package.c_str());
     api.add_breadcrumb(api.new_breadcrumb("default", "RedTide initialized"));
-#ifndef REDTIDE_SENTRY_TEST_CONFIG
-    start_xlua_monitor();
-#endif
     return true;
 }

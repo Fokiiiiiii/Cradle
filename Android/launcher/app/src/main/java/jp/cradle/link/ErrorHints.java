@@ -288,6 +288,9 @@ final class ErrorHints {
     private static int modApply(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
         if (detail.contains("game resource index is missing")) return R.string.err_mod_resources_missing;
+        // The detector found no Lua bundle in the game folder: its data download is not finished (or still updating).
+        if (detail.contains("valid Lua Matrix bundle, found 0") || detail.contains("not in the game index yet")
+            || detail.contains("no Lua bundle in the game folder")) return R.string.err_mod_resources_missing;
         if (detail.contains("Close PGR")) return R.string.err_mod_running;
         if (detail.contains("Run install first") || detail.contains("setup.sh: No such file or directory")) return R.string.err_run_install;
         // The phone is full: staging, building or installing could not write. Freeing space fixes it, a retry does not.

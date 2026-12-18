@@ -196,33 +196,112 @@ fn detect(root: &Path, cache: Option<&Path>) -> Result<PathBuf> {
             }
         }
     }
+    // The rows of the other index too: a file the game ships in its package (InPkgIndex) and never patched is listed
+    // there only, and the game may still have copied it into the matrix folder. The index hash stays the first one's.
+    let other = extra_entries(&root, &entries);
     let mut candidates = Vec::new();
-    for entry in &entries {
+    let mut listed = 0usize;
+    let mut absent = 0usize;
+    for entry in entries.iter().chain(other.iter()) {
         if !safe_name(&entry.file) { continue; }
+        listed += 1;
         let path = root.join(&entry.file);
-        if let Ok(meta) = fs::metadata(&path) { candidates.push((meta.len(), path, entry)); }
+        match fs::metadata(&path) {
+            Ok(meta) => candidates.push((meta.len(), path, entry)),
+            Err(_) => absent += 1,
+        }
     }
     candidates.sort_by_key(|(size, ..)| std::cmp::Reverse(*size));
     eprintln!("Scanning {} bundle candidates", candidates.len());
+    eprintln!("CRADLE_DIAG detect index_rows={} other_index_rows={} listed={} on_disk={} absent={}",
+        entries.len(), other.len(), listed, candidates.len(), absent);
     let mut hits = Vec::new();
     let mut errors = Vec::new();
+    let mut unreadable = 0usize;
+    let mut named = 0usize;
     let total = candidates.len();
     for (number, (_, path, entry)) in candidates.into_iter().enumerate() {
         if number % 1000 == 0 { eprintln!("Scanning {}/{}", number + 1, total); }
         match bundle::bundle_name(&path) {
-            Ok(Some(name)) if name == LOGICAL => match state(&path, entry) {
-                Ok(status) if scan_state_is_eligible(status) => hits.push((path, status)),
-                Ok(status) => errors.push(format!("unsupported bundle state {status}: {}", path.display())),
-                Err(error) => errors.push(format!("{error:#}")),
-            },
+            Ok(Some(name)) if name == LOGICAL => {
+                named += 1;
+                match state(&path, entry) {
+                    Ok(status) if scan_state_is_eligible(status) => {
+                        eprintln!("CRADLE_DIAG detect candidate {} state={status}", path.display());
+                        hits.push((path, status));
+                    }
+                    Ok(status) => {
+                        eprintln!("CRADLE_DIAG detect rejected {} state={status}", path.display());
+                        errors.push(format!("unsupported bundle state {status}: {}", path.display()));
+                    }
+                    Err(error) => {
+                        eprintln!("CRADLE_DIAG detect rejected {}: {error:#}", path.display());
+                        errors.push(format!("{error:#}"));
+                    }
+                }
+            }
             Ok(_) => {},
-            Err(error) => { if errors.len() < 5 { errors.push(format!("{}: {error:#}", path.display())); } },
+            Err(error) => {
+                unreadable += 1;
+                if errors.len() < 5 { errors.push(format!("{}: {error:#}", path.display())); }
+            }
         }
     }
-    if hits.len() != 1 { bail!("expected one valid Lua Matrix bundle, found {}; errors: {}", hits.len(), errors.join("; ")); }
+    eprintln!("CRADLE_DIAG detect lua_named={named} eligible={} unreadable={unreadable}", hits.len());
+    if hits.is_empty() && named == 0 {
+        // Not in either index: a bundle the game downloaded but has not listed yet (an update still running).
+        for name in unlisted_lua_bundles(&root, &entries, &other) {
+            eprintln!("CRADLE_DIAG detect unlisted {name}");
+            errors.push(format!("the Lua bundle {name} is not in the game index yet; open the game, finish its data download, then try again"));
+        }
+        if errors.is_empty() {
+            errors.push("no Lua bundle in the game folder; open the game once, finish its data download, then try again".into());
+        }
+    }
+    if hits.len() != 1 {
+        bail!("expected one valid Lua Matrix bundle, found {} (listed {listed}, on disk {total}, Lua {named}, unreadable {unreadable}); errors: {}",
+            hits.len(), errors.join("; "));
+    }
     let (path, state) = hits.remove(0);
     if let Some(cache) = cache { write_cache(cache, &path, &index_hash, state)?; }
     Ok(path)
+}
+
+/// Rows of the index that load_index did not use, minus files it already lists.
+fn extra_entries(root: &Path, used: &[bundle::Entry]) -> Vec<bundle::Entry> {
+    let mut found = Vec::new();
+    let mut tables = 0;
+    for name in ["index", "InPkgIndex"] {
+        let path = root.join(name);
+        let Ok(data) = bundle::read_bounded(&path) else { continue };
+        let Ok(rows) = bundle::index_table(&data) else {
+            eprintln!("CRADLE_DIAG detect index {name} unreadable");
+            continue;
+        };
+        tables += 1;
+        eprintln!("CRADLE_DIAG detect index {name} rows={}", rows.len());
+        if tables == 1 { continue; }
+        for row in rows {
+            if !used.iter().any(|entry| entry.file == row.file) && !found.iter().any(|entry: &bundle::Entry| entry.file == row.file) {
+                found.push(row);
+            }
+        }
+    }
+    found
+}
+
+/// `.uab` files in the matrix folder that no index lists and whose bundle is the Lua matrix.
+fn unlisted_lua_bundles(root: &Path, entries: &[bundle::Entry], other: &[bundle::Entry]) -> Vec<String> {
+    let Ok(dir) = fs::read_dir(root) else { return Vec::new() };
+    let mut names = Vec::new();
+    for item in dir.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".uab") || !safe_name(&name) { continue; }
+        if entries.iter().chain(other.iter()).any(|entry| entry.file == name) { continue; }
+        if bundle::bundle_name(&item.path()).ok().flatten().as_deref() == Some(LOGICAL) { names.push(name); }
+        if names.len() >= 3 { break; }
+    }
+    names
 }
 
 fn write_cache(cache: &Path, path: &Path, index_hash: &str, state: &str) -> Result<()> {

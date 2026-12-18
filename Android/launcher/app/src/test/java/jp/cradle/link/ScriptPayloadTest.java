@@ -3,12 +3,10 @@ package jp.cradle.link;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,9 +14,13 @@ import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.Inflater;
 import org.junit.Assume;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class ScriptPayloadTest {
+    @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
     /** The repository's Android folder, found from the test's working folder (Gradle runs tests in Android/launcher/app). */
     private static File androidRoot() {
         for (File dir = new File(System.getProperty("user.dir")).getAbsoluteFile(); dir != null; dir = dir.getParentFile()) {
@@ -85,34 +87,38 @@ public class ScriptPayloadTest {
         assertFalse(ScriptPayload.fits(null));
     }
 
-    private static Process unpack(String input) throws Exception {
+    private static int unpack(String input, File output) throws Exception {
         Process process;
         try {
-            process = new ProcessBuilder("python3", "-I", "-c", ScriptPayload.UNPACK).start();
+            // Redirect stdout so a full pipe cannot block Python while this test waits for it to exit.
+            process = new ProcessBuilder("python3", "-I", "-c", ScriptPayload.UNPACK)
+                .redirectOutput(output)
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start();
         } catch (java.io.IOException noPython) {
             Assume.assumeTrue("python3 not available", false);
             throw noPython;
         }
-        try (OutputStream stdin = process.getOutputStream()) {
-            stdin.write(input.getBytes(StandardCharsets.US_ASCII));
+        try {
+            try (OutputStream stdin = process.getOutputStream()) {
+                stdin.write(input.getBytes(StandardCharsets.US_ASCII));
+            }
+            assertTrue("Python unpack timed out", process.waitFor(30, TimeUnit.SECONDS));
+            return process.exitValue();
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
         }
-        assertTrue(process.waitFor(30, TimeUnit.SECONDS));
-        return process;
     }
 
     /** The Termux side: python3 running UNPACK gives back the exact script, and a damaged payload exits non-zero. */
     @Test
     public void pythonUnpacksWhatJavaPacked() throws Exception {
         byte[] source = Files.readAllBytes(new File(androidRoot(), "runtime/modctl.py").toPath());
-        Process process = unpack(ScriptPayload.encode(source));
-        byte[] output;
-        try (InputStream stdout = process.getInputStream()) {
-            output = stdout.readAllBytes();
-        }
-        assertEquals(0, process.exitValue());
-        assertNotNull(output);
-        assertArrayEquals(source, output);
-        assertTrue(unpack("not base64 at all!").exitValue() != 0);
-        assertTrue(unpack(Base64.getEncoder().encodeToString("plain text".getBytes(StandardCharsets.UTF_8))).exitValue() != 0);
+        File output = temporaryFolder.newFile();
+        assertEquals(0, unpack(ScriptPayload.encode(source), output));
+        assertArrayEquals(source, Files.readAllBytes(output.toPath()));
+        assertTrue(unpack("not base64 at all!", output) != 0);
+        String plainText = Base64.getEncoder().encodeToString("plain text".getBytes(StandardCharsets.UTF_8));
+        assertTrue(unpack(plainText, output) != 0);
     }
 }

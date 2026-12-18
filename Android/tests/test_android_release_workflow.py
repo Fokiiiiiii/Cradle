@@ -100,20 +100,23 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         for path in ("Android/moddetect/Cargo.toml", "Android/moddetect/Cargo.lock", ".github/workflows/android-release.yml"):
             self.assertIn(f"'{path}'", cache["with"]["key"])
 
-    def test_release_packaging_tests_can_read_previous_release_tags(self):
-        steps = self.workflow["jobs"]["python-tests"]["steps"]
-        checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(0, checkout["with"]["fetch-depth"])
+    def test_release_uses_shared_android_tests_in_parallel_with_runtime_build(self):
+        jobs = self.workflow["jobs"]
+        self.assertEqual("./.github/workflows/android-ci.yml", jobs["tests"]["uses"])
+        self.assertEqual("check", jobs["tests"]["needs"])
+        self.assertEqual("check", jobs["arm-runtime"]["needs"])
+        self.assertNotIn("if", jobs["tests"])
+        self.assertEqual({"check", "arm-runtime", "tests"}, set(jobs["release"]["needs"]))
 
-    def test_release_job_runs_java_and_python_tests_before_packaging(self):
-        job = self.workflow["jobs"]["release"]
-        steps = job["steps"]
-        names = [step.get("name", "") for step in steps]
-        self.assertLess(names.index("Run Android Java tests"), names.index("Build, sign and package"))
-        self.assertIn("python-tests", job["needs"])
-        python_job = self.workflow["jobs"]["python-tests"]
-        self.assertEqual("ubuntu-latest", python_job["runs-on"])
-        self.assertTrue(any("python -m unittest discover -s Android/tests" in step.get("run", "") for step in python_job["steps"]))
+        ci = yaml.safe_load((WORKFLOW.parent / "android-ci.yml").read_text(encoding="utf-8"))
+        ci_trigger = ci.get("on", ci.get(True))
+        release_trigger = self.workflow.get("on", self.workflow.get(True))
+        self.assertIn("workflow_call", ci_trigger)
+        self.assertNotIn("push", ci_trigger)
+        self.assertEqual(ci_trigger["pull_request"]["paths"], release_trigger["push"]["paths"])
+        self.assertEqual({"jvm", "python", "rust"}, set(ci["jobs"]))
+        checkout = next(step for step in ci["jobs"]["python"]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(0, checkout["with"]["fetch-depth"])
 
     def test_packaging_uses_the_pinned_gradle_distribution(self):
         gradle = (ROOT / "Android/gradle.ps1").read_text(encoding="utf-8")

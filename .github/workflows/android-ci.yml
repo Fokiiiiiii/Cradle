@@ -10,16 +10,7 @@ on:
       - ".github/workflows/android-ci.yml"
       - ".github/workflows/android-release.yml"
       - ".github/workflows/android-server.yml"
-  push:
-    branches: [main, master]
-    paths:
-      - "Android/**"
-      - "Scripts/pgr_*.py"
-      - "Mods/**"
-      - "AscNet.Launcher/src/bundle.rs"
-      - ".github/workflows/android-ci.yml"
-      - ".github/workflows/android-release.yml"
-      - ".github/workflows/android-server.yml"
+  workflow_call:
 
 permissions:
   contents: read
@@ -38,6 +29,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"

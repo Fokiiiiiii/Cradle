@@ -1391,6 +1391,205 @@ class ModFailureRouteTests(unittest.TestCase):
         self.assertTrue(self.preserved(0).exists())
 
 
+# The detector stand-in for a game folder whose Lua bundle is only inside the game app: the absent marker stands for the
+# backup, and an original is copied out of the app's files (a "SHA-1 check": only the content "original" passes).
+FAKE_PACKAGED_DETECTOR = """#!/bin/sh
+set -eu
+action=$1; root=${2:-}; name=${3:-}; file=$root/$name; marker=$file.ascnet-absent
+case "$action" in
+--entry-size) echo 8 ;;
+--mark-absent) if [ -e "$file" ]; then echo 'moddetect: the game folder already has it' >&2; exit 1; fi
+    printf 'cradle-absent 1\\n' > "$marker" ;;
+--record) if [ -n "${FAIL_RECORD:-}" ]; then echo 'moddetect: record failed' >&2; exit 1; fi ;;
+--prepare-backup) if [ -e "$marker" ] && [ ! -f "$file.ascnet-backup" ]; then :; elif [ ! -f "$file.ascnet-backup" ]; then cp "$file" "$file.ascnet-backup"; fi ;;
+--restore-backup) if [ -e "$marker" ] && [ ! -f "$file.ascnet-backup" ]; then
+        if [ -e "$file" ] && [ "$(cat "$file")" != original ]; then rm -f "$file"; fi; rm -f "$marker"
+    elif [ -f "$file.ascnet-backup" ]; then mv "$file.ascnet-backup" "$file"
+    elif [ "$(cat "$file")" != original ]; then echo 'moddetect: backup does not match current index' >&2; exit 1; fi ;;
+--stage-original) destination=$4; shift 4
+    echo "CRADLE_DIAG stage-original apks: $*" >&2
+    if [ -f "$file" ] && [ "$(cat "$file")" = original ]; then cp "$file" "$destination"; exit 0; fi
+    if [ -f "$file.ascnet-backup" ]; then cp "$file.ascnet-backup" "$destination"; exit 0; fi
+    [ "$#" -gt 0 ] || { echo 'moddetect: the original Lua file is inside the game app, but the game app files could not be read' >&2; exit 1; }
+    for apk; do
+        if unzip -p "$apk" "assets/resource/matrix/$name" > "$destination.part" 2>/dev/null && [ "$(cat "$destination.part")" = original ]; then
+            mv "$destination.part" "$destination"; exit 0; fi
+    done
+    rm -f "$destination.part"
+    echo 'moddetect: the copy of the Lua file inside the game app does not match the game index' >&2; exit 1 ;;
+--prune-preserved) if [ -e "$marker" ]; then for copy in "$file.ascnet-rollback.ascnet-preserved."*; do rm -f "$copy"; done; fi ;;
+esac
+"""
+
+
+class InPackageRouteTests(unittest.TestCase):
+    """The game folder has no Lua bundle (the game app holds it): the original comes out of the app, the MOD build goes where
+    the folder had no file, and restoring removes it again."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.matrix = self.root / "matrix"
+        self.matrix.mkdir()
+        self.target = self.matrix / BUNDLE
+        self.marker = self.matrix / (BUNDLE + ".ascnet-absent")
+        (self.matrix / "index").write_text("index v1")
+        self.source = self.root / "source"
+        self.bundles = self.root / "bundles"
+        self.source.mkdir()
+        self.bundles.mkdir()
+        self.detector = self.root / "detector"
+        self.detector.write_text(FAKE_PACKAGED_DETECTOR)
+        self.detector.chmod(0o755)
+        self.apk = self.root / "app" / "base.apk"
+        self.apk.parent.mkdir()
+        self.write_apk("original")
+        tools = self.root / "bin"
+        tools.mkdir()
+        (tools / "pm").write_text(f"#!/bin/sh\n[ \"$1 $2\" = 'path {PACKAGE}' ] || exit 1\nprintf 'package:{self.apk}\\n'\n")
+        (tools / "pm").chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{tools}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+        for patcher in (patch.object(modctl, "bundle_target", return_value=str(self.target)),
+                        patch.object(modctl, "SOURCE_STAGING", str(self.source)),
+                        patch.object(modctl, "BUNDLE_STAGING", str(self.bundles)),
+                        patch.object(modctl, "DETECTOR_EXECUTABLE", str(self.detector))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write_apk(self, content):
+        import zipfile
+        with zipfile.ZipFile(self.apk, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(f"assets/resource/matrix/{BUNDLE}", content)
+
+    def sh(self, script, prefix="", **env):
+        return subprocess.run(["sh", "-c", prefix + script], capture_output=True, text=True, env=dict(self.env, **env))
+
+    def ok(self, script, **env):
+        result = self.sh(script, **env)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result
+
+    def build(self, content="modded"):
+        (self.bundles / BUNDLE).write_text(content)
+
+    def leftovers(self):
+        return sorted(p.name for p in self.matrix.iterdir() if p.name not in (BUNDLE, "index", BUNDLE + ".ascnet-absent"))
+
+    def test_stage_from_the_app_install_and_restore_round_trip(self):
+        result = self.ok(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertEqual("original", (self.source / BUNDLE).read_text())
+        self.assertEqual(hashlib.sha1(b"index v1").hexdigest() + "\n", (self.source / (BUNDLE + ".index-sha1")).read_text())
+        self.assertIn(f"stage-original apks: {self.apk}", result.stderr)
+        self.build()
+        result = self.ok(install_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertIn("absent marker", result.stdout)
+        self.assertEqual("modded", self.target.read_text())
+        self.assertTrue(self.marker.exists())
+        self.assertFalse((self.matrix / (BUNDLE + ".ascnet-backup")).exists())
+        self.assertEqual([], self.leftovers())
+        # The next apply finds the MOD build in the folder (a plain name): the original still comes out of the app.
+        (self.matrix / (BUNDLE + ".ascnet-rollback.ascnet-preserved.0")).write_text("an older MOD build")
+        result = self.ok(stage_bundle_script(PACKAGE, BUNDLE))
+        self.assertIn(f"stage-original apks: {self.apk}", result.stderr)
+        self.assertEqual("original", (self.source / BUNDLE).read_text())
+        self.build("modded again")
+        self.ok(install_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual("modded again", self.target.read_text())
+        self.assertTrue(self.marker.exists())
+        self.assertEqual([], self.leftovers())
+        # Restoring removes the installed file and the marker: the folder is as the game left it.
+        self.ok(remove_bundle_script(PACKAGE, BUNDLE))
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+        # A restore when nothing is installed and the detector says the original is only in the app: nothing to do.
+        result = self.ok(remove_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertIn("no MOD installed", result.stdout)
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+
+    def test_a_copy_in_the_app_that_does_not_match_is_refused(self):
+        self.write_apk("tampered")
+        result = self.sh(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("does not match the game index", result.stderr)
+        self.assertEqual([], sorted(p.name for p in self.source.iterdir()))
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+
+    def test_without_the_flag_a_missing_game_file_is_still_refused(self):
+        self.build()
+        for script in (stage_bundle_script(PACKAGE, BUNDLE), install_bundle_script(PACKAGE, BUNDLE)):
+            result = self.sh(script)
+            self.assertEqual(1, result.returncode)
+            self.assertIn(modctl.MISSING_GAME_FILE, result.stderr)
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+
+    def test_unreadable_game_app_files_have_their_own_message(self):
+        (self.root / "bin" / "pm").write_text("#!/bin/sh\nexit 1\n")
+        result = self.sh(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("the game app files could not be read", result.stderr)
+        self.assertNotIn("Lua bundle is only inside the game app", result.stderr)
+
+    def test_a_failed_install_takes_the_marker_and_the_file_back(self):
+        self.ok(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.build()
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE, in_package=True), FAIL_RECORD="1")
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+
+    def test_an_install_killed_before_its_file_was_moved_in_is_recovered(self):
+        self.ok(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.build()
+        # Killed after the marker was written: the marker, the temporary copy and a marker's temporary file are left.
+        self.marker.write_text("cradle-absent 1\n")
+        (self.matrix / (BUNDLE + ".ascnet-tmp")).write_text("partial")
+        (self.matrix / (BUNDLE + ".ascnet-absent.1234.tmp")).write_text("partial marker")
+        restored = self.root / "restored"
+        shutil_copy = ["cp", "-R", str(self.matrix), str(restored)]
+        subprocess.run(shutil_copy, check=True)
+        # Restoring drops all of it.
+        self.ok(remove_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+        # Applying again over the same leftovers installs normally.
+        for item in restored.iterdir():
+            (self.matrix / item.name).write_bytes(item.read_bytes())
+        self.ok(install_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.assertEqual("modded", self.target.read_text())
+        self.assertEqual([], self.leftovers())
+        self.assertTrue(self.marker.exists())
+
+    def test_low_storage_stops_before_the_marker_is_written(self):
+        self.ok(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.build()
+        tight = "stat() { if [ \"$1\" = -f ]; then echo '10 4096'; else command stat \"$@\"; fi; }; "
+        for script in (install_bundle_script(PACKAGE, BUNDLE, in_package=True), stage_bundle_script(PACKAGE, BUNDLE, in_package=True)):
+            result = self.sh(script, tight)
+            self.assertEqual(28, result.returncode, result.stderr)
+            self.assertRegex(result.stderr, r"No space left for MODs: free up at least [0-9]+ MB")
+        self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+
+    def test_the_in_package_answer_is_parsed_only_when_allowed(self):
+        self.assertEqual((BUNDLE, True), modctl.detected(f"CRADLE_DIAG x\nin-package {BUNDLE}\n", allow_in_package=True))
+        self.assertEqual((BUNDLE, False), modctl.detected(f"{BUNDLE}\n", allow_in_package=True))
+        with self.assertRaises(ValueError):
+            detected_bundle(f"in-package {BUNDLE}\n")
+        for output in (f"in-package {BUNDLE}\n{BUNDLE}\n", "in-package ../x.uab\n", f"in-package  {BUNDLE} extra\n"):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                modctl.detected(output, allow_in_package=True)
+        script = detector_script(PACKAGE, "a" * 64, allow_in_package=True)
+        self.assertIn("' --allow-in-package '/sdcard/Android/data/", script)
+        self.assertNotIn("--allow-in-package", detector_script(PACKAGE, "a" * 64))
+
+    def test_apply_mods_passes_the_in_package_answer_through(self):
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text()
+        body = setup[setup.index("apply_mods() {"):setup.index("prune_releases() {")]
+        self.assertIn("discover --plain --allow-in-package --package", body)
+        self.assertLess(body.index("bundle=${bundle#in-package }"), body.index("[[ $bundle =~ ^[A-Za-z0-9_-]"))
+        for command in ("remove --package \"$package\" --bundle \"$bundle\" \"${in_package[@]}\"",
+                        "stage --package \"$package\" --bundle \"$bundle\" \"${in_package[@]}\"",
+                        "\"${classic_install[@]}\" \"${in_package[@]}\""):
+            self.assertIn(command, body)
+
+
 class LegacyLuaFolderTests(unittest.TestCase):
     def test_second_install_never_takes_the_mod_for_the_original(self):
         with tempfile.TemporaryDirectory() as directory:

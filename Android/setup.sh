@@ -1892,7 +1892,7 @@ mod_finish() {
 }
 
 apply_mods() {
-    local package=$1 gm=$2 lua=$3 gate_mode=${4:-off} gate_origin=${5:-} bundle detect_output gate_region=
+    local package=$1 gm=$2 lua=$3 gate_mode=${4:-off} gate_origin=${5:-} bundle detect_output gate_region= in_package=()
     local staging=${mod_staging:-/sdcard/Download/InfiniteLoop/mod-staging} source_kb build_code=0
     gate_origin=${gate_origin%/}
     case "$package" in
@@ -1941,15 +1941,22 @@ GATE_URL_CHECK
         return 1
     fi
     if ! detect_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-        discover --plain --package "$package"); then
+        discover --plain --allow-in-package --package "$package"); then
         printf '%s\n' "$detect_output" >&2
         return 1
     fi
     bundle=$detect_output
+    # "in-package <name>": the game folder has no copy of the Lua bundle, its original is only inside the game app. It is
+    # copied out of the app for the build, and the MOD build goes where the folder had no file (restoring removes it).
+    if [[ $bundle == 'in-package '* ]]; then
+        bundle=${bundle#in-package }
+        in_package=(--in-package)
+    fi
     [[ $bundle =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die 'Could not identify the client Lua bundle.'
+    (( ${#in_package[@]} == 0 )) || trace mod "Lua bundle $bundle is not in the game data folder: its original comes from the game app"
     if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then
         python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-            remove --package "$package" --bundle "$bundle"
+            remove --package "$package" --bundle "$bundle" "${in_package[@]}"
         return
     fi
     phase 'Staging original Lua bundle' running
@@ -1961,7 +1968,7 @@ GATE_URL_CHECK
         fi
     fi
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-        stage --package "$package" --bundle "$bundle"
+        stage --package "$package" --bundle "$bundle" "${in_package[@]}"
     [[ -s $staging/source/$bundle ]] || die 'The original Lua bundle was not staged.'
     # The build writes a new bundle beside the original, and installing it keeps a temporary copy and a rollback copy in the
     # game's folder: about three times the bundle more, checked now that its size is known and before any game file changes.
@@ -2007,7 +2014,7 @@ GATE_URL_CHECK
     local classic_install=()
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
-        install --package "$package" --bundle "$bundle" "${classic_install[@]}"
+        install --package "$package" --bundle "$bundle" "${classic_install[@]}" "${in_package[@]}"
 }
 
 prune_releases() {

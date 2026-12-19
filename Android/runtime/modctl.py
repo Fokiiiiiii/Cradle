@@ -245,7 +245,21 @@ def missing_index_script(package_name: str, root: str) -> str:
     )
 
 
-def detector_script(package_name: str, expected_hash: str) -> str:
+def game_apks_script(package_name: str) -> str:
+    """A device-script fragment that sets $apks to the game app's files (`pm path`: base APK, splits, asset packs), or to
+    nothing when pm fails or hangs. The detector validates every path again before reading one."""
+    if not PACKAGE.fullmatch(package_name):
+        raise ValueError(f"unsupported package: {package_name}")
+    return (
+        "if command -v timeout >/dev/null 2>&1; then listing=$(timeout 30 pm path '" + package_name + "' 2>/dev/null) || true; "
+        + "else listing=$(pm path '" + package_name + "' 2>/dev/null) || true; fi; apks=''; "
+        + "for candidate in $listing; do case \"$candidate\" in package:/*.apk) apks=\"$apks ${candidate#package:}\" ;; esac; done; "
+    )
+
+
+def detector_script(package_name: str, expected_hash: str, allow_in_package: bool = False) -> str:
+    """allow_in_package: the caller copies an original that is only inside the game app out of it, so the detector reports
+    such a Lua bundle (when it identifies it with certainty) as `in-package <name>` instead of failing."""
     if not PACKAGE.fullmatch(package_name):
         raise ValueError(f"unsupported package: {package_name}")
     if not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
@@ -269,18 +283,27 @@ def detector_script(package_name: str, expected_hash: str) -> str:
         + "trap - EXIT; status=0; "
         # The game app's own files: when no Lua bundle is in the data folder, the detector reads the app's packaged index
         # to tell a bundle that is only inside the app from a download that has not finished.
-        + "if command -v timeout >/dev/null 2>&1; then listing=$(timeout 30 pm path '" + package_name + "' 2>/dev/null) || true; "
-        + "else listing=$(pm path '" + package_name + "' 2>/dev/null) || true; fi; apks=''; "
-        + "for candidate in $listing; do case \"$candidate\" in package:/*.apk) apks=\"$apks ${candidate#package:}\" ;; esac; done; "
+        + game_apks_script(package_name)
         + f"echo \"{DIAG}discover: game app files:$apks\"; "
         # The detector stops scanning after DETECT_BUDGET seconds and keeps what it checked, well before rish's own limit.
-        + f"output=$(CRADLE_DETECT_BUDGET={DETECT_BUDGET} '{DETECTOR_EXECUTABLE}' '{root}' '{cache}' $apks 2>&1) || status=$?; "
+        + f"output=$(CRADLE_DETECT_BUDGET={DETECT_BUDGET} '{DETECTOR_EXECUTABLE}' {'--allow-in-package ' if allow_in_package else ''}"
+        + f"'{root}' '{cache}' $apks 2>&1) || status=$?; "
         + "if [ \"$status\" -ne 0 ]; then printf 'DETECTOR_ERROR: detector failed (exit %s)\\n%s\\n' \"$status\" \"$output\"; exit 0; fi; "
         + "printf '%s\\n' \"$output\""
     )
 
 
+# The detector's answer for a Lua bundle that is not in the game folder but identified inside the game app (only when the
+# caller allowed it): the original is copied out of the app, and the MOD build goes where the folder had no file.
+IN_PACKAGE_PREFIX = "in-package "
+
+
 def detected_bundle(output: str) -> str:
+    return detected(output)[0]
+
+
+def detected(output: str, allow_in_package: bool = False) -> tuple[str, bool]:
+    """The Lua bundle's name and whether its original is only inside the game app."""
     lines = output.splitlines()
     for index, line in enumerate(lines):
         if line.startswith("DETECTOR_ERROR: "):
@@ -295,10 +318,14 @@ def detected_bundle(output: str) -> str:
     if PGR_RUNNING in lines:
         raise RuntimeError("Close PGR before changing MODs.")
     matches = [
-        line.strip()
+        (line.strip(), False)
         for line in output.splitlines()
         if BUNDLE_NAME.fullmatch(line.strip())
     ]
+    if allow_in_package:
+        matches += [(line.strip()[len(IN_PACKAGE_PREFIX):], True) for line in lines
+                    if line.strip().startswith(IN_PACKAGE_PREFIX)
+                    and BUNDLE_NAME.fullmatch(line.strip()[len(IN_PACKAGE_PREFIX):])]
     if len(matches) != 1:
         raise ValueError(f"invalid detector output: {output.strip()!r}")
     return matches[0]
@@ -338,7 +365,11 @@ SCAN_TIMEOUT = ("Checking the game files took longer than {} minutes on this pho
                 .format(DISCOVER_TIMEOUT // 60))
 
 
-def discover_bundle(client: RishClient, script: str) -> str:
+def discover_bundle(client: RishClient, script: str, allow_in_package: bool = False) -> str:
+    return discover(client, script, allow_in_package)[0]
+
+
+def discover(client: RishClient, script: str, allow_in_package: bool = False) -> tuple[str, bool]:
     for attempt in range(2):
         try:
             output = client.run(script, verify_exit=True, timeout=DISCOVER_TIMEOUT, label="discover")
@@ -349,7 +380,7 @@ def discover_bundle(client: RishClient, script: str) -> str:
                 raise RuntimeError(SCAN_TIMEOUT) from None
             raise
         if output.strip():
-            return detected_bundle(output)
+            return detected(output, allow_in_package)
         if attempt == 0:
             client.connect()
             continue
@@ -364,7 +395,7 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
     return (
         f"rm -f '{rollback_temp}' '{temporary}'; "
         # Copies the detector was writing when it was killed (backup and restore write a temporary file, then rename it).
-        f"rm -f '{root}'/.ascnet-copy-*.tmp '{target}'.ascnet-backup.meta.*.tmp; "
+        f"rm -f '{root}'/.ascnet-copy-*.tmp '{target}'.ascnet-backup.meta.*.tmp '{target}'.ascnet-absent.*.tmp; "
         f"if [ -e '{rollback}' ] || [ -L '{rollback}' ]; then "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"if [ -f '{rollback}' ] && [ ! -L '{rollback}' ] && cmp -s '{target}' '{rollback}'; then "
@@ -378,37 +409,32 @@ def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) 
     )
 
 
-def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None, classic_verified: bool = False) -> str:
+def absent_marker(target: str) -> str:
+    """Written by the detector (--mark-absent) before a MOD build goes where the game folder had no file, because the original
+    is only inside the game app: restoring then removes the installed file (like install_script's `.ascnet-absent`)."""
+    return target + ".ascnet-absent"
+
+
+def install_bundle_script(package_name: str, bundle_name: str, *, source: str | None = None, matrix_sha: str | None = None,
+                          classic_verified: bool = False, in_package: bool = False) -> str:
+    """in_package: the detector found the Lua bundle's original only inside the game app; when the game folder still has no
+    file, the build is put there with an absent marker instead of a backup."""
     built = source is None
     source = source or f"{BUNDLE_STAGING}/{bundle_name}"
     target = bundle_target(package_name, bundle_name)
     temporary = target + ".ascnet-tmp"
     rollback = target + ".ascnet-rollback"
     rollback_temp = rollback + ".tmp"
+    marker = absent_marker(target)
     root = os.path.dirname(target)
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
     stamp = index_stamp(bundle_name)
-    return (
-        "set -eu; " + SHELL_HELPERS + stopped_script(package_name) + shell_diag("install", root, source, target)
-        + f"test -s '{source}' || {shell_fail(MISSING_BUILD)}; "
-        f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; "
-        f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
-        # A build made before the game updated its files must never replace the new ones.
-        + (f"expected=$(cat '{stamp}' 2>/dev/null || true); actual=$(mod_index '{root}' || true); "
-           f"if [ -z \"$expected\" ] || [ \"$expected\" != \"$actual\" ]; then {shell_fail(STALE_BUILD)}; fi; " if built else "")
-        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX if classic_verified else matrix_sha}'; """ if matrix_sha or classic_verified else "")
-        + recover_bundle_script(target, root, cache, bundle_name)
-        # Room for the new file, the rollback copy and the detector's backup of the original.
-        + f"source_kib=$(mod_kib '{source}'); target_kib=$(mod_kib '{target}'); "
-        f"mod_space $((source_kib + 2 * target_kib + {SPACE_MARGIN_KIB})) '{root}'; "
-        f"trap \"rm -f '{temporary}' '{rollback_temp}'\" EXIT; "
-        f"cp -f '{source}' '{temporary}'; "
-        f"cmp -s '{source}' '{temporary}' || {shell_fail(COPY_FAILED)}; "
-        f"chmod o+r '{temporary}'; "
-        f"mode=$(stat -c %a '{temporary}'); "
-        f"case \"$mode\" in *[4567]) ;; *) echo \"{UNREADABLE} (mode $mode)\" >&2; exit 1 ;; esac; "
-        f"'{DETECTOR_EXECUTABLE}' --verify '{temporary}'; "
-        f"cp -p '{target}' '{rollback_temp}' 2>/dev/null || cp -f '{target}' '{rollback_temp}'; "
+    present = f"[ -e '{target}' ] || [ -L '{target}' ]"
+    classic_check = f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX}'; """ if classic_verified else ""
+    replace = (
+        # (Checked up front unless in_package, where only this branch needs a file.)
+        (f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; " if in_package else "")
+        + f"cp -p '{target}' '{rollback_temp}' 2>/dev/null || cp -f '{target}' '{rollback_temp}'; "
         f"chmod o+r '{rollback_temp}' 2>/dev/null || true; "
         f"cmp -s '{target}' '{rollback_temp}'; "
         f"mv '{rollback_temp}' '{rollback}'; "
@@ -416,10 +442,46 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
         f"if [ \\$code -ne 0 ] && [ -f '{rollback}' ]; then mv -f '{rollback}' '{target}'; "
         f"else rm -f '{rollback}'; fi; exit \\$code\" EXIT; "
         + (f"'{DETECTOR_EXECUTABLE}' --prepare-backup '{root}' '{bundle_name}'; " if matrix_sha is None else "")
-        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX}'; """ if classic_verified else "")
+        + classic_check
         + f"mv -f '{temporary}' '{target}'; "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"rm -f '{rollback}'; trap - EXIT; "
+    )
+    # The folder has no file: the marker is written first, and a failure before the end takes both away again.
+    add = (
+        f"echo \"{DIAG}install: {bundle_name} is not in the game folder (original only inside the game app); "
+        "adding the MOD build with an absent marker\"; "
+        f"trap \"code=\\$?; rm -f '{temporary}'; "
+        f"if [ \\$code -ne 0 ]; then rm -f '{target}' '{marker}'; fi; exit \\$code\" EXIT; "
+        f"'{DETECTOR_EXECUTABLE}' --mark-absent '{root}' '{bundle_name}'; "
+        + classic_check
+        + f"mv -f '{temporary}' '{target}'; "
+        f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
+        "trap - EXIT; "
+    )
+    return (
+        "set -eu; " + SHELL_HELPERS + stopped_script(package_name) + shell_diag("install", root, source, target)
+        + f"test -s '{source}' || {shell_fail(MISSING_BUILD)}; "
+        + ("" if in_package else f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; ")
+        + f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
+        # A build made before the game updated its files must never replace the new ones.
+        + (f"expected=$(cat '{stamp}' 2>/dev/null || true); actual=$(mod_index '{root}' || true); "
+           f"if [ -z \"$expected\" ] || [ \"$expected\" != \"$actual\" ]; then {shell_fail(STALE_BUILD)}; fi; " if built else "")
+        + (f"""test "$(sha1sum '{root}/index' | cut -d ' ' -f1)" = '{CLASSIC_MATRIX if classic_verified else matrix_sha}'; """ if matrix_sha or classic_verified else "")
+        + recover_bundle_script(target, root, cache, bundle_name)
+        # Room for the new file, the rollback copy and the detector's backup of the original (neither when there is no file).
+        + f"source_kib=$(mod_kib '{source}'); "
+        + (f"if {present}; then target_kib=$(mod_kib '{target}'); else target_kib=0; fi; " if in_package
+           else f"target_kib=$(mod_kib '{target}'); ")
+        + f"mod_space $((source_kib + 2 * target_kib + {SPACE_MARGIN_KIB})) '{root}'; "
+        f"trap \"rm -f '{temporary}' '{rollback_temp}'\" EXIT; "
+        f"cp -f '{source}' '{temporary}'; "
+        f"cmp -s '{source}' '{temporary}' || {shell_fail(COPY_FAILED)}; "
+        f"chmod o+r '{temporary}'; "
+        f"mode=$(stat -c %a '{temporary}'); "
+        f"case \"$mode\" in *[4567]) ;; *) echo \"{UNREADABLE} (mode $mode)\" >&2; exit 1 ;; esac; "
+        f"'{DETECTOR_EXECUTABLE}' --verify '{temporary}'; "
+        + (f"if {present}; then {replace}else {add}fi; " if in_package else replace)
         + shell_diag("install", source, target)
     )
 
@@ -541,37 +603,57 @@ def discard_staged_script(bundle_name: str) -> str:
     )
 
 
-def stage_bundle_script(package_name: str, bundle_name: str) -> str:
+def stage_bundle_script(package_name: str, bundle_name: str, in_package: bool = False) -> str:
+    """in_package: the detector found the original only inside the game app, so the game folder need not have the file.
+    Whenever the folder has no original (no file, or a MOD build put there with an absent marker) the detector copies it
+    out of the game app's files and verifies it against the index row."""
     target = bundle_target(package_name, bundle_name)
     staged = f"{SOURCE_STAGING}/{bundle_name}"
     root = os.path.dirname(target)
     stamp = index_stamp(bundle_name)
+    marker = absent_marker(target)
+    if in_package:
+        # No file to measure: the index row says how large the original is.
+        size = (f"if [ -f '{target}' ]; then target_kib=$(mod_kib '{target}'); else "
+                f"size=$('{DETECTOR_EXECUTABLE}' --entry-size '{root}' '{bundle_name}'); "
+                f"case \"$size\" in ''|*[!0-9]*) {shell_fail(MISSING_GAME_FILE)} ;; esac; target_kib=$((size / 1024 + 1)); fi; ")
+    else:
+        size = f"target_kib=$(mod_kib '{target}'); "
     return (
         "set -eu; " + SHELL_HELPERS + stopped_script(package_name)
-        + f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; "
-        f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
+        + ("" if in_package else f"test -f '{target}' || {shell_fail(MISSING_GAME_FILE)}; ")
+        + f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
         + discard_staged_script(bundle_name)
         + f"mkdir -p '{SOURCE_STAGING}'; "
         # Room for the original copy, the build and the builder's temporary file.
-        f"target_kib=$(mod_kib '{target}'); mod_space $((3 * target_kib + {SPACE_MARGIN_KIB})) '{SOURCE_STAGING}'; "
+        + size + f"mod_space $((3 * target_kib + {SPACE_MARGIN_KIB})) '{SOURCE_STAGING}'; "
         f"index=$(mod_index '{root}'); "
-        f"'{DETECTOR_EXECUTABLE}' --stage-original '{root}' '{bundle_name}' '{staged}'; "
+        f"apks=''; if [ ! -f '{target}' ] || [ -e '{marker}' ]; then " + game_apks_script(package_name)
+        + f"echo \"{DIAG}stage: the original is not in the game folder; game app files:$apks\"; fi; "
+        f"'{DETECTOR_EXECUTABLE}' --stage-original '{root}' '{bundle_name}' '{staged}' $apks; "
         f"test -s '{staged}' || {shell_fail(COPY_FAILED)}; "
         f"printf '%s\\n' \"$index\" > '{stamp}.tmp'; mv -f '{stamp}.tmp' '{stamp}'; "
         + shell_diag("stage", target, staged)
     )
 
 
-def remove_bundle_script(package_name: str, bundle_name: str) -> str:
+def remove_bundle_script(package_name: str, bundle_name: str, in_package: bool = False) -> str:
+    """in_package: the detector found no file in the game folder (the original is only inside the game app), so with no
+    absent marker left either, no MOD is installed and there is nothing to restore."""
     target = bundle_target(package_name, bundle_name)
     root = os.path.dirname(target)
     cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package_name}.txt"
+    marker = absent_marker(target)
+    nothing = (f"if [ ! -e '{target}' ] && [ ! -L '{target}' ] && [ ! -e '{marker}' ]; then "
+               f"echo \"{DIAG}restore: no MOD installed for {bundle_name} (the original is only inside the game app)\"; exit 0; fi; ")
     return (
         "set -eu; " + SHELL_HELPERS + stopped_script(package_name)
         + f"test -x '{DETECTOR_EXECUTABLE}' || {shell_fail(MISSING_DETECTOR)}; "
         + recover_bundle_script(target, root, cache, bundle_name)
         + f"if [ -f '{target}' ]; then target_kib=$(mod_kib '{target}'); mod_space $((target_kib + {SPACE_MARGIN_KIB})) '{root}'; fi; "
+        + (nothing if in_package else "")
         # The detector restores only a saved copy that matches the current game index, never an older game version's file.
+        # A MOD build put where the folder had no file (absent marker) is removed instead.
         + f"'{DETECTOR_EXECUTABLE}' --restore-backup '{root}' '{bundle_name}' || {shell_fail(RESTORE_FAILED)}"
     )
 
@@ -875,14 +957,18 @@ def main() -> int:
     install.add_argument("--package", required=True)
     install.add_argument("--bundle")
     install.add_argument("--classic-verified", action="store_true")
+    # The detector reported the bundle as only inside the game app (discover --allow-in-package).
+    install.add_argument("--in-package", action="store_true")
     remove = subcommands.add_parser("remove")
     remove.add_argument("--package", required=True)
     remove.add_argument("--bundle")
+    remove.add_argument("--in-package", action="store_true")
     classic = subcommands.add_parser("classic-lobby")
     classic.add_argument("--package", required=True)
     stage = subcommands.add_parser("stage")
     stage.add_argument("--package", required=True)
     stage.add_argument("--bundle", required=True)
+    stage.add_argument("--in-package", action="store_true")
     logcat = subcommands.add_parser("logcat")
     logcat.add_argument("--package", required=True)
     logcat.add_argument("--capture-id")
@@ -904,6 +990,9 @@ def main() -> int:
     discover = subcommands.add_parser("discover")
     discover.add_argument("--package", required=True)
     discover.add_argument("--plain", action="store_true")
+    # The caller can copy an original that is only inside the game app out of it: such a bundle is then printed as
+    # `in-package <name>` (--plain) or with "inPackage": true, instead of failing.
+    discover.add_argument("--allow-in-package", action="store_true")
     args = parser.parse_args()
 
     try:
@@ -922,10 +1011,13 @@ def main() -> int:
         if args.command == "install":
             if args.classic_verified and (args.package != CLASSIC_PACKAGE or not args.bundle):
                 raise ValueError("Invalid classic lobby target")
+            if args.in_package and not args.bundle:
+                raise ValueError("An in-package install needs the bundle name")
             partner = connected_client(args.rish, args.verified)
             if args.bundle:
                 compatible = preload_mod_source(partner, args.package, args.bundle)
-                script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None, classic_verified=args.classic_verified)
+                script = install_bundle_script(args.package, args.bundle, matrix_sha=compatible[1] if compatible else None,
+                                               classic_verified=args.classic_verified, in_package=args.in_package)
             else:
                 script = install_script(args.package)
             partner.run(script, verify_exit=True, label="install")
@@ -940,7 +1032,7 @@ def main() -> int:
                     staged = stage_preload_mod_source(partner, args.package, base, matrix)
                     script = install_bundle_script(args.package, args.bundle, source=staged, matrix_sha=matrix)
                 else:
-                    script = remove_bundle_script(args.package, args.bundle)
+                    script = remove_bundle_script(args.package, args.bundle, in_package=args.in_package)
             else:
                 script = remove_script(args.package)
             partner.run(script, verify_exit=True, label="restore")
@@ -958,7 +1050,7 @@ def main() -> int:
             if compatible:
                 stage_preload_mod_source(partner, args.package, compatible[0], compatible[1])
             else:
-                partner.run(stage_bundle_script(args.package, args.bundle), verify_exit=True, label="stage")
+                partner.run(stage_bundle_script(args.package, args.bundle, in_package=args.in_package), verify_exit=True, label="stage")
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":
@@ -1015,11 +1107,17 @@ def main() -> int:
                 raise ValueError(f"MOD detector missing: {detector}")
             client = connected_client(args.rish, args.verified)
             expected_hash = publish_detector(detector, Path(DETECTOR_SHARED))
-            bundle_name = discover_bundle(client, detector_script(args.package, expected_hash))
+            bundle_name, in_package = discover(client, detector_script(args.package, expected_hash, args.allow_in_package),
+                                               args.allow_in_package)
+            if in_package:
+                trace("discover", f"{bundle_name}: the original is only inside the game app; it is copied out of the app")
             if args.plain:
-                print(bundle_name)
+                print(IN_PACKAGE_PREFIX + bundle_name if in_package else bundle_name)
             else:
-                print(json.dumps({"ok": True, "package": args.package, "bundle": bundle_name}))
+                result = {"ok": True, "package": args.package, "bundle": bundle_name}
+                if args.allow_in_package:
+                    result["inPackage"] = in_package
+                print(json.dumps(result))
             return 0
     except ShizukuUnavailable as error:
         if args.command == "cdn-audit":

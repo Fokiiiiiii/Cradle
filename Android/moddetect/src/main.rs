@@ -126,6 +126,74 @@ fn backup_metadata(index_hash: &str, entry: &bundle::Entry) -> String {
     format!("{index_hash}\n{}\n{}\n{}\n{}\n", entry.file, entry.sha1, entry.size, entry.svn)
 }
 
+/// `<file>.ascnet-absent`: written when a MOD bundle is installed where the game folder had no file, because the original
+/// is only inside the game app. It stands for the backup such a file cannot have: restoring removes the installed file.
+fn absent_marker(path: &Path) -> PathBuf { PathBuf::from(format!("{}.ascnet-absent", path.display())) }
+
+const ABSENT_HEADER: &str = "cradle-absent 1";
+
+/// What the marker records: the index row of the original, so a marker from another game version is never trusted.
+fn absent_record(entry: &bundle::Entry) -> String {
+    format!("{ABSENT_HEADER}\n{}\n{}\n{}\n", entry.file, entry.sha1, entry.size)
+}
+
+/// The folder had no file of this row before a MOD was installed (and the row is still the one recorded then).
+fn marked_absent(path: &Path, entry: &bundle::Entry) -> bool {
+    fs::read_to_string(absent_marker(path)).is_ok_and(|saved| saved == absent_record(entry))
+}
+
+/// Records, before a MOD bundle is put where the folder has no file, that restoring means removing it again.
+fn mark_absent(path: &Path, entry: &bundle::Entry) -> Result<()> {
+    use std::io::Write;
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
+        Ok(_) => bail!("the game folder already has {}: not marked as absent", shown(&entry.file)),
+    }
+    let marker = absent_marker(path);
+    let temporary = PathBuf::from(format!("{}.{}.tmp", marker.display(), uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        file.write_all(absent_record(entry).as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &marker)?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    if result.is_ok() { diag(format!("install marked {} as absent from the game folder (original only in the game app)", entry.file)); }
+    result
+}
+
+/// Restores a file installed where the folder had none: removes it, unless it is an original (of the recorded or the
+/// current index row: the game may have downloaded it since), then the marker.
+fn restore_absent(path: &Path, current: Option<&bundle::Entry>) -> Result<()> {
+    let marker = absent_marker(path);
+    let saved = fs::read_to_string(&marker).with_context(|| format!("read {}", marker.display()))?;
+    let fields: Vec<_> = saved.lines().collect();
+    let recorded = match fields.as_slice() {
+        [header, file, sha1, size] if *header == ABSENT_HEADER && sha1.len() == 40 => {
+            bundle::Entry { file: (*file).to_owned(), sha1: (*sha1).to_owned(), size: size.parse().context("absent marker size")?, svn: 0, flag: 0 }
+        }
+        _ => bail!("the absent marker {} is malformed", marker.display()),
+    };
+    let label = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => diag(format!("restore {label}: nothing installed (marked absent)")),
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
+        Ok(meta) if meta.is_file() && (bundle::matches_entry(path, &recorded)?
+            || current.map_or(Ok(false), |entry| bundle::matches_entry(path, entry))?) => {
+            diag(format!("restore {label}: the folder holds an original now; kept"));
+        }
+        Ok(_) => {
+            fs::remove_file(path).with_context(|| format!("remove {}", path.display()))?;
+            diag(format!("restore {label}: removed the installed MOD file (the original is only inside the game app)"));
+        }
+    }
+    fs::remove_file(&marker)?;
+    Ok(())
+}
+
 fn atomic_copy_verified(source: &Path, destination: &Path, entry: &bundle::Entry) -> Result<()> {
     let parent = destination.parent().context("destination has no parent")?;
     let temp = parent.join(format!(".ascnet-copy-{}.tmp", uuid::Uuid::new_v4()));
@@ -187,12 +255,29 @@ fn check_backup(path: &Path, entry: &bundle::Entry, index_hash: &str) -> Result<
 
 fn prepare_backup(path: &Path, entry: &bundle::Entry, index_hash: &str) -> Result<()> {
     if !bundle::matches_entry(path, entry)? {
+        // A MOD installed where the folder had no file: the original is in the game app, there is nothing to back up.
+        if marked_absent(path, entry) && !backup_paths(path).0.exists() {
+            diag(format!("backup of {} not needed: marked absent (original only in the game app)", entry.file));
+            return Ok(());
+        }
         return check_backup(path, entry, index_hash);
     }
     let (backup, metadata) = backup_paths(path);
     atomic_copy_verified(path, &backup, entry)?;
     write_backup_metadata(&metadata, &backup_metadata(index_hash, entry))?;
-    check_backup(path, entry, index_hash)
+    check_backup(path, entry, index_hash)?;
+    // The folder holds the original now (the game downloaded it): a marker of an earlier install no longer applies.
+    forget_absent(path);
+    Ok(())
+}
+
+fn forget_absent(path: &Path) {
+    match fs::remove_file(absent_marker(path)) {
+        Ok(()) => diag(format!("absent marker of {} removed: the game folder holds the original", path.file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()))),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => diag(format!("absent marker not removed: {error}")),
+    }
 }
 
 fn restore_backup(path: &Path, entry: &bundle::Entry, index_hash: &str) -> Result<()> {
@@ -205,23 +290,44 @@ fn restore_backup(path: &Path, entry: &bundle::Entry, index_hash: &str) -> Resul
     Ok(())
 }
 
-fn backup_action(root: &Path, name: &str, action: &str, destination: Option<&Path>) -> Result<()> {
+fn backup_action(root: &Path, name: &str, action: &str, destination: Option<&Path>, apks: &[PathBuf]) -> Result<()> {
     if !safe_name(name) { bail!("invalid bundle name"); }
-    let (entries, index_hash) = load_index(root)?;
-    let entry = entries.iter().find(|entry| entry.file == name).context("bundle absent from index")?;
     let path = root.join(name);
     let (backup, _) = backup_paths(&path);
+    if action == "--restore-backup" && absent_marker(&path).exists() && !backup.exists() {
+        // Needs no index: removing what was installed is right whatever the game did since (an original it downloaded
+        // meanwhile is kept).
+        let current = load_index(root).ok().and_then(|(entries, _)| entries.into_iter().find(|entry| entry.file == name));
+        return restore_absent(&path, current.as_ref());
+    }
+    let (entries, index_hash) = load_index(root)?;
+    let entry = entries.iter().find(|entry| entry.file == name).context("bundle absent from index")?;
     match action {
         "--prepare-backup" => prepare_backup(&path, entry, &index_hash),
+        "--mark-absent" => mark_absent(&path, entry),
         "--stage-original" => {
-            let source = if bundle::matches_entry(&path, entry)? { &path } else {
-                check_backup(&path, entry, &index_hash)?;
-                &backup
+            let destination = destination.context("missing destination")?;
+            let present = match fs::symlink_metadata(&path) {
+                Ok(_) => true,
+                Err(error) if error.kind() == ErrorKind::NotFound => false,
+                Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
             };
-            atomic_copy_verified(source, destination.context("missing destination")?, entry)?;
+            if present && bundle::matches_entry(&path, entry)? {
+                atomic_copy_verified(&path, destination, entry)?;
+            } else if !backup.exists() && (!present || marked_absent(&path, entry)) {
+                // No original in the folder at all: it is the copy inside the game app.
+                stage_from_app(entry, destination, apks)?;
+            } else {
+                check_backup(&path, entry, &index_hash)?;
+                atomic_copy_verified(&backup, destination, entry)?;
+            }
             Ok(())
         }
-        "--restore-backup" => restore_backup(&path, entry, &index_hash),
+        "--restore-backup" => {
+            restore_backup(&path, entry, &index_hash)?;
+            forget_absent(&path);
+            Ok(())
+        }
         _ => bail!("invalid backup action"),
     }
 }
@@ -231,6 +337,10 @@ fn state(path: &Path, entry: &bundle::Entry) -> Result<&'static str> {
         return Ok("original");
     }
     let backup = PathBuf::from(format!("{}.ascnet-backup", path.display()));
+    if !backup.exists() && marked_absent(path, entry) {
+        // A MOD installed where the folder had no file; the original is the one inside the game app.
+        return Ok("modified");
+    }
     if !bundle::matches_entry(&backup, entry).with_context(|| format!("verify original backup {}", backup.display()))? {
         bail!("bundle and backup do not match index: {}", path.display());
     }
@@ -255,21 +365,32 @@ fn other_source(source: &str) -> &'static str {
     if source == "index" { "InPkgIndex" } else { "index" }
 }
 
+#[cfg(test)]
 fn detect(root: &Path, cache: Option<&Path>, apks: &[PathBuf], budget: Option<Duration>) -> Result<PathBuf> {
+    Ok(detect_bundle(root, cache, apks, budget, false)?.0)
+}
+
+/// The state is "in-package" (only with `packaged_ok`) for a Lua bundle that is not in the folder but identified with
+/// certainty inside the game app: the path is where it belongs in the folder, and no file is there.
+fn detect_bundle(root: &Path, cache: Option<&Path>, apks: &[PathBuf], budget: Option<Duration>, packaged_ok: bool)
+    -> Result<(PathBuf, &'static str)> {
     let root = fs::canonicalize(root).with_context(|| format!("matrix directory {}", root.display()))?;
     let loaded = load_matrix_index(&root)?;
     diag(format!("detect index {} format={} rows={} required={}", loaded.source, loaded.index.format(),
         loaded.index.rows().len(), loaded.required.as_ref().map_or("unknown".to_owned(), |names| names.len().to_string())));
     if let Some(cache) = cache {
-        if let Some(path) = cached_bundle(&root, cache, &loaded) { return Ok(path); }
+        if let Some((path, state)) = cached_bundle(&root, cache, &loaded) { return Ok((path, state)); }
     }
-    let scan = Scan { started: Instant::now(), budget, progress: cache.map(progress_path) };
+    let scan = Scan { started: Instant::now(), budget, progress: cache.map(progress_path), packaged_ok };
     let (path, state) = match &loaded.index {
-        bundle::MatrixIndex::Logical(entry) => detect_logical(&root, entry, &loaded, apks)?,
+        bundle::MatrixIndex::Logical(entry) => detect_logical(&root, entry, &loaded, apks, &scan)?,
         bundle::MatrixIndex::Files(rows) => detect_files(&root, rows, &loaded, apks, &scan)?,
     };
-    if let Some(cache) = cache { remember(cache, &path, &loaded.hash, state); }
-    Ok(path)
+    // Nothing in the folder to record for a bundle only inside the app; the install records the file it puts there.
+    if state != "in-package" {
+        if let Some(cache) = cache { remember(cache, &path, &loaded.hash, state); }
+    }
+    Ok((path, state))
 }
 
 /// How long one detection may scan (setup.sh's rish call ends it after 15 minutes, and the launcher waits 30 for the
@@ -278,6 +399,8 @@ struct Scan {
     started: Instant,
     budget: Option<Duration>,
     progress: Option<PathBuf>,
+    /// The caller can take a Lua bundle that is only inside the game app (it copies the original out of the app).
+    packaged_ok: bool,
 }
 
 impl Scan {
@@ -349,7 +472,7 @@ fn remember(cache: &Path, path: &Path, index_hash: &str, state: &str) {
 }
 
 /// The bundle the last detection or install recorded, if it is still the verified Lua bundle of this index.
-fn cached_bundle(root: &Path, cache: &Path, loaded: &LoadedIndex) -> Option<PathBuf> {
+fn cached_bundle(root: &Path, cache: &Path, loaded: &LoadedIndex) -> Option<(PathBuf, &'static str)> {
     let Ok(data) = fs::read_to_string(cache) else { return None };
     let fields: Vec<_> = data.lines().collect();
     if fields.len() != 4 || !safe_name(fields[0]) {
@@ -375,7 +498,7 @@ fn cached_bundle(root: &Path, cache: &Path, loaded: &LoadedIndex) -> Option<Path
         Ok(Some(current)) => {
             remember(cache, &path, &loaded.hash, current);
             diag(format!("detect cache hit {} state={current}", fields[0]));
-            Some(path)
+            Some((path, current))
         }
         Ok(None) => {
             diag(format!("detect cached bundle {} changed since it was recorded; scanning", fields[0]));
@@ -389,7 +512,7 @@ fn cached_bundle(root: &Path, cache: &Path, loaded: &LoadedIndex) -> Option<Path
 }
 
 /// 4.8: the index names the Lua bundle's file; it only has to be there and verified.
-fn detect_logical(root: &Path, entry: &bundle::Entry, loaded: &LoadedIndex, apks: &[PathBuf]) -> Result<(PathBuf, &'static str)> {
+fn detect_logical(root: &Path, entry: &bundle::Entry, loaded: &LoadedIndex, apks: &[PathBuf], scan: &Scan) -> Result<(PathBuf, &'static str)> {
     if !safe_name(&entry.file) {
         diag(format!("detect rejected 4.8 index entry {}: not a game bundle name", shown(&entry.file)));
         bail!("the game index names an unexpected Lua bundle file: {}", shown(&entry.file));
@@ -402,7 +525,16 @@ fn detect_logical(root: &Path, entry: &bundle::Entry, loaded: &LoadedIndex, apks
                 .is_some_and(|(rows, _)| rows.get(&entry.file).is_some_and(|sha| sha.eq_ignore_ascii_case(&entry.sha1)));
             diag(format!("detect absent {} format=4.8 package_index={} in_package={in_package}", entry.file,
                 packaged.as_ref().map_or("unavailable", |(_, source)| source.as_str())));
-            if in_package { bail!("{IN_PACKAGE} ({})", entry.file); }
+            if in_package {
+                if scan.packaged_ok {
+                    if packaged_lua(&[entry], apks, scan).as_deref() == Some(entry.file.as_str()) {
+                        diag(format!("detect chose {} format=4.8 state=in-package: the original is only inside the game app", entry.file));
+                        return Ok((path, "in-package"));
+                    }
+                    diag(format!("detect in-package {}: not confirmed inside the game app; refused", entry.file));
+                }
+                bail!("{IN_PACKAGE} ({})", entry.file);
+            }
             bail!("no Lua bundle in the game folder: {} is not there yet; {FINISH_DOWNLOAD}", entry.file);
         }
         Err(error) => {
@@ -591,16 +723,19 @@ fn detect_files(root: &Path, rows: &[bundle::Entry], loaded: &LoadedIndex, apks:
         let still = if empty > 0 { format!(", {empty} are still empty") } else { String::new() };
         bail!("no Lua bundle in the game folder ({unreadable_current} game files could not be read{still}); {FINISH_DOWNLOAD}");
     }
-    missing_lua(root, rows, &absent, loaded, apks)
+    missing_lua(root, rows, &absent, loaded, apks, scan)
 }
 
 /// No file in the folder is the Lua bundle. Rows of the index that are not in the folder are either still to be
 /// downloaded or held by the game app itself (same SHA-1 in its packaged index and not flagged as download-only); the
 /// Lua bundle is one of them. Only when nothing needed is left to download can it be only inside the app.
-fn missing_lua<T>(root: &Path, rows: &[bundle::Entry], absent: &HashSet<&str>, loaded: &LoadedIndex, apks: &[PathBuf]) -> Result<T> {
+fn missing_lua(root: &Path, rows: &[bundle::Entry], absent: &HashSet<&str>, loaded: &LoadedIndex, apks: &[PathBuf], scan: &Scan)
+    -> Result<(PathBuf, &'static str)> {
     let packaged = packaged_rows(root, loaded, apks);
     let (mut in_package, mut to_download, mut optional) = (0usize, 0usize, 0usize);
     let mut samples = Vec::new();
+    // The bundles among them: the Lua bundle can only be one of these.
+    let mut held_bundles: Vec<&bundle::Entry> = Vec::new();
     for row in rows {
         let missing = if row.file.ends_with(".uab") {
             absent.contains(row.file.as_str())
@@ -612,6 +747,7 @@ fn missing_lua<T>(root: &Path, rows: &[bundle::Entry], absent: &HashSet<&str>, l
             .is_some_and(|(table, _)| table.get(&row.file).is_some_and(|sha| sha.eq_ignore_ascii_case(&row.sha1)));
         if held {
             in_package += 1;
+            if safe_name(&row.file) { held_bundles.push(row); }
         } else if loaded.required.as_ref().map_or(true, |names| names.contains(&row.file)) {
             to_download += 1;
             if samples.len() < 3 { samples.push(shown(&row.file)); }
@@ -630,6 +766,14 @@ fn missing_lua<T>(root: &Path, rows: &[bundle::Entry], absent: &HashSet<&str>, l
     }
     if packaged.is_some() && in_package > 0 {
         diag("detect lua_in_package: the Lua bundle is one of the files only the game app holds");
+        if scan.packaged_ok {
+            if let Some(name) = packaged_lua(&held_bundles, apks, scan) {
+                diag(format!("detect chose {name} format=4.9 state=in-package: the original is only inside the game app"));
+                return Ok((root.join(name), "in-package"));
+            }
+            diag(format!("detect in-package: {} bundles only in the app, none identified with certainty as the Lua bundle; refused",
+                held_bundles.len()));
+        }
         bail!("{IN_PACKAGE} ({in_package} game files are only in the app)");
     }
     bail!("no Lua bundle in the game folder; {FINISH_DOWNLOAD}")
@@ -741,6 +885,249 @@ fn apk_entry(apk: &Path, entry: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// `unzip` could not be started: Android ships one, but a phone without it cannot copy files out of the game app.
+#[derive(Debug)]
+struct NoUnzip;
+impl std::fmt::Display for NoUnzip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("cannot run unzip") }
+}
+impl std::error::Error for NoUnzip {}
+
+/// Runs the system's `unzip` (no shell) with `args`, the APK and maybe one entry, and copies its output into `sink`, at
+/// most `limit` bytes. Returns the bytes copied and whether the output ended within the limit and unzip succeeded;
+/// past the limit unzip is stopped (not an error: the caller wanted only the start).
+fn unzip_into(args: &[&str], apk: &Path, entry: Option<&str>, sink: &mut dyn std::io::Write, limit: u64) -> Result<(u64, bool)> {
+    let mut command = Command::new("unzip");
+    command.args(args).arg(apk);
+    if let Some(entry) = entry { command.arg(entry); }
+    let mut child = match command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+        Ok(child) => child,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(anyhow::Error::new(NoUnzip)),
+        Err(error) => return Err(error).context("cannot run unzip"),
+    };
+    let copied = (|| -> Result<(u64, bool)> {
+        let mut output = child.stdout.take().context("no unzip output")?;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            let count = output.read(&mut buffer)?;
+            if count == 0 { return Ok((total, true)); }
+            let room = limit - total;
+            if count as u64 > room {
+                sink.write_all(&buffer[..room as usize])?;
+                return Ok((limit, false));
+            }
+            sink.write_all(&buffer[..count])?;
+            total += count as u64;
+        }
+    })();
+    match copied {
+        Ok((total, true)) => {
+            let status = child.wait()?;
+            if !status.success() {
+                bail!("unzip exit {}", status.code().map_or("signal".to_owned(), |code| code.to_string()));
+            }
+            Ok((total, true))
+        }
+        other => {
+            let _ = child.kill();
+            let _ = child.wait();
+            other
+        }
+    }
+}
+
+/// Where a game file is inside the game app's files.
+struct Packed {
+    apk: PathBuf,
+    entry: String,
+    size: u64,
+}
+
+const MAX_LISTING: u64 = 64 * 1024 * 1024;
+
+/// The files of one APK under `assets/` that have one of `names` as their file name, with their sizes (`unzip -l`: the
+/// first column is the size and the last the name, in Info-ZIP's and Android's unzip alike).
+fn apk_files(apk: &Path, names: &HashSet<&str>) -> Result<Vec<(String, Packed)>> {
+    let mut listing = Vec::new();
+    let (_, complete) = unzip_into(&["-l"], apk, None, &mut listing, MAX_LISTING)?;
+    if !complete { bail!("the file list of {} is too large", apk.display()); }
+    let mut found = Vec::new();
+    for line in String::from_utf8_lossy(&listing).lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() < 4 { continue; }
+        let (Ok(size), Some(path)) = (fields[0].parse::<u64>(), fields.last()) else { continue };
+        let Some(name) = path.strip_prefix("assets/").and_then(|rest| rest.rsplit('/').next()) else { continue };
+        if names.contains(name) && !path.split('/').any(|part| part == "..") {
+            found.push((name.to_owned(), Packed { apk: apk.to_path_buf(), entry: (*path).to_owned(), size }));
+        }
+    }
+    Ok(found)
+}
+
+/// Every place in the game app's files where one of `names` is. A missing `unzip` is an error; an APK that cannot be
+/// listed is left out (counted in the second value).
+fn locate_packaged(apks: &[PathBuf], names: &HashSet<&str>) -> Result<(HashMap<String, Vec<Packed>>, usize)> {
+    let mut located: HashMap<String, Vec<Packed>> = HashMap::new();
+    let mut unreadable = 0;
+    for apk in apks {
+        match apk_files(apk, names) {
+            Ok(found) => {
+                for (name, packed) in found { located.entry(name).or_default().push(packed); }
+            }
+            Err(error) if error.downcast_ref::<NoUnzip>().is_some() => return Err(error),
+            Err(error) => {
+                unreadable += 1;
+                diag(format!("in-package: game app file {} not listed: {error:#}", apk.display()));
+            }
+        }
+    }
+    Ok((located, unreadable))
+}
+
+/// How much of a bundle inside the app is read to see which asset it holds: its header, directory and first blocks.
+const PACKAGED_HEAD: u64 = 1024 * 1024;
+
+/// Where the short-lived head copies go: TMPDIR when set, else the detector's own folder (the device scripts run it from
+/// /data/local/tmp, which Shizuku's shell may write; this static musl build would otherwise pick /tmp, which Android lacks).
+fn scratch_dir() -> PathBuf {
+    if let Some(dir) = env::var_os("TMPDIR").map(PathBuf::from).filter(|dir| dir.is_dir()) { return dir; }
+    env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_else(env::temp_dir)
+}
+
+/// The asset a bundle inside the game app is named as, read from its start only: written into a sparse file of the
+/// bundle's full size, so the folder scan's own reader sees the same layout.
+fn packaged_name(packed: &Packed, size: u64, read: &mut u64) -> Result<Option<String>> {
+    packaged_name_from(packed, size, PACKAGED_HEAD, read)
+}
+
+/// `packaged_name` reading at most `limit` bytes: a bundle whose name lies past them reads as zeros there and fails to
+/// decode (never as another name), which leaves the identification uncertain.
+fn packaged_name_from(packed: &Packed, size: u64, limit: u64, read: &mut u64) -> Result<Option<String>> {
+    let head = limit.min(size);
+    let temporary = scratch_dir().join(format!("cradle-detect-head-{}", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<Option<String>> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let (written, _) = unzip_into(&["-p"], &packed.apk, Some(&packed.entry), &mut file, head)?;
+        if written != head { bail!("{} in the app is shorter than its index row ({written} bytes)", packed.entry); }
+        file.set_len(size)?;
+        drop(file);
+        bundle::scan_bundle_name(&temporary, read)
+    })();
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+/// The one Lua bundle among the game files only the game app holds (`held`: rows of the index the game uses that are not
+/// in the folder and that the app's own index lists with the same SHA-1), found by opening each inside the app's files.
+/// None unless it is certain: exactly one names the Lua asset, and every other one was found and opened and does not.
+fn packaged_lua(held: &[&bundle::Entry], apks: &[PathBuf], scan: &Scan) -> Option<String> {
+    if apks.is_empty() {
+        diag("detect in-package: no game app files given; the Lua bundle inside the app cannot be identified");
+        return None;
+    }
+    let names: HashSet<&str> = held.iter().map(|entry| entry.file.as_str()).collect();
+    let (located, unreadable) = match locate_packaged(apks, &names) {
+        Ok(found) => found,
+        Err(error) => {
+            diag(format!("detect in-package: {error:#}; the Lua bundle inside the app cannot be identified"));
+            return None;
+        }
+    };
+    let mut candidates: Vec<(&bundle::Entry, &Packed)> = held.iter()
+        .filter_map(|entry| located.get(&entry.file)
+            .and_then(|places| places.iter().find(|packed| packed.size == entry.size)).map(|packed| (*entry, packed)))
+        .collect();
+    let unlocated = held.len() - candidates.len();
+    candidates.sort_by_key(|(entry, _)| std::cmp::Reverse(entry.size));
+    let (mut hits, mut others, mut unknown, mut read) = (Vec::new(), 0usize, 0usize, 0u64);
+    let began = Instant::now();
+    for (opened, (entry, packed)) in candidates.iter().enumerate() {
+        if opened > 0 && scan.over() {
+            diag(format!("detect in-package: scan budget reached after {opened} of {} files inside the app", candidates.len()));
+            return None;
+        }
+        match packaged_name(packed, entry.size, &mut read) {
+            Ok(Some(name)) if name == LOGICAL => {
+                diag(format!("detect in-package candidate {} at {} in {} size={}", entry.file, shown(&packed.entry),
+                    packed.apk.display(), entry.size));
+                hits.push(entry.file.clone());
+            }
+            Ok(_) => others += 1,
+            Err(error) => {
+                unknown += 1;
+                if unknown <= 3 { diag(format!("detect in-package unreadable {} in {}: {error:#}", entry.file, packed.apk.display())); }
+            }
+        }
+    }
+    diag(format!("detect in-package rows={} in_app_files={} not_found_in_app={unlocated} unlisted_app_files={unreadable} \
+        lua_named={} other={others} unreadable={unknown} read_kib={} elapsed_ms={}", held.len(), candidates.len(), hits.len(),
+        read / 1024, began.elapsed().as_millis()));
+    if hits.len() == 1 && unknown == 0 && unlocated == 0 {
+        return hits.pop();
+    }
+    diag(if hits.len() > 1 { format!("detect in-package ambiguous: {}", hits.join(", ")) }
+         else { "detect in-package: the Lua bundle inside the app is not identified with certainty".to_owned() });
+    None
+}
+
+// Failures of copying the original out of the game app (stage). They must not contain IN_PACKAGE's wording: that one
+// says nothing was changed and to open the game, which does not help here.
+const APP_NO_UNZIP: &str = "the original Lua file is inside the game app, but this phone has no unzip tool to copy it out";
+const APP_UNREADABLE: &str = "the original Lua file is inside the game app, but the game app files could not be read";
+const APP_MISSING: &str = "the original Lua file was not found in the game app files";
+const APP_MISMATCH: &str = "the copy of the Lua file inside the game app does not match the game index";
+
+/// Copies the original of `entry` out of the game app's files into `destination`, verified against the index row (size,
+/// SHA-1) and as the Lua bundle, or fails with one of the APP_* reasons.
+fn stage_from_app(entry: &bundle::Entry, destination: &Path, apks: &[PathBuf]) -> Result<()> {
+    if apks.is_empty() { bail!("{APP_UNREADABLE} (no game app files were found)"); }
+    let names: HashSet<&str> = [entry.file.as_str()].into_iter().collect();
+    let (mut located, unreadable) = match locate_packaged(apks, &names) {
+        Ok(found) => found,
+        Err(error) if error.downcast_ref::<NoUnzip>().is_some() => bail!("{APP_NO_UNZIP}"),
+        Err(error) => return Err(error),
+    };
+    let places = located.remove(&entry.file).unwrap_or_default();
+    diag(format!("stage {}: original is not in the game folder; {} place(s) in {} game app files ({unreadable} unreadable)",
+        entry.file, places.len(), apks.len()));
+    if places.is_empty() {
+        if unreadable == apks.len() { bail!("{APP_UNREADABLE}"); }
+        bail!("{APP_MISSING} ({})", entry.file);
+    }
+    let parent = destination.parent().context("destination has no parent")?;
+    let mut reasons = Vec::new();
+    for packed in &places {
+        let temporary = parent.join(format!(".ascnet-copy-{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| -> Result<()> {
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+            let (written, complete) = unzip_into(&["-p"], &packed.apk, Some(&packed.entry), &mut file, entry.size)?;
+            if !complete || written != entry.size {
+                bail!("{} bytes{} for an index row of {}", written, if complete { "" } else { " or more" }, entry.size);
+            }
+            file.sync_all()?;
+            drop(file);
+            if !bundle::matches_entry(&temporary, entry)? { bail!("SHA-1 differs from the index row"); }
+            verify(&temporary)?;
+            fs::rename(&temporary, destination)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                diag(format!("stage {}: original copied out of the game app ({} in {}, {} bytes, SHA-1 verified)",
+                    entry.file, shown(&packed.entry), packed.apk.display(), entry.size));
+                return Ok(());
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&temporary);
+                diag(format!("stage {}: copy from {} in {} rejected: {error:#}", entry.file, shown(&packed.entry), packed.apk.display()));
+                reasons.push(format!("{error:#}"));
+            }
+        }
+    }
+    bail!("{APP_MISMATCH} ({})", reasons.join("; "))
+}
+
 /// `.uab` files in the matrix folder that no index lists and whose bundle is the Lua matrix.
 fn unlisted_lua_bundles(root: &Path, entries: &[bundle::Entry], other: &[bundle::Entry], scan: &Scan) -> Vec<String> {
     let Ok(dir) = fs::read_dir(root) else { return Vec::new() };
@@ -806,6 +1193,9 @@ fn prune_preserved(root: &Path, name: &str) -> Result<()> {
         "the game file itself"
     } else if bundle::matches_entry(&backup, entry).unwrap_or(false) {
         "the saved original"
+    } else if !backup.exists() && marked_absent(&path, entry) {
+        // The copies are of earlier MOD builds: the folder never had an original of this row, the game app holds it.
+        "inside the game app"
     } else {
         return keep("no other copy matches the game index".into());
     };
@@ -910,13 +1300,30 @@ fn game_apks(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let first = args.next().context("usage: ascnet-moddetect <matrix-dir> [cache-file] [game-apk...] | --verify <bundle>")?;
-    if first == "--prepare-backup" || first == "--stage-original" || first == "--restore-backup" {
+    let usage = "usage: ascnet-moddetect [--allow-in-package] <matrix-dir> [cache-file] [game-apk...] | --verify <bundle>";
+    let mut first = args.next().context(usage)?;
+    if first == "--prepare-backup" || first == "--restore-backup" || first == "--mark-absent" {
         let root = args.next().map(PathBuf::from).context("missing matrix directory")?;
         let name = args.next().context("missing bundle name")?.into_string().map_err(|_| anyhow::anyhow!("invalid bundle name"))?;
-        let destination = args.next().map(PathBuf::from);
-        if args.next().is_some() || (first == "--stage-original") != destination.is_some() { bail!("invalid backup arguments"); }
-        return backup_action(&root, &name, first.to_str().context("invalid action")?, destination.as_deref());
+        if args.next().is_some() { bail!("invalid backup arguments"); }
+        return backup_action(&root, &name, first.to_str().context("invalid action")?, None, &[]);
+    }
+    if first == "--stage-original" {
+        // The game app's files (`pm path`) follow the destination: the original is copied out of them when the folder
+        // has none.
+        let root = args.next().map(PathBuf::from).context("missing matrix directory")?;
+        let name = args.next().context("missing bundle name")?.into_string().map_err(|_| anyhow::anyhow!("invalid bundle name"))?;
+        let destination = args.next().map(PathBuf::from).context("invalid backup arguments")?;
+        let apks = game_apks(args.map(PathBuf::from));
+        return backup_action(&root, &name, "--stage-original", Some(&destination), &apks);
+    }
+    if first == "--entry-size" {
+        let root = args.next().map(PathBuf::from).context("missing matrix directory")?;
+        let name = args.next().context("missing bundle name")?.into_string().map_err(|_| anyhow::anyhow!("invalid bundle name"))?;
+        if args.next().is_some() || !safe_name(&name) { bail!("invalid entry-size arguments"); }
+        let (entries, _) = load_index(&root)?;
+        println!("{}", entries.iter().find(|entry| entry.file == name).context("bundle absent from index")?.size);
+        return Ok(());
     }
     if first == "--prune-preserved" {
         let root = args.next().map(PathBuf::from).context("missing matrix directory")?;
@@ -976,12 +1383,17 @@ fn run() -> Result<()> {
         verify(&path)?;
         return write_cache(&cache, &path, &index_hash, state(&path, entry)?);
     }
+    // The caller copies an original that is only inside the game app out of it: such a bundle is then reported as
+    // `in-package <name>` instead of failing. Callers without this option only ever get a bare name.
+    let packaged_ok = first == "--allow-in-package";
+    if packaged_ok { first = args.next().context(usage)?; }
     let root = PathBuf::from(first);
     let cache = args.next().map(PathBuf::from);
     // The game app's own files (`pm path`): only read, for its packaged index, when no Lua bundle is in the folder.
     let apks = game_apks(args.map(PathBuf::from));
-    let path = detect(&root, cache.as_deref(), &apks, scan_budget())?;
-    println!("{}", path.file_name().context("bundle name missing")?.to_string_lossy());
+    let (path, state) = detect_bundle(&root, cache.as_deref(), &apks, scan_budget(), packaged_ok)?;
+    let name = path.file_name().context("bundle name missing")?.to_string_lossy();
+    if state == "in-package" { println!("in-package {name}"); } else { println!("{name}"); }
     Ok(())
 }
 
@@ -1262,7 +1674,7 @@ mod tests {
         game.write(LUA48, &lua);
         assert_eq!(game.detect()?, LUA48);
         // The backup actions use the same row.
-        backup_action(&game.0, LUA48, "--prepare-backup", None)?;
+        backup_action(&game.0, LUA48, "--prepare-backup", None, &[])?;
         assert!(backup_paths(&game.0.join(LUA48)).0.exists());
         Ok(())
     }
@@ -1582,6 +1994,229 @@ mod tests {
         prune_preserved(&game.0, LUA)?; // a folder is never removed
         assert!(preserved(&path, 0).is_dir());
         assert!(prune_preserved(&game.0, "../x.uab").is_err());
+        Ok(())
+    }
+
+    // --- A Lua bundle that is only inside the game app -------------------------------------------------------------
+
+    const OTHER2: &str = "abcdefabcdefabcd.uab";
+
+    fn have_zip_tools() -> bool {
+        Command::new("unzip").arg("-v").output().is_ok_and(|out| out.status.success())
+            && Command::new("python3").arg("-V").output().is_ok_and(|out| out.status.success())
+    }
+
+    /// A game app file holding `files` (name inside the app, content), deflated as in a real APK.
+    fn apk(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let path = dir.join(name);
+        let mut command = Command::new("python3");
+        command.arg("-c").arg("import sys, zipfile\n\
+            z = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED)\n\
+            for i in range(2, len(sys.argv), 2): z.write(sys.argv[i + 1], sys.argv[i])\n\
+            z.close()").arg(&path);
+        for (index, (inside, data)) in files.iter().enumerate() {
+            let source = dir.join(format!("apk-source-{name}-{index}"));
+            fs::write(&source, data).unwrap();
+            command.arg(inside).arg(source);
+        }
+        assert!(command.status().unwrap().success());
+        path
+    }
+
+    fn matrix(name: &str) -> String { format!("assets/resource/matrix/{name}") }
+
+    impl Game {
+        fn detect_packaged(&self, apks: &[PathBuf]) -> Result<(String, &'static str)> {
+            let (path, state) = detect_bundle(&self.0, Some(&self.0.join("cache.txt")), apks, None, true)?;
+            Ok((path.file_name().unwrap().to_string_lossy().into_owned(), state))
+        }
+    }
+
+    /// A 4.9 game whose data folder lacks the Lua bundle and one other bundle; both are only in the app.
+    fn packaged_game() -> (Game, Vec<u8>, Vec<u8>) {
+        let game = Game::new();
+        let (lua, other, other2) = (lua(1), other(2), other(3));
+        let rows = [row(LUA, &lua), row(OTHER, &other), row(OTHER2, &other2)];
+        game.write("index", &index49(&rows, Some(&[LUA, OTHER, OTHER2])));
+        game.write("InPkgIndex", &index49(&rows, None));
+        game.write(OTHER, &other);
+        (game, lua, other2)
+    }
+
+    #[test]
+    fn a_49_lua_bundle_only_in_the_app_is_identified_inside_the_app() -> Result<()> {
+        if !have_zip_tools() { eprintln!("unzip or python3 missing; skipped"); return Ok(()); }
+        let (game, lua, other2) = packaged_game();
+        let base = apk(&game.0, "base.apk", &[(&matrix(OTHER2), &other2)]);
+        let split = apk(&game.0, "split_assets.apk", &[(&matrix(LUA), &lua)]);
+        let apks = [base, split];
+        assert_eq!(game.detect_packaged(&apks)?, (LUA.to_owned(), "in-package"));
+        assert!(!game.0.join(LUA).exists() && !game.0.join("cache.txt").exists());
+        // Callers that cannot take it still get the in-package refusal.
+        let text = error_text(game.detect_with(&apks));
+        assert!(text.contains(IN_PACKAGE), "{text}");
+        // The 4.8 index form: the index names the file, the app holds it.
+        let game = Game::new();
+        let lua = lua48(1);
+        game.write("index", &index48(LUA48, &lua));
+        game.write("InPkgIndex", &index48(LUA48, &lua));
+        let base = apk(&game.0, "base.apk", &[(&matrix(LUA48), &lua)]);
+        assert_eq!(game.detect_packaged(&[base])?, (LUA48.to_owned(), "in-package"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncertain_lua_bundle_inside_the_app_is_still_refused() -> Result<()> {
+        if !have_zip_tools() { eprintln!("unzip or python3 missing; skipped"); return Ok(()); }
+        let refused = |game: &Game, apks: &[PathBuf]| {
+            let text = format!("{:#}", game.detect_packaged(apks).expect_err("must be refused"));
+            assert!(text.contains(IN_PACKAGE), "{text}");
+        };
+        // No game app files at all.
+        let (game, shipped, other2) = packaged_game();
+        refused(&game, &[]);
+        // One of the bundles only the app holds is not in its files: it could be a second Lua bundle.
+        let base = apk(&game.0, "base.apk", &[(&matrix(LUA), &shipped)]);
+        refused(&game, &[base]);
+        // Two of them name the Lua asset.
+        let game = Game::new();
+        let (first, second) = (lua(1), lua(4));
+        let rows = [row(LUA, &first), row(OTHER2, &second)];
+        game.write("index", &index49(&rows, Some(&[LUA, OTHER2])));
+        game.write("InPkgIndex", &index49(&rows, None));
+        let base = apk(&game.0, "base.apk", &[(&matrix(LUA), &first), (&matrix(OTHER2), &second)]);
+        refused(&game, &[base]);
+        // The app's copy has another size than the index row.
+        let (game, lua, _) = packaged_game();
+        let mut longer = lua.clone();
+        longer.push(0);
+        let base = apk(&game.0, "base.apk", &[(&matrix(LUA), &longer), (&matrix(OTHER2), &other2)]);
+        refused(&game, &[base]);
+        // 4.8: the app's copy is not the Lua bundle.
+        let game = Game::new();
+        let lua = lua48(1);
+        game.write("index", &index48(LUA48, &lua));
+        game.write("InPkgIndex", &index48(LUA48, &lua));
+        let wrong = other(1);
+        let mut same_size = wrong.clone();
+        same_size.resize(lua.len(), 0);
+        let base = apk(&game.0, "base.apk", &[(&matrix(LUA48), &same_size)]);
+        refused(&game, &[base]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_original_is_staged_from_the_app_and_verified() -> Result<()> {
+        if !have_zip_tools() { eprintln!("unzip or python3 missing; skipped"); return Ok(()); }
+        let (game, lua, other2) = packaged_game();
+        let staging = game.0.join("staging");
+        fs::create_dir(&staging)?;
+        let staged = staging.join(LUA);
+        let stage = |apks: &[PathBuf]| backup_action(&game.0, LUA, "--stage-original", Some(&staged), apks);
+        // Not in the app's files.
+        let base = apk(&game.0, "base.apk", &[(&matrix(OTHER2), &other2)]);
+        let text = format!("{:#}", stage(&[base]).expect_err("missing"));
+        assert!(text.contains(APP_MISSING) && !text.contains(IN_PACKAGE), "{text}");
+        // No app files could be read.
+        let text = format!("{:#}", stage(&[game.0.join("gone.apk")]).expect_err("unreadable"));
+        assert!(text.contains(APP_UNREADABLE), "{text}");
+        let text = format!("{:#}", stage(&[]).expect_err("no apks"));
+        assert!(text.contains(APP_UNREADABLE), "{text}");
+        // A copy of the right size but other content is refused, and nothing is left in the staging folder.
+        let mut changed = lua.clone();
+        let last = changed.len() - 1;
+        changed[last] ^= 0xff;
+        let bad = apk(&game.0, "bad.apk", &[(&matrix(LUA), &changed)]);
+        let text = format!("{:#}", stage(&[bad.clone()]).expect_err("mismatch"));
+        assert!(text.contains(APP_MISMATCH) && text.contains("SHA-1"), "{text}");
+        assert_eq!(fs::read_dir(&staging)?.count(), 0);
+        // The matching copy is used, also when a bad one comes first.
+        let good = apk(&game.0, "good.apk", &[(&matrix(LUA), &lua)]);
+        stage(&[bad, good])?;
+        assert_eq!(fs::read(&staged)?, lua);
+        assert_eq!(fs::read_dir(&staging)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_mod_installed_where_the_folder_had_no_file_is_restored_by_removing_it() -> Result<()> {
+        let (game, original, _) = packaged_game();
+        let path = game.0.join(LUA);
+        let entry_rows = load_index(&game.0)?.0;
+        let entry = entry_rows.iter().find(|entry| entry.file == LUA).unwrap();
+        backup_action(&game.0, LUA, "--mark-absent", None, &[])?;
+        assert!(marked_absent(&path, entry));
+        // The install writes the MOD build; detection then finds it in the folder as a modified bundle.
+        let modded = lua(9);
+        fs::write(&path, &modded)?;
+        assert_eq!(game.detect()?, LUA);
+        assert_eq!(state(&path, entry)?, "modified");
+        // A second install: nothing to back up, the marker stands for the original.
+        backup_action(&game.0, LUA, "--prepare-backup", None, &[])?;
+        assert!(!backup_paths(&path).0.exists());
+        // Copies kept by killed installs are earlier MOD builds: they may go.
+        fs::write(preserved(&path, 0), b"an older MOD build")?;
+        prune_preserved(&game.0, LUA)?;
+        assert!(!preserved(&path, 0).exists());
+        // Marking again refuses a folder that has the file.
+        assert!(backup_action(&game.0, LUA, "--mark-absent", None, &[]).is_err());
+        backup_action(&game.0, LUA, "--restore-backup", None, &[])?;
+        assert!(!path.exists() && !absent_marker(&path).exists());
+        // Without the marker the game is back to the in-package state.
+        assert!(error_text(game.detect()).contains(IN_PACKAGE));
+        // A marker left by an install killed before its file was moved in: restoring only drops the marker.
+        backup_action(&game.0, LUA, "--mark-absent", None, &[])?;
+        backup_action(&game.0, LUA, "--restore-backup", None, &[])?;
+        assert!(!absent_marker(&path).exists());
+        // An original the game downloaded meanwhile is kept, and its backup replaces the marker.
+        backup_action(&game.0, LUA, "--mark-absent", None, &[])?;
+        fs::write(&path, &original)?;
+        backup_action(&game.0, LUA, "--restore-backup", None, &[])?;
+        assert_eq!(fs::read(&path)?, original);
+        backup_action(&game.0, LUA, "--mark-absent", None, &[]).expect_err("the file is there");
+        fs::write(absent_marker(&path), absent_record(entry))?;
+        backup_action(&game.0, LUA, "--prepare-backup", None, &[])?;
+        assert!(backup_paths(&path).0.exists() && !absent_marker(&path).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_marker_of_another_game_version_is_not_trusted() -> Result<()> {
+        let (game, _, _) = packaged_game();
+        let path = game.0.join(LUA);
+        let entry = bundle::Entry { file: LUA.into(), sha1: sha1_hex(b"other version"), size: 13, svn: 0, flag: 0 };
+        fs::write(absent_marker(&path), absent_record(&entry))?;
+        fs::write(&path, lua(9))?;
+        let current = load_index(&game.0)?.0.into_iter().find(|entry| entry.file == LUA).unwrap();
+        assert!(!marked_absent(&path, &current));
+        assert!(state(&path, &current).is_err());
+        assert!(backup_action(&game.0, LUA, "--prepare-backup", None, &[]).is_err());
+        // Restoring still removes the installed file: the folder never had one.
+        backup_action(&game.0, LUA, "--restore-backup", None, &[])?;
+        assert!(!path.exists());
+        fs::write(absent_marker(&path), "garbage")?;
+        fs::write(&path, b"x")?;
+        assert!(backup_action(&game.0, LUA, "--restore-backup", None, &[]).is_err());
+        assert!(path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_bundle_read_only_from_its_start_never_reads_as_another_name() -> Result<()> {
+        if !have_zip_tools() { eprintln!("unzip or python3 missing; skipped"); return Ok(()); }
+        let game = Game::new();
+        let data = lua(1);
+        let base = apk(&game.0, "base.apk", &[(&matrix(LUA), &data)]);
+        let packed = Packed { apk: base, entry: matrix(LUA), size: data.len() as u64 };
+        let mut read = 0;
+        assert_eq!(packaged_name_from(&packed, data.len() as u64, 1 << 20, &mut read)?.as_deref(), Some(LOGICAL));
+        for limit in [16, 64, 128, data.len() as u64 - 8] {
+            match packaged_name_from(&packed, data.len() as u64, limit, &mut read) {
+                Ok(Some(name)) => assert_eq!(name, LOGICAL, "limit {limit}"),
+                Ok(None) => panic!("a cut read must not look unprotected (limit {limit})"),
+                Err(_) => {}
+            }
+        }
         Ok(())
     }
 }

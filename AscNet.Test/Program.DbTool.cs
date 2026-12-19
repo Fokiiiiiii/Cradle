@@ -29,6 +29,7 @@ namespace AscNet.Test
                 ValidateDbArchiveRejectsDamage(db, scratch).GetAwaiter().GetResult();
                 ValidateDbDocumentEditor(db);
                 ValidateDbPlayerEditor().GetAwaiter().GetResult();
+                ValidateDbPlayerBuild().GetAwaiter().GetResult();
                 ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
                 Console.WriteLine("Database tool checks passed.");
             }
@@ -411,6 +412,9 @@ namespace AscNet.Test
                     new StringContent(new JsonObject { ["uid"] = 1, ["id"] = 1, ["count"] = 1 }.ToJsonString(), Encoding.UTF8, "application/json"));
                 AssertEqual(HttpStatusCode.Conflict, playerAfterImport.StatusCode, "the player page cannot write until the restart either");
                 AssertEqual(true, (await playerAfterImport.Content.ReadAsStringAsync()).Contains("restart-required"), "and says why");
+                HttpResponseMessage buildAfterImport = await client.PostAsync("/dbtool/api/player/character/max",
+                    new StringContent(new JsonObject { ["uid"] = 1 }.ToJsonString(), Encoding.UTF8, "application/json"));
+                AssertEqual(HttpStatusCode.Conflict, buildAfterImport.StatusCode, "the build-up steps wait for the restart too");
                 AssertEqual(1, DatabaseBackups.List(DatabaseBackups.DefaultDirectory).Count(b => b.Reason == "before-import"), "the HTTP import made a backup");
                 AssertEqual(0, Server.Instance.Sessions.Count, "no game session was involved");
             }
@@ -521,7 +525,7 @@ namespace AscNet.Test
                 await Refused("/dbtool/api/player/item", new JsonObject { ["id"] = AscNet.Common.Database.Inventory.Coin, ["count"] = -1 }, "bad-count", "a negative count is refused");
                 JsonNode? coating = items.FirstOrDefault(x => x!["coating"]!.GetValue<bool>());
                 if (coating is not null)
-                    await Refused("/dbtool/api/player/item", new JsonObject { ["id"] = coating["id"]!.GetValue<int>(), ["count"] = 1 }, "coating-item", "a weapon coating is not put in the bag");
+                    await Refused("/dbtool/api/player/item", new JsonObject { ["id"] = coating["id"]!.GetValue<int>(), ["count"] = 0 }, "coating-item", "a weapon coating has no bag count to set");
                 int material = items.Select(x => x!).First(x => x["id"]!.GetValue<int>() > 100 && !x["coating"]!.GetValue<bool>()
                     && AscNet.Common.Database.Inventory.IsValidClientItemId(x["id"]!.GetValue<int>()))["id"]!.GetValue<int>();
                 await Ok("/dbtool/api/player/item", new JsonObject { ["id"] = material, ["count"] = 3 }, "a new item is added");
@@ -576,6 +580,169 @@ namespace AscNet.Test
                 AssertEqual("game-online", busy["error"]!.GetValue<string>(), "and says the game is connected");
                 AssertEqual(10L, Stacks().First(x => x["_id"].ToInt32() == AscNet.Common.Database.Inventory.Coin)["Count"].ToInt64(), "the bag is unchanged");
                 AssertEqual(false, DbMaintenance.BlocksGame, "the refused change does not keep the game closed");
+            }
+            finally
+            {
+                if (online is not null)
+                {
+                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
+                    online.Dispose();
+                }
+                DbToolAccess.Stop(db);
+                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
+                AscNet.Common.Database.Player.collection.DeleteMany(x => x.PlayerData.Id == uid);
+                AscNet.Common.Database.Character.collection.DeleteMany(x => x.Uid == uid);
+                AscNet.Common.Database.Inventory.collection.DeleteMany(x => x.Uid == uid);
+                await app.StopAsync();
+            }
+        }
+
+        private static async Task ValidateDbPlayerBuild()
+        {
+            IMongoDatabase db = AscNet.Common.Common.db;
+            long uid = 1_900_000_000 + Random.Shared.Next(1, 1_000_000);
+            AscNet.Common.Database.Player player = CreateDrawCompatibilityPlayer(uid);
+            AscNet.Common.Database.Character character = CreateDrawCompatibilityCharacter(uid);
+            AscNet.Common.Database.Inventory inventory = CreateDrawCompatibilityInventory(uid, [new AscNet.Common.MsgPack.Item { Id = AscNet.Common.Database.Inventory.Coin, Count = 100 }]);
+            ObjectId accountId = ObjectId.GenerateNewId();
+            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", "dbtool-build" } });
+            AscNet.Common.Database.Player.collection.InsertOne(player);
+            AscNet.Common.Database.Character.collection.InsertOne(character);
+            AscNet.Common.Database.Inventory.collection.InsertOne(inventory);
+
+            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            await using WebApplication app = builder.Build();
+            DbToolController.Register(app);
+            await app.StartAsync();
+            LoopbackSessionHarness? online = null;
+            try
+            {
+                string token = DbToolAccess.Start(db, 0);
+                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                async Task<JsonNode> Page()
+                {
+                    HttpResponseMessage response = await client.GetAsync($"/dbtool/api/player?uid={uid}");
+                    string text = await response.Content.ReadAsStringAsync();
+                    AssertEqual(HttpStatusCode.OK, response.StatusCode, "player page: " + text);
+                    return JsonNode.Parse(text)!["player"]!;
+                }
+                async Task<JsonArray> Catalog(string kind) =>
+                    JsonNode.Parse(await client.GetStringAsync("/dbtool/api/catalog?kind=" + kind))!["items"]!.AsArray();
+                async Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body)
+                {
+                    body["uid"] ??= uid;
+                    HttpResponseMessage response = await client.PostAsync("/dbtool/api/player" + path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
+                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
+                }
+                async Task<(int Changed, int Documents)> Step(string path, JsonObject body, string name)
+                {
+                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
+                    AssertEqual(HttpStatusCode.OK, status, name + ": " + answer.ToJsonString());
+                    return (answer["result"]!["changed"]!.GetValue<int>(), answer["result"]!["documents"]!.GetValue<int>());
+                }
+                BsonDocument Raw(string collection) => db.GetCollection<BsonDocument>(collection)
+                    .Find(collection == "players" ? new BsonDocument("player_data._id", uid) : new BsonDocument("uid", uid)).First();
+                long Count(int itemId) => Raw("inventory")["items"].AsBsonArray.Where(x => x["_id"].ToInt32() == itemId).Sum(x => x["Count"].ToInt64());
+
+                // Every character the player can own, the same way the in-game "/character add all" grants them; a second run adds none.
+                JsonArray ownable = await Catalog("character");
+                (int addedCharacters, _) = await Step("/character/all", new JsonObject(), "every character is added");
+                AssertEqual(true, addedCharacters > 0, "characters were added");
+                JsonNode page = await Page();
+                HashSet<int> owned = page["characters"]!.AsArray().Select(x => x!["id"]!.GetValue<int>()).ToHashSet();
+                AssertEqual(true, ownable.All(x => owned.Contains(x!["id"]!.GetValue<int>())), "every ownable character is owned");
+                AssertEqual((0, 0), await Step("/character/all", new JsonObject(), "adding every character again"), "a second run changes nothing");
+
+                // One character to the table maximum.
+                JsonNode first = page["characters"]![0]!;
+                int firstId = first["id"]!.GetValue<int>();
+                await Step("/character/max", new JsonObject { ["id"] = firstId }, "one character is maxed");
+                JsonNode maxed = (await Page())["characters"]!.AsArray().First(x => x!["id"]!.GetValue<int>() == firstId)!;
+                AssertEqual(maxed["maxLevel"]!.GetValue<int>(), maxed["level"]!.GetValue<int>(), "the level is the table maximum");
+                AssertEqual(maxed["qualities"]!.AsArray().Max(x => x!.GetValue<int>()), maxed["quality"]!.GetValue<int>(), "the rank is the highest the tables have");
+                AssertEqual(maxed["grades"]!.AsArray().Select(x => x!.GetValue<int>()).DefaultIfEmpty(maxed["grade"]!.GetValue<int>()).Max(),
+                    maxed["grade"]!.GetValue<int>(), "the grade is the highest the tables have");
+                (HttpStatusCode notOwnedStatus, JsonNode notOwned) = await Post("/character/max", new JsonObject { ["id"] = 1 });
+                AssertEqual(HttpStatusCode.BadRequest, notOwnedStatus, "maxing a character the player lacks is refused: " + notOwned.ToJsonString());
+                AssertEqual("not-owned", notOwned["error"]!.GetValue<string>(), "and says it is not owned");
+
+                // Every owned character; running it again leaves the documents as they are.
+                await Step("/character/max", new JsonObject(), "every character is maxed");
+                AssertEqual(true, (await Page())["characters"]!.AsArray().All(x => x!["level"]!.GetValue<int>() == x["maxLevel"]!.GetValue<int>()),
+                    "every owned character is at its level cap");
+                AssertEqual(0, (await Step("/character/max", new JsonObject(), "maxing every character again")).Documents, "a second run changes nothing");
+
+                // Equipment: one level-1 copy of each missing template, then to the table maximum.
+                (int addedEquips, _) = await Step("/equip/all", new JsonObject(), "every equipment is added");
+                AssertEqual(true, addedEquips > 0, "equipment was added");
+                AssertEqual((0, 0), await Step("/equip/all", new JsonObject(), "adding every equipment again"), "a second run adds nothing");
+                JsonNode spare = (await Page())["equips"]!.AsArray().First(x => x!["characterId"]!.GetValue<int>() == 0)!;
+                uint spareId = spare["id"]!.GetValue<uint>();
+                await Step("/equip/max", new JsonObject { ["equipId"] = spareId }, "one equipment is maxed");
+                JsonNode spareMaxed = (await Page())["equips"]!.AsArray().First(x => x!["id"]!.GetValue<uint>() == spareId)!;
+                AssertEqual(spareMaxed["breakthroughs"]!.AsArray().Select(x => x!.GetValue<int>()).DefaultIfEmpty(0).Max(),
+                    spareMaxed["breakthrough"]!.GetValue<int>(), "the breakthrough is the highest the tables have");
+                AssertEqual(spareMaxed["maxLevel"]!.GetValue<int>(), spareMaxed["level"]!.GetValue<int>(), "the level is the cap of that breakthrough");
+                await Step("/equip/max", new JsonObject(), "every equipment is maxed");
+                AssertEqual(0, (await Step("/equip/max", new JsonObject(), "maxing every equipment again")).Documents, "a second run changes nothing");
+
+                // Items: every bag item up to its bulk target (999 or the game's lower limit); a higher balance is never lowered.
+                JsonArray items = await Catalog("item");
+                await Step("/item/all", new JsonObject(), "every item is filled");
+                long coinMax = items.First(x => x!["id"]!.GetValue<int>() == AscNet.Common.Database.Inventory.Coin)!["max"]!.GetValue<long>();
+                AssertEqual(Math.Min(coinMax, AscNet.Common.Database.Inventory.GlobalItemMaxCount), Count(AscNet.Common.Database.Inventory.Coin), "cogs are filled to the bulk target");
+                AssertEqual(0, Raw("inventory").GetValue("spent_totals", new BsonDocument()).AsBsonDocument.ElementCount, "filling the bag is not spending");
+                (HttpStatusCode _, JsonNode raised) = await Post("/item", new JsonObject { ["id"] = AscNet.Common.Database.Inventory.Coin, ["count"] = 5000 });
+                AssertEqual(5000L, raised["result"]!["count"]!.GetValue<long>(), "a balance above the bulk target is set");
+                AssertEqual(0, (await Step("/item/all", new JsonObject(), "filling every item again")).Documents, "a second run changes nothing");
+                AssertEqual(5000L, Count(AscNet.Common.Database.Inventory.Coin), "and does not lower a higher balance");
+
+                // A weapon coating unlocks its weapon fashion (filled already by "every item", so a coating is already unlocked here).
+                JsonNode? coating = items.FirstOrDefault(x => x!["coating"]!.GetValue<bool>());
+                if (coating is not null)
+                {
+                    (HttpStatusCode coatingStatus, JsonNode coatingAnswer) = await Post("/item", new JsonObject { ["id"] = coating["id"]!.GetValue<int>(), ["count"] = 1 });
+                    AssertEqual(HttpStatusCode.OK, coatingStatus, "a coating is accepted: " + coatingAnswer.ToJsonString());
+                    AssertEqual(true, coatingAnswer["result"]!["coating"]!.GetValue<bool>(), "and handled as a coating");
+                    AssertEqual(false, Raw("inventory")["items"].AsBsonArray.Any(x => x["_id"].ToInt32() == coating["id"]!.GetValue<int>()), "the coating is not put in the bag");
+                    AssertEqual(true, Raw("characters")["weaponFashions"].AsBsonArray.Count > 0, "weapon fashions were unlocked");
+                }
+
+                // A character fashion, as a reward unlocks one; a second unlock changes nothing.
+                HashSet<long> ownedFashions = (await Page())["fashions"]!.AsArray().Select(x => x!.GetValue<long>()).ToHashSet();
+                int fashionId = (await Catalog("fashion")).Select(x => x!["id"]!.GetValue<int>()).First(id => !ownedFashions.Contains(id));
+                AssertEqual(1, (await Step("/fashion", new JsonObject { ["id"] = fashionId }, "a fashion is unlocked")).Changed, "the fashion is new");
+                AssertEqual(true, (await Page())["fashions"]!.AsArray().Any(x => x!.GetValue<long>() == fashionId), "the player owns the fashion");
+                AssertEqual(0, (await Step("/fashion", new JsonObject { ["id"] = fashionId }, "the same fashion again")).Changed, "a second unlock changes nothing");
+                (HttpStatusCode badFashionStatus, JsonNode badFashion) = await Post("/fashion", new JsonObject { ["id"] = 999_999_999 });
+                AssertEqual(HttpStatusCode.BadRequest, badFashionStatus, "an unknown fashion is refused");
+                AssertEqual("bad-fashion", badFashion["error"]!.GetValue<string>(), "with its own code");
+
+                // The build-up steps are in the history and undo document by document.
+                JsonArray history = JsonNode.Parse(await client.GetStringAsync("/dbtool/api/history"))!["items"]!.AsArray();
+                JsonNode fashionEntry = history.First(x => x!["note"]!.GetValue<string>().Contains($"fashion {fashionId}"))!;
+                AssertEqual(HttpStatusCode.OK, (await client.PostAsync("/dbtool/api/history/undo",
+                    new StringContent(new JsonObject { ["id"] = fashionEntry["id"]!.GetValue<string>() }.ToJsonString(), Encoding.UTF8, "application/json"))).StatusCode,
+                    "the fashion unlock is undone");
+                AssertEqual(false, (await Page())["fashions"]!.AsArray().Any(x => x!.GetValue<long>() == fashionId), "the fashion is gone again");
+                AssertEqual(true, history.Any(x => x!["note"]!.GetValue<string>().Contains("max all characters")), "bulk steps are journaled with a note");
+
+                // Nothing is built while someone plays.
+                long before = Count(AscNet.Common.Database.Inventory.Coin);
+                online = new LoopbackSessionHarness(AscNet.Common.Database.Character.collection.Find(x => x.Uid == uid).First(), player,
+                    AscNet.Common.Database.Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-build-online-" + uid, startClientLoop: false);
+                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
+                foreach (string path in new[] { "/character/max", "/character/all", "/equip/max", "/equip/all", "/item/all" })
+                {
+                    (HttpStatusCode busyStatus, JsonNode busy) = await Post(path, new JsonObject());
+                    AssertEqual(HttpStatusCode.Conflict, busyStatus, path + " while the game is connected is refused");
+                    AssertEqual("game-online", busy["error"]!.GetValue<string>(), path + " says the game is connected");
+                }
+                AssertEqual(before, Count(AscNet.Common.Database.Inventory.Coin), "the bag is unchanged");
+                AssertEqual(false, DbMaintenance.BlocksGame, "the refused steps do not keep the game closed");
             }
             finally
             {

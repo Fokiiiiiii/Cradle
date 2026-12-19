@@ -92,11 +92,24 @@ from the game's tables (`Resources/table/share`). Search for something to add by
 | `POST /dbtool/api/player/equip` | `{uid, id}`: adds through `Character.AddEquip`; returns `equipId` |
 | `POST /dbtool/api/player/equip/set` | `{uid, equipId, level?, breakthrough?}` |
 | `POST /dbtool/api/player/equip/remove` | `{uid, equipId}`; worn equipment is refused |
+| `POST /dbtool/api/player/character/max` | `{uid, id?}`: one character, or every owned one without `id`, to the table maximum |
+| `POST /dbtool/api/player/character/all` | `{uid}`: every ownable character the player lacks, granted as a reward grants one |
+| `POST /dbtool/api/player/equip/max` | `{uid, equipId?}`: one equipment, or all of it, to the highest breakthrough and level, weapon overrun, and awakening of the resonance slots it already has |
+| `POST /dbtool/api/player/equip/all` | `{uid}`: one level-1 copy of every equipment template the player lacks |
+| `POST /dbtool/api/player/item/all` | `{uid}`: every bag item up to the bulk target; higher balances stay; coatings unlock |
+| `POST /dbtool/api/player/fashion` | `{uid, id}`: unlocks a character outfit (and its portrait), as a reward does |
 
 These use the server's own helpers (`PlayerEditor` in `AscNet.Common/Database/Transfer/`), pass the same write gate as
 raw edits, and are journaled with a note, so the history page can undo them. Lowering a count is not recorded as
-spending. Weapon coatings (`coating-item`) are not set here. Adding a character does not give the rewards a GM command
-would (gather rewards, head portraits), because those need a live session. Errors are `400` with a code the page
+spending. A weapon coating is not a bag item: a positive count unlocks its weapon outfit instead, and setting a count
+of 0 is refused (`coating-item`). Adding a single character does not give the rewards a GM command would (gather
+rewards, head portraits).
+
+The build-up routes (`max`, `all`, `fashion`) run the same steps as the in-game `/character`, `/equip` and `/item`
+commands (`AscNet.GameServer/Game/PlayerBuild.cs`) on the player's saved data through an unconnected session
+(`OfflinePlayerBuild.cs`), so nothing is pushed to a client. Each journals every document it changed once, so the
+history page undoes it document by document; a second run changes nothing. "Max" never changes worn gear (the
+in-game `max ... gear` does); awakening groups each go to their own table maximum. Errors are `400` with a code the page
 translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `already-owned`, `equipped`, ...).
 
 Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.

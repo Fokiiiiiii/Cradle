@@ -27,7 +27,8 @@ namespace AscNet.Common.Database.Transfer
         int Breakthrough, IReadOnlyList<int> Breakthroughs, int CharacterId, string? Wearer, bool Locked);
 
     public sealed record PlayerView(ProfileView Profile, IReadOnlyList<ItemView> Currencies, IReadOnlyList<ItemView> Items,
-        IReadOnlyList<CharacterView> Characters, IReadOnlyList<EquipView> Equips, bool HasInventory, bool HasCharacters);
+        IReadOnlyList<CharacterView> Characters, IReadOnlyList<EquipView> Equips, bool HasInventory, bool HasCharacters,
+        IReadOnlyList<long> Fashions);
 
     /// <summary>
     /// The player page of the database tool. Reads go straight to the documents and change nothing; writes go through the
@@ -178,8 +179,11 @@ namespace AscNet.Common.Database.Transfer
                         BreakthroughsByEquip.Value.GetValueOrDefault((int)template) ?? [], wearer, CharacterName(wearer),
                         e.GetValue("IsLock", false).ToBoolean()));
                 }
+            List<long> fashions = characters?.GetValue("fashions", BsonNull.Value) is BsonArray fashionList
+                ? fashionList.OfType<BsonDocument>().Select(IdOf).Where(id => id > 0).Distinct().Order().ToList()
+                : new();
             return new PlayerView(profile, currencies, items, owned.OrderBy(x => x.Id).ToList(), equips.OrderBy(x => x.Id).ToList(),
-                inventory is not null, characters is not null);
+                inventory is not null, characters is not null, fashions);
         }
 
         /// <summary>The driver stores a nested class's <c>Id</c> property as <c>_id</c>; older or hand-made documents may say <c>Id</c>.</summary>
@@ -245,7 +249,7 @@ namespace AscNet.Common.Database.Transfer
         {
             ItemTable row = Items.Value.GetValueOrDefault(itemId) ?? throw new EditRejected("bad-item", $"There is no item {itemId}.");
             if (IsCoating(row))
-                throw new EditRejected("coating-item", "A weapon coating is not kept in the bag; add the coating in the game instead.");
+                throw new EditRejected("coating-item", "A weapon coating is not kept in the bag; it unlocks a weapon fashion instead.");
             if (!Inventory.IsValidClientItemId(itemId))
                 throw new EditRejected("bad-item", $"Item {itemId} is not one the game shows.");
             if (count < 0 || count > int.MaxValue)
@@ -407,16 +411,37 @@ namespace AscNet.Common.Database.Transfer
         }
 
         /// <summary>Runs <paramref name="change"/> and journals the document as it was before and after.</summary>
-        private static void Journaled(string collection, ObjectId id, string note, Action change)
+        private static void Journaled(string collection, ObjectId id, string note, Action change) =>
+            JournalDocuments(note, [(collection, id)], change);
+
+        /// <summary>
+        /// Runs <paramref name="change"/> and journals each listed document that it changed, once, as it was before and after,
+        /// so the history tab can undo a bulk step document by document.
+        /// </summary>
+        public static int JournalDocuments(string note, IReadOnlyList<(string Collection, ObjectId Id)> documents, Action change)
         {
-            IMongoCollection<BsonDocument> raw = Db.GetCollection<BsonDocument>(collection);
-            BsonDocument before = raw.Find(new BsonDocument("_id", id)).FirstOrDefault()
-                ?? throw new EditRejected("not-found", "The document no longer exists.");
+            List<(string Collection, ObjectId Id, BsonDocument Before)> snapshots = new();
+            foreach ((string collection, ObjectId id) in documents.Distinct())
+            {
+                BsonDocument before = Db.GetCollection<BsonDocument>(collection).Find(new BsonDocument("_id", id)).FirstOrDefault()
+                    ?? throw new EditRejected("not-found", "The document no longer exists.");
+                snapshots.Add((collection, id, before));
+            }
             change();
-            BsonDocument after = raw.Find(new BsonDocument("_id", id)).FirstOrDefault()
-                ?? throw new EditRejected("not-found", "The document no longer exists.");
-            if (!after.Equals(before))
+            int changed = 0;
+            foreach ((string collection, ObjectId id, BsonDocument before) in snapshots)
+            {
+                BsonDocument after = Db.GetCollection<BsonDocument>(collection).Find(new BsonDocument("_id", id)).FirstOrDefault()
+                    ?? throw new EditRejected("not-found", "The document no longer exists.");
+                if (after.Equals(before))
+                    continue;
                 DocumentEditor.Record(Db, "update", collection, id, before, after, note);
+                changed++;
+            }
+            return changed;
         }
+
+        /// <summary>A weapon coating is a ticket for a weapon fashion, not something the bag holds.</summary>
+        public static bool IsCoatingItem(int itemId) => Items.Value.TryGetValue(itemId, out ItemTable? row) && IsCoating(row);
     }
 }

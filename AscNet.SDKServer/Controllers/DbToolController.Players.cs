@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using AscNet.Common.Database.Transfer;
+using AscNet.GameServer.Game;
 
 namespace AscNet.SDKServer.Controllers
 {
@@ -17,7 +18,15 @@ namespace AscNet.SDKServer.Controllers
                 return null;
             }));
             Api(app, "POST", "/player/item", (ctx) => PlayerWrite(ctx, body =>
-                new { count = PlayerEditor.SetItemCount(Uid(body), RequiredInt(body, "id"), OptionalLong(body, "count") ?? throw Missing("count")) }));
+            {
+                long uid = Uid(body);
+                int id = RequiredInt(body, "id");
+                long count = OptionalLong(body, "count") ?? throw Missing("count");
+                // A coating is a ticket for a weapon fashion: a positive count unlocks the fashion, as a reward does.
+                if (PlayerEditor.IsCoatingItem(id) && count > 0)
+                    return new { coating = true, unlocked = OfflinePlayerBuild.UnlockCoating(uid, id).Changed > 0 };
+                return new { count = PlayerEditor.SetItemCount(uid, id, count) };
+            }));
             Api(app, "POST", "/player/item/remove", (ctx) => PlayerWrite(ctx, body =>
             {
                 PlayerEditor.RemoveItem(Uid(body), RequiredInt(body, "id"));
@@ -46,6 +55,17 @@ namespace AscNet.SDKServer.Controllers
                 PlayerEditor.RemoveEquip(Uid(body), (uint)RequiredInt(body, "equipId"));
                 return null;
             }));
+
+            // Build-up steps: the same steps as the in-game /character, /equip and /item commands.
+            Api(app, "POST", "/player/character/max", (ctx) => PlayerWrite(ctx, body =>
+                OfflinePlayerBuild.MaxCharacters(Uid(body), OptionalId(body, "id"))));
+            Api(app, "POST", "/player/character/all", (ctx) => PlayerWrite(ctx, body => OfflinePlayerBuild.AddAllCharacters(Uid(body))));
+            Api(app, "POST", "/player/equip/max", (ctx) => PlayerWrite(ctx, body =>
+                OfflinePlayerBuild.MaxEquips(Uid(body), OptionalId(body, "equipId"))));
+            Api(app, "POST", "/player/equip/all", (ctx) => PlayerWrite(ctx, body => OfflinePlayerBuild.AddAllEquips(Uid(body))));
+            Api(app, "POST", "/player/item/all", (ctx) => PlayerWrite(ctx, body => OfflinePlayerBuild.AddAllItems(Uid(body))));
+            Api(app, "POST", "/player/fashion", (ctx) => PlayerWrite(ctx, body =>
+                OfflinePlayerBuild.UnlockFashion(Uid(body), RequiredInt(body, "id"))));
         }
 
         private static async Task Catalog(HttpContext ctx)
@@ -75,6 +95,9 @@ namespace AscNet.SDKServer.Controllers
         private static EditRejected Missing(string name) => new("missing", $"'{name}' is required.");
 
         private static long Uid(JsonObject body) => OptionalLong(body, "uid") ?? throw Missing("uid");
+
+        private static uint? OptionalId(JsonObject body, string name) =>
+            OptionalInt(body, name) is not int id ? null : id > 0 ? (uint)id : throw new EditRejected("bad-number", $"'{name}' must be a positive id.");
 
         private static int RequiredInt(JsonObject body, string name) => OptionalInt(body, name) ?? throw Missing(name);
 

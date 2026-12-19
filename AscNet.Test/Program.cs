@@ -11118,17 +11118,18 @@ namespace AscNet.Test
             inventory.Do(basicWeaponTicket.Id, int.MinValue);
             AssertEqual(0L, grantedTicket.Count, "Basic Weapon R&D Ticket zero floor");
 
-            Type itemCommandType = RequiredAscNetGameServerType("AscNet.GameServer.Commands.ItemCommand");
+            // The bulk target lives in the build-up steps shared by /item and the database tool.
+            Type playerBuildType = RequiredAscNetGameServerType("AscNet.GameServer.Game.PlayerBuild");
             MethodInfo getBatchAddMaxTargetCount = RequiredMethod(
-                itemCommandType,
-                "GetBatchAddMaxTargetCount",
-                BindingFlags.Static | BindingFlags.NonPublic,
+                playerBuildType,
+                "BatchAddMaxTargetCount",
+                BindingFlags.Static | BindingFlags.Public,
                 [typeof(ItemTable)]);
             long batchTargetCount = (long)(getBatchAddMaxTargetCount.Invoke(null, [basicWeaponTicket])
-                ?? throw new InvalidDataException("ItemCommand.GetBatchAddMaxTargetCount returned null."));
+                ?? throw new InvalidDataException("PlayerBuild.BatchAddMaxTargetCount returned null."));
             AssertEqual(Inventory.GlobalItemMaxCount, batchTargetCount, "ItemCommand bulk add safe maximum");
             long giftBatchTargetCount = (long)(getBatchAddMaxTargetCount.Invoke(null, [gift])
-                ?? throw new InvalidDataException("ItemCommand.GetBatchAddMaxTargetCount returned null for a Gift template."));
+                ?? throw new InvalidDataException("PlayerBuild.BatchAddMaxTargetCount returned null for a Gift template."));
             AssertEqual(1L, giftBatchTargetCount, $"ItemCommand Gift bulk add safe maximum for {gift.Id} {gift.Name}");
         }
 

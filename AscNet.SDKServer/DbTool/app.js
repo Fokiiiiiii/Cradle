@@ -26,10 +26,20 @@
     upTo: n => `最大 ${n}`, created: (a, b) => `作成 ${a}・最終ログイン ${b}`, count: n => `${n} 件`,
     more: n => `ほか ${n} 件（絞り込んでください）`, owned: '所持済み', noGameData: 'このプレイヤーはまだゲームに入っていないため、所持品とキャラはありません。',
     savedChange: '保存しました。「変更履歴」から元に戻せます。', confirmRemoveItem: n => `「${n}」を所持品から消しますか？「変更履歴」から元に戻せます。`,
-    confirmRemoveEquip: n => `「${n}」を消しますか？「変更履歴」から元に戻せます。`, coating: '塗装（ゲーム内で追加）',
+    confirmRemoveEquip: n => `「${n}」を消しますか？「変更履歴」から元に戻せます。`, coating: '武器の塗装', unlock: '解放',
+    unlocked: '解放済み', fashions: 'コーデ', addFashion: 'コーデを解放', max: '最大', itemsAll: '全アイテムを上限まで',
+    charsAdd: '全キャラを追加', charsMax: '所持キャラを全員最大まで強化', equipsAdd: '全装備を追加', equipsMax: '所持装備を全部最大まで強化',
+    confirmItemsAll: '全アイテムを上限まで増やしますか？上限を超えている数は減らしません。「変更履歴」から元に戻せます。',
+    confirmCharsAdd: 'まだ持っていないキャラを全員追加しますか？「変更履歴」から元に戻せます。',
+    confirmCharsMax: '所持キャラ全員のレベル・ランク・階級・スキル・解放を最大にしますか？装備は替えません。「変更履歴」から元に戻せます。',
+    confirmEquipsAdd: 'まだ持っていない装備を 1 つずつ（レベル 1）追加しますか？「変更履歴」から元に戻せます。',
+    confirmEquipsMax: '所持装備を全部、突破とレベルの最大まで強化しますか？「変更履歴」から元に戻せます。',
+    confirmMaxChar: n => `「${n}」を最大まで強化しますか？「変更履歴」から元に戻せます。`,
+    outcome: n => n ? `${n} 件を変更しました。「変更履歴」から元に戻せます。` : '変更はありませんでした（すでに最大です）。',
     errors: {
       'no-player': 'このプレイヤーは見つかりません。', 'no-game-data': 'このプレイヤーはまだゲームに入っていません。',
-      'bad-item': 'そのアイテムはありません。', 'coating-item': '武器の塗装はバッグに入らないため、ここでは追加できません。',
+      'bad-item': 'そのアイテムはありません。', 'coating-item': '武器の塗装はバッグに入りません。「解放」で武器コーデを解放してください。',
+      'bad-fashion': 'そのコーデはありません。', 'not-allowed': 'この操作はできません: ',
       'bad-count': '個数は 0 以上で入力してください。', 'bad-level': 'レベルが範囲外です。', 'bad-name': '名前は 1〜32 文字です。',
       'bad-sign': 'ひとことが長すぎます。', 'bad-honor-level': '栄誉レベルが範囲外です。', 'bad-character': 'そのキャラは追加できません。',
       'already-owned': 'すでに持っています。', 'not-owned': '持っていません（画面を開き直してください）。', 'bad-quality': 'そのランクは選べません。',
@@ -69,10 +79,20 @@
     upTo: n => `max ${n}`, created: (a, b) => `Created ${a} · last login ${b}`, count: n => `${n}`,
     more: n => `${n} more (filter to see them)`, owned: 'Owned', noGameData: 'This player has not entered the game yet, so there are no items or characters.',
     savedChange: 'Saved. You can undo it from History.', confirmRemoveItem: n => `Remove "${n}" from the bag? You can undo it from History.`,
-    confirmRemoveEquip: n => `Remove "${n}"? You can undo it from History.`, coating: 'Coating (add in game)',
+    confirmRemoveEquip: n => `Remove "${n}"? You can undo it from History.`, coating: 'Weapon coating', unlock: 'Unlock',
+    unlocked: 'Unlocked', fashions: 'Outfits', addFashion: 'Unlock an outfit', max: 'Max', itemsAll: 'Fill every item to its limit',
+    charsAdd: 'Add every character', charsMax: 'Max every owned character', equipsAdd: 'Add every equipment', equipsMax: 'Max all owned equipment',
+    confirmItemsAll: 'Raise every item to its limit? Counts already above it are left alone. You can undo it from History.',
+    confirmCharsAdd: 'Add every character the player does not have yet? You can undo it from History.',
+    confirmCharsMax: 'Raise level, rank, grade, skills and liberation of every owned character to the maximum? Gear is not changed. You can undo it from History.',
+    confirmEquipsAdd: 'Add one level-1 copy of every equipment the player does not have yet? You can undo it from History.',
+    confirmEquipsMax: 'Raise every owned equipment to its highest breakthrough and level? You can undo it from History.',
+    confirmMaxChar: n => `Max "${n}"? You can undo it from History.`,
+    outcome: n => n ? `Changed ${n}. You can undo it from History.` : 'Nothing changed (already at the maximum).',
     errors: {
       'no-player': 'This player was not found.', 'no-game-data': 'This player has not entered the game yet.',
-      'bad-item': 'There is no such item.', 'coating-item': 'Weapon coatings are not kept in the bag, so they cannot be added here.',
+      'bad-item': 'There is no such item.', 'coating-item': 'Weapon coatings are not kept in the bag. Use Unlock to unlock the weapon outfit.',
+      'bad-fashion': 'There is no such outfit.', 'not-allowed': 'Not allowed: ',
       'bad-count': 'Enter a count of 0 or more.', 'bad-level': 'The level is out of range.', 'bad-name': 'Names are 1-32 characters.',
       'bad-sign': 'The signature is too long.', 'bad-honor-level': 'The honor level is out of range.', 'bad-character': 'That character cannot be added.',
       'already-owned': 'Already owned.', 'not-owned': 'Not owned (reopen the page).', 'bad-quality': 'That rank is not available.',
@@ -200,13 +220,13 @@
     n.hidden = !text; n.textContent = text || ''; n.classList.toggle('error', !!isError);
     if (text && !isError) setTimeout(() => { if (n.textContent === text) n.hidden = true; }, 4000);
   }
-  async function change(path, body, button) {
+  async function change(path, body, button, message) {
     notice('');
     const run = async () => {
       try {
-        await api('POST', '/player' + path, Object.assign({ uid: viewing }, body));
+        const data = await api('POST', '/player' + path, Object.assign({ uid: viewing }, body));
         await openPlayer(viewing, true);
-        notice(T.savedChange);
+        notice(message ? message(data.result) : T.savedChange);
       } catch (e) { notice(e.message, true); }
     };
     return button ? busy(button, run) : run();
@@ -214,6 +234,14 @@
 
   $('#playerBack').addEventListener('click', () => { viewing = null; loadPlayers().catch(fail); });
   $('#playerRaw').addEventListener('click', () => openData('players', { 'player_data.Id': viewing }));
+
+  // Build-up steps: the same steps as the in-game /item, /character and /equip commands.
+  const outcome = r => T.outcome(r ? r.documents && r.changed : 0);
+  [['#itemsAll', '/item/all', T.confirmItemsAll], ['#charsAdd', '/character/all', T.confirmCharsAdd],
+    ['#charsMax', '/character/max', T.confirmCharsMax], ['#equipsAdd', '/equip/all', T.confirmEquipsAdd],
+    ['#equipsMax', '/equip/max', T.confirmEquipsMax]].forEach(([id, path, question]) => {
+    $(id).addEventListener('click', e => { if (confirm(question)) change(path, {}, e.target, outcome); });
+  });
 
   async function openPlayer(uid, keep) {
     const data = await api('GET', '/player?' + new URLSearchParams({ uid }));
@@ -231,6 +259,9 @@
     $('#pfDates').textContent = T.created(stamp(p.createTime), stamp(p.lastLoginTime));
     if (!player.hasInventory || !player.hasCharacters) notice(T.noGameData);
     renderCurrencies(); renderItems(); renderCharacters(); renderEquips();
+    $('#fashionCount').textContent = T.count(player.fashions.length);
+    const noGame = !player.hasInventory || !player.hasCharacters;
+    ['#itemsAll', '#charsAdd', '#charsMax', '#equipsAdd', '#equipsMax'].forEach(id => { $(id).disabled = noGame; });
     if (fresh) document.querySelectorAll('.picker').forEach(pk => { pk.querySelector('input').value = ''; pk.querySelector('.results').replaceChildren(); });
     else document.querySelectorAll('.picker').forEach(pk => pk.querySelector('input').dispatchEvent(new Event('input')));
   }
@@ -294,7 +325,8 @@
       return el('tr', {},
         el('td', { class: 'name' }, c.name, el('small', {}, `${c.detail || ''}  ID ${c.id}`)),
         el('td', {}, level, el('small', { class: 'muted' }, ' / ' + c.maxLevel)),
-        el('td', {}, quality), el('td', {}, grade), el('td', { class: 'actions' }, save));
+        el('td', {}, quality), el('td', {}, grade), el('td', { class: 'actions' }, save,
+          el('button', { onclick: e => { if (confirm(T.confirmMaxChar(c.name))) change('/character/max', { id: c.id }, e.target, outcome); } }, T.max)));
     }));
   }
 
@@ -319,6 +351,7 @@
             if (Object.keys(body).length === 1) { notice(T.errors.missing); return; }
             change('/equip/set', body, e.target);
           } }, T.save),
+          el('button', { onclick: e => change('/equip/max', { equipId: x.id }, e.target, outcome) }, T.max),
           el('button', { class: 'danger', disabled: x.characterId !== 0, onclick: e => {
             if (confirm(T.confirmRemoveEquip(x.name))) change('/equip/remove', { equipId: x.id }, e.target);
           } }, T.remove)));
@@ -345,11 +378,16 @@
       results.replaceChildren(...list.filter(x => matches(q, x)).slice(0, 30).map(x => {
         const label = el('span', {}, el('span', { class: 'q' }, x.quality ? '★' + x.quality : ''), fullName(x), el('small', {}, `ID ${x.id}`));
         if (kind === 'item') {
-          if (x.coating) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.coating));
+          if (x.coating) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.coating + ' '),
+            el('button', { onclick: e => change('/item', { id: x.id, count: 1 }, e.target) }, T.unlock));
           const have = owned.get(x.id);
           return el('div', { class: 'hit' }, label, countForm({ id: x.id, name: x.name, max: x.max, count: have ? have.count : 1 }, true));
         }
         if (kind === 'character' && owned.has(x.id)) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.owned));
+        if (kind === 'fashion') {
+          if (player.fashions.includes(x.id)) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.unlocked));
+          return el('div', { class: 'hit' }, label, el('button', { onclick: e => change('/fashion', { id: x.id }, e.target, outcome) }, T.unlock));
+        }
         return el('div', { class: 'hit' }, label, el('button', { onclick: e => change(kind === 'character' ? '/character' : '/equip', { id: x.id }, e.target) }, T.add));
       }));
     });

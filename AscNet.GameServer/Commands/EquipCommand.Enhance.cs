@@ -2,6 +2,7 @@ using System.Text;
 using AscNet.Common.Database;
 using AscNet.Common.MsgPack;
 using AscNet.Common.Util;
+using AscNet.GameServer.Game;
 using AscNet.GameServer.Handlers;
 using AscNet.Table.V2.share.attrib;
 using AscNet.Table.V2.share.character.skill;
@@ -90,21 +91,9 @@ namespace AscNet.GameServer.Commands
             throw new CommandMessageCallbackException(text.ToString());
         }
 
-        private static int MaxBreakthrough(uint templateId) =>
-            TableReaderV2.Parse<EquipBreakThroughTable>().Where(row => (uint)row.EquipId == templateId).Select(row => row.Times).DefaultIfEmpty(0).Max();
+        private static int MaxBreakthrough(uint templateId) => PlayerBuild.MaxBreakthrough(templateId);
 
-        // Levels 1..N all present for this weapon as worn by `characterId` (row CharacterId 0 = any wearer).
-        private static int MaxOverrunLevel(uint templateId, int characterId)
-        {
-            HashSet<int> levels = TableReaderV2.Parse<WeaponOverrunTable>()
-                .Where(row => row.WeaponId == templateId && (row.CharacterId == 0 || row.CharacterId == characterId))
-                .Select(row => row.Level)
-                .ToHashSet();
-            int max = 0;
-            while (levels.Contains(max + 1))
-                max++;
-            return max;
-        }
+        private static int MaxOverrunLevel(uint templateId, int characterId) => PlayerBuild.MaxOverrunLevel(templateId, characterId);
 
         private void Inspect()
         {
@@ -147,73 +136,15 @@ namespace AscNet.GameServer.Commands
         private void Max()
         {
             List<EquipData> equips = Targets();
-            HashSet<int> awakeableTemplates = TableReaderV2.Parse<EquipAwakeTable>()
-                .Select(row => row.Id)
-                .ToHashSet();
-            List<(EquipData Equip, EquipBreakThroughTable Step, int OverrunLevel, List<int> AwakeSlots)> plan = [];
-            foreach (EquipData equip in equips)
+            List<PlayerBuild.EquipMaxStep> plan;
+            List<CharacterData> clampedCharacters;
+            try
             {
-                int maxBt = MaxBreakthrough(equip.TemplateId);
-                EquipBreakThroughTable step = Character.ResolveEquipBreakThrough(equip.TemplateId, maxBt)
-                    ?? throw new CommandMessageCallbackException($"Rejected: #{equip.Id} has no breakthrough table row.");
-                EquipTable? row = Character.ResolveEquipTemplate(equip.TemplateId);
-                int maxOverrun = row is { Site: 0, WeaponSkillId: > 0 }
-                    ? MaxOverrunLevel(equip.TemplateId, equip.CharacterId)
-                    : 0;
-                List<int> awakeSlots = [];
-                if (row is { Site: > 0 } && awakeableTemplates.Contains((int)equip.TemplateId) && equip.ResonanceInfo is not null)
-                {
-                    foreach (int slot in new[] { 1, 2 })
-                    {
-                        if (equip.ResonanceInfo.Any(info => info.Slot == slot))
-                            awakeSlots.Add(slot);
-                    }
-                }
-                plan.Add((equip, step, maxOverrun, awakeSlots));
+                plan = PlayerBuild.MaxEquips(session, equips, out clampedCharacters);
             }
-
-            List<CharacterData> clampedCharacters = [];
-            foreach ((EquipData equip, EquipBreakThroughTable step, int overrunLevel, List<int> awakeSlots) in plan)
+            catch (PlayerBuildException ex)
             {
-                if (equip.Breakthrough != step.Times || equip.Level != step.LevelLimit)
-                    equip.Exp = 0;
-                equip.Breakthrough = step.Times;
-                equip.Level = step.LevelLimit;
-                equip.IsRecycle = false;
-                if (overrunLevel > 0)
-                {
-                    equip.WeaponOverrunData ??= new();
-                    equip.WeaponOverrunData.ActiveSuits ??= [];
-                    equip.WeaponOverrunData.Level = Math.Max(equip.WeaponOverrunData.Level, overrunLevel);
-                }
-                if (awakeSlots.Count > 0)
-                {
-                    equip.AwakeSlotList ??= [];
-                    foreach (int slot in awakeSlots)
-                        if (!equip.AwakeSlotList.Any(existing => Convert.ToInt32(existing) == slot))
-                            equip.AwakeSlotList.Add(slot);
-                }
-            }
-
-            // Clamp any wearer's base skill level so overrun UpSkillGroupId bonuses cannot exceed the client effect cap.
-            foreach (int characterId in plan.Where(p => p.OverrunLevel > 0 && p.Equip.CharacterId > 0).Select(p => p.Equip.CharacterId).Distinct())
-            {
-                CharacterData? wearer = session.character.Characters.Find(c => c.Id == (uint)characterId);
-                if (wearer is null)
-                    continue;
-                IReadOnlyDictionary<int, int> plus = FightModule.BuildCharacterSkillPlus(session, wearer);
-                bool changed = false;
-                foreach (CharacterSkill skill in wearer.SkillList)
-                {
-                    int cap = Math.Max(1, Character.EffectiveSkillCap(session.character.Equips, wearer, (int)skill.Id, plus));
-                    if (skill.Level > cap)
-                    {
-                        skill.Level = cap;
-                        changed = true;
-                    }
-                }
-                if (changed)
-                    clampedCharacters.Add(wearer);
+                throw new CommandMessageCallbackException(ex.Message);
             }
 
             SaveAndPush(equips);

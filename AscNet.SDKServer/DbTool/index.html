@@ -55,6 +55,7 @@
 
       <div class="card">
         <div class="row"><h2 data-t="items" class="grow">所持品</h2><span id="itemCount" class="muted"></span></div>
+        <div class="row bulk"><button type="button" id="itemsAll" data-t="itemsAll">全アイテムを上限まで</button></div>
         <div class="row"><input id="itemFilter" type="search" data-tp="filterOwned" placeholder="名前・ID で絞り込み" autocomplete="off"></div>
         <table class="list"><tbody id="itemList"></tbody></table>
         <div id="itemMore" class="muted"></div>
@@ -67,6 +68,8 @@
 
       <div class="card">
         <div class="row"><h2 data-t="characters" class="grow">キャラ</h2><span id="charCount" class="muted"></span></div>
+        <div class="row bulk"><button type="button" id="charsAdd" data-t="charsAdd">全キャラを追加</button>
+          <button type="button" id="charsMax" data-t="charsMax">所持キャラを全員最大まで強化</button></div>
         <table class="list"><thead><tr><th data-t="name">名前</th><th data-t="level">レベル</th><th data-t="quality">ランク</th><th data-t="grade">階級</th><th></th></tr></thead><tbody id="charList"></tbody></table>
         <div class="picker" data-kind="character">
           <h3 data-t="addCharacter">キャラを追加</h3>
@@ -77,11 +80,22 @@
 
       <div class="card">
         <div class="row"><h2 data-t="equips" class="grow">装備</h2><span id="equipCount" class="muted"></span></div>
+        <div class="row bulk"><button type="button" id="equipsAdd" data-t="equipsAdd">全装備を追加</button>
+          <button type="button" id="equipsMax" data-t="equipsMax">所持装備を全部最大まで強化</button></div>
         <div class="row"><input id="equipFilter" type="search" data-tp="filterOwned" placeholder="名前・ID で絞り込み" autocomplete="off"></div>
         <table class="list"><thead><tr><th data-t="name">名前</th><th data-t="wearer">装備中</th><th data-t="level">レベル</th><th data-t="breakthrough">突破</th><th></th></tr></thead><tbody id="equipList"></tbody></table>
         <div id="equipMore" class="muted"></div>
         <div class="picker" data-kind="equip">
           <h3 data-t="addEquip">装備を追加</h3>
+          <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
+          <div class="results"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><h2 data-t="fashions" class="grow">コーデ</h2><span id="fashionCount" class="muted"></span></div>
+        <div class="picker" data-kind="fashion">
+          <h3 data-t="addFashion">コーデを解放</h3>
           <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
           <div class="results"></div>
         </div>

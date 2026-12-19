@@ -63,7 +63,15 @@ final class LocalSdkApk {
     }
 
     static byte[] shield(Context context) throws IOException {
-        return asset(context, SHIELD_ASSET, "Local ARM64 shield");
+        File directory = context.getExternalFilesDir(null);
+        File override = directory == null ? null : new File(directory, "libred_tide_shield.so");
+        if (override == null || !override.exists()) return asset(context, SHIELD_ASSET, "Local ARM64 shield");
+        if (!override.isFile() || override.length() > 4L * 1024 * 1024) {
+            throw new IOException("Local ARM64 shield override is invalid");
+        }
+        try (InputStream input = Files.newInputStream(override.toPath())) {
+            return readArm64(input, "Local ARM64 shield override");
+        }
     }
 
     static byte[] gadget(Context context) throws IOException, GeneralSecurityException {
@@ -83,20 +91,24 @@ final class LocalSdkApk {
 
     private static byte[] asset(Context context, String name, String label) throws IOException {
         try (InputStream input = context.getAssets().open(name)) {
-            ByteArrayOutputStream content = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            for (int count; (count = input.read(buffer)) != -1; ) {
-                if (content.size() + count > 4 * 1024 * 1024) throw new IOException("Local router is too large");
-                content.write(buffer, 0, count);
-            }
-            byte[] data = content.toByteArray();
-            if (data.length < 64 || data[0] != 0x7f ||
-                    data[1] != 'E' || data[2] != 'L' || data[3] != 'F' || data[4] != 2 ||
-                    data[5] != 1 || (data[18] & 0xff) != 183 || data[19] != 0) {
-                throw new IOException(label + " is invalid");
-            }
-            return data;
+            return readArm64(input, label);
         }
+    }
+
+    static byte[] readArm64(InputStream input, String label) throws IOException {
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        for (int count; (count = input.read(buffer)) != -1; ) {
+            if (content.size() + count > 4 * 1024 * 1024) throw new IOException(label + " is too large");
+            content.write(buffer, 0, count);
+        }
+        byte[] data = content.toByteArray();
+        if (data.length < 64 || data[0] != 0x7f ||
+                data[1] != 'E' || data[2] != 'L' || data[3] != 'F' || data[4] != 2 ||
+                data[5] != 1 || (data[18] & 0xff) != 183 || data[19] != 0) {
+            throw new IOException(label + " is invalid");
+        }
+        return data;
     }
 
     static boolean hasNativeMain(File source) throws IOException {

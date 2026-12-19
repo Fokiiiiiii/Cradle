@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -175,6 +176,21 @@ public final class LocalSdkApkTest {
             assertArrayEquals(updatedGadget, read(patched, LocalSdkApk.GADGET_LIBRARY));
             assertEquals(1, patched.stream().filter(e -> e.getName().equals(LocalSdkApk.GADGET_LIBRARY)).count());
         }
+    }
+
+    @Test
+    public void validatesExternalShieldBytesBeforeSigning() throws Exception {
+        byte[] elf = new byte[64];
+        elf[0] = 0x7f;
+        elf[1] = 'E';
+        elf[2] = 'L';
+        elf[3] = 'F';
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[18] = (byte) 183;
+        assertArrayEquals(elf, LocalSdkApk.readArm64(new ByteArrayInputStream(elf), "shield"));
+        elf[18] = 0;
+        assertThrows(IOException.class, () -> LocalSdkApk.readArm64(new ByteArrayInputStream(elf), "shield"));
     }
 
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {

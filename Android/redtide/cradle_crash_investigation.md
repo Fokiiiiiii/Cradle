@@ -157,6 +157,8 @@
 - PID 7029 の dispatcher watchpoint 試行では、`sub_1e622c` 入口の context `0xb400007b7bcef8f0`、guest base `0x7dcab5d000`、PC `0x120`、r0=`1` を取得し、r0 監視を設定した。watchpoint は `sub_1f59c4` 入口で x1=`0` の clear に停止した時点で、r0 はまだ `1`。LLDB stop hook はこの通常 write を自動継続できず、異常値の setter は捕捉していない。
 - PID 7029 の LLDB detach 後、03:10:45 に CrashSight が SIGQUIT(3)、SIGTRAP(5) を記録し、続いて `SIGSEGV/SI_TKILL` で PID が終了。これは detach に伴う計測干渉と一致し、一次 fault PC は得られていない。LLDB の SIGTRAP は今後この環境では通常クラッシュと区別して扱う。
 
+- PID 11342 の初回 VM context `0xb400007b7bcf2410` で、r19（context+`0x98`）への hardware watchpoint を設置。guest PC `0xb008` の命令 `0xc9029293` は dispatch table 上 `sub_1f05c0`（64-bit memory load、宛先 index 19）へ対応し、実測では r19 に `0` を書いた。これは上流候補の動的経路確認だが、異常値 setter ではない。`sub_1f05c0` の出力が非canonical高値の時だけ止める breakpoint も設定し、PID uptime 7分時点まで未発火。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

@@ -1,5 +1,6 @@
 #include <android/log.h>
 #include <atomic>
+#include <cerrno>
 #include <dlfcn.h>
 #include <elf.h>
 #include <jni.h>
@@ -40,7 +41,7 @@ struct WrapArg {
 };
 
 static void* g_orig = nullptr;
-static pcreate_fn g_orig_pcreate = nullptr;
+static std::atomic<void*> g_orig_pcreate{nullptr};
 static sys_fn g_raw_sys = nullptr;
 static volatile pid_t g_vm_tid = 0;
 static volatile pid_t g_f6_tid = 0;
@@ -560,6 +561,8 @@ static bool is_anort_status_monitor_vfn(const void* vfn) {
 }
 
 static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg) {
+    auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));
+    if (!original) return EAGAIN;
     Dl_info di = {};
     dladdr(reinterpret_cast<void*>(fn), &di);
     if (di.dli_fname && (strstr(di.dli_fname, "libanort.so") || strstr(di.dli_fname, "libtprt.so")) && arg) {
@@ -572,12 +575,12 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
                 __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "VM thread vfn=%p", vfn);
                 __atomic_store_n(&g_seen_vm, 1, __ATOMIC_RELEASE);
                 WrapArg* wa = new WrapArg{fn, arg, &g_vm_tid};
-                return g_orig_pcreate(t, a, wrapped_thread_entry, wa);
+                return original(t, a, wrapped_thread_entry, wa);
             }
             if (!__atomic_load_n(&g_seen_vm, __ATOMIC_ACQUIRE)) {
                 __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "F6 thread vfn=%p", vfn);
                 WrapArg* wa = new WrapArg{fn, arg, &g_f6_tid};
-                return g_orig_pcreate(t, a, wrapped_thread_entry, wa);
+                return original(t, a, wrapped_thread_entry, wa);
             }
             const int nop_mode = g_ab_nop.load(std::memory_order_acquire);
             const uintptr_t vfn_addr = reinterpret_cast<uintptr_t>(vfn);
@@ -593,12 +596,12 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
                 (nop_mode == 5 && (is_e4030 || is_de92c));
             if (should_nop) {
                 __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "NOP thread vfn=%p rva=0x%lx mode=%d", vfn, vfn_rva, nop_mode);
-                return g_orig_pcreate(t, a, nop_thread_entry, nullptr);
+                return original(t, a, nop_thread_entry, nullptr);
             }
             __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "pass thread vfn=%p rva=0x%lx mode=%d", vfn, vfn_rva, nop_mode);
         }
     }
-    return g_orig_pcreate(t, a, fn, arg);
+    return original(t, a, fn, arg);
 }
 
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*) {
@@ -872,18 +875,18 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     dl_iterate_phdr(phdr_cb, nullptr);
     patch_anort_fault_initializer();
     void* p = dlsym(RTLD_DEFAULT, "pthread_create");
-    void* tr = nullptr;
-    if (p && redtide::install_inline_hook(p, reinterpret_cast<void*>(hook_pcreate), &tr)) {
-        g_orig_pcreate = reinterpret_cast<pcreate_fn>(tr);
+    if (p && redtide::install_inline_hook(p, reinterpret_cast<void*>(hook_pcreate), &g_orig_pcreate)) {
+        auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));
         pthread_t th;
-        if (g_orig_pcreate(&th, nullptr, watch_thread, nullptr) == 0) {
+        if (original && original(&th, nullptr, watch_thread, nullptr) == 0) {
             pthread_detach(th);
         }
     }
     if (ab_frida == 1) {
         pthread_t fth;
-        const int started = g_orig_pcreate ? g_orig_pcreate(&fth, nullptr, load_diagnostic_gadget_thread, nullptr)
-                                           : pthread_create(&fth, nullptr, load_diagnostic_gadget_thread, nullptr);
+        auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));
+        const int started = original ? original(&fth, nullptr, load_diagnostic_gadget_thread, nullptr)
+                                     : pthread_create(&fth, nullptr, load_diagnostic_gadget_thread, nullptr);
         if (started == 0) pthread_detach(fth);
     }
     void* h = load_orig();

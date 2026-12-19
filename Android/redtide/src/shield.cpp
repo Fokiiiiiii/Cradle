@@ -187,7 +187,7 @@ static void* watch_anort_load(void*) {
         dl_iterate_phdr(phdr_cb, nullptr);
         if (g_anort_base.load(std::memory_order_acquire)) {
             patch_anort_signal_initializer();
-            install_anort_sleep_hook();
+            if (g_stop_mode.load(std::memory_order_acquire) != 3) install_anort_sleep_hook();
             return nullptr;
         }
         usleep(1000);
@@ -271,22 +271,30 @@ static void load_diagnostic_gadget() {
     }
 }
 
+static void* load_diagnostic_gadget_thread(void*) {
+    load_diagnostic_gadget();
+    return nullptr;
+}
+
 }  // namespace
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     char mode[PROP_VALUE_MAX] = {};
     __system_property_get("debug.redtide.mode", mode);
-    const int stop_mode = mode[0] == '1' && mode[1] == 0 ? 1 : 0;
-    g_stop_mode.store(stop_mode, std::memory_order_release);
-    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "selective thread diagnostic mode=%d", stop_mode);
-    void* create = dlsym(RTLD_DEFAULT, "pthread_create");
-    if (!create || !redtide::install_inline_hook(create, reinterpret_cast<void*>(hook_pcreate), &g_orig_pcreate)) {
-        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "pthread_create tracking unavailable");
+    const int diagnostic_mode = mode[1] == 0 && (mode[0] == '1' || mode[0] == '2' || mode[0] == '3')
+        ? mode[0] - '0' : 0;
+    g_stop_mode.store(diagnostic_mode, std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "selective thread diagnostic mode=%d", diagnostic_mode);
+    if (diagnostic_mode < 2) {
+        void* create = dlsym(RTLD_DEFAULT, "pthread_create");
+        if (!create || !redtide::install_inline_hook(create, reinterpret_cast<void*>(hook_pcreate), &g_orig_pcreate)) {
+            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "pthread_create tracking unavailable");
+        }
     }
     dl_iterate_phdr(phdr_cb, nullptr);
     if (g_anort_base.load(std::memory_order_acquire)) {
         patch_anort_signal_initializer();
-        install_anort_sleep_hook();
+        if (diagnostic_mode != 3) install_anort_sleep_hook();
     } else {
         pthread_t thread;
         auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));
@@ -298,7 +306,16 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
             __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot start anort signal guard");
         }
     }
-    load_diagnostic_gadget();
+    char frida[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.redtide.frida", frida);
+    if (strcmp(frida, "1") == 0) {
+        pthread_t thread;
+        if (pthread_create(&thread, nullptr, load_diagnostic_gadget_thread, nullptr) == 0) {
+            pthread_detach(thread);
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "cannot start Frida Gadget thread");
+        }
+    }
     void* h = load_orig();
     if (!h) return JNI_VERSION_1_6;
     auto fn = reinterpret_cast<jint (*)(JavaVM*, void*)>(dlsym(h, "JNI_OnLoad"));

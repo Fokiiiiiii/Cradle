@@ -119,6 +119,7 @@ final class OfficialApkInstaller {
             byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
             byte[] gadget = localPatch && "JP".equals(ClientPackages.region(packageName))
                 ? LocalSdkApk.gadget(context) : null;
+            if (localPatch) LocalSdkApk.loadOptionalWrap(context);
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);

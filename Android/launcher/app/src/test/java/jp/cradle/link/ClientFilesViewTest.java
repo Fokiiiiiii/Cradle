@@ -31,7 +31,7 @@ public final class ClientFilesViewTest {
     public void aFirstVisitOffersTheQuickCheck() {
         ClientFilesView view = ClientFilesView.of(true, READY, null, false, false, null);
         assertEquals(ClientFilesView.Status.NOT_CHECKED, view.status);
-        assertEquals(ClientFilesView.Tone.NEUTRAL, view.tone);
+        assertEquals(StatusTone.NEUTRAL, view.tone);
         assertEquals(ClientFilesView.Action.CHECK, view.primary);
         assertTrue(view.primaryEnabled);
         assertTrue(view.deepCheckShown);
@@ -43,7 +43,7 @@ public final class ClientFilesViewTest {
     public void foundMissingFilesMakeTheRepairTheMainButton() {
         ClientFilesView view = ClientFilesView.of(true, READY, null, true, false, null);
         assertEquals(ClientFilesView.Status.MISSING, view.status);
-        assertEquals(ClientFilesView.Tone.ATTENTION, view.tone);
+        assertEquals(StatusTone.ATTENTION, view.tone);
         assertEquals(ClientFilesView.Action.REPAIR, view.primary);
     }
 
@@ -53,7 +53,7 @@ public final class ClientFilesViewTest {
         assertEquals(ClientFilesView.Status.MISSING, view.status);
         assertEquals(ClientFilesView.Action.CHECK, view.primary);
         assertEquals(ClientFilesView.Status.COMPLETE, ClientFilesView.of(true, READY, null, false, false, last("complete", 0)).status);
-        assertEquals(ClientFilesView.Tone.GOOD, ClientFilesView.of(true, READY, null, false, false, last("complete", 0)).tone);
+        assertEquals(StatusTone.GOOD, ClientFilesView.of(true, READY, null, false, false, last("complete", 0)).tone);
         assertEquals(ClientFilesView.Status.REPAIRED, ClientFilesView.of(true, READY, null, false, false, last("repaired", 7)).status);
     }
 
@@ -62,7 +62,7 @@ public final class ClientFilesViewTest {
         // "Close the game before repairing" keeps the plan: the main button is still the repair.
         ClientFilesView kept = ClientFilesView.of(true, READY, null, true, true, null);
         assertEquals(ClientFilesView.Status.PROBLEM, kept.status);
-        assertEquals(ClientFilesView.Tone.BAD, kept.tone);
+        assertEquals(StatusTone.BAD, kept.tone);
         assertEquals(ClientFilesView.Action.REPAIR, kept.primary);
         assertEquals(ClientFilesView.Action.CHECK, ClientFilesView.of(true, READY, null, false, true, last("complete", 0)).primary);
     }
@@ -78,7 +78,7 @@ public final class ClientFilesViewTest {
         }
         ClientFilesView repair = ClientFilesView.of(true, RUNNING, "repair", true, false, null);
         assertEquals(ClientFilesView.Status.REPAIRING, repair.status);
-        assertEquals(ClientFilesView.Tone.WORKING, repair.tone);
+        assertEquals(StatusTone.WORKING, repair.tone);
         assertEquals(ClientFilesView.Action.NONE, repair.primary);
     }
 

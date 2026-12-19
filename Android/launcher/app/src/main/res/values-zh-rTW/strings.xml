@@ -182,8 +182,6 @@
     <string name="progress_complete">設定完成</string>
     <string name="st_failed">無法啟動</string>
     <string name="st_updating">更新中</string>
-    <string name="svc_up">執行中</string>
-    <string name="svc_down">已停止</string>
     <string name="chain_data">資料</string>
     <string name="chain_game_server">遊戲伺服器</string>
     <string name="chain_connection">連線</string>
@@ -230,7 +228,7 @@
     <string name="region">地區</string>
     <string name="region_installed">已安裝</string>
     <string name="region_not_installed">未安裝</string>
-    <string name="player">玩家</string>
+    <string name="player">帳號列表</string>
     <string name="account_add">新增帳號</string>
     <string name="account_add_title">新增帳號</string>
     <string name="account_add_action">新增</string>
@@ -271,7 +269,6 @@
     <string name="shizuku_dialog_stopped">Shizuku 未執行。請開啟 Shizuku 並啟動（無線偵錯）後返回。</string>
     <string name="shizuku_dialog_unknown">Shizuku 沒有回應。請確認它正在執行，且已在 Shizuku 中允許 Termux。</string>
     <string name="shizuku_open">開啟 Shizuku</string>
-    <string name="install">安裝</string>
     <string name="open_lua_folder">開啟 Lua 模組工作檔案資料夾</string>
     <string name="run_diag">執行診斷</string>
     <string name="update_action">更新</string>
@@ -359,7 +356,7 @@
     <string name="progress_active">進行中</string>
     <string name="progress_failed">失敗</string>
     <string name="progress_waiting">等待中</string>
-    <string name="account_created_select">帳號已建立，請從帳號清單中選取。</string>
+    <string name="account_created_select">帳號已建立，請從帳號列表中選取。</string>
     <string name="mod_seg_termux">Termux</string>
     <string name="mod_seg_shizuku">Shizuku</string>
     <string name="mod_seg_apply">套用</string>

@@ -25,8 +25,6 @@ final class ClientFilesView {
 
     enum Action { GET_GAME, CHECK, REPAIR, NONE }
 
-    enum Tone { NEUTRAL, GOOD, ATTENTION, BAD, WORKING }
-
     /** Why the main button waits when the gate says a game-files job runs, but not a check or repair of this game. */
     enum Wait { NONE, PRELOAD, OTHER_JOB }
 
@@ -37,7 +35,7 @@ final class ClientFilesView {
     static final String REPAIR = "repair";
 
     final Status status;
-    final Tone tone;
+    final StatusTone tone;
     final Action primary;
     final boolean primaryEnabled;
     /** The full (slower) check under the main button: shown while nothing of this game's files runs. */
@@ -45,7 +43,7 @@ final class ClientFilesView {
     final boolean deepCheckEnabled;
     final Wait wait;
 
-    private ClientFilesView(Status status, Tone tone, Action primary, boolean primaryEnabled, boolean deepCheckShown,
+    private ClientFilesView(Status status, StatusTone tone, Action primary, boolean primaryEnabled, boolean deepCheckShown,
                             boolean deepCheckEnabled, Wait wait) {
         this.status = status;
         this.tone = tone;
@@ -65,31 +63,31 @@ final class ClientFilesView {
      */
     static ClientFilesView of(boolean gameInstalled, ClientFilesGate.Reason gate, String running, boolean repairPlan,
                               boolean problem, LastCheck last) {
-        if (!gameInstalled) return new ClientFilesView(Status.NOT_INSTALLED, Tone.ATTENTION, Action.GET_GAME, true, false, false, Wait.NONE);
+        if (!gameInstalled) return new ClientFilesView(Status.NOT_INSTALLED, StatusTone.ATTENTION, Action.GET_GAME, true, false, false, Wait.NONE);
         boolean ready = gate == ClientFilesGate.Reason.READY;
         if (QUICK.equals(running) || CHECK.equals(running)) {
-            return new ClientFilesView(Status.CHECKING, Tone.WORKING, Action.NONE, false, false, false, Wait.NONE);
+            return new ClientFilesView(Status.CHECKING, StatusTone.WORKING, Action.NONE, false, false, false, Wait.NONE);
         }
         if (REPAIR.equals(running)) {
-            return new ClientFilesView(Status.REPAIRING, Tone.WORKING, Action.NONE, false, false, false, Wait.NONE);
+            return new ClientFilesView(Status.REPAIRING, StatusTone.WORKING, Action.NONE, false, false, false, Wait.NONE);
         }
         Wait wait = gate != ClientFilesGate.Reason.RUNNING ? Wait.NONE : UPDATE.equals(running) ? Wait.PRELOAD : Wait.OTHER_JOB;
         Action action = repairPlan ? Action.REPAIR : Action.CHECK;
         Status status;
-        Tone tone;
+        StatusTone tone;
         if (problem) {
             status = Status.PROBLEM;
-            tone = Tone.BAD;
+            tone = StatusTone.BAD;
         } else if (repairPlan) {
             status = Status.MISSING;
-            tone = Tone.ATTENTION;
+            tone = StatusTone.ATTENTION;
         } else if (last != null) {
             status = last.result == LastCheck.Result.COMPLETE ? Status.COMPLETE
                 : last.result == LastCheck.Result.REPAIRED ? Status.REPAIRED : Status.MISSING;
-            tone = status == Status.MISSING ? Tone.ATTENTION : Tone.GOOD;
+            tone = status == Status.MISSING ? StatusTone.ATTENTION : StatusTone.GOOD;
         } else {
             status = Status.NOT_CHECKED;
-            tone = Tone.NEUTRAL;
+            tone = StatusTone.NEUTRAL;
         }
         return new ClientFilesView(status, tone, action, ready, true, ready, wait);
     }

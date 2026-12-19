@@ -63,6 +63,11 @@ final class SwipeRow extends FrameLayout {
         TextView action = w.text(label, 15, shortcut ? palette.onBrand : palette.ground);
         action.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         action.setGravity(Gravity.CENTER);
+        // The action is a fixed width: at a large font or with a long translation its label shrinks to fit (down to
+        // 10sp) instead of being cut off mid-word.
+        action.setMaxLines(2);
+        action.setPadding(w.dp(4), 0, w.dp(4), 0);
+        action.setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         action.setBackgroundColor(shortcut ? palette.brand : palette.bad);
         action.setClickable(true);
         action.setOnClickListener(v -> {

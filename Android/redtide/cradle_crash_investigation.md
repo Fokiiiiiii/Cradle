@@ -165,3 +165,11 @@
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。
 - URL ローカル書き換えは必須。シールドの必要部分を維持する。
 - ワイヤレス ADB 時は端末が非充電で、`stay_on_while_plugged_in=15` は効かずロック画面へ移行した。15分試験用に `screen_off_timeout` を元の `600000` ms から `2147483647` ms へ変更し、端末を起こした。ユーザーが解除するまでは維持する。
+
+## VM レジスタ r19 の追跡再開と LLDB 誤停止（2026-12-20）
+
+- PID 15243 に LLDB を接続し、`libanogs_orig.so` の runtime base `0x7a74230000`、dispatcher context `0xb400007b7bcf0a30` を確認。r19 は context+`0x98`（`0xb400007b7bcf0ac8`）にあり、計測開始時の値は `1`。
+- r19 の hardware watchpoint は guest PC `0xb008`、opcode `0xc9029293` の load handler `sub_1f05c0`（native `+0x1f0690`）で停止し、r19 に `0` を書いた。これは通常値で、異常値の設定元ではない。先行 PID 11342 の観測と一致する。
+- 条件付き breakpoint `+0x1f59c4` は Thread-64 で停止したが、停止時の `x1=0x5dd3`、guest PC `context+0x108=0xd0`、guest base `context+0x178=0x7dcab5d000`、r19=`1`。登録条件式を同じ停止点で評価すると `false` だった。条件に合わない通常値でも停止したため、この LLDB 条件付き hardware breakpoint では値の絞り込みが機能していない。
+- breakpoint 2〜7 の無効化コマンドは、存在しない breakpoint ID 5 でエラーになった。直後に `process continue` を実行すると LLDB は PID 15243 が status 11（SIGSEGV）で終了したと報告し、ADB の `/proc/15243/status` も消失を確認。終了直前の一次 fault PC と tombstone はこの PIDについて取得できておらず、通常クラッシュかデバッガ干渉かは判定できない。
+- この試行で upstream setter は特定できていない。次回は false 条件でプロセスが止まらないことを先に検証し、通常値で停止する設定をゲームに再適用しない。URL 書き換えと必要な shield は維持する。

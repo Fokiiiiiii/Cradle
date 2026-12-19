@@ -54,10 +54,45 @@ local TEXT = {
     module_p = {en = "modules", ja = "モジュール", ko = "모듈", ["zh-CN"] = "模块", ["zh-TW"] = "模組"},
     table_s = {en = "table", ja = "テーブル", ko = "테이블", ["zh-CN"] = "配置表", ["zh-TW"] = "配置表"},
     table_p = {en = "tables", ja = "テーブル", ko = "테이블", ["zh-CN"] = "配置表", ["zh-TW"] = "配置表"},
+    language = {
+        en = "Mod language: %s",
+        ja = "Mod の表示言語: %s",
+        ko = "모드 표시 언어: %s",
+        ["zh-CN"] = "Mod 显示语言：%s",
+        ["zh-TW"] = "Mod 顯示語言：%s",
+    },
+    language_auto = {
+        en = "follow the game",
+        ja = "ゲームに合わせる",
+        ko = "게임 설정 따르기",
+        ["zh-CN"] = "跟随游戏",
+        ["zh-TW"] = "跟隨遊戲",
+    },
+    language_changed = {
+        en = "Mod language: %s. Restart the game to apply it to every mod.",
+        ja = "Mod の表示言語を %s にしました。すべての Mod に反映するにはゲームを再起動してください。",
+        ko = "모드 표시 언어를 %s(으)로 설정했습니다. 모든 모드에 적용하려면 게임을 다시 시작하세요.",
+        ["zh-CN"] = "Mod 显示语言已设为%s。请重启游戏以应用到所有 Mod。",
+        ["zh-TW"] = "Mod 顯示語言已設為%s。請重新啟動遊戲以套用到所有 Mod。",
+    },
 }
 
 local function tr(key, ...)
     return I18n.Translator(TEXT)(key, ...)
+end
+
+local function languageName(preference)
+    if preference == "auto" then return tr("language_auto") end
+    return I18n.LanguageName(preference)
+end
+
+local function chooseLanguage(panel)
+    local code = I18n.CycleLanguage()
+    if not code then return end
+    local message = tr("language_changed", languageName(code))
+    panel.SetStatus(message)
+    local ui = rawget(_G, "XUiManager")
+    if ui and ui.TipMsg then pcall(ui.TipMsg, message) end
 end
 
 local function plural(count, singularKey, pluralKey)
@@ -90,6 +125,7 @@ function ModList.Reload(panel, mod)
 end
 
 function ModList.Build(panel)
+    panel:AddButton(tr("language", languageName(I18n.LanguagePreference())), function() chooseLanguage(panel) end)
     local ok, catalog = pcall(require, "XAscNet/XAscNetModCatalog")
     if not (ok and type(catalog) == "table") then
         panel:AddText(tr("missing_catalog") .. "\n" .. (ok and "" or tostring(catalog)), nil, 160)

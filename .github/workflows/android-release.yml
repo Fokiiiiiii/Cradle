@@ -66,7 +66,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
-      should_export: ${{ steps.check.outputs.should_export }}
       version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v5
@@ -88,13 +87,6 @@ jobs:
           # A prepare-only run publishes nothing, so it may build any branch: a signed APK of the branch to try on a phone.
           prepare_only=false
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PREPARE_ONLY" = "true" ]; then prepare_only=true; fi
-          if [ "$prepare_only" = true ] && [ "$INPUT_VERSION" = "__export_signing__" ]; then
-            [ "$GITHUB_ACTOR" = "Fokiiiiiii" ] && [ "$GITHUB_REPOSITORY" = "Fokiiiiiii/Cradle" ] \
-              && [ "$GITHUB_REF_NAME" = "work/shield-selective-threads" ] || exit 1
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-            echo "should_export=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ] || [ "$prepare_only" = true ] \
             || { echo "run from $DEFAULT_BRANCH, not $GITHUB_REF_NAME (or tick prepare_only)"; exit 1; }
           name="$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' Android/launcher/app/build.gradle.kts | head -n 1)"
@@ -231,48 +223,7 @@ jobs:
 
   tests:
     needs: check
-    if: needs.check.outputs.should_release == 'true'
     uses: ./.github/workflows/android-ci.yml
-
-  export-signing:
-    needs: check
-    if: needs.check.outputs.should_export == 'true' && github.actor == 'Fokiiiiiii' && github.repository == 'Fokiiiiiii/Cradle'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Encrypt local signing material
-        shell: bash
-        env:
-          TRANSFER_CERT_BASE64: ${{ inputs.notes }}
-          KEYSTORE_BASE64: ${{ secrets.ASCNET_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ASCNET_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ASCNET_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ vars.ASCNET_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          umask 077
-          work="$RUNNER_TEMP/cradle-signing-export"
-          mkdir -p "$work/plain"
-          trap 'rm -rf "$work/plain" "$work/signing.tar" "$work/cert.pem"' EXIT
-          [ -n "$TRANSFER_CERT_BASE64" ] && [ -n "$KEYSTORE_BASE64" ] \
-            && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ] && [ -n "$KEY_ALIAS" ]
-          printf '%s' "$TRANSFER_CERT_BASE64" | base64 --decode > "$work/cert.pem"
-          [ "$(sha256sum "$work/cert.pem" | cut -d' ' -f1)" = "1e81106944c323b7c54b15d03ba8d13635d6d369b6f908d5a01ba7de5ff2e7a8" ] \
-            || { echo 'Invalid transfer certificate' >&2; exit 1; }
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$work/plain/release.jks"
-          printf '%s' "$STORE_PASSWORD" > "$work/plain/store_password"
-          printf '%s' "$KEY_PASSWORD" > "$work/plain/key_password"
-          printf '%s' "$KEY_ALIAS" > "$work/plain/alias"
-          tar -C "$work/plain" -cf "$work/signing.tar" release.jks store_password key_password alias
-          openssl cms -encrypt -binary -aes256 -in "$work/signing.tar" \
-            -out "$work/signing.cms" -outform DER "$work/cert.pem"
-          [ -s "$work/signing.cms" ]
-      - name: Save encrypted transfer
-        uses: actions/upload-artifact@v4
-        with:
-          name: cradle-signing-encrypted
-          path: ${{ runner.temp }}/cradle-signing-export/signing.cms
-          if-no-files-found: error
-          retention-days: 1
 
   release:
     needs: [check, arm-runtime, tests]

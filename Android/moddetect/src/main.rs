@@ -946,20 +946,33 @@ struct Packed {
 
 const MAX_LISTING: u64 = 64 * 1024 * 1024;
 
-/// The files of one APK under `assets/` that have one of `names` as their file name, with their sizes (`unzip -l`: the
-/// first column is the size and the last the name, in Info-ZIP's and Android's unzip alike).
+/// One entry line of `unzip -l`: size, date, time, then the name, which may contain spaces (Info-ZIP's, Android's
+/// ziptool and busybox alike). None for the archive, header, separator and total lines.
+fn listing_entry(line: &str) -> Option<(u64, &str)> {
+    let mut rest = line.trim_start();
+    let mut fields = [""; 3];
+    for field in &mut fields {
+        let end = rest.find(char::is_whitespace)?;
+        *field = &rest[..end];
+        rest = rest[end..].trim_start();
+    }
+    let size = fields[0].parse().ok()?;
+    if !fields[2].contains(':') || rest.is_empty() { return None; }
+    Some((size, rest))
+}
+
+/// The files of one APK under `assets/` that have one of `names` as their file name, with their sizes. A path with a
+/// glob character is left out: `unzip -p` takes its argument as a pattern and could extract another file.
 fn apk_files(apk: &Path, names: &HashSet<&str>) -> Result<Vec<(String, Packed)>> {
     let mut listing = Vec::new();
     let (_, complete) = unzip_into(&["-l"], apk, None, &mut listing, MAX_LISTING)?;
     if !complete { bail!("the file list of {} is too large", apk.display()); }
     let mut found = Vec::new();
     for line in String::from_utf8_lossy(&listing).lines() {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        if fields.len() < 4 { continue; }
-        let (Ok(size), Some(path)) = (fields[0].parse::<u64>(), fields.last()) else { continue };
+        let Some((size, path)) = listing_entry(line) else { continue };
         let Some(name) = path.strip_prefix("assets/").and_then(|rest| rest.rsplit('/').next()) else { continue };
-        if names.contains(name) && !path.split('/').any(|part| part == "..") {
-            found.push((name.to_owned(), Packed { apk: apk.to_path_buf(), entry: (*path).to_owned(), size }));
+        if names.contains(name) && !path.split('/').any(|part| part == "..") && !path.contains(['*', '?', '[', ']', '\\']) {
+            found.push((name.to_owned(), Packed { apk: apk.to_path_buf(), entry: path.to_owned(), size }));
         }
     }
     Ok(found)
@@ -2217,6 +2230,32 @@ mod tests {
                 Err(_) => {}
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn unzip_listings_of_every_format_are_read_with_names_that_have_spaces() -> Result<()> {
+        // Info-ZIP / busybox (MM-DD-YYYY) and Android's ziptool (YYYY-MM-DD).
+        let info_zip = "Archive:  /data/app/x/base.apk\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n\
+            1234  12-19-2026 10:00   assets/resource/matrix/abc.uab\n\
+              77  12-19-2026 10:00   assets/my dir/sub dir/a b.uab\n\
+        ---------                     -------\n     1311                     2 files\n";
+        let ziptool = "Archive:  base.apk\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n\
+             1234  2026-12-19 10:00   assets/resource/matrix/abc.uab\n---------                     -------\n\
+             1234                     1 file\n";
+        let read = |text: &str| text.lines().filter_map(listing_entry).map(|(size, name)| (size, name.to_owned())).collect::<Vec<_>>();
+        assert_eq!(read(info_zip), [(1234, "assets/resource/matrix/abc.uab".to_owned()), (77, "assets/my dir/sub dir/a b.uab".to_owned())]);
+        assert_eq!(read(ziptool), [(1234, "assets/resource/matrix/abc.uab".to_owned())]);
+        if !have_zip_tools() { eprintln!("unzip or python3 missing; skipped"); return Ok(()); }
+        // A bundle under a folder with a space is found and staged; a path with a glob character is never extracted.
+        let (game, lua, _) = packaged_game();
+        let base = apk(&game.0, "base.apk", &[(&format!("assets/game data/matrix/{LUA}"), &lua), (&format!("assets/[x]/{OTHER2}"), b"x")]);
+        let names: HashSet<&str> = [LUA, OTHER2].into_iter().collect();
+        let found = apk_files(&base, &names)?;
+        assert_eq!(found.iter().map(|(_, packed)| packed.entry.as_str()).collect::<Vec<_>>(), [format!("assets/game data/matrix/{LUA}")]);
+        let staged = game.0.join("staged.uab");
+        backup_action(&game.0, LUA, "--stage-original", Some(&staged), &[base])?;
+        assert_eq!(fs::read(&staged)?, lua);
         Ok(())
     }
 }

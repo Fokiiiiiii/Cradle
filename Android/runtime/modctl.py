@@ -447,13 +447,14 @@ def install_bundle_script(package_name: str, bundle_name: str, *, source: str | 
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
         f"rm -f '{rollback}'; trap - EXIT; "
     )
-    # The folder has no file: the marker is written first, and a failure before the end takes both away again.
+    # The folder has no file: the marker is written first, and a failure before the end takes both away again. The trap
+    # is set only once the marker is written: a --mark-absent refused because a file appeared must not remove that file.
     add = (
         f"echo \"{DIAG}install: {bundle_name} is not in the game folder (original only inside the game app); "
         "adding the MOD build with an absent marker\"; "
+        f"'{DETECTOR_EXECUTABLE}' --mark-absent '{root}' '{bundle_name}'; "
         f"trap \"code=\\$?; rm -f '{temporary}'; "
         f"if [ \\$code -ne 0 ]; then rm -f '{target}' '{marker}'; fi; exit \\$code\" EXIT; "
-        f"'{DETECTOR_EXECUTABLE}' --mark-absent '{root}' '{bundle_name}'; "
         + classic_check
         + f"mv -f '{temporary}' '{target}'; "
         f"'{DETECTOR_EXECUTABLE}' --record '{root}' '{cache}' '{bundle_name}'; "
@@ -1026,7 +1027,9 @@ def main() -> int:
         if args.command == "remove":
             partner = connected_client(args.rish, args.verified)
             if args.bundle:
-                compatible = preload_mod_source(partner, args.package, args.bundle)
+                # In-package: the folder has no file to put an original back into; only a MOD build with an absent marker
+                # can be there, and remove_bundle_script removes it.
+                compatible = None if args.in_package else preload_mod_source(partner, args.package, args.bundle)
                 if compatible:
                     base, matrix = compatible
                     staged = stage_preload_mod_source(partner, args.package, base, matrix)

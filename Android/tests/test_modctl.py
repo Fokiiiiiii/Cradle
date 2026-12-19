@@ -1398,7 +1398,8 @@ set -eu
 action=$1; root=${2:-}; name=${3:-}; file=$root/$name; marker=$file.ascnet-absent
 case "$action" in
 --entry-size) echo 8 ;;
---mark-absent) if [ -e "$file" ]; then echo 'moddetect: the game folder already has it' >&2; exit 1; fi
+--mark-absent) if [ -n "${APPEAR:-}" ]; then printf original > "$file"; fi
+    if [ -e "$file" ]; then echo 'moddetect: the game folder already has it' >&2; exit 1; fi
     printf 'cradle-absent 1\\n' > "$marker" ;;
 --record) if [ -n "${FAIL_RECORD:-}" ]; then echo 'moddetect: record failed' >&2; exit 1; fi ;;
 --prepare-backup) if [ -e "$marker" ] && [ ! -f "$file.ascnet-backup" ]; then :; elif [ ! -f "$file.ascnet-backup" ]; then cp "$file" "$file.ascnet-backup"; fi ;;
@@ -1566,6 +1567,29 @@ class InPackageRouteTests(unittest.TestCase):
             self.assertEqual(28, result.returncode, result.stderr)
             self.assertRegex(result.stderr, r"No space left for MODs: free up at least [0-9]+ MB")
         self.assertEqual(["index"], sorted(p.name for p in self.matrix.iterdir()))
+
+    def test_a_refused_marker_leaves_a_file_that_appeared_meanwhile(self):
+        self.ok(stage_bundle_script(PACKAGE, BUNDLE, in_package=True))
+        self.build()
+        # The game put its file there after the install looked: --mark-absent refuses, and that file must stay.
+        result = self.sh(install_bundle_script(PACKAGE, BUNDLE, in_package=True), APPEAR="1")
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("original", self.target.read_text())
+        self.assertFalse(self.marker.exists())
+        self.assertEqual([], self.leftovers())
+
+    def test_an_in_package_remove_never_puts_a_preload_original_in(self):
+        partner = Mock()
+        argv = ["modctl", "--rish", "rish", "--verified", "remove", "--package", PACKAGE, "--bundle", BUNDLE, "--in-package"]
+        with patch.object(modctl, "connected_client", return_value=partner), \
+                patch.object(modctl, "preload_mod_source", return_value=(Path("/preload") / BUNDLE, "a" * 40)) as preload, \
+                patch.object(modctl, "stage_preload_mod_source") as staged, patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, modctl.main())
+        preload.assert_not_called()
+        staged.assert_not_called()
+        script = partner.run.call_args[0][0]
+        self.assertEqual(remove_bundle_script(PACKAGE, BUNDLE, in_package=True), script)
 
     def test_the_in_package_answer_is_parsed_only_when_allowed(self):
         self.assertEqual((BUNDLE, True), modctl.detected(f"CRADLE_DIAG x\nin-package {BUNDLE}\n", allow_in_package=True))

@@ -152,6 +152,8 @@
 - PID 24848 の条件付き LLDB 計測中にユーザーからクライアントのフリーズ報告。LLDB で `process detach` を実行後、`pidof` は同 PID、`/proc/24848/status` は `TracerPid: 0` と `State: S (sleeping)`、前面 activity はゲーム `MainActivity`。ptrace 停止は解除されプロセスは生存している。画面のタッチ応答は目視確認していないため、UI が復帰したかは未確認。
 
 - 2026-12-20 02:41:57 の tombstone_13 は PID 30785 / TID 31086 `UnityGfxDeviceW`、process uptime 468秒、`SIGSEGV/SI_TKILL`。PC `0x003f5f390e57bcf0` は maps 上で未解決、backtrace は `eglSubDriverAndroid.so`、Adreno `libGLESv2_adreno.so`、`libunity.so`、および `libgui.so+0xbcd20`（`BLASTBufferQueue::makeTransactionCallbackThunk()::$_0::__clone`）を通る。CrashSight が再送した終了シグナルの tombstone で、一次 fault PC/原因関数は示さない。
+- 2026-12-20 の PID 7029 では、ゲーム画面後に VM dispatcher `sub_1e622c` 入口で停止し、context `0xb400007b7bcef8f0`、guest base `0x7dcab5d000`、guest PC `0x120`、初期 r0=`1` を取得。context+0 の hardware write watchpoint と、通常値/実マップ内 pointer を自動再開する LLDB host-side stop hook を設定した。加えて `sub_1f59c4` の非canonical高値と `sub_1f2b30` の異常offsetに条件付き breakpoint を設定し、通常 SIGSEGV/SIGBUS はアプリへ通し SIGTRAP は停止する。ゲーム/APK のソースや binary は変更していない。監視継続中。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

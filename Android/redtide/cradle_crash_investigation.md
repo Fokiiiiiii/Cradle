@@ -52,6 +52,10 @@
 - 候補 shield SHA-256 `9800756d2e4bf654d0d8d0f7562759ecbaa7d3bcbb4e28d264cdc2ea38d69b5b` をランチャーで再署名して更新。23:47:27 起動の PID 21979 で VM 追跡とローカルへの URL 書き換えログを確認した。
 - これは公開順序の競合の修正。以前の約5分クラッシュとの因果関係と15分の実動作は未検証。SIGTRAP の発生 PC も未取得。
 
+- 2026-12-19 23:47:27 起動の PID 21979 は23:52:10に CrashSight が SIGSEGV を捕捉し、23:52:12に終了（約4分45秒）。記録された最終シグナルは UnityGfxDeviceW の SI_TKILL で、先行する SIGSEGV の PC は未取得。ポインタ表は起動270秒時点で index=2、changed=0。
+- したがって pthread_create の公開順序修正単独では15分動作に達していない。SIGTRAP の発生 PC と最初のメモリ破損箇所は未特定。
+- 実機の package flags には DEBUGGABLE がない。非 root 端末での attach 条件に影響するため、再署名の際は debug 設定を実測する。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

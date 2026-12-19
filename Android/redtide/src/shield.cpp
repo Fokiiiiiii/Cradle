@@ -60,6 +60,68 @@ static std::atomic<int> g_ab_vm{1};
 static std::atomic<int> g_ab_f6{1};
 static std::atomic<int> g_ab_nop{2};
 static std::atomic<int> g_ab_block_tkill{0};
+static std::atomic<int> g_ab_quarantine{0};
+static std::atomic<uintptr_t> g_anogs_orig_base{0};
+static std::atomic<void*> g_orig_anogs_4b080c{nullptr};
+static std::atomic<void*> g_orig_anogs_4b03c0{nullptr};
+static std::atomic<unsigned> g_anogs_probe_4b080c_cnt{0};
+static std::atomic<unsigned> g_anogs_probe_4b03c0_cnt{0};
+
+using anogs_probe_fn = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+
+static int anogs_orig_phdr_cb(struct dl_phdr_info* info, size_t, void*) {
+    if (info->dlpi_name && strstr(info->dlpi_name, "libanogs_orig.so")) {
+        g_anogs_orig_base.store(static_cast<uintptr_t>(info->dlpi_addr), std::memory_order_release);
+        return 1;
+    }
+    return 0;
+}
+
+static uintptr_t hook_anogs_4b080c(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) {
+    if (g_anogs_probe_4b080c_cnt.fetch_add(1, std::memory_order_relaxed) < 64) {
+        const uintptr_t lr = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+        const uintptr_t base = g_anogs_orig_base.load(std::memory_order_acquire);
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield",
+                            "ANOGS_PROBE 0x4b080c tid=%d lr_rva=0x%lx a0=0x%lx a1=0x%lx",
+                            gettid(), static_cast<unsigned long>(lr - base),
+                            static_cast<unsigned long>(a0), static_cast<unsigned long>(a1));
+    }
+    auto orig = reinterpret_cast<anogs_probe_fn>(g_orig_anogs_4b080c.load(std::memory_order_acquire));
+    return orig ? orig(a0, a1, a2, a3) : 0;
+}
+
+static uintptr_t hook_anogs_4b03c0(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) {
+    if (g_anogs_probe_4b03c0_cnt.fetch_add(1, std::memory_order_relaxed) < 64) {
+        const uintptr_t lr = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+        const uintptr_t base = g_anogs_orig_base.load(std::memory_order_acquire);
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield",
+                            "ANOGS_PROBE 0x4b03c0 tid=%d lr_rva=0x%lx a0=0x%lx a1=0x%lx",
+                            gettid(), static_cast<unsigned long>(lr - base),
+                            static_cast<unsigned long>(a0), static_cast<unsigned long>(a1));
+    }
+    auto orig = reinterpret_cast<anogs_probe_fn>(g_orig_anogs_4b03c0.load(std::memory_order_acquire));
+    return orig ? orig(a0, a1, a2, a3) : 0;
+}
+
+static void install_anogs_probe_hooks() {
+    dl_iterate_phdr(anogs_orig_phdr_cb, nullptr);
+    const uintptr_t base = g_anogs_orig_base.load(std::memory_order_acquire);
+    if (!base) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "ANOGS_PROBE libanogs_orig base not found");
+        return;
+    }
+    void* orig1 = nullptr;
+    const bool ok1 = redtide::install_inline_hook(reinterpret_cast<void*>(base + 0x4b080c),
+                                                  reinterpret_cast<void*>(hook_anogs_4b080c), &orig1);
+    if (ok1) g_orig_anogs_4b080c.store(orig1, std::memory_order_release);
+    void* orig2 = nullptr;
+    const bool ok2 = redtide::install_inline_hook(reinterpret_cast<void*>(base + 0x4b03c0),
+                                                  reinterpret_cast<void*>(hook_anogs_4b03c0), &orig2);
+    if (ok2) g_orig_anogs_4b03c0.store(orig2, std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                        "ANOGS_PROBE installed base=0x%lx 0x4b080c=%d 0x4b03c0=%d",
+                        static_cast<unsigned long>(base), ok1 ? 1 : 0, ok2 ? 1 : 0);
+}
 static std::atomic<void*> g_orig_tgkill{nullptr};
 static std::atomic<void*> g_orig_tkill{nullptr};
 static std::atomic<void*> g_orig_pthread_kill{nullptr};
@@ -127,7 +189,7 @@ static void fault_handler(int sig, siginfo_t* info, void* ucontext_raw) {
     // process die, by rewriting the signal context to resume at pthread_exit(NULL). The main
     // thread is excluded and still goes through the normal chain/SIG_DFL path below, since
     // killing it would leave the process in an unknown state anyway.
-    if (gettid() != getpid()) {
+    if (g_ab_quarantine.load(std::memory_order_acquire) != 0 && gettid() != getpid()) {
         __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
                             "QUARANTINE killing tid=%d in place of process", gettid());
         uc->uc_mcontext.pc = reinterpret_cast<unsigned long>(pthread_exit);
@@ -282,7 +344,7 @@ static void describe_fault_address(uintptr_t addr) {
 static void install_fault_trap() {
     struct sigaction sa{};
     sa.sa_sigaction = fault_handler;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, nullptr);
     sigaction(SIGBUS, &sa, nullptr);
@@ -332,28 +394,22 @@ static int read_prop_int(const char* name, int fallback) {
 static int phdr_cb(struct dl_phdr_info* info, size_t, void*);
 static const uint8_t* find_bytes(const uint8_t* hay, size_t hay_len, const uint8_t* needle, size_t needle_len);
 
-static uint8_t* find_anort_fault_initializer() {
-    if (!g_anort_base) return nullptr;
+static uint32_t* find_anort_fault_initializer() {
+    if (!g_anort_base || g_anort_size < 8 * sizeof(uint32_t)) return nullptr;
     const auto* code = reinterpret_cast<const uint32_t*>(g_anort_base);
-    size_t words = (g_anort_size > 0 ? g_anort_size : 0x150000) / sizeof(uint32_t);
-    static constexpr uint32_t mmap_setup[] = {
-        0x52820001u, // mov w1, #0x1000
-        0x528000e2u, // mov w2, #7
-        0x52800443u, // mov w3, #0x22
-        0x12800004u, // mov w4, #-1
-        0xaa1f03e5u, // mov x5, xzr
-    };
-    for (size_t i = 0; i + sizeof(mmap_setup) / sizeof(mmap_setup[0]) < words; ++i) {
-        if (memcmp(code + i, mmap_setup, sizeof(mmap_setup)) != 0) continue;
-        size_t begin = i > 0x800 ? i - 0x800 : 0;
-        for (size_t candidate = i; candidate >= begin; --candidate) {
-            if (code[candidate] == 0xa9bc7bfdu) {
-                return reinterpret_cast<uint8_t*>(const_cast<uint32_t*>(code + candidate));
-            }
-            if (candidate == 0) break;
-        }
+    const size_t words = g_anort_size / sizeof(uint32_t);
+    uint32_t* match = nullptr;
+    for (size_t i = 0; i + 8 <= words; ++i) {
+        if (code[i] != 0x528010c0u ||                       // mov w0, #134 (rt_sigaction)
+            code[i + 2] != 0xaa1f03e3u ||                  // mov x3, xzr
+            code[i + 3] != 0x52800104u ||                  // mov w4, #8
+            code[i + 5] != 0xf90003e8u ||                  // str x8, [sp]
+            (code[i + 6] & 0xfffffc1fu) != 0xd63f0000u || // blr xN
+            (code[i + 7] & 0xff00001fu) != 0x35000000u) continue; // cbnz w0
+        if (match) return nullptr;
+        match = const_cast<uint32_t*>(code + i + 6);
     }
-    return nullptr;
+    return match;
 }
 
 static bool patch_anort_fault_initializer() {
@@ -363,7 +419,7 @@ static bool patch_anort_fault_initializer() {
     if (!target) {
         if (!g_anort_fault_search_logged) {
             g_anort_fault_search_logged = 1;
-            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort fault initializer pattern not found");
+            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal registration call missing or ambiguous");
         }
         return false;
     }
@@ -371,17 +427,16 @@ static bool patch_anort_fault_initializer() {
     if (page_size <= 0) page_size = 4096;
     uintptr_t page = reinterpret_cast<uintptr_t>(target) & ~(static_cast<uintptr_t>(page_size) - 1U);
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort fault initializer");
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort signal registration call");
         return false;
     }
-    static constexpr uint32_t patch[] = {0x52800000u, 0xd65f03c0u};
-    memcpy(target, patch, sizeof(patch));
-    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + sizeof(patch)));
+    __atomic_store_n(target, 0x52800000u, __ATOMIC_RELEASE); // mov w0, #0; keep initialization and cleanup
+    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + 1));
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_EXEC) != 0) {
         __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort patch page could not be restored RX");
     }
     g_anort_fault_patched = 1;
-    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "patched libanort fault initializer rva=0x%lx",
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "skipped libanort signal registration call rva=0x%lx",
                         static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - g_anort_base));
     return true;
 }
@@ -644,18 +699,63 @@ static void* watch_thread(void*) {
                     uint64_t c = *reinterpret_cast<const uint64_t*>(g_anort_base + g_c_off);
                     uint64_t orig = enc0 ^ calc_mask(c, sl0[8]);
                     if (orig > 0x10000 && calc_cksum(orig) == sl0[9]) {
+                        if (read_prop_int("debug.redtide.probe_fb0", 0) != 0) {
+                            uint8_t valid = 0;
+                            uint8_t same = 0;
+                            for (unsigned s = 0; s < 8; ++s) {
+                                const uint8_t* slot = reinterpret_cast<const uint8_t*>(fb0 + s * 10);
+                                uint64_t encoded = 0;
+                                memcpy(&encoded, slot, sizeof(encoded));
+                                const uint64_t decoded = encoded ^ calc_mask(c, slot[8]);
+                                if (encoded && decoded > 0x10000 && calc_cksum(decoded) == slot[9]) valid |= 1U << s;
+                                if (decoded == orig) same |= 1U << s;
+                            }
+                            __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                                "FB0_PROBE before index=%llu valid=0x%02x same=0x%02x selected=0x%llx",
+                                static_cast<unsigned long long>(idx), valid, same,
+                                static_cast<unsigned long long>(orig));
+                        }
                         g_raw_sys = reinterpret_cast<sys_fn>(orig);
                         uint64_t target = reinterpret_cast<uint64_t>(&my_syscall);
                         uint8_t ck = calc_cksum(target);
-                        for (int s = 0; s < 8; ++s) {
-                            uint8_t* sl = reinterpret_cast<uint8_t*>(fb0 + s * 10);
-                            uint64_t enc = target ^ calc_mask(c, sl[8]);
-                            memcpy(sl, &enc, 8);
-                            sl[9] = ck;
-                        }
+                        uint64_t enc = target ^ calc_mask(c, sl0[8]);
+                        memcpy(sl0, &enc, sizeof(enc));
+                        sl0[9] = ck;
                         g_patched = 1;
                         __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "patched fb0=0x%lx c=0x%lx",
                             (unsigned long)g_fb0_off, (unsigned long)g_c_off);
+                        if (read_prop_int("debug.redtide.probe_fb0", 0) != 0) {
+                            uint8_t expected[80];
+                            memcpy(expected, reinterpret_cast<const void*>(fb0), sizeof(expected));
+                            unsigned seen = 1U << idx;
+                            bool changed = false;
+                            for (unsigned tick = 1; tick <= 9000; ++tick) {
+                                usleep(100000);
+                                const uintptr_t current = *reinterpret_cast<volatile uintptr_t*>(g_anort_base + g_fb0_off);
+                                if (current != fb0) {
+                                    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                        "FB0_PROBE table_changed old=0x%lx new=0x%lx",
+                                        static_cast<unsigned long>(fb0), static_cast<unsigned long>(current));
+                                    break;
+                                }
+                                const unsigned selected = *reinterpret_cast<volatile uint64_t*>(fb0 + 0x50) & 7U;
+                                if ((seen & (1U << selected)) == 0) {
+                                    seen |= 1U << selected;
+                                    __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                                        "FB0_PROBE new_index=%u seen=0x%02x", selected, seen);
+                                }
+                                if (!changed && memcmp(expected, reinterpret_cast<const void*>(fb0), sizeof(expected)) != 0) {
+                                    changed = true;
+                                    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                        "FB0_PROBE slot_changed index=%u seen=0x%02x", selected, seen);
+                                }
+                                if (tick % 300 == 0) {
+                                    __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                                        "FB0_PROBE heartbeat seconds=%u index=%u seen=0x%02x changed=%d",
+                                        tick / 10, selected, seen, changed ? 1 : 0);
+                                }
+                            }
+                        }
                         break;
                     }
                 }
@@ -728,22 +828,29 @@ static void* load_diagnostic_gadget_thread(void*) {
 }  // namespace
 
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
-    install_fault_trap();
-    install_alloc_tracking();
+    if (read_prop_int("debug.redtide.first_fault", 0) != 0) install_fault_trap();
     const int ab_sig = read_prop_int("debug.redtide.sig", 1);
     const int ab_vm = read_prop_int("debug.redtide.vm", 1);
     const int ab_f6 = read_prop_int("debug.redtide.f6", 1);
     const int ab_nop = read_prop_int("debug.redtide.nop", 2);
     const int ab_frida = read_prop_int("debug.redtide.frida", 0);
     const int ab_block_tkill = read_prop_int("debug.redtide.block_tkill", 0);
+    // Off by default: inline-patching malloc/free/calloc/realloc races with any thread
+    // already running inside them (e.g. ART's JIT thread pool), and its diagnostic
+    // payoff (FAULT_ADDR_OWNER) has observed almost nothing in practice. Opt in only
+    // for a dedicated investigation.
+    const int ab_alloc = read_prop_int("debug.redtide.alloc", 0);
+    const int ab_quarantine = read_prop_int("debug.redtide.quarantine", 0);
+    if (ab_alloc != 0) install_alloc_tracking();
+    g_ab_quarantine.store(ab_quarantine, std::memory_order_release);
     g_ab_sig.store(ab_sig, std::memory_order_release);
     g_ab_vm.store(ab_vm, std::memory_order_release);
     g_ab_f6.store(ab_f6, std::memory_order_release);
     g_ab_nop.store(ab_nop, std::memory_order_release);
     g_ab_block_tkill.store(ab_block_tkill, std::memory_order_release);
     __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
-                        "1.6.4 A/B config sig=%d vm=%d f6=%d nop=%d frida=%d block_tkill=%d",
-                        ab_sig, ab_vm, ab_f6, ab_nop, ab_frida, ab_block_tkill);
+                        "1.6.4 A/B config sig=%d vm=%d f6=%d nop=%d frida=%d block_tkill=%d alloc=%d",
+                        ab_sig, ab_vm, ab_f6, ab_nop, ab_frida, ab_block_tkill, ab_alloc);
     if (void* fn = dlsym(RTLD_DEFAULT, "tgkill")) {
         void* orig = nullptr;
         if (redtide::install_inline_hook(fn, reinterpret_cast<void*>(hook_tgkill), &orig)) {
@@ -780,6 +887,9 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
         if (started == 0) pthread_detach(fth);
     }
     void* h = load_orig();
+    if (h && read_prop_int("debug.redtide.probe_anogs", 0) != 0) {
+        install_anogs_probe_hooks();
+    }
     if (!h) return JNI_VERSION_1_6;
     auto fn = reinterpret_cast<jint (*)(JavaVM*, void*)>(dlsym(h, "JNI_OnLoad"));
     return fn ? fn(vm, reserved) : JNI_VERSION_1_6;

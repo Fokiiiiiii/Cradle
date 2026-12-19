@@ -37,6 +37,14 @@
 - `+0xe2d30` を単に NOP にすると直前の `w0=0x86` が残り、`+0xe2d34` の `cbnz` が失敗経路へ進む。成功値 `0` を書く命令が必要。
 - `VM` 入口 `+0x137f30` の先 `+0x137cc0` は初期化・間接呼出し・作業領域の解放を含む。初回 sleep で永久停止すると cleanup も走らない。`de92c` worker の下流には mutex を使う処理があるが、観測された `destroying mutex with owner` と同一 mutex かは未確認。
 
+- 2026-12-19 23:19:44 JST、関数全体の早期 return を1命令パッチへ変更した候補（shield SHA-256 `6b2cdd82dedc8ed43463a8d8ebf40e29a0715c0814e65e60110b447cd298d239`）を Cradle ランチャーで再署名・更新。端末のインストール済み `libanogs.so` のハッシュ一致を確認した。PID 16077 のログで `skipped libanort signal registration call rva=0xe2d30`、`vm=1 f6=0 nop=4`、ローカル URL hook を確認。15分試験中。
+
+## VM / de92c の追加静的調査
+
+- VM worker の経路は `+0x137f30 → +0x137cc0 → +0x137804 → +0x1378a0 → +0x137984`。`+0x1379e8` の間接呼出しが `vm_main.img` / `vm_hb.img` 由来の処理を実行する。opcode表 `+0x164b00` は `+0x1411dc` を指し、VM状態番号に応じた syscall 経路がある。12秒時点の SIGSEGV に対応する opcode は未特定。
+- `de92c` の報告呼出し `+0xdebdc` / `+0xdec8c` は `sub_df7b0 → sub_1472c8` に至る。後者は同じオブジェクトの `+0x50` mutex を lock し、別 worker を開始する。破棄関数 `+0x147244` は同じ mutex を destroy する。過去の `destroying mutex with owner` と整合するが、実測した mutex と同一かは未確認。
+- `+0x120d20` / `+0x120e18` の整合性失敗分岐は `kill(getpid(), 9)`、つまり SIGKILL。観測した SIGSEGV の直接経路とみなさない。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

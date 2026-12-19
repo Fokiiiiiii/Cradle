@@ -143,6 +143,8 @@
 - PID 15254 の同じ watchpoint は、通常の r0 更新（値 `0x436d0`、`0x43480`）の後に、r0 が `0x7dcaba0480` から `0x4a2f037b1b1200a4` へ変わる書込みを捕捉した。`0x7dcaba0480` は guest buffer `0x7dcab5d000` の offset `0x43480` に当たり、`/proc/15254/maps` では guest buffer が `0x7dcab5d000–0x7dcaba1000`。新しい値はその領域外。
 - 更新直後の PC `libanogs_orig.so+0x1f59c8` は1命令前の `+0x1f59c4: str x1,[x0]` の次。静的疑似コードの `sub_1f59c4(a0,a1)` は `*a0=a1` なので、これは r0 へ値を格納する末端 helper と特定できた。停止時は `x0=context=0xb400007b7bcf2860`、`x1=0x4a2f037b1b1200a4`、guest PC `context+0x108=0x295d8`、guest buffer `context+0x178=0x7dcab5d000`。LR は `libanogs_orig.so+0x1f5238` で、その直前 `+0x1f5234` は `blr x1`。戻り先までは確認できたが、値を作った上流 opcode/関数はまだ未特定。
 - PID 15254 はその後 LLDB 接続が lost connection となり、`pidof` でプロセスが消えた。今回分の crash buffer/tombstone は取得できず、最終終了シグナルと `SIGTRAP` PC は不明。LLDB 接続中の試行は15分安定性の証明に使わない。
+- 再試行 PID 19890 はゲーム画面表示後に LLDB 接続。`libanogs_orig.so` runtime base `0x7a73c15000` を maps で確認し、`+0x1f59c4` で `x1` が非canonicalな高値の場合だけ停止する条件付き hardware breakpoint と、`+0x1f2b30` の異常オフセット停止を設定。SIGSEGV/SIGBUS/SIGQUIT はアプリへ通し、SIGTRAP は停止対象。現時点では両 breakpoint と SIGTRAP は未発火、観察継続中。
+- `sub_1e622c` の静的解析では handler table は context+0x190 が指す root の `+0x68`、guest PC `pc` の entry は `table + (pc >> 2) * 8`。次の異常値停止時に context+0x108/+0x178/+0x190 と handler entry を読めば、`sub_1f59c4` に値を渡した上流 handler の関数 RVA を照合できる。
 
 ## Git とデータ
 

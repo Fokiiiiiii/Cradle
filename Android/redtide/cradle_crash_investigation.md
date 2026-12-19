@@ -122,6 +122,8 @@
 - 実機の `/system/lib64/libgui.so` は SHA-256 `1966d9314faff063564ae8e40c30c1693c6695f0a3f2b4aee3d56c47b57a9cf1`、Build ID `c66195916e207db5e98526c43954aec8`。
 - 一次 PC `+0xc5b1c` は `android::ConsumerBase::onFrameAvailable(android::BufferItem const&)` の `ldr x8,[x8]`。直前に `x0` へ保存 listener を読み、listener の vtable を読み込んでいる。
 - `+0xc61e0` は `android::ConsumerBase::setFrameAvailableListener(android::wp<...> const&)`。mutex を取得し、weak listener の実体と weakref を `ConsumerBase+0x58/+0x60` に交換してから unlock する。Kuna の relocation xref は `+0x1827e0`。直接の静的 caller は解決できず、vtable/動的経路。
+- `setFrameAvailableListener` の PLT は `+0x159088`。実機と同じ Build ID の `libgui.so` では、直接 BL 呼出しが `+0xb3c1c` と `+0xb47fc` にあり、両方とも `BLASTBufferQueue` constructor（C2/C1）から自身を weak listener として登録する。正常時に読んだ vtable `0x7dc0d9fe20` は libgui base `0x7dc0c3b000` + vtable `0x164e08` + ABI offset `0x18` と一致した。
+- 先の監視対象 listener `0xb400007c4bceffe0` と過去の fatal 時 listener `0xb400007c4bcf2000` は `0x2020` 離れた別オブジェクト。前回の watchpoint が発火しなかった理由と整合する。破損が write/UAF のどちらか、fatal 時に同じ種類の queue だったかは未確定。
 - 次の実測では setter 到達時に `ConsumerBase` と listener 実体を記録し、listener 先頭8byteへの hardware watchpoint を設定して、vtable を壊した書込み元 PC を取得する。PC固定フックは追加しない。
 - LLDB にローカル `libgui.so` を `target modules add` した操作はデバッガ自体がクラッシュした。動的ロードベースへ直接ブレークポイントを置く方式へ切り替える。
 
@@ -133,6 +135,13 @@
 - 監視はこの1インスタンスへの CPU 書込みが対象。別 listener、破棄後の再利用、DMA、既に起きた破損は検出できない。デバッガ接続と停止は動作タイミングに影響し得る。
 
 - hardware watchpoint 設定後の実行では LLDB が明示的な watchpoint write stop を返さず、ゲームは後に終了した。従って、この試行では listener 先頭の書き込み元は特定できていない。watchpoint 作成直後の表示値をヒットと取り違えない。
+## VM レジスタ0の動的追跡（2026-12-20）
+
+- PID 12756 の前面実行に LLDB を接続し、JIT 領域で fault address=0 の SIGSEGV を通過させた後、最初の非 JIT fault を捕捉した。プロセス uptime は329秒、TID 12799（Thread-125）。runtime PC `0x7a76032b30` は maps 基準 `0x7a75e40000 + 0x1f2b30` と一致し、`libanogs_orig.so+0x1f2b30` の `strb w3,[x8,x20]` だった。fault address は `0xf7549885d2a6e740`。
+- 停止時の `x0=0x15018008`、context `x19=x1=0xb400007b7bcea2b0`、`x8=0x7dcab5d000`、`x9=0xf754980807f116e0`、`x20=0xf754980807f11740`。context の `+0x108=0x69dc` と `+0x178=0x7dcab5d000` から取った命令語は `0x15018008` と一致。VM レジスタ0を base に即値 `0x60` を足した場所へ1byte書こうとしており、異常な base は書込み前に既に存在した。CrashSight が捕捉した後、01:15:02に同じ PID が `SIGSEGV/SI_TKILL` で終了した。
+- PID 15254 はゲーム画面表示後に接続。`sub_1f2a28` 入口で context `0xb400007b7bcf2860` を得て先頭8byte（VM r0）に hardware write watchpoint を設定した。watchpoint が `libanogs_orig.so+0x1eda38` で停止。Kuna の静的疑似コードではこの位置は `sub_1ed9d0`（VM immediate-add）。`x0=0xdd8643e0`、宛先 index `w9=0`、旧値 `0x43670`、書込み予定値 `x10=0x436d0` で、差分 `+0x60` と opcode の即値が一致した。この hit は通常の値更新で、クラッシュ時の不正ポインタ設定元ではない。ハードウェア watchpoint が書込み元 PC を捕捉できることは実証できた。
+- PID 15254 では同じ watchpoint を有効にしたまま観察を継続中。SIGTRAP は今回まだ観測していない。PID 15254 の起動直後 attach では libart/JIT の SIGBUS が続いたが、同じ PID のゲーム画面後の再接続ではこの startup SIGBUS を再現しておらず、attach タイミングの影響と通常時の原因を分けて扱う。LLDB 接続中の試行は15分安定性の証明に使わない。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

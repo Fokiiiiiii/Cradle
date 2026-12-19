@@ -159,6 +159,7 @@
 
 - PID 11342 の初回 VM context `0xb400007b7bcf2410` で、r19（context+`0x98`）への hardware watchpoint を設置。guest PC `0xb008` の命令 `0xc9029293` は dispatch table 上 `sub_1f05c0`（64-bit memory load、宛先 index 19）へ対応し、実測では r19 に `0` を書いた。これは上流候補の動的経路確認だが、異常値 setter ではない。`sub_1f05c0` の出力が非canonical高値の時だけ止める breakpoint も設定し、PID uptime 7分時点まで未発火。
 
+- 2026-12-20 03:16:54 の tombstone_15 は PID 9102 / TID 9166 `Thread-29` の一次 `SIGSEGV/SEGV_MAPERR`、fault addr `0xca4e1f30b3195290`。PC `libanogs_orig.so+0x2f67a8` は size-class `0x30` の custom pool `sub_2f676c` 内 `ldr x8,[x8]`（freelist head の次 node 読込み）。caller `+0x2f6290` は size `0x30` allocation、`+0x1f81ac` は tree node insertion から allocator を呼び、上位は `+0x1f7d00` / `+0x1f5b04` / indirect wrapper `+0x1f5234`。クラッシュ時に freelist pointer が壊れていたことは確定したが、これを書いた関数と VM r19 out-of-range store との因果は未確定。
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

@@ -140,7 +140,9 @@
 - PID 12756 の前面実行に LLDB を接続し、JIT 領域で fault address=0 の SIGSEGV を通過させた後、最初の非 JIT fault を捕捉した。プロセス uptime は329秒、TID 12799（Thread-125）。runtime PC `0x7a76032b30` は maps 基準 `0x7a75e40000 + 0x1f2b30` と一致し、`libanogs_orig.so+0x1f2b30` の `strb w3,[x8,x20]` だった。fault address は `0xf7549885d2a6e740`。
 - 停止時の `x0=0x15018008`、context `x19=x1=0xb400007b7bcea2b0`、`x8=0x7dcab5d000`、`x9=0xf754980807f116e0`、`x20=0xf754980807f11740`。context の `+0x108=0x69dc` と `+0x178=0x7dcab5d000` から取った命令語は `0x15018008` と一致。VM レジスタ0を base に即値 `0x60` を足した場所へ1byte書こうとしており、異常な base は書込み前に既に存在した。CrashSight が捕捉した後、01:15:02に同じ PID が `SIGSEGV/SI_TKILL` で終了した。
 - PID 15254 はゲーム画面表示後に接続。`sub_1f2a28` 入口で context `0xb400007b7bcf2860` を得て先頭8byte（VM r0）に hardware write watchpoint を設定した。watchpoint が `libanogs_orig.so+0x1eda38` で停止。Kuna の静的疑似コードではこの位置は `sub_1ed9d0`（VM immediate-add）。`x0=0xdd8643e0`、宛先 index `w9=0`、旧値 `0x43670`、書込み予定値 `x10=0x436d0` で、差分 `+0x60` と opcode の即値が一致した。この hit は通常の値更新で、クラッシュ時の不正ポインタ設定元ではない。ハードウェア watchpoint が書込み元 PC を捕捉できることは実証できた。
-- PID 15254 では同じ watchpoint を有効にしたまま観察を継続中。SIGTRAP は今回まだ観測していない。PID 15254 の起動直後 attach では libart/JIT の SIGBUS が続いたが、同じ PID のゲーム画面後の再接続ではこの startup SIGBUS を再現しておらず、attach タイミングの影響と通常時の原因を分けて扱う。LLDB 接続中の試行は15分安定性の証明に使わない。
+- PID 15254 の同じ watchpoint は、通常の r0 更新（値 `0x436d0`、`0x43480`）の後に、r0 が `0x7dcaba0480` から `0x4a2f037b1b1200a4` へ変わる書込みを捕捉した。`0x7dcaba0480` は guest buffer `0x7dcab5d000` の offset `0x43480` に当たり、`/proc/15254/maps` では guest buffer が `0x7dcab5d000–0x7dcaba1000`。新しい値はその領域外。
+- 更新直後の PC `libanogs_orig.so+0x1f59c8` は1命令前の `+0x1f59c4: str x1,[x0]` の次。静的疑似コードの `sub_1f59c4(a0,a1)` は `*a0=a1` なので、これは r0 へ値を格納する末端 helper と特定できた。停止時は `x0=context=0xb400007b7bcf2860`、`x1=0x4a2f037b1b1200a4`、guest PC `context+0x108=0x295d8`、guest buffer `context+0x178=0x7dcab5d000`。LR は `libanogs_orig.so+0x1f5238` で、その直前 `+0x1f5234` は `blr x1`。戻り先までは確認できたが、値を作った上流 opcode/関数はまだ未特定。
+- PID 15254 はその後 LLDB 接続が lost connection となり、`pidof` でプロセスが消えた。今回分の crash buffer/tombstone は取得できず、最終終了シグナルと `SIGTRAP` PC は不明。LLDB 接続中の試行は15分安定性の証明に使わない。
 
 ## Git とデータ
 

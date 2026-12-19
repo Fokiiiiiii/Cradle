@@ -125,6 +125,13 @@
 - 次の実測では setter 到達時に `ConsumerBase` と listener 実体を記録し、listener 先頭8byteへの hardware watchpoint を設定して、vtable を壊した書込み元 PC を取得する。PC固定フックは追加しない。
 - LLDB にローカル `libgui.so` を `target modules add` した操作はデバッガ自体がクラッシュした。動的ロードベースへ直接ブレークポイントを置く方式へ切り替える。
 
+## FrameAvailableListener の hardware watchpoint（2026-12-20）
+
+- PID 8181 の `/proc/8181/maps` と、端末と同じ Build ID `c66195916e207db5e98526c43954aec8` の `libgui.so` の動的シンボルから `ConsumerBase::onFrameAvailable` を実行時に解決し、hardware breakpoint で停止した。
+- その時の `ConsumerBase` は `0xb400007b2bc237d0`、`+0x58` の listener は `0xb400007c4bceffe0`。listener 先頭の値 `0x0000007dc0d9fe20` は、今回問題になっている無効値とは異なる。これが後でクラッシュする listener と同一かは未確認。
+- listener 先頭8バイトに書込み hardware watchpoint 1 を設定し、実行を再開した。LLDB は4本の hardware watchpoint をサポートすると報告。作成時に表示した `new value` は初期値表示であり、後続の書込み捕捉とは扱わない。
+- 監視はこの1インスタンスへの CPU 書込みが対象。別 listener、破棄後の再利用、DMA、既に起きた破損は検出できない。デバッガ接続と停止は動作タイミングに影響し得る。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

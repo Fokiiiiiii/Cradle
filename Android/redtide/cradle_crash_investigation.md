@@ -132,6 +132,7 @@
 - listener 先頭8バイトに書込み hardware watchpoint 1 を設定し、実行を再開した。LLDB は4本の hardware watchpoint をサポートすると報告。作成時に表示した `new value` は初期値表示であり、後続の書込み捕捉とは扱わない。
 - 監視はこの1インスタンスへの CPU 書込みが対象。別 listener、破棄後の再利用、DMA、既に起きた破損は検出できない。デバッガ接続と停止は動作タイミングに影響し得る。
 
+- hardware watchpoint 設定後の実行では LLDB が明示的な watchpoint write stop を返さず、ゲームは後に終了した。従って、この試行では listener 先頭の書き込み元は特定できていない。watchpoint 作成直後の表示値をヒットと取り違えない。
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

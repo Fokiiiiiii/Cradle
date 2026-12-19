@@ -9,6 +9,7 @@
 local Cmd = require("XAscNet/XAscNetMenuCmd")
 local Lookup = require("XAscNet/XAscNetMenuLookup")
 local spec = require("XAscNet/XAscNetMenuSpec")
+local I18n = require("XAscNet/XAscNetI18n")
 local U = CS.UnityEngine
 local UI = U.UI
 local Menu = {}
@@ -25,24 +26,6 @@ if not state or not state.impl then
     rawset(_G, "XAscNetMenuState", state)
 end
 local Ui = state.impl
-
--- The client language is XLocalizationManager.Language, read through XOverseaManager (xoverseamanager.lua); CN is the
--- only non-overseas value, and anything unknown falls back to English.
-local function language()
-    local region = rawget(_G, "XOverseaManager")
-    if region then
-        local ok, lang = pcall(function()
-            if region.IsTWRegion() then return "zh-TW" end
-            if region.IsKRRegion() then return "ko" end
-            if region.IsJPRegion() then return "ja" end
-            if region.IsENRegion() then return "en" end
-            if region.IsOverSeaRegion() then return "en" end
-            return "zh-CN"
-        end)
-        if ok then return lang end
-    end
-    return "en"
-end
 
 -- Text for a spec key (unknown keys are returned unchanged).
 local function tr(key, ...)
@@ -714,7 +697,7 @@ end
 
 function Menu.Open()
     if not available() then return end
-    state.lang = language()
+    state.lang = I18n.Language()
     register()
     XLuaUiManager.Open(UI_NAME)
 end

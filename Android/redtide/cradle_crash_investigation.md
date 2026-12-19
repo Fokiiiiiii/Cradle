@@ -151,6 +151,7 @@
 
 - PID 24848 の条件付き LLDB 計測中にユーザーからクライアントのフリーズ報告。LLDB で `process detach` を実行後、`pidof` は同 PID、`/proc/24848/status` は `TracerPid: 0` と `State: S (sleeping)`、前面 activity はゲーム `MainActivity`。ptrace 停止は解除されプロセスは生存している。画面のタッチ応答は目視確認していないため、UI が復帰したかは未確認。
 
+- 2026-12-20 02:41:57 の tombstone_13 は PID 30785 / TID 31086 `UnityGfxDeviceW`、process uptime 468秒、`SIGSEGV/SI_TKILL`。PC `0x003f5f390e57bcf0` は maps 上で未解決、backtrace は `eglSubDriverAndroid.so`、Adreno `libGLESv2_adreno.so`、`libunity.so`、および `libgui.so+0xbcd20`（`BLASTBufferQueue::makeTransactionCallbackThunk()::$_0::__clone`）を通る。CrashSight が再送した終了シグナルの tombstone で、一次 fault PC/原因関数は示さない。
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

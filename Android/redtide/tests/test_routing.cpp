@@ -124,6 +124,13 @@ int main() {
     assert(redtide::find_anort_sleep(sleep_code, 40) == 0);
     for (int i = 0; i < 40; ++i) sleep_code[i + 40] = sleep_code[i];
     assert(!redtide::find_anort_sleep(sleep_code, 80));
+    uint32_t tree_code[12] = {0xf9400808U, 0xb4000128U, 0x52800209U,
+        0x5280010aU, 0xb940190bU};
+    assert(redtide::find_anort_tree_lookup(tree_code, 5) == 0);
+    for (int i = 0; i < 5; ++i) tree_code[i + 6] = tree_code[i];
+    assert(!redtide::find_anort_tree_lookup(tree_code, 12));
+    auto tree_relocation = redtide::relocate_arm64_prologue(tree_code, 4, 0x139118U);
+    assert(tree_relocation.ok);
     uint32_t f6_code[] = {0xa9ba7bfdU, 0xa9016ffcU, 0xa90267faU, 0xa9035ff8U,
         0xa90457f6U, 0xa9054ff4U, 0x910003fdU, 0xd103c3ffU,
         0x5297cfb9U, 0x5296cca2U};

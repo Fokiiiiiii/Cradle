@@ -21,6 +21,19 @@ inline std::optional<size_t> find_anort_sleep(const uint32_t* code, size_t words
     return found;
 }
 
+inline std::optional<size_t> find_anort_tree_lookup(const uint32_t* code, size_t words) {
+    if (!code || words < 5) return std::nullopt;
+    std::optional<size_t> found;
+    for (size_t i = 0; i + 4 < words; ++i) {
+        if (code[i] != 0xf9400808U || code[i + 1] != 0xb4000128U ||
+            code[i + 2] != 0x52800209U || code[i + 3] != 0x5280010aU ||
+            code[i + 4] != 0xb940190bU) continue;
+        if (found) return std::nullopt;
+        found = i;
+    }
+    return found;
+}
+
 inline bool is_f6_scheduler(const uint32_t* code, size_t words) {
     static constexpr uint32_t signature[] = {
         0xa9ba7bfdU, 0xa9016ffcU, 0xa90267faU, 0xa9035ff8U, 0xa90457f6U,

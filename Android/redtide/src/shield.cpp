@@ -19,6 +19,7 @@ namespace {
 
 using pcreate_fn = int (*)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
 using sleep_fn = int (*)(uintptr_t, uintptr_t);
+using tree_fn = uintptr_t (*)(void*, int);
 
 struct WrappedThread {
     void* (*entry)(void*);
@@ -29,12 +30,15 @@ struct WrappedThread {
 
 static std::atomic<void*> g_orig_pcreate{nullptr};
 static std::atomic<void*> g_orig_sleep{nullptr};
+static std::atomic<void*> g_orig_tree{nullptr};
 static std::atomic<pid_t> g_f6_tid{0};
 static std::atomic<pid_t> g_vm_tid{0};
 static std::atomic<uintptr_t> g_f6_context{0};
 static std::atomic<bool> g_f6_sleep_logged{false};
 static std::atomic<bool> g_vm_sleep_logged{false};
 static std::atomic<int> g_stop_mode{0};
+static std::atomic<bool> g_tree_probe_requested{false};
+static std::atomic<unsigned> g_tree_logs{0};
 
 static std::atomic<void*> g_orig{nullptr};
 static std::atomic<uintptr_t> g_anort_base{0};
@@ -119,6 +123,52 @@ static int hook_sleep(uintptr_t request, uintptr_t remaining) {
 
 
 
+// shortcut: mincore checks mapping, not object ownership; trace allocations if mapped corruption persists.
+static bool mapped_tree_node(uintptr_t address) {
+    static const long configured = sysconf(_SC_PAGESIZE);
+    const uintptr_t page_size = configured > 0 ? static_cast<uintptr_t>(configured) : 4096U;
+    if (!address || address + 31 < address) return false;
+    const uintptr_t mask = ~(page_size - 1U);
+    unsigned char resident = 0;
+    const uintptr_t first = address & mask;
+    if (mincore(reinterpret_cast<void*>(first), page_size, &resident) != 0) return false;
+    const uintptr_t last = (address + 31) & mask;
+    return last == first || mincore(reinterpret_cast<void*>(last), page_size, &resident) == 0;
+}
+
+static uintptr_t hook_tree_lookup(void* tree, int key) {
+    auto original = reinterpret_cast<tree_fn>(g_orig_tree.load(std::memory_order_acquire));
+    const uintptr_t map = reinterpret_cast<uintptr_t>(tree);
+    uintptr_t node = 0;
+    uintptr_t parent = 0;
+    int parent_key = 0;
+    unsigned edge = 0;
+    size_t depth = 0;
+    bool invalid = !mapped_tree_node(map);
+    if (!invalid) {
+        node = *reinterpret_cast<const uintptr_t*>(map + 16);
+        for (; node && depth < 64; ++depth) {
+            if (!mapped_tree_node(node)) {
+                invalid = true;
+                break;
+            }
+            const int node_key = *reinterpret_cast<const int*>(node + 24);
+            if (node_key == key) break;
+            parent = node;
+            parent_key = node_key;
+            edge = node_key < key ? 16U : 8U;
+            node = *reinterpret_cast<const uintptr_t*>(node + edge);
+        }
+    }
+    if (invalid && g_tree_logs.fetch_add(1, std::memory_order_relaxed) < 16) {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+            "invalid VM tree key=%d depth=%zu map=0x%lx parent=0x%lx parent_key=%d edge=%u node=0x%lx",
+            key, depth, static_cast<unsigned long>(map), static_cast<unsigned long>(parent),
+            parent_key, edge, static_cast<unsigned long>(node));
+    }
+    return original ? original(tree, key) : 0;
+}
+
 static uint32_t* find_anort_signal_registration_call() {
     const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
     const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
@@ -182,12 +232,34 @@ static bool install_anort_sleep_hook() {
     return true;
 }
 
+static bool install_anort_tree_hook() {
+    if (!g_tree_probe_requested.load(std::memory_order_acquire) ||
+        g_orig_tree.load(std::memory_order_acquire)) return true;
+    const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
+    const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
+    const auto match = redtide::find_anort_tree_lookup(
+        reinterpret_cast<const uint32_t*>(base), size / sizeof(uint32_t));
+    if (!match) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort tree lookup missing or ambiguous");
+        return false;
+    }
+    void* target = reinterpret_cast<void*>(base + *match * sizeof(uint32_t));
+    if (!redtide::install_inline_hook(target, reinterpret_cast<void*>(hook_tree_lookup), &g_orig_tree)) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "cannot hook anort tree lookup");
+        return false;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "hooked anort tree lookup rva=0x%lx",
+                        static_cast<unsigned long>(*match * sizeof(uint32_t)));
+    return true;
+}
+
 static void* watch_anort_load(void*) {
     for (int attempt = 0; attempt < 5000; ++attempt) {
         dl_iterate_phdr(phdr_cb, nullptr);
         if (g_anort_base.load(std::memory_order_acquire)) {
             patch_anort_signal_initializer();
             if (g_stop_mode.load(std::memory_order_acquire) != 3) install_anort_sleep_hook();
+            install_anort_tree_hook();
             return nullptr;
         }
         usleep(1000);
@@ -285,6 +357,9 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
         ? mode[0] - '0' : 0;
     g_stop_mode.store(diagnostic_mode, std::memory_order_release);
     __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "selective thread diagnostic mode=%d", diagnostic_mode);
+    char tree_probe[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.redtide.tree_probe", tree_probe);
+    g_tree_probe_requested.store(strcmp(tree_probe, "1") == 0, std::memory_order_release);
     if (diagnostic_mode < 2) {
         void* create = dlsym(RTLD_DEFAULT, "pthread_create");
         if (!create || !redtide::install_inline_hook(create, reinterpret_cast<void*>(hook_pcreate), &g_orig_pcreate)) {
@@ -295,6 +370,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     if (g_anort_base.load(std::memory_order_acquire)) {
         patch_anort_signal_initializer();
         if (diagnostic_mode != 3) install_anort_sleep_hook();
+        install_anort_tree_hook();
     } else {
         pthread_t thread;
         auto original = reinterpret_cast<pcreate_fn>(g_orig_pcreate.load(std::memory_order_acquire));

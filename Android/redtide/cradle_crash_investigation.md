@@ -117,6 +117,14 @@
 - スタックは `libgui.so` を経由して描画処理に至る。直前に `libanort.so+0x1384bc` worker の開始が記録されたが、その worker とポインタ破損の因果は未確認。今回 LLDB は SIGTRAP で停止していない。
 - レジスタ・スタックと maps を取得後に LLDB を detach し、停止状態を解除した。ゲームは別 PID で再起動した。この実行はデバッガ干渉があるため15分の安定性試験に使わない。
 
+## libgui listener lifetime の特定
+
+- 実機の `/system/lib64/libgui.so` は SHA-256 `1966d9314faff063564ae8e40c30c1693c6695f0a3f2b4aee3d56c47b57a9cf1`、Build ID `c66195916e207db5e98526c43954aec8`。
+- 一次 PC `+0xc5b1c` は `android::ConsumerBase::onFrameAvailable(android::BufferItem const&)` の `ldr x8,[x8]`。直前に `x0` へ保存 listener を読み、listener の vtable を読み込んでいる。
+- `+0xc61e0` は `android::ConsumerBase::setFrameAvailableListener(android::wp<...> const&)`。mutex を取得し、weak listener の実体と weakref を `ConsumerBase+0x58/+0x60` に交換してから unlock する。Kuna の relocation xref は `+0x1827e0`。直接の静的 caller は解決できず、vtable/動的経路。
+- 次の実測では setter 到達時に `ConsumerBase` と listener 実体を記録し、listener 先頭8byteへの hardware watchpoint を設定して、vtable を壊した書込み元 PC を取得する。PC固定フックは追加しない。
+- LLDB にローカル `libgui.so` を `target modules add` した操作はデバッガ自体がクラッシュした。動的ロードベースへ直接ブレークポイントを置く方式へ切り替える。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

@@ -72,6 +72,27 @@ class ModTranslationTest(unittest.TestCase):
         self.assertIn('Panel.UiManager = uiManager', panel)
         self.assertIn('local XUiManager = Panel.UiManager', source('gm-menu/XManager/XGmTestManager.diff'))
 
+    def test_mod_list_language_picker_has_all_translations(self):
+        text = source('core/XAscNet/XAscNetModList.lua')
+        found = dict(entries(text))
+        for key in ('language', 'language_auto', 'language_changed'):
+            self.assertIn(key, found, key)
+            self.assertEqual(sorted(LANGS), sorted(found[key]), key)
+            expected = sorted(FORMAT.findall(found[key]['en']))
+            for lang in LANGS:
+                self.assertEqual(expected, sorted(FORMAT.findall(found[key][lang])), f'{key} ({lang})')
+        self.assertIn('I18n.CycleLanguage()', text)
+        self.assertIn('I18n.LanguagePreference()', text)
+
+    def test_mod_language_override_is_shared(self):
+        i18n = source('core/XAscNet/XAscNetI18n.lua')
+        for needle in ('AscNet.ModLanguage', 'function I18n.LanguagePreference()',
+                       'function I18n.SetLanguage(code)', 'function I18n.CycleLanguage()'):
+            self.assertIn(needle, i18n)
+        menu = source('ascnet-menu/XAscNet/XAscNetMenu.lua')
+        self.assertIn('local I18n = require("XAscNet/XAscNetI18n")', menu)
+        self.assertIn('state.lang = I18n.Language()', menu)
+
 
 if __name__ == '__main__':
     unittest.main()

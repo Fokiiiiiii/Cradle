@@ -29,6 +29,14 @@
 - `debug.redtide.probe_fb0=1` はパッチ前の valid/same mask と、パッチ後のインデックス・表変更を100 msごとに確認する。23:01:37 起動の PID 11622 は23:06:21 に CrashSight が SIGSEGV を捕捉し、23:06:22 に終了した（約4分45秒）。最後の heartbeat は起動270秒、`index=2 seen=0x04 changed=0`。監視中に `new_index`、`slot_changed`、`table_changed` は記録されなかった。直前約14秒での未記録変化は完全には排除できない。
 - 15分成功の証明には同じ PID の継続と実際の画面応答を確認する。単に PID が残るだけでは成功としない。1スロット版は失敗したため次の原因仮説が必要。
 
+## シグナル初期化パッチの範囲
+
+- 現行 C++ の `find_anort_fault_initializer` は `libanort.so+0xe2c5c` を見つけ、先頭を `mov w0,#0; ret` にする。Colab の FDE/逆アセンブルではこの関数は304バイト、直接呼出し元は `0xe1d98`、`0x13ae48`、`0x13e224`。早期 return はシグナル登録以外の分岐・callback・`munmap`・戻り値生成も飛ばす。これが5分クラッシュの原因かは未検証。
+- 関数内の `+0xe2d30` は `w0=0x86`（rt_sigaction syscall番号）を設定した後の `blr x19`。既存の `main` 実装はこの1命令だけを成功値設定へ置換する。8命令シグネチャを現行 `libanort.so` の `.text` 全域で走査すると一致は `+0xe2d30` の1箇所だけ。次の A/B は `vm=1 f6=0 nop=4` と URL フックを維持し、この1命令パッチへ変更する。
+
+- `+0xe2d30` を単に NOP にすると直前の `w0=0x86` が残り、`+0xe2d34` の `cbnz` が失敗経路へ進む。成功値 `0` を書く命令が必要。
+- `VM` 入口 `+0x137f30` の先 `+0x137cc0` は初期化・間接呼出し・作業領域の解放を含む。初回 sleep で永久停止すると cleanup も走らない。`de92c` worker の下流には mutex を使う処理があるが、観測された `destroying mutex with owner` と同一 mutex かは未確認。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

@@ -71,6 +71,7 @@ namespace AscNet.SDKServer.Controllers
             });
             app.MapGet(Prefix + "/app.js", (HttpContext ctx) => Asset(ctx, "app.js", "text/javascript; charset=utf-8"));
             app.MapGet(Prefix + "/app.css", (HttpContext ctx) => Asset(ctx, "app.css", "text/css; charset=utf-8"));
+            app.MapGet(Prefix + "/admin.js", (HttpContext ctx) => Asset(ctx, "admin.js", "text/javascript; charset=utf-8"));
 
             Api(app, "GET", "/status", Status);
             Api(app, "GET", "/docs", ListDocuments);
@@ -87,6 +88,7 @@ namespace AscNet.SDKServer.Controllers
             Api(app, "POST", "/backups/restore", RestoreBackup);
             Api(app, "DELETE", "/backups", DeleteBackup);
             RegisterPlayerApi(app);
+            RegisterAdminApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)
@@ -346,7 +348,8 @@ namespace AscNet.SDKServer.Controllers
             IMongoDatabase db = Common.Common.db;
             Dictionary<long, BsonDocument> players = new();
             var projection = Builders<BsonDocument>.Projection.Include("player_data._id").Include("player_data.Id").Include("player_data.Name")
-                .Include("player_data.Level").Include("player_data.HonorLevel");
+                .Include("player_data.Level").Include("player_data.HonorLevel")
+                .Include("player_data.CreateTime").Include("player_data.LastLoginTime");
             foreach (BsonDocument player in await db.GetCollection<BsonDocument>("players").Find(new BsonDocument()).Project(projection).ToListAsync())
                 if (player.GetValue("player_data", BsonNull.Value) is BsonDocument data
                     && (data.GetValue("_id", BsonNull.Value).IsNumeric || data.GetValue("Id", BsonNull.Value).IsNumeric))
@@ -366,6 +369,8 @@ namespace AscNet.SDKServer.Controllers
                     ["name"] = data?.GetValue("Name", BsonNull.Value) is { IsString: true } name ? name.AsString : null,
                     ["level"] = data?.GetValue("Level", BsonNull.Value) is { IsNumeric: true } level ? level.ToInt64() : null,
                     ["honorLevel"] = data?.GetValue("HonorLevel", BsonNull.Value) is { IsNumeric: true } honor ? honor.ToInt64() : null,
+                    ["created"] = data?.GetValue("CreateTime", BsonNull.Value) is { IsNumeric: true } created && created.ToInt64() > 0 ? created.ToInt64() : null,
+                    ["lastLogin"] = data?.GetValue("LastLoginTime", BsonNull.Value) is { IsNumeric: true } login && login.ToInt64() > 0 ? login.ToInt64() : null,
                 });
             }
             await WriteJson(ctx, new { ok = true, items });

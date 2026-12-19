@@ -176,6 +176,8 @@ namespace AscNet.Common.Database.Transfer
             IMongoCollection<BsonDocument> history = db.GetCollection<BsonDocument>(HistoryCollection);
             BsonDocument entry = history.Find(new BsonDocument("_id", entryId)).FirstOrDefault()
                 ?? throw new EditRejected("not-found", "That change is no longer in the history.");
+            if (entry.GetValue("action", "").ToString() == "delete-account")
+                throw new EditRejected("use-backup", "An account deletion is undone by restoring the backup taken before it.");
             string collection = entry["collection"].AsString;
             CheckCollection(collection);
             BsonValue id = entry["doc_id"];

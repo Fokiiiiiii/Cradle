@@ -24,6 +24,7 @@
   <button data-tab="data" data-t="tabData">データ</button>
   <button data-tab="backups" data-t="tabBackups">バックアップ</button>
   <button data-tab="history" data-t="tabHistory">変更履歴</button>
+  <button data-tab="settings" data-t="tabSettings">設定</button>
 </nav>
 
 <main>
@@ -134,6 +135,20 @@
     </div>
   </section>
 
+  <section id="settings" class="tab" hidden>
+    <div class="card">
+      <h2 data-t="serverSettings">サーバーの設定</h2>
+      <p class="muted" data-t="settingsHelp">変更はサーバーを再起動したあとに反映されます。</p>
+      <form id="settingsForm" class="fields">
+        <label><span data-t="verboseLevel">記録の詳しさ</span><select id="stVerbose"><option value="Silent">Silent</option><option value="Normal">Normal</option><option value="Debug">Debug</option><option value="SuperDebug">SuperDebug</option></select></label>
+        <label class="check"><input id="stSkipGuides" type="checkbox"><span data-t="skipGuides">共通のチュートリアルを飛ばす</span></label>
+        <label class="check"><input id="stClientLogs" type="checkbox"><span data-t="clientLogs">ゲームの記録をサーバーに保存する</span></label>
+        <div class="row"><button class="primary" data-t="save">保存</button><span id="settingsNote" class="muted"></span></div>
+      </form>
+      <p id="settingsFiles" class="muted small"></p>
+    </div>
+  </section>
+
   <section id="history" class="tab" hidden>
     <table class="list"><thead><tr><th data-t="when">日時</th><th data-t="change">変更</th><th data-t="target">対象</th><th></th></tr></thead><tbody></tbody></table>
   </section>
@@ -152,5 +167,6 @@
 </dialog>
 
 <script src="app.js"></script>
+<script src="admin.js"></script>
 </body>
 </html>

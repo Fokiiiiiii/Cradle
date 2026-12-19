@@ -30,6 +30,7 @@ namespace AscNet.Test
                 ValidateDbDocumentEditor(db);
                 ValidateDbPlayerEditor().GetAwaiter().GetResult();
                 ValidateDbPlayerBuild().GetAwaiter().GetResult();
+                ValidateDbStagesAndAccounts().GetAwaiter().GetResult();
                 ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
                 Console.WriteLine("Database tool checks passed.");
             }

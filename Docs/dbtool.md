@@ -112,6 +112,35 @@ history page undoes it document by document; a second run changes nothing. "Max"
 in-game `max ... gear` does); awakening groups each go to their own table maximum. Errors are `400` with a code the page
 translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `already-owned`, `equipped`, ...).
 
+### Stages, account deletion and server settings
+
+`DbTool/admin.js` adds these to the page.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/player/stages?uid=` | the player's stage records by chapter (story and side stories, per difficulty), names from the tables; records outside the chapters listed apart |
+| `GET /dbtool/api/stages/search?q=` | stages by name or id |
+| `POST /dbtool/api/player/stage` | `{uid, id, cleared, stars?}`: `cleared: true` writes a clear (3 stars unless `stars` 0-3 is given, an existing record keeps its counts); `false` removes the record |
+| `POST /dbtool/api/player/stages/chapter` | `{uid, chapter}` (`main:<id>` / `extra:<id>`): every stage of the chapter cleared with 3 stars |
+| `POST /dbtool/api/player/stages/all` | `{uid}`: the in-game `stage all` |
+| `POST /dbtool/api/accounts/delete` | `{uid, confirm}`: `confirm` must be the account's user name |
+| `GET`/`POST /dbtool/api/settings` | `VerboseLevel`, `SkipCommonGuides`, `SaveClientLogs` |
+
+- Stage writes share `StageClears` (`AscNet.GameServer/Handlers/`) with the in-game `stage` command. Only completion
+  records and the hidden-stage unlocks that clearing grants change; rewards, treasures, chapter star rewards and activity
+  state are not replayed. A player who has never entered the game has no stage document and none is created.
+- Account deletion follows the Android launcher's (`PlayerAccounts.java`): it is refused for the account the phone plays
+  with and for a player in a guild (leave it in the game first), then takes a whole-database backup (`before-delete-account`),
+  marks the account `deletion_pending`, removes everything keyed by the uid and other players' friend, gift and dorm
+  mentions of it. The history records the deletion and the backup's name; it is undone by restoring that backup, not
+  from the history (`use-backup`). There is no password reset.
+- Settings change the server's `Configs/config.json` (and, under the PC launcher, its persistent copy named by
+  `ASCNET_PERSISTENT_CONFIG`, which the launcher installs over the server's before each start). Only the three keys
+  above are accepted; network, database, hosting and `Client.Debug` (the launcher's mod switch) are refused with
+  `setting-not-editable`. Every copy is read before any is written, every other key is kept (comments are not), files
+  are replaced atomically, and a broken file is reported (`bad-config`) rather than overwritten. The server reads its
+  settings at start, so a change applies after a restart. This is a file, not the database, so it is not in the history.
+
 Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.
 
 Tests: `dotnet AscNet.Test.dll --dbtool-only`.

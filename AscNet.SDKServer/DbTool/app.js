@@ -181,8 +181,9 @@
   function showTab(name) {
     document.querySelectorAll('.tab').forEach(t => { t.hidden = t.id !== name; });
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
-    ({ players: loadPlayers, data: loadCollections, backups: loadBackups, history: loadHistory })[name]().catch(fail);
+    loaders[name]().catch(fail);
   }
+  const loaders = { players: () => loadPlayers(), data: () => loadCollections(), backups: () => loadBackups(), history: () => loadHistory() };
   document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
   let players = [];
@@ -262,6 +263,7 @@
     $('#fashionCount').textContent = T.count(player.fashions.length);
     const noGame = !player.hasInventory || !player.hasCharacters;
     ['#itemsAll', '#charsAdd', '#charsMax', '#equipsAdd', '#equipsMax'].forEach(id => { $(id).disabled = noGame; });
+    document.dispatchEvent(new CustomEvent('dbtool:player', { detail: { uid, keep: !!keep, fresh } }));
     if (fresh) document.querySelectorAll('.picker').forEach(pk => { pk.querySelector('input').value = ''; pk.querySelector('.results').replaceChildren(); });
     else document.querySelectorAll('.picker').forEach(pk => pk.querySelector('input').dispatchEvent(new Event('input')));
   }
@@ -524,9 +526,12 @@
     const data = await api('GET', '/history');
     $('#history tbody').replaceChildren(...data.items.map(h => el('tr', {},
       el('td', {}, when(h.at)), el('td', {}, T.actions[h.action] || h.action), el('td', {}, h.note || `${h.collection} ${h.docId}`),
-      el('td', { class: 'actions' }, h.undone || h.action === 'undo' ? el('span', { class: 'muted' }, h.undone ? T.undone : '')
+      el('td', { class: 'actions' }, h.undone || h.action === 'undo' || (T.noUndo && T.noUndo[h.action]) ? el('span', { class: 'muted' }, h.undone ? T.undone : (T.noUndo && T.noUndo[h.action]) || '')
         : el('button', { onclick: async () => { try { await api('POST', '/history/undo', { id: h.id }); await loadHistory(); } catch (e) { fail(e); } } }, T.undo)))));
   }
+
+  // Pages added by admin.js (stages, account deletion, server settings) build on these.
+  window.DbTool = { T, api, el, busy, fail, notice, loaders, showTab, openPlayer: (uid, keep) => openPlayer(uid, keep), viewing: () => viewing };
 
   async function start() {
     if (!token) { showLogin(); return; }

@@ -17,6 +17,9 @@ use std::time::{Duration, SystemTime};
 pub const TOKEN_FILE: &str = "dbtool-token";
 /// The server's environment variable for the tool dir (token file and database backups).
 pub const DIRECTORY_ENV: &str = "ASCNET_DB_TOOL_DIR";
+/// The persistent `config.json` the launcher installs over the server's own before every start; the tool's
+/// settings page writes both, so a change survives the next start.
+pub const PERSISTENT_CONFIG_ENV: &str = "ASCNET_PERSISTENT_CONFIG";
 const TOKEN_LEN: usize = 64;
 /// More than any valid file (64 + 1 + 5 + 1 bytes); a bigger file is not the server's.
 const FILE_LIMIT: u64 = 256;

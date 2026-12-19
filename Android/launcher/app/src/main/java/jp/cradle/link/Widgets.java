@@ -21,6 +21,11 @@ final class Widgets {
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
+    /** The side margin of every screen's content: cards, rows, sections and action blocks line up on it. */
+    static final int EDGE_DP = 20;
+    /** The widest a row's trailing button or label may get, so the row's title keeps room on a narrow screen. */
+    static final int TRAILING_MAX_DP = 180;
+
     final Context context;
     final Palette palette;
 
@@ -125,7 +130,7 @@ final class Widgets {
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(56));
-        row.setPadding(dp(20), dp(10), dp(20), dp(10));
+        row.setPadding(dp(EDGE_DP), dp(10), dp(EDGE_DP), dp(10));
         LinearLayout texts = column();
         TextView head = text(title, 16, palette.ink);
         texts.addView(head);
@@ -138,6 +143,8 @@ final class Widgets {
         textParams.weight = 1;
         row.addView(texts, textParams);
         if (trailing != null) {
+            // A long button label (a translation, a large font) wraps instead of squeezing the row's own text away.
+            if (trailing instanceof TextView) ((TextView) trailing).setMaxWidth(dp(TRAILING_MAX_DP));
             LinearLayout.LayoutParams trailParams = params(WRAP, WRAP);
             trailParams.leftMargin = dp(12);
             row.addView(trailing, trailParams);
@@ -213,7 +220,7 @@ final class Widgets {
         toggle.setChecked(checked);
         LinearLayout row = row(title, sub, palette.sub, toggle, null);
         row.setMinimumHeight(dp(60));
-        row.setPadding(dp(20), dp(6), dp(12), dp(6));
+        row.setPadding(dp(EDGE_DP), dp(6), dp(12), dp(6));
         pressable(row, () -> {
             toggle.performClick();
             change.accept(toggle.isChecked());
@@ -235,7 +242,7 @@ final class Widgets {
     TextView section(CharSequence value) {
         TextView view = text(value, 13, palette.sub);
         view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        view.setPadding(dp(20), dp(20), dp(20), dp(6));
+        view.setPadding(dp(EDGE_DP), dp(20), dp(EDGE_DP), dp(6));
         view.setAccessibilityHeading(true);
         return view;
     }
@@ -254,6 +261,16 @@ final class Widgets {
         Button button = button(style, label, click);
         grow(button, style == UiKit.PRIMARY ? 52 : 48);
         button.setLayoutParams(params(MATCH, WRAP, 0, 10));
+        return button;
+    }
+
+    /**
+     * A quiet text button (Skip setup, a browser fallback): underlined, at least the 48dp touch target tall, and wrapping
+     * at a large font instead of being cut off.
+     */
+    Button link(CharSequence label, Runnable click) {
+        Button button = button(UiKit.LINK, label, click);
+        grow(button, 48);
         return button;
     }
 
@@ -280,13 +297,23 @@ final class Widgets {
      */
     UiKit.Band card() {
         UiKit.Band band = new UiKit.Band(context, palette);
-        band.setPadding(dp(20), dp(18), dp(20), dp(22));
+        band.setPadding(dp(EDGE_DP), dp(18), dp(EDGE_DP), dp(22));
         return band;
     }
 
     /** Where a card sits: full width, just under the top bar. */
     LinearLayout.LayoutParams cardParams() {
         return params(MATCH, WRAP, 8, 0);
+    }
+
+    /**
+     * The block right under a screen's card that holds its one main button (and any quieter second button or the line
+     * saying why it waits). One spacing for every screen, so the main button sits at the same place on each.
+     */
+    LinearLayout actions() {
+        LinearLayout box = column();
+        box.setPadding(dp(EDGE_DP), dp(16), dp(EDGE_DP), dp(24));
+        return box;
     }
 
     /** A card's title: what the card is about (an account, the server), in the display face and a heading for TalkBack. */

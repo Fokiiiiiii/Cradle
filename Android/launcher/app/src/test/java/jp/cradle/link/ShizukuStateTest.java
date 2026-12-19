@@ -54,4 +54,15 @@ public final class ShizukuStateTest {
         assertFalse(ShizukuState.useAnswer(0L, 0L, false));
         assertFalse(ShizukuState.useAnswer(42L, 42L, true));
     }
+
+    @Test
+    public void toneSaysWhetherTheUserHasSomethingToDo() {
+        assertEquals(StatusTone.ATTENTION, ShizukuState.MISSING.tone());
+        assertEquals(StatusTone.ATTENTION, ShizukuState.STOPPED.tone());
+        assertEquals(StatusTone.ATTENTION, ShizukuState.UNAUTHORIZED.tone());
+        assertEquals(StatusTone.GOOD, ShizukuState.RUNNING.tone());
+        assertEquals(StatusTone.WORKING, ShizukuState.CHECKING.tone());
+        // No answer has no known cause: it does not ask the user for anything by colour.
+        assertEquals(StatusTone.NEUTRAL, ShizukuState.UNKNOWN.tone());
+    }
 }

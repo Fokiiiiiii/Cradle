@@ -182,8 +182,6 @@
     <string name="progress_complete">セットアップ完了</string>
     <string name="st_failed">起動できません</string>
     <string name="st_updating">更新中</string>
-    <string name="svc_up">動作中</string>
-    <string name="svc_down">停止中</string>
     <string name="chain_data">データ</string>
     <string name="chain_game_server">ゲームサーバー</string>
     <string name="chain_connection">接続</string>
@@ -230,7 +228,7 @@
     <string name="region">地域</string>
     <string name="region_installed">インストール済み</string>
     <string name="region_not_installed">未インストール</string>
-    <string name="player">プレイヤー</string>
+    <string name="player">アカウント一覧</string>
     <string name="account_add">アカウントを追加</string>
     <string name="account_add_title">アカウントを追加</string>
     <string name="account_add_action">追加</string>
@@ -271,7 +269,6 @@
     <string name="shizuku_dialog_stopped">Shizukuが動いていません。Shizukuを開いて起動（ワイヤレスデバッグ）してから戻ってください。</string>
     <string name="shizuku_dialog_unknown">Shizukuが応答しません。起動していることと、ShizukuでTermuxが許可されていることを確認してください。</string>
     <string name="shizuku_open">Shizukuを開く</string>
-    <string name="install">インストール</string>
     <string name="open_lua_folder">Lua MOD 作業ファイルのフォルダを開く</string>
     <string name="run_diag">診断を実行</string>
     <string name="update_action">更新</string>

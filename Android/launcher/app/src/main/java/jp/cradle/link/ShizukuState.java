@@ -52,6 +52,21 @@ enum ShizukuState {
     }
 
     /**
+     * How its status line reads (the MOD screen's Shizuku row and card line): a state the user has to change needs them,
+     * running is good, a check that runs is working, and no answer stays quiet since its cause is not known.
+     */
+    StatusTone tone() {
+        switch (this) {
+            case MISSING:
+            case STOPPED:
+            case UNAUTHORIZED: return StatusTone.ATTENTION;
+            case RUNNING: return StatusTone.GOOD;
+            case CHECKING: return StatusTone.WORKING;
+            default: return StatusTone.NEUTRAL;
+        }
+    }
+
+    /**
      * @param noAnswers checks in a row that got no usable answer. Termux runs the check and always answers when it runs
      *                  at all, so repeated silence means Termux did not run it (a phone that keeps Termux from starting in
      *                  the background): opening Termux once lets it run, and the check is asked again on return.

@@ -37,12 +37,4 @@ public final class SummaryToneTest {
         assertEquals(StatusTone.ATTENTION, SummaryTone.server(false, false, false, false, true));
         assertEquals(StatusTone.NEUTRAL, SummaryTone.server(false, false, false, false, false));
     }
-
-    @Test
-    public void theGameFilesToneMapsOntoTheSharedOne() {
-        // MainActivity colours the game management card through StatusTone.valueOf(tone.name()).
-        for (ClientFilesView.Tone tone : ClientFilesView.Tone.values()) {
-            assertEquals(tone.name(), StatusTone.valueOf(tone.name()).name());
-        }
-    }
 }

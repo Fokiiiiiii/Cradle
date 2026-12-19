@@ -146,6 +146,8 @@
 - 再試行 PID 19890 はゲーム画面表示後に LLDB 接続。`libanogs_orig.so` runtime base `0x7a73c15000` を maps で確認し、`+0x1f59c4` で `x1` が非canonicalな高値の場合だけ停止する条件付き hardware breakpoint と、`+0x1f2b30` の異常オフセット停止を設定。SIGSEGV/SIGBUS/SIGQUIT はアプリへ通し、SIGTRAP は停止対象。2026-12-20 02:05 JST の確認で PID 19890 は uptime 16:14、topResumedActivity はゲームの `MainActivity`、LLDB の `process status` は running。条件付き breakpoint と SIGTRAP は未発火で、この LLDB 接続試験では15分超の fatal signal を確認していない。ただしプレイ中の状態かは未確認で、LLDB接続の影響もあるため通常動作の15分成功とは扱わない。
 - `sub_1e622c` の静的解析では handler table は context+0x190 が指す root の `+0x68`、guest PC `pc` の entry は `table + (pc >> 2) * 8`。次の異常値停止時に context+0x108/+0x178/+0x190 と handler entry を読めば、`sub_1f59c4` に値を渡した上流 handler の関数 RVA を照合できる。
 
+- PID 24848 の条件付き LLDB 計測中にユーザーからクライアントのフリーズ報告。LLDB で `process detach` を実行後、`pidof` は同 PID、`/proc/24848/status` は `TracerPid: 0` と `State: S (sleeping)`、前面 activity はゲーム `MainActivity`。ptrace 停止は解除されプロセスは生存している。画面のタッチ応答は目視確認していないため、UI が復帰したかは未確認。
+
 ## Git とデータ
 
 - 既存の未コミット変更、端末のアプリデータ、秘密情報を保護する。診断以外の生成物を Git に含めない。

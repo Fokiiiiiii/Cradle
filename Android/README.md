@@ -87,6 +87,12 @@ While Android is handling an APK install, the launcher keeps the install buttons
 
 **Server.** After the app is updated, **Update server** appears when the installed server is older than the app. It downloads `Infinite-Loop-Android.zip` from the release `android-v<app version>`, checks it against that release's `SHA256SUMS`, and runs `setup.sh install` from it, the same as the manual steps above. The database and custom mods are kept, and the server restarts. Termux needs internet access, and the release must have both files attached.
 
+## Diagnostic APK signing
+
+On this diagnostic branch, `adb shell am start -n jp.cradle.link/.DiagnosticSignerActivity` opens a file picker. Pick an APK, then choose where to save the signed copy. The game signing key stays in AndroidKeyStore on the phone; the activity requires `android.permission.DUMP`, which the ADB shell has on the tested device. Remove this entry point before a public release.
+
+For local C++ iterations, push a built `libred_tide_shield.so` to `/sdcard/Android/data/jp.cradle.link/files/libred_tide_shield.so` and run the local game patch again. The launcher validates and uses that file when present; without it, the bundled shield is used. For the JP crash probe, put the verified Frida Gadget 17.27.4 ARM64 library at `/sdcard/Android/data/jp.cradle.link/files/libfrida-gadget.so` (SHA-256 `4b7d3eaf5d5a3dc605bd460a6b4d38bae5db7aeb1b09a216e22ed5886782f4b2`). The local patch adds it to the game's ARM64 split and enables `debuggable` in the game manifest. Set `debug.redtide.frida=1` before starting the game to load Gadget on a C++ shield background thread; its default listener waits on device localhost port 27042 until attached. Keep the property at `0` outside a diagnostic session. For the hook A/B, `debug.redtide.mode=2` skips `pthread_create` tracking, and `mode=3` also skips the anort sleep hook; the signal patch and URL hook remain active in both. Set `debug.redtide.tree_probe=1` for a dynamic-signature VM tree lookup probe that logs unmapped nodes before the original lookup runs; leave it unset for normal play. This is for a private diagnostic build only.
+
 ## Logs
 
 **Export Logs** saves one text file with the app's recent events and these logs, when they exist:

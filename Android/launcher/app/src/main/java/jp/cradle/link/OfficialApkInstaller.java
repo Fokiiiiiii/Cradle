@@ -117,6 +117,10 @@ final class OfficialApkInstaller {
             var localKey = localPatch ? LocalSdkApk.key() : null;
             byte[] router = localPatch ? LocalSdkApk.router(context) : null;
             byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
+            byte[] gadget = localPatch && "JP".equals(ClientPackages.region(packageName))
+                ? LocalSdkApk.gadget(context) : null;
+            if (localPatch) LocalSdkApk.loadOptionalWrap(context);
+            boolean debugMode = localPatch && LocalSdkApk.debugModeEnabled(context);
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);
@@ -159,7 +163,13 @@ final class OfficialApkInstaller {
                             File patchedBase = null;
                             try {
                                 Part part = inspect(source, expectedSigner, Build.VERSION.SDK_INT);
-                                if (!packageName.equals(part.packageName()) || !seenSplits.add(part.split())) {
+                                // Any build of the same region is accepted (e.g. CN ships as both haru.kuro and
+                                // haru.hero); all selected parts must still agree with each other on which one.
+                                String actual = parts.isEmpty() ? null : parts.get(0).packageName();
+                                boolean packageOk = actual == null
+                                    ? java.util.Objects.equals(ClientPackages.region(packageName), ClientPackages.region(part.packageName()))
+                                    : actual.equals(part.packageName());
+                                if (!packageOk || !seenSplits.add(part.split())) {
                                     throw new IOException("Package or split mismatch");
                                 }
                                 parts.add(part);
@@ -170,22 +180,31 @@ final class OfficialApkInstaller {
                                 boolean nativeMain = LocalSdkApk.hasNativeMain(source);
                                 if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
                                 nativePatched |= nativeMain;
-                                File input = source;
-                                boolean diagnosticBase = refresh && part.split().isEmpty()
-                                    && "JP".equals(ClientPackages.region(packageName));
-                                if (diagnosticBase && nativeMain) {
-                                    throw new IOException("Diagnostic build expects a separate ARM64 split");
+                                if (nativeMain && gadget != null) {
+                                    FreeSpace.require(source.length() + 2L * gadget.length,
+                                        context.getCacheDir().getUsableSpace());
                                 }
-                                if ((!refresh && part.split().isEmpty()) || nativeMain || diagnosticBase) {
+                                File input = source;
+                                if (part.split().isEmpty() || nativeMain) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    if (diagnosticBase) {
-                                        LocalSdkApk.enableGwpAsan(source, patchedBase);
+                                    if (nativeMain) {
+                                        if (refresh) {
+                                            LocalSdkApk.refresh(source, patchedBase, router, shield, gadget);
+                                        } else {
+                                            LocalSdkApk.patch(source, patchedBase, false, router, shield, gadget);
+                                        }
                                     } else if (refresh) {
-                                        LocalSdkApk.refresh(source, patchedBase, router, shield);
+                                        // refresh() only rewrites native-loader splits; sync the base split's debug flag here.
+                                        LocalSdkApk.setDebugMode(source, patchedBase, debugMode);
                                     } else {
-                                        LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
-                                            nativeMain ? router : null, nativeMain ? shield : null);
+                                        File prePatched = File.createTempFile("local-prepatch-", ".apk", context.getCacheDir());
+                                        try {
+                                            LocalSdkApk.patch(source, prePatched, true, null, null, null);
+                                            LocalSdkApk.setDebugMode(prePatched, patchedBase, debugMode);
+                                        } finally {
+                                            deleteWorkFile(prePatched);
+                                        }
                                     }
                                     if (!(borrowed && source == selected)) deleteWorkFile(source);
                                     input = patchedBase;
@@ -212,7 +231,7 @@ final class OfficialApkInstaller {
                 }
             }
 
-            Part base = verifySet(parts, packageName);
+            Part base = verifySet(parts, parts.isEmpty() ? packageName : parts.get(0).packageName());
             if (localPatch && !nativePatched) {
                 String other = otherAbiSplit(seenSplits);
                 // APK sites sometimes hand out the 32-bit build even when arm64 was asked for: say so, not "missing".
@@ -227,7 +246,7 @@ final class OfficialApkInstaller {
             if (current != null && !uninstall && base.version() < current.getLongVersionCode()) {
                 throw new IOException("APK is older than the current installation");
             }
-            return new Plan(sessionId, packageName, current == null ? 0 : current.firstInstallTime,
+            return new Plan(sessionId, base.packageName(), current == null ? 0 : current.firstInstallTime,
                 current == null ? 0 : current.lastUpdateTime, uninstall, localPatch);
         } catch (GeneralSecurityException error) {
             abandon(context, sessionId);
@@ -284,7 +303,7 @@ final class OfficialApkInstaller {
     }
 
     /** The picked file's size if the provider says it, else 0 (the copy then finds out the hard way). */
-    private static long declaredLength(Context context, Uri uri) {
+    static long declaredLength(Context context, Uri uri) {
         try (var descriptor = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
             return descriptor == null ? 0 : Math.max(0, descriptor.getLength());
         } catch (IOException | RuntimeException unknown) {
@@ -434,7 +453,7 @@ final class OfficialApkInstaller {
         }
     }
 
-    private static String hexDigest(byte[] cert) throws GeneralSecurityException {
+    static String hexDigest(byte[] cert) throws GeneralSecurityException {
         StringBuilder hex = new StringBuilder(64);
         for (byte value : MessageDigest.getInstance("SHA-256").digest(cert)) {
             hex.append(String.format(Locale.ROOT, "%02x", value & 255));

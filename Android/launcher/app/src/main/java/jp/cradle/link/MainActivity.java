@@ -143,7 +143,7 @@ public final class MainActivity extends Activity {
         new RegionProfile("JP", "com.herogame.gplay.punishing.grayraven.jp"),
         new RegionProfile("TW", "com.kurogame.punishing.grayraven.tw"),
         new RegionProfile("KR", "com.kurogame.punishing.grayraven.kr"),
-        new RegionProfile("CN", "com.kurogame.haru.kuro")
+        new RegionProfile("CN", "com.kurogame.haru.hero")
     };
 
     static volatile boolean foreground;
@@ -2013,12 +2013,29 @@ public final class MainActivity extends Activity {
         }
         if (name == null || name.toString().trim().isEmpty()) name = getString(R.string.client_manage_region_game, region.name);
         texts.addView(w.cardTitle(name));
-        texts.addView(w.caption(gameLine(region, game)), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        TextView line = w.caption(gameLine(region, game));
+        line.setOnClickListener(v -> onVersionLineTapped());
+        texts.addView(line, w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
         LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
         textParams.weight = 1;
         textParams.leftMargin = w.dp(14);
         head.addView(texts, textParams);
         return head;
+    }
+
+    private int debugTapCount;
+    private long debugTapWindowStart;
+
+    private void onVersionLineTapped() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - debugTapWindowStart > 3000) {
+            debugTapCount = 0;
+            debugTapWindowStart = now;
+        }
+        if (++debugTapCount < 7) return;
+        debugTapCount = 0;
+        boolean enabled = LocalSdkApk.toggleDebugMode(this);
+        Toast.makeText(this, enabled ? R.string.debug_mode_enabled : R.string.debug_mode_disabled, Toast.LENGTH_LONG).show();
     }
 
     /**

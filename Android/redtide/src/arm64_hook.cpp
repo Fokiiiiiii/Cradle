@@ -48,38 +48,75 @@ bool set_page_protection(void* addr, size_t len, int protection) {
 
 }
 
+static void* alloc_branch_island(void* target, uint32_t* branch) {
+    const long configured = sysconf(_SC_PAGESIZE);
+    const uintptr_t page_size = configured > 0 ? static_cast<uintptr_t>(configured) : 4096U;
+    const uintptr_t source = reinterpret_cast<uintptr_t>(target);
+    if ((source & 3U) != 0) return nullptr;
+    const uintptr_t page = source & ~(page_size - 1U);
+    constexpr int64_t range = 1LL << 27;
+    for (uintptr_t distance = page_size; distance < static_cast<uintptr_t>(range);
+         distance += 2U << 20) {
+        for (int sign = -1; sign <= 1; sign += 2) {
+            if ((sign < 0 && page < distance) || (sign > 0 && page > UINTPTR_MAX - distance)) continue;
+            const uintptr_t hint = sign < 0 ? page - distance : page + distance;
+            void* island = mmap(reinterpret_cast<void*>(hint), page_size,
+                                PROT_READ | PROT_WRITE | PROT_EXEC,
+                                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (island == MAP_FAILED) continue;
+            const int64_t destination = static_cast<int64_t>(reinterpret_cast<uintptr_t>(island));
+            const int64_t delta = destination - static_cast<int64_t>(source);
+            if (delta % 4 == 0 && delta >= -range && delta < range) {
+                const uint32_t encoded = 0x14000000U |
+                    (static_cast<uint32_t>(delta / 4) & 0x03FFFFFFU);
+                if (static_cast<int64_t>(source) +
+                    sign_extend(encoded & 0x03FFFFFFU, 26) * 4 == destination) {
+                    *branch = encoded;
+                    return island;
+                }
+            }
+            munmap(island, page_size);
+        }
+    }
+    return nullptr;
+}
+
 static bool install_inline_hook_impl(void* target, void* replacement,
                                      std::atomic<void*>* atomic_out, void** plain_out) {
-    if (!target || !replacement || (!atomic_out && !plain_out)) {
-        return false;
-    }
+    if (!target || !replacement || (!atomic_out && !plain_out)) return false;
     auto* src = reinterpret_cast<const uint32_t*>(target);
     auto reloc = relocate_arm64_prologue(src, 4, reinterpret_cast<uint64_t>(target));
-    if (!reloc.ok) {
-        return false;
-    }
-    size_t tramp_bytes = reloc.words.size() * sizeof(uint32_t);
-    void* tramp = alloc_exec(tramp_bytes);
-    if (!tramp) {
-        return false;
-    }
-    std::memcpy(tramp, reloc.words.data(), tramp_bytes);
-    __builtin___clear_cache(static_cast<char*>(tramp), static_cast<char*>(tramp) + tramp_bytes);
+    if (!reloc.ok) return false;
 
     std::vector<uint32_t> stub;
     stub.reserve(4);
     emit_abs_jump(stub, reinterpret_cast<uint64_t>(replacement), false);
-    if (stub.size() != 4) {
+    if (stub.size() != 4) return false;
+    uint32_t branch = 0;
+    void* island = alloc_branch_island(target, &branch);
+    if (!island) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTide", "near branch island unavailable");
         return false;
     }
-    if (!set_page_protection(target, 16, PROT_READ | PROT_WRITE | PROT_EXEC)) {
+    std::memcpy(island, stub.data(), 16);
+    __builtin___clear_cache(static_cast<char*>(island), static_cast<char*>(island) + 16);
+
+    const size_t tramp_bytes = reloc.words.size() * sizeof(uint32_t);
+    void* tramp = alloc_exec(tramp_bytes);
+    if (!tramp || !set_page_protection(target, 4, PROT_READ | PROT_WRITE | PROT_EXEC)) {
+        const long configured = sysconf(_SC_PAGESIZE);
+        munmap(island, configured > 0 ? static_cast<size_t>(configured) : 4096U);
         return false;
     }
+    std::memcpy(tramp, reloc.words.data(), tramp_bytes);
+    __builtin___clear_cache(static_cast<char*>(tramp), static_cast<char*>(tramp) + tramp_bytes);
     if (atomic_out) atomic_out->store(tramp, std::memory_order_release);
     else __atomic_store_n(plain_out, tramp, __ATOMIC_RELEASE);
-    std::memcpy(target, stub.data(), 16);
-    __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + 16);
-    if (!set_page_protection(target, 16, PROT_READ | PROT_EXEC)) {
+
+    // Publish one aligned instruction; in-flight callers can finish the intact original prologue.
+    __atomic_store_n(reinterpret_cast<uint32_t*>(target), branch, __ATOMIC_RELEASE);
+    __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + 4);
+    if (!set_page_protection(target, 4, PROT_READ | PROT_EXEC)) {
         __android_log_print(ANDROID_LOG_WARN, "RedTide", "inline hook page could not be restored RX");
     }
     return true;

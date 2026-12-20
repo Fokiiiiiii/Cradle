@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -150,6 +151,46 @@ public final class LocalSdkApkTest {
             assertEquals(1, refreshed.stream().filter(e -> e.getName().equals(LocalSdkApk.ORIGINAL_MAIN)).count());
         }
         assertThrows(IOException.class, () -> LocalSdkApk.refresh(original, second, updatedRouter, updatedShield));
+    }
+
+    @Test
+    public void addsAndRefreshesDiagnosticGadgetOnce() throws Exception {
+        File original = files.newFile("gadget-original.apk");
+        File first = files.newFile("gadget-first.apk");
+        File second = files.newFile("gadget-second.apk");
+        File third = files.newFile("gadget-third.apk");
+        byte[] oldLoader = {1};
+        byte[] oldShield = {2};
+        byte[] gadget = {3, 4};
+        byte[] updatedGadget = {5, 6};
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(original.toPath()))) {
+            entry(zip, LocalSdkApk.NATIVE_MAIN, oldLoader);
+            entry(zip, RedTidePatcher.LIB_ANOGS, oldShield);
+        }
+        LocalSdkApk.patch(original, first, false, new byte[]{7}, new byte[]{8}, gadget);
+        LocalSdkApk.refresh(first, second, new byte[]{9}, new byte[]{10}, updatedGadget);
+        LocalSdkApk.refresh(second, third, new byte[]{11}, new byte[]{12}, updatedGadget);
+        try (ZipFile patched = new ZipFile(third)) {
+            assertArrayEquals(oldLoader, read(patched, LocalSdkApk.ORIGINAL_MAIN));
+            assertArrayEquals(oldShield, read(patched, RedTidePatcher.LIB_ANOGS_ORIG));
+            assertArrayEquals(updatedGadget, read(patched, LocalSdkApk.GADGET_LIBRARY));
+            assertEquals(1, patched.stream().filter(e -> e.getName().equals(LocalSdkApk.GADGET_LIBRARY)).count());
+        }
+    }
+
+    @Test
+    public void validatesExternalShieldBytesBeforeSigning() throws Exception {
+        byte[] elf = new byte[64];
+        elf[0] = 0x7f;
+        elf[1] = 'E';
+        elf[2] = 'L';
+        elf[3] = 'F';
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[18] = (byte) 183;
+        assertArrayEquals(elf, LocalSdkApk.readArm64(new ByteArrayInputStream(elf), "shield"));
+        elf[18] = 0;
+        assertThrows(IOException.class, () -> LocalSdkApk.readArm64(new ByteArrayInputStream(elf), "shield"));
     }
 
     private static void entry(ZipOutputStream zip, String name, byte[] content) throws IOException {

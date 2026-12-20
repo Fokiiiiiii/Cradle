@@ -1,6 +1,6 @@
 #include "arm64_reloc.hpp"
 #include "routing.hpp"
-#include "shield_apk_signature.hpp"
+#include "shield_thread_probe.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -111,22 +111,34 @@ int main() {
                            (static_cast<uint64_t>(backward.words[3]) << 32);
     assert(destination == 0x0FFFFFFCULL);
 
-    uint32_t apk_probe[80] = {};
-    apk_probe[2] = 0xa9007d1fU;  // stp xzr, xzr, [x8]
-    apk_probe[3] = 0xf85d03a0U;  // ldur x0, [x29, #-0x30]
-    apk_probe[4] = 0x94000000U;  // bl APK signature block probe
-    apk_probe[5] = 0xf85d03a8U;  // same local, now in x8
-    apk_probe[11] = 0xf9400508U; // ldr x8, [x8, #8]
-    apk_probe[15] = 0xf100051fU; // cmp x8, #1
-    apk_probe[17] = 0x7a400800U; // ccmp w0, #0, eq
-    assert(redtide::find_apk_signature_probe(apk_probe, 40) == 4);
-    apk_probe[3] = 0xf85c03a0U; // changed stack slot
-    apk_probe[5] = 0xf85c03a8U;
-    assert(redtide::find_apk_signature_probe(apk_probe, 40) == 4);
-    uint32_t missing_probe[40] = {};
-    assert(!redtide::find_apk_signature_probe(missing_probe, 40));
-    for (int i = 0; i < 40; ++i) apk_probe[i + 40] = apk_probe[i];
-    assert(!redtide::find_apk_signature_probe(apk_probe, 80));
+    uint32_t sleep_code[80] = {};
+    sleep_code[0] = 0xa9bd7bfdU;
+    sleep_code[1] = 0xf9000bf5U;
+    sleep_code[2] = 0xa9024ff4U;
+    sleep_code[3] = 0x910003fdU;
+    sleep_code[11] = 0xf9402909U;
+    sleep_code[12] = 0x5280014aU;
+    sleep_code[13] = 0x92400929U;
+    sleep_code[14] = 0x9baa2120U;
+    sleep_code[17] = 0x52800ca0U;
+    assert(redtide::find_anort_sleep(sleep_code, 40) == 0);
+    for (int i = 0; i < 40; ++i) sleep_code[i + 40] = sleep_code[i];
+    assert(!redtide::find_anort_sleep(sleep_code, 80));
+    uint32_t tree_code[12] = {0xf9400808U, 0xb4000128U, 0x52800209U,
+        0x5280010aU, 0xb940190bU};
+    assert(redtide::find_anort_tree_lookup(tree_code, 5) == 0);
+    for (int i = 0; i < 5; ++i) tree_code[i + 6] = tree_code[i];
+    assert(!redtide::find_anort_tree_lookup(tree_code, 12));
+    auto tree_relocation = redtide::relocate_arm64_prologue(tree_code, 4, 0x139118U);
+    assert(tree_relocation.ok);
+    uint32_t f6_code[] = {0xa9ba7bfdU, 0xa9016ffcU, 0xa90267faU, 0xa9035ff8U,
+        0xa90457f6U, 0xa9054ff4U, 0x910003fdU, 0xd103c3ffU,
+        0x5297cfb9U, 0x5296cca2U};
+    assert(redtide::is_f6_scheduler(f6_code, 10));
+    f6_code[9] = 0;
+    assert(!redtide::is_f6_scheduler(f6_code, 10));
+    uint32_t vm_code[] = {0xd1002000U, 0x2a1f03e1U};
+    assert(redtide::is_vm_entry(vm_code, 2));
 
     std::cout << "ALL_TESTS_OK" << std::endl;
     return 0;

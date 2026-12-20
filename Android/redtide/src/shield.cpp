@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "shield_apk_signature.hpp"
 
 namespace {
 
@@ -61,11 +62,39 @@ static bool patch_anort_signal_initializer() {
     return true;
 }
 
+static bool patch_anort_apk_signature_probe() {
+    const uintptr_t base = g_anort_base.load(std::memory_order_acquire);
+    const uintptr_t size = g_anort_size.load(std::memory_order_relaxed);
+    const auto probe = redtide::find_apk_signature_probe(
+        reinterpret_cast<const uint32_t*>(base), size / sizeof(uint32_t));
+    if (!probe) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort APK signature probe missing or ambiguous");
+        return false;
+    }
+    auto* target = reinterpret_cast<uint32_t*>(base) + *probe;
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+    const uintptr_t page = reinterpret_cast<uintptr_t>(target) & ~(static_cast<uintptr_t>(page_size) - 1U);
+    if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort APK signature probe");
+        return false;
+    }
+    __atomic_store_n(target, 0x52800020U, __ATOMIC_RELEASE); // mov w0, #1; keep the task and its caller running
+    __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + 1));
+    if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort APK probe page could not be restored RX");
+    }
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "bypassed anort APK signature probe rva=0x%lx",
+                        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - base));
+    return true;
+}
+
 static void* watch_anort_load(void*) {
     for (int attempt = 0; attempt < 5000; ++attempt) {
         dl_iterate_phdr(phdr_cb, nullptr);
         if (g_anort_base.load(std::memory_order_acquire)) {
             patch_anort_signal_initializer();
+            patch_anort_apk_signature_probe();
             return nullptr;
         }
         usleep(1000);
@@ -128,6 +157,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     dl_iterate_phdr(phdr_cb, nullptr);
     if (g_anort_base.load(std::memory_order_acquire)) {
         patch_anort_signal_initializer();
+        patch_anort_apk_signature_probe();
     } else {
         pthread_t thread;
         if (pthread_create(&thread, nullptr, watch_anort_load, nullptr) == 0) {

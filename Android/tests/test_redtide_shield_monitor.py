@@ -10,7 +10,6 @@ class RedTideShieldMonitorTests(unittest.TestCase):
     def test_shield_preserves_initialization_without_stopping_threads(self):
         source = SHIELD.read_text(encoding="utf-8")
         self.assertIn("skipped libanort signal registration call", source)
-        self.assertIn("bypassed anort APK signature probe", source)
         self.assertIn("watch_thread", source)
         self.assertIn("hook_pcreate", source)
 

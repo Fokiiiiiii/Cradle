@@ -112,6 +112,37 @@ history page undoes it document by document; a second run changes nothing. "Max"
 in-game `max ... gear` does); awakening groups each go to their own table maximum. Errors are `400` with a code the page
 translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `already-owned`, `equipped`, ...).
 
+### Adding items, mail and cosmetics
+
+`DbTool/grants.js` adds these to the page: an "add items" form at the top of the items card (the one way to add an
+item; the old per-result count form is gone), a mail card, and a cosmetics card (medals, nameplates, emojis, titles,
+chat boards, portraits and frames, furniture, outfits; the old outfit card is folded into it).
+
+| Route | Does |
+| --- | --- |
+| `POST /dbtool/api/player/items/add` | `{uid, items: [{id, count}]}` (1-100 entries, count 1-999,999,999): each item is granted through the reward path, as a pick-up from a reward; per item the answer gives `before`, `after`, `max`, `clamped` and what it `became` |
+| `GET /dbtool/api/player/mails?uid=` | the stored mails, newest first, with attachments |
+| `POST /dbtool/api/player/mail` | `{uid, title, content?, sender?, days?, goods?: [{id, count}]}`: stores a mail as the game does; it arrives at the next login |
+| `POST /dbtool/api/player/mail/delete` | `{uid, id}`; a notice the game restores at login (`is_forbid_delete`) is refused (`mail-protected`) |
+| `GET /dbtool/api/cosmetics/catalog?kind=` | `medal`, `nameplate`, `emoji`, `title`, `chatboard`, `portrait`, `furniture` (outfits use `/catalog?kind=fashion`) |
+| `GET /dbtool/api/player/cosmetics?uid=` | what the player owns of each kind, and what is in use |
+| `POST /dbtool/api/player/cosmetic` | `{uid, kind, id \| all: true, count?}`: unlocks with the `/unlock` rules; furniture takes a count, outfits unlock as a reward does |
+| `POST /dbtool/api/player/cosmetic/remove` | `{uid, kind, id}` |
+
+- Adding goes through `RewardHandler` on an unconnected session (`OfflineGrants.cs`, next to `OfflinePlayerBuild.cs`):
+  counts add to the balance and stop at the item's limit (the answer says when), a weapon coating unlocks its weapon
+  outfit, and a hidden item with a drop handler becomes what it stands for. A batch is all or nothing. Only the player,
+  character and bag documents a grant changed are saved, so each is journaled once and undoes from the history; rewards
+  that write elsewhere (Big World or commander items) are not journaled.
+- Mail attachments are items (up to the item's limit), characters, equipment and outfits (one each), checked with the
+  same rule the mail box uses when the player collects (`MailModule.TryProjectReward`). Collecting still fails in the
+  game if an item would pass its limit then.
+- The unlock rules live in `AscNet.GameServer/Game/Cosmetics.cs`, shared with the in-game `/unlock` command, which
+  behaves as before. Removing is refused for what is in use (current medal, nameplate, chat board, portrait or frame, a
+  worn outfit: `in-use`), for a character's default outfit (`default-outfit`) and for furniture whose copies are all
+  placed or locked; furniture removes one stored copy.
+- All writes pass the same gate as the rest (no game connected, no restart pending) and are journaled with a note.
+
 ### Stages, account deletion and server settings
 
 `DbTool/admin.js` adds these to the page.

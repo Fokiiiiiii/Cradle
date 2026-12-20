@@ -38,7 +38,9 @@ PYCODE
 fi
 if [[ -n $android ]]; then
   take android/AndroidManifest.xml Android/launcher/app/src/release/AndroidManifest.xml
+  take android/SentryModFailure.java Android/launcher/app/src/main/java/jp/cradle/link/SentryModFailure.java
   if [[ ${RUNNER_OS:-} == Windows ]]; then python_cmd=python; else python_cmd=python3; fi
+  git show "$src:android/integrate_mod_failure.py" | "$python_cmd" -
   git show "$src:android/sentry.gradle.kts" >> Android/launcher/app/build.gradle.kts
   echo "Sentry added to the Android app (release builds)"
 fi

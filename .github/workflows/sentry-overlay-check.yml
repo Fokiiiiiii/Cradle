@@ -35,11 +35,15 @@ jobs:
           python3 -m unittest discover -s test -p 'test_*native_symbols.py'
           python3 -m unittest discover -s test -p 'test_integrate_native*.py'
           python3 -m unittest discover -s test -p 'test_integrate_game_sentry_apk.py'
+          python3 -m unittest discover -s test -p 'test_integrate_mod_failure.py'
           python3 -m unittest discover -s test -p 'test_extract_sentry_native.py'
           python3 -m unittest discover -s test -p 'test_generate_native_sentry_config.py'
           mkdir -p "$RUNNER_TEMP/apk-test"
           javac -d "$RUNNER_TEMP/apk-test" android/GameSentryApk.java test/dexplanner/GameSentryApkTest.java
           java -cp "$RUNNER_TEMP/apk-test" jp.cradle.link.GameSentryApkTest
+          curl -fsSL https://repo.maven.apache.org/maven2/io/sentry/sentry/8.68.0/sentry-8.68.0.jar -o "$RUNNER_TEMP/sentry.jar"
+          javac -cp "$RUNNER_TEMP/sentry.jar" -d "$RUNNER_TEMP/apk-test" android/SentryModFailure.java test/SentryModFailureTest.java
+          java -cp "$RUNNER_TEMP/sentry.jar:$RUNNER_TEMP/apk-test" jp.cradle.link.SentryModFailureTest
           curl -fsSL https://repo.maven.apache.org/maven2/io/sentry/sentry-native-ndk/0.17.7/sentry-native-ndk-0.17.7.aar -o "$RUNNER_TEMP/sentry.aar"
           python3 android/extract_sentry_native.py --aar "$RUNNER_TEMP/sentry.aar" --output "$RUNNER_TEMP/sentry-native"
           export SENTRY_NATIVE_INCLUDE="$RUNNER_TEMP/sentry-native/include"

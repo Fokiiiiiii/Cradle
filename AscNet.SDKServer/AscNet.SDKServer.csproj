@@ -27,6 +27,8 @@
     <EmbeddedResource Include="DbTool\app.js" LogicalName="AscNet.SDKServer.DbTool.app.js" />
     <EmbeddedResource Include="DbTool\app.css" LogicalName="AscNet.SDKServer.DbTool.app.css" />
     <EmbeddedResource Include="DbTool\admin.js" LogicalName="AscNet.SDKServer.DbTool.admin.js" />
+    <EmbeddedResource Include="DbTool\tree.js" LogicalName="AscNet.SDKServer.DbTool.tree.js" />
+    <EmbeddedResource Include="DbTool\tree.css" LogicalName="AscNet.SDKServer.DbTool.tree.css" />
   </ItemGroup>
 
 </Project>

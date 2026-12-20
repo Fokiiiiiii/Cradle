@@ -89,6 +89,7 @@ namespace AscNet.SDKServer.Controllers
             Api(app, "DELETE", "/backups", DeleteBackup);
             RegisterPlayerApi(app);
             RegisterAdminApi(app);
+            RegisterTreeApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)

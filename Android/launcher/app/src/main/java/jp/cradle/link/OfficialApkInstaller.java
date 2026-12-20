@@ -171,10 +171,17 @@ final class OfficialApkInstaller {
                                 if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
                                 nativePatched |= nativeMain;
                                 File input = source;
-                                if ((!refresh && part.split().isEmpty()) || nativeMain) {
+                                boolean diagnosticBase = refresh && part.split().isEmpty()
+                                    && "JP".equals(ClientPackages.region(packageName));
+                                if (diagnosticBase && nativeMain) {
+                                    throw new IOException("Diagnostic build expects a separate ARM64 split");
+                                }
+                                if ((!refresh && part.split().isEmpty()) || nativeMain || diagnosticBase) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    if (refresh) {
+                                    if (diagnosticBase) {
+                                        LocalSdkApk.enableGwpAsan(source, patchedBase);
+                                    } else if (refresh) {
                                         LocalSdkApk.refresh(source, patchedBase, router, shield);
                                     } else {
                                         LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),

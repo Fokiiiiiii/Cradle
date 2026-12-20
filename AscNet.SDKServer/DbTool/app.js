@@ -1,126 +1,86 @@
 'use strict';
+// The shell of the data tool: sign-in token, API calls, screens with an app bar and a bottom bar, bottom sheets,
+// confirmations and toasts. Screens are registered by player.js, extras.js, tree.js and admin.js.
 (() => {
-  const ja = {
-    title: 'データ管理', needToken: 'このページを開くには、起動ツールの「データ管理」ボタンを使ってください。',
-    tokenHelp: '手動で開く場合は、サーバーの記録に表示されたフォルダの dbtool-token ファイルの1行目を貼り付けてください。',
-    open: '開く', tabPlayers: 'プレイヤー', tabData: 'データ', tabBackups: 'バックアップ', tabHistory: '変更履歴',
-    account: 'アカウント', name: '名前', search: '検索', new: '新規', moveData: 'データの移動',
-    moveHelp: '書き出したファイルは PC 版と Android 版のどちらでも読み込めます。読み込む前に今のデータは自動でバックアップされます。',
-    export: 'ファイルに書き出す', import: 'ファイルから読み込む', saved: 'この端末のバックアップ', backupNow: '今すぐバックアップ',
-    when: '日時', kind: '種類', size: 'サイズ', change: '変更', target: '対象', close: '閉じる', save: '保存', delete: '削除',
-    profile: 'プロフィール', items: '所持品', characters: 'キャラ', restore: '戻す', undo: '元に戻す', undone: '元に戻し済み',
-    online: n => `ゲームに ${n} 人が接続中です。変更するにはゲームを閉じてください。`,
-    restart: 'データを入れ替えました。サーバーを再起動するまでゲームには入れません。',
-    docs: n => `${n} 件`, noDocs: '見つかりませんでした。', newTitle: c => `${c} に追加`,
-    confirmDelete: 'この項目を削除しますか？「変更履歴」から元に戻せます。',
-    confirmImport: n => `「${n}」を読み込みますか？\n今のデータは全部入れ替わります（先に自動でバックアップします）。`,
-    confirmRestore: n => `バックアップ「${n}」に戻しますか？\n今のデータは先に自動でバックアップします。`,
-    confirmDeleteBackup: n => `バックアップ「${n}」を削除しますか？元に戻せません。`,
-    imported: r => `読み込みました（${r.documents} 件）。サーバーを再起動してください。${r.backup ? `\n前のデータ: ${r.backup}` : ''}`,
-    working: '処理中…', done: '完了しました。', reasons: { manual: '手動', 'before-import': '読み込み前の自動', export: '書き出し' },
-    actions: { insert: '追加', update: '変更', delete: '削除', undo: '元に戻す' },
-    findPlayer: 'UID・名前で絞り込み', filterOwned: '名前・ID で絞り込み', searchCatalog: '名前・ID で探す',
-    back: '‹ 一覧', rawData: '生データ', sign: 'ひとこと', level: 'レベル', honorLevel: '栄誉レベル', currencies: '通貨',
-    addItem: 'アイテムを追加', addCharacter: 'キャラを追加', addEquip: '装備を追加', equips: '装備', wearer: '装備中',
-    quality: 'ランク', grade: '階級', breakthrough: '突破', set: '設定', add: '追加', remove: '外す', openPlayer: '開く',
-    upTo: n => `最大 ${n}`, created: (a, b) => `作成 ${a}・最終ログイン ${b}`, count: n => `${n} 件`,
-    more: n => `ほか ${n} 件（絞り込んでください）`, owned: '所持済み', noGameData: 'このプレイヤーはまだゲームに入っていないため、所持品とキャラはありません。',
-    savedChange: '保存しました。「変更履歴」から元に戻せます。', confirmRemoveItem: n => `「${n}」を所持品から消しますか？「変更履歴」から元に戻せます。`,
-    confirmRemoveEquip: n => `「${n}」を消しますか？「変更履歴」から元に戻せます。`, coating: '武器の塗装', unlock: '解放',
-    unlocked: '解放済み', fashions: 'コーデ', addFashion: 'コーデを解放', max: '最大', itemsAll: '全アイテムを上限まで',
-    charsAdd: '全キャラを追加', charsMax: '所持キャラを全員最大まで強化', equipsAdd: '全装備を追加', equipsMax: '所持装備を全部最大まで強化',
-    confirmItemsAll: '全アイテムを上限まで増やしますか？上限を超えている数は減らしません。「変更履歴」から元に戻せます。',
-    confirmCharsAdd: 'まだ持っていないキャラを全員追加しますか？「変更履歴」から元に戻せます。',
-    confirmCharsMax: '所持キャラ全員のレベル・ランク・階級・スキル・解放を最大にしますか？装備は替えません。「変更履歴」から元に戻せます。',
-    confirmEquipsAdd: 'まだ持っていない装備を 1 つずつ（レベル 1）追加しますか？「変更履歴」から元に戻せます。',
-    confirmEquipsMax: '所持装備を全部、突破とレベルの最大まで強化しますか？「変更履歴」から元に戻せます。',
-    confirmMaxChar: n => `「${n}」を最大まで強化しますか？「変更履歴」から元に戻せます。`,
-    outcome: n => n ? `${n} 件を変更しました。「変更履歴」から元に戻せます。` : '変更はありませんでした（すでに最大です）。',
-    errors: {
-      'no-player': 'このプレイヤーは見つかりません。', 'no-game-data': 'このプレイヤーはまだゲームに入っていません。',
-      'bad-item': 'そのアイテムはありません。', 'coating-item': '武器の塗装はバッグに入りません。「解放」で武器コーデを解放してください。',
-      'bad-fashion': 'そのコーデはありません。', 'not-allowed': 'この操作はできません: ',
-      'bad-count': '個数は 0 以上で入力してください。', 'bad-level': 'レベルが範囲外です。', 'bad-name': '名前は 1〜32 文字です。',
-      'bad-sign': 'ひとことが長すぎます。', 'bad-honor-level': '栄誉レベルが範囲外です。', 'bad-character': 'そのキャラは追加できません。',
-      'already-owned': 'すでに持っています。', 'not-owned': '持っていません（画面を開き直してください）。', 'bad-quality': 'そのランクは選べません。',
-      'bad-grade': 'その階級は選べません。', 'bad-equip': 'その装備は追加できません。', 'bad-breakthrough': 'その突破段階は選べません。',
-      equipped: 'キャラが装備中です。ゲーム内で外してから消してください。', 'bad-number': '数字で入力してください。', missing: '変更がありません。',
-      'game-online': 'ゲームが接続中です。ゲームを閉じてからもう一度試してください。',
-      'restart-required': 'サーバーを再起動してから続けてください。',
-      'bad-json': '書き方が正しくありません: ', 'invalid-archive': 'このファイルは読み込めません: ',
-      'changed-since': 'その後にまた変更されています。新しい変更から順に戻してください。',
-      'id-changed': '_id は変更できません。', forbidden: '開き直してください（サーバーが再起動しました）。',
-      network: 'サーバーに接続できません。サーバーが起動しているか確認してください。',
-    },
+  const T = window.DbToolStrings;
+  const t = (key, ...args) => {
+    const v = key.split('.').reduce((o, k) => (o == null ? o : o[k]), T);
+    if (v == null) { console.error('missing string ' + key); return key; }
+    return typeof v === 'function' ? v(...args) : v;
   };
-  const en = {
-    title: 'Data', needToken: 'Open this page with the launcher\'s Data button.',
-    tokenHelp: 'To open it by hand, paste the first line of the dbtool-token file in the folder the server log names.',
-    open: 'Open', tabPlayers: 'Players', tabData: 'Data', tabBackups: 'Backups', tabHistory: 'History',
-    account: 'Account', name: 'Name', search: 'Search', new: 'New', moveData: 'Move your data',
-    moveHelp: 'An exported file loads on both the PC and Android servers. Loading one backs up the current data first.',
-    export: 'Export to a file', import: 'Load from a file', saved: 'Backups on this device', backupNow: 'Back up now',
-    when: 'When', kind: 'Kind', size: 'Size', change: 'Change', target: 'Target', close: 'Close', save: 'Save', delete: 'Delete',
-    profile: 'Profile', items: 'Items', characters: 'Characters', restore: 'Restore', undo: 'Undo', undone: 'Undone',
-    online: n => `${n} game connection(s) open. Close the game to make changes.`,
-    restart: 'The data was replaced. The game stays closed until the server restarts.',
-    docs: n => `${n} found`, noDocs: 'Nothing found.', newTitle: c => `New in ${c}`,
-    confirmDelete: 'Delete this entry? You can undo it from History.',
-    confirmImport: n => `Load "${n}"?\nAll current data will be replaced (it is backed up first).`,
-    confirmRestore: n => `Restore backup "${n}"?\nThe current data is backed up first.`,
-    confirmDeleteBackup: n => `Delete backup "${n}"? This cannot be undone.`,
-    imported: r => `Loaded ${r.documents} entries. Restart the server.${r.backup ? `\nPrevious data: ${r.backup}` : ''}`,
-    working: 'Working…', done: 'Done.', reasons: { manual: 'Manual', 'before-import': 'Automatic, before loading', export: 'Export' },
-    actions: { insert: 'Added', update: 'Changed', delete: 'Deleted', undo: 'Undo' },
-    findPlayer: 'Filter by UID or name', filterOwned: 'Filter by name or ID', searchCatalog: 'Search by name or ID',
-    back: '‹ All players', rawData: 'Raw data', sign: 'Signature', level: 'Level', honorLevel: 'Honor level', currencies: 'Currencies',
-    addItem: 'Add an item', addCharacter: 'Add a character', addEquip: 'Add equipment', equips: 'Equipment', wearer: 'Worn by',
-    quality: 'Rank', grade: 'Grade', breakthrough: 'Breakthrough', set: 'Set', add: 'Add', remove: 'Remove', openPlayer: 'Open',
-    upTo: n => `max ${n}`, created: (a, b) => `Created ${a} · last login ${b}`, count: n => `${n}`,
-    more: n => `${n} more (filter to see them)`, owned: 'Owned', noGameData: 'This player has not entered the game yet, so there are no items or characters.',
-    savedChange: 'Saved. You can undo it from History.', confirmRemoveItem: n => `Remove "${n}" from the bag? You can undo it from History.`,
-    confirmRemoveEquip: n => `Remove "${n}"? You can undo it from History.`, coating: 'Weapon coating', unlock: 'Unlock',
-    unlocked: 'Unlocked', fashions: 'Outfits', addFashion: 'Unlock an outfit', max: 'Max', itemsAll: 'Fill every item to its limit',
-    charsAdd: 'Add every character', charsMax: 'Max every owned character', equipsAdd: 'Add every equipment', equipsMax: 'Max all owned equipment',
-    confirmItemsAll: 'Raise every item to its limit? Counts already above it are left alone. You can undo it from History.',
-    confirmCharsAdd: 'Add every character the player does not have yet? You can undo it from History.',
-    confirmCharsMax: 'Raise level, rank, grade, skills and liberation of every owned character to the maximum? Gear is not changed. You can undo it from History.',
-    confirmEquipsAdd: 'Add one level-1 copy of every equipment the player does not have yet? You can undo it from History.',
-    confirmEquipsMax: 'Raise every owned equipment to its highest breakthrough and level? You can undo it from History.',
-    confirmMaxChar: n => `Max "${n}"? You can undo it from History.`,
-    outcome: n => n ? `Changed ${n}. You can undo it from History.` : 'Nothing changed (already at the maximum).',
-    errors: {
-      'no-player': 'This player was not found.', 'no-game-data': 'This player has not entered the game yet.',
-      'bad-item': 'There is no such item.', 'coating-item': 'Weapon coatings are not kept in the bag. Use Unlock to unlock the weapon outfit.',
-      'bad-fashion': 'There is no such outfit.', 'not-allowed': 'Not allowed: ',
-      'bad-count': 'Enter a count of 0 or more.', 'bad-level': 'The level is out of range.', 'bad-name': 'Names are 1-32 characters.',
-      'bad-sign': 'The signature is too long.', 'bad-honor-level': 'The honor level is out of range.', 'bad-character': 'That character cannot be added.',
-      'already-owned': 'Already owned.', 'not-owned': 'Not owned (reopen the page).', 'bad-quality': 'That rank is not available.',
-      'bad-grade': 'That grade is not available.', 'bad-equip': 'That equipment cannot be added.', 'bad-breakthrough': 'That breakthrough is not available.',
-      equipped: 'A character is wearing it. Take it off in the game first.', 'bad-number': 'Enter a number.', missing: 'Nothing changed.',
-      'game-online': 'The game is connected. Close it and try again.', 'restart-required': 'Restart the server first.',
-      'bad-json': 'Not valid JSON: ', 'invalid-archive': 'This file cannot be loaded: ',
-      'changed-since': 'It changed again afterwards; undo the newer change first.', 'id-changed': '_id cannot change.',
-      forbidden: 'Open the page again (the server restarted).', network: 'Cannot reach the server. Is it running?',
-    },
-  };
-  const T = (navigator.language || '').toLowerCase().startsWith('ja') ? ja : en;
-  document.documentElement.lang = T === ja ? 'ja' : 'en';
-  document.querySelectorAll('[data-t]').forEach(el => { if (typeof T[el.dataset.t] === 'string') el.textContent = T[el.dataset.t]; });
-  document.querySelectorAll('[data-tp]').forEach(el => { if (typeof T[el.dataset.tp] === 'string') el.placeholder = T[el.dataset.tp]; });
+  document.documentElement.lang = T.lang;
 
-  const $ = s => document.querySelector(s);
-  const host = window.CradleHost;
+  // ---- token and theme (the launcher passes both in the address once) ----
   let token = sessionStorage.getItem('dbtool-token') || '';
-  const hash = new URLSearchParams(location.hash.slice(1));
+  const hash = new URLSearchParams(location.hash.startsWith('#t=') || location.hash.includes('&t=') ? location.hash.slice(1) : '');
   if (hash.get('t')) {
     token = hash.get('t');
     sessionStorage.setItem('dbtool-token', token);
-    history.replaceState(null, '', location.pathname);
+    if (/^(dark|light|asc)$/.test(hash.get('theme') || '')) sessionStorage.setItem('dbtool-theme', hash.get('theme'));
+    history.replaceState({ depth: 0 }, '', location.pathname + '#/players');
   }
+  const theme = sessionStorage.getItem('dbtool-theme');
+  if (theme) document.documentElement.dataset.theme = theme;
 
+  // ---- DOM helpers ----
+  const SVG = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    back: 'M19 12H5M12 19l-7-7 7-7', close: 'M18 6 6 18M6 6l12 12', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5',
+    more: 'M12 5h.01M12 12h.01M12 19h.01', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', check: 'M20 6 9 17l-5-5',
+    chevron: 'm9 6 6 6-6 6', players: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM22 19v-1a4 4 0 0 0-3-3.87M16 3.13a3.5 3.5 0 0 1 0 6.75',
+    history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2', archive: 'M3 4h18v4H3zM5 8v11h14V8M10 12h4',
+    settings: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4', box: 'm21 8-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
+    person: 'M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', sword: 'M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2',
+    mail: 'M3 6h18v12H3zM3 7l9 6 9-6', sparkle: 'M12 3l2 5.5L19.5 10 14 12l-2 6-2-6-5.5-2L10 8.5zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+    flag: 'M5 21V4M5 4h11l-2 4 2 4H5', id: 'M4 5h16v14H4zM8 10h.01M12 9h4M12 13h4M7 15h4', braces: 'M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1',
+    trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+    upload: 'M12 16V4M7 9l5-5 5 5M4 20h16', download: 'M12 4v12M7 11l5 5 5-5M4 20h16', save: 'M5 3h11l3 3v15H5zM8 3v5h8M8 21v-7h8v7',
+    alert: 'M12 9v4M12 17h.01M10.3 3.9 2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z', star: 'm12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
+    database: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+    bolt: 'M13 2 4 14h7l-1 8 9-12h-7z', info: 'M12 8h.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', coin: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9h4.5a2 2 0 0 1 0 4H10.5a2 2 0 0 0 0 4H15M12 7v2M12 17v-2',
+  };
+  function icon(name) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'icon'); svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', ICONS[name] || ICONS.info);
+    svg.append(path);
+    return svg;
+  }
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+      else if (k === 'class') node.className = v;
+      else if (k === 'value') node.value = v;
+      else if (k === 'checked') node.checked = !!v;
+      else if (v === false || v == null) continue;
+      else node.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children.flat(Infinity)) {
+      if (c == null || c === false || c === '') continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  }
+  const $ = s => document.querySelector(s);
+  /** Earned stars out of three, drawn as icons (filled when earned). */
+  function stars(n, label) {
+    const box = document.createElement('span');
+    box.className = 'stars'; box.setAttribute('role', 'img'); if (label) box.setAttribute('aria-label', label);
+    for (let i = 0; i < 3; i++) { const s = icon('star'); if (i < n) s.classList.add('on'); box.append(s); }
+    return box;
+  }
+  // replaceChildren that takes nested arrays and skips empty slots, as screens build their bodies.
+  const kids = list => [].concat(list).flat(Infinity).filter(x => x != null && x !== false && x !== '').map(x => x instanceof Node ? x : document.createTextNode(String(x)));
+  Element.prototype.fill = function (...list) { this.replaceChildren(...kids(list)); return this; };
+  const fmt = n => n == null ? '—' : Number(n).toLocaleString(T.locale);
+  const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  const dateTime = d => d ? new Date(d).toLocaleString(T.locale, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  const unixTime = s => s ? dateTime(s * 1000) : '—';
+
+  // ---- API ----
   class ApiError extends Error { constructor(code, message) { super(message); this.code = code; } }
-
   async function api(method, path, body, raw) {
     let response;
     try {
@@ -129,404 +89,286 @@
         body: raw ? body : body ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
-      throw new ApiError('network', T.errors.network);
+      throw new ApiError('network', t('errors.network'));
     }
-    if (response.status === 403) { showLogin(); throw new ApiError('forbidden', T.errors.forbidden); }
+    if (response.status === 403) { showLogin(); throw new ApiError('forbidden', t('errors.forbidden')); }
     if (path.startsWith('/export') && response.ok) return response;
     const data = await response.json().catch(() => ({ ok: false, error: 'network' }));
     if (!data.ok) {
       const known = T.errors[data.error];
-      throw new ApiError(data.error, known && known.endsWith(': ') ? known + (data.message || '') : known || data.message || data.error);
+      const message = known ? (known.endsWith(': ') || known.endsWith('：') ? known + (data.message || '') : known) : (data.message || data.error);
+      throw new ApiError(data.error, message);
     }
     return data;
   }
 
-  function fail(e) { alert(e.message || String(e)); }
-  function el(tag, attrs, ...children) {
-    const node = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-      else if (k === 'class') node.className = v;
-      else if (k === 'value') node.value = v;
-      else if (v === false || v == null) continue;
-      else node.setAttribute(k, v === true ? '' : v);
-    }
-    for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(c == null ? '' : String(c)));
+  // ---- feedback ----
+  // A modal sheet sits in the top layer, so the toast stack moves into the topmost open sheet.
+  function placeToasts() {
+    const box = $('#toasts');
+    const host = sheets.length ? sheets[sheets.length - 1].dialog : document.body;
+    if (box.parentNode !== host) host.append(box);
+    return box;
+  }
+  function toast(message, opts = {}) {
+    const box = placeToasts();
+    const node = el('div', { class: 'toast' + (opts.bad ? ' bad' : ''), role: opts.bad ? 'alert' : 'status' },
+      el('span', { class: 'msg' }, message),
+      opts.action ? el('button', { type: 'button', onclick: () => { node.remove(); opts.action.run(); } }, opts.action.label) : null,
+      el('button', { type: 'button', 'aria-label': t('close'), onclick: () => node.remove() }, icon('close')));
+    box.replaceChildren(node);
+    setTimeout(() => node.remove(), opts.bad ? 9000 : opts.long ? 7000 : 4000);
     return node;
   }
-  const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-  const when = iso => new Date(iso).toLocaleString();
+  const fail = e => toast(e && e.message ? e.message : String(e), { bad: true });
 
-  function showLogin() {
-    $('#login').hidden = false; $('#tabs').hidden = true;
-    document.querySelectorAll('.tab').forEach(t => { t.hidden = true; });
+  async function busy(button, work) {
+    if (!button) return work();
+    if (button.classList.contains('busy')) return undefined;
+    button.classList.add('busy'); button.disabled = true;
+    try { return await work(); } finally { button.classList.remove('busy'); button.disabled = false; }
   }
-  $('#tokenForm').addEventListener('submit', e => {
-    e.preventDefault();
-    token = $('#tokenInput').value.trim();
-    sessionStorage.setItem('dbtool-token', token);
-    start();
+
+  // ---- sheets: a bottom sheet is one step in the history, so the phone's back closes it ----
+  const sheets = [];
+  const depth = () => (history.state && history.state.depth) || 0;
+  function sheet({ title, sub, body, footer, full, onClose }) {
+    const closeBtn = el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('close') }, icon('close'));
+    const dialog = el('dialog', { class: 'sheet' + (full ? ' full' : ''), 'aria-label': title },
+      full ? null : el('div', { class: 'grip', 'aria-hidden': 'true' }),
+      el('header', {}, el('h2', {}, title, sub ? el('span', { class: 'sub' }, sub) : null), closeBtn),
+      el('div', { class: 'body' }, body),
+      footer && footer.length ? el('footer', {}, footer) : null);
+    const entry = { dialog, onClose, closing: null };
+    const close = () => {
+      if (!dialog.open) return Promise.resolve();
+      if (!entry.closing) entry.closing = new Promise(resolve => { entry.resolve = resolve; history.back(); });
+      return entry.closing;
+    };
+    entry.close = close;
+    closeBtn.addEventListener('click', close);
+    dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
+    dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
+    document.body.append(dialog);
+    history.pushState({ sheet: true, depth: depth() + 1 }, '', location.href);
+    sheets.push(entry);
+    dialog.showModal();
+    const first = dialog.querySelector('[autofocus]');
+    if (first) setTimeout(() => first.focus(), 60);
+    return { dialog, close, body: dialog.querySelector('.body') };
+  }
+  function dropTopSheet() {
+    const entry = sheets.pop();
+    if (!entry) return false;
+    placeToasts();
+    entry.dialog.close(); entry.dialog.remove();
+    if (entry.onClose) entry.onClose();
+    if (entry.resolve) entry.resolve();
+    return true;
+  }
+  async function closeSheets() { while (sheets.length) await sheets[sheets.length - 1].close(); }
+
+  function confirm({ title, body, ok, danger }) {
+    return new Promise(resolve => {
+      let answer = false;
+      const yes = el('button', { class: 'btn ' + (danger ? 'danger solid' : 'primary'), type: 'button' }, ok || t('ok'));
+      const no = el('button', { class: 'btn', type: 'button' }, t('cancel'));
+      const s = sheet({ title, body: body ? el('p', {}, body) : null, footer: [no, yes], onClose: () => resolve(answer) });
+      no.addEventListener('click', () => s.close());
+      yes.addEventListener('click', () => { answer = true; s.close(); });
+      setTimeout(() => yes.focus(), 60);
+    });
+  }
+
+  // ---- building blocks ----
+  function row({ lead, title, meta, end, onclick, chevron, cls, label, tag }) {
+    const inner = [
+      lead ? el('span', { class: 'lead' + (cls && cls.includes('danger') ? ' bad' : '') }, typeof lead === 'string' ? icon(lead) : lead) : null,
+      el('span', { class: 'main' }, el('span', { class: 'title' }, title), meta ? el('span', { class: 'meta' }, meta) : null),
+      end != null || chevron ? el('span', { class: 'end' }, end, chevron ? el('span', { class: 'chev' }, icon('chevron')) : null) : null,
+    ];
+    const node = onclick
+      ? el('button', { class: 'row' + (meta ? ' two' : '') + (cls ? ' ' + cls : ''), type: 'button', onclick, 'aria-label': label || null }, inner)
+      : el(tag || 'div', { class: 'row' + (meta ? ' two' : '') + (cls ? ' ' + cls : '') }, inner);
+    return node;
+  }
+  const list = rows => el('ul', { class: 'list' }, rows.filter(Boolean).map(r => el('li', {}, r)));
+  const section = (label, ...children) => el('section', { class: 'section' }, label ? el('h2', {}, label) : null, children);
+  const empty = (title, text, action) => el('div', { class: 'empty' }, el('strong', {}, title), text ? el('span', {}, text) : null, action || null);
+  const skeleton = (n = 6) => el('ul', { class: 'list skeleton', 'aria-busy': 'true' }, Array.from({ length: n }, () => el('li', {}, el('div', { class: 'row two' }, el('span', { class: 'main' })))));
+  function searchField(placeholder, oninput, opts = {}) {
+    const input = el('input', { type: 'search', placeholder, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': placeholder, autofocus: opts.autofocus || null });
+    let timer = 0;
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => oninput(input.value.trim()), opts.delay ?? 120); });
+    return { node: el('div', { class: 'field-search' }, icon('search'), input), input };
+  }
+  function stepper(value, { min = 0, max = 999999999, label }) {
+    const input = el('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', value: String(value), 'aria-label': label, class: 'num' });
+    const clamp = n => Math.min(max, Math.max(min, n));
+    const read = () => { const n = parseInt(String(input.value).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? clamp(n) : min; };
+    const set = n => { input.value = String(clamp(n)); input.dispatchEvent(new Event('input')); };
+    const node = el('div', { class: 'stepper' },
+      el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('decrease'), onclick: () => set(read() - 1) }, icon('minus')),
+      input,
+      el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('increase'), onclick: () => set(read() + 1) }, icon('plus')));
+    return { node, input, read, set };
+  }
+  function segmented(options, current, onchange, label) {
+    const node = el('div', { class: 'segmented', role: 'group', 'aria-label': label || null });
+    const buttons = options.map(o => el('button', { type: 'button', 'aria-pressed': String(o.value === current), onclick: () => {
+      buttons.forEach(b => b.setAttribute('aria-pressed', String(b === btnFor(o.value))));
+      onchange(o.value);
+    } }, o.label));
+    const btnFor = v => buttons[options.findIndex(o => o.value === v)];
+    node.append(...buttons);
+    return node;
+  }
+  function chips(options, current, onchange, label) {
+    const node = el('div', { class: 'chips', role: 'group', 'aria-label': label || null });
+    let value = current;
+    const buttons = options.map(o => el('button', { class: 'chip', type: 'button', 'aria-pressed': String(o.value === value), onclick: () => {
+      value = o.value; buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i].value === value))); onchange(value);
+    } }, o.label));
+    node.append(...buttons);
+    return { node, get: () => value };
+  }
+  function menu(items) {
+    const s = sheet({ title: t('moreActions'), body: list(items.map(i => row({ lead: i.icon, title: i.label, meta: i.meta, cls: i.danger ? 'danger' : '',
+      onclick: async () => { await s.close(); i.run(); } }))) });
+  }
+
+  // ---- screens and routes ----
+  const routes = [];
+  let renderSeq = 0;
+  const current = { path: '', params: {} };
+  function route(pattern, render) {
+    const keys = [];
+    const rx = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+    routes.push({ rx, keys, render });
+  }
+  const pathNow = () => (location.hash.startsWith('#/') ? location.hash.slice(1) : '/players');
+  async function render() {
+    if (!token) { showLogin(); return; }
+    const path = pathNow();
+    const seq = ++renderSeq;
+    const same = path === current.path;
+    const y = window.scrollY;
+    for (const r of routes) {
+      const m = r.rx.exec(path);
+      if (!m) continue;
+      current.path = path;
+      current.params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+      current.seq = seq;
+      try {
+        await r.render(current.params, seq);
+        if (same && seq === renderSeq) window.scrollTo(0, y);
+      } catch (e) {
+        if (seq !== renderSeq) return;
+        if (e.code === 'forbidden') return;
+        screen(seq, { title: t('errorTitle'), back: true, body: empty(t('errorTitle'), e.message, el('button', { class: 'btn', onclick: () => render() }, t('retry'))) });
+      }
+      return;
+    }
+    go('/players', true);
+  }
+  function go(path, replace) {
+    if (replace) history.replaceState({ depth: depth() }, '', '#' + path); else history.pushState({ depth: depth() + 1 }, '', '#' + path);
+    window.scrollTo(0, 0);
+    render();
+  }
+  function back(fallback) {
+    if (depth() > 0) history.back(); else go(fallback || '/players', true);
+  }
+  addEventListener('popstate', () => {
+    if (sheets.length) { dropTopSheet(); return; }
+    render();
   });
 
+  const NAV = [['players', 'players', '/players'], ['history', 'history', '/history'], ['backups', 'archive', '/backups'], ['settings', 'settings', '/settings']];
+  function screen(seq, { title, subtitle, back: backTo, actions, menu: menuItems, nav, body, bar, keepScroll }) {
+    if (seq !== undefined && seq !== renderSeq) return false;
+    const appbar = $('#appbar');
+    const kids = [];
+    if (backTo) kids.push(el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('back'), onclick: () => back(typeof backTo === 'string' ? backTo : undefined) }, icon('back')));
+    kids.push(el('div', { class: 'titles' }, el('h1', {}, title), subtitle ? el('div', { class: 'subtitle' }, subtitle) : null));
+    for (const a of actions || []) kids.push(el('button', { class: 'iconbtn', type: 'button', 'aria-label': a.label, onclick: a.run }, icon(a.icon)));
+    if (menuItems && menuItems.length) kids.push(el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('moreActions'), onclick: () => menu(menuItems) }, icon('more')));
+    appbar.replaceChildren(...kids);
+    document.title = `${title} · Cradle`;
+    const main = $('#screen');
+    const y = window.scrollY;
+    main.fill(body);
+    if (keepScroll) window.scrollTo(0, y);
+    document.body.classList.toggle('with-nav', !!nav);
+    setBar(bar);
+    const navEl = $('#nav');
+    navEl.hidden = !nav;
+    navEl.replaceChildren(...NAV.map(([key, ic, path]) => el('button', { type: 'button', 'aria-current': key === nav ? 'page' : null,
+      onclick: () => { if (key !== nav || pathNow() !== path) go(path); } }, el('span', { class: 'pill' }, icon(ic)), t('nav.' + key))));
+    return true;
+  }
+  function setBar(bar) {
+    const barEl = $('#actionbar');
+    const has = bar && kids(bar).length;
+    barEl.hidden = !has;
+    barEl.fill(bar);
+    document.body.classList.toggle('has-bar', !!has);
+    document.body.classList.toggle('no-nav', !document.body.classList.contains('with-nav') && !has);
+  }
+
+  // ---- status: who is playing, and whether a restart is needed ----
   let status = null;
   async function refreshStatus() {
     status = await api('GET', '/status');
-    $('#status').textContent = `${status.database} · ${status.platform}`;
     const banner = $('#banner');
-    banner.hidden = !(status.sessions > 0 || status.restartRequired);
-    banner.textContent = status.restartRequired ? T.restart : status.sessions > 0 ? T.online(status.sessions) : '';
+    const blocked = status.restartRequired || status.sessions > 0;
+    banner.hidden = !blocked;
+    banner.className = 'banner' + (status.restartRequired ? ' bad' : '');
+    banner.replaceChildren(icon('alert'), el('span', {}, status.restartRequired ? t('restartNeeded') : t('gameOnline', status.sessions)));
     return status;
   }
 
-  function showTab(name) {
-    document.querySelectorAll('.tab').forEach(t => { t.hidden = t.id !== name; });
-    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
-    loaders[name]().catch(fail);
+  function showLogin() {
+    $('#nav').hidden = true; $('#actionbar').hidden = true; $('#banner').hidden = true;
+    $('#appbar').replaceChildren(el('div', { class: 'titles' }, el('h1', {}, t('appTitle'))));
+    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('tokenLabel') });
+    $('#screen').replaceChildren(el('form', { class: 'login', onsubmit: e => {
+      e.preventDefault();
+      token = input.value.trim();
+      sessionStorage.setItem('dbtool-token', token);
+      start();
+    } }, el('h1', {}, t('needToken')), el('p', {}, t('tokenHelp')), el('label', { class: 'field' }, el('span', {}, t('tokenLabel')), input),
+      el('button', { class: 'btn primary block' }, t('open'))));
   }
-  const loaders = { players: () => loadPlayers(), data: () => loadCollections(), backups: () => loadBackups(), history: () => loadHistory() };
-  document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
-  let players = [];
-  async function loadPlayers() {
-    if (viewing) { await openPlayer(viewing); return; }
-    $('#playerList').hidden = false; $('#playerView').hidden = true;
-    players = (await api('GET', '/players')).items;
-    renderPlayers();
-  }
-  function renderPlayers() {
-    const q = $('#playerFilter').value.trim().toLowerCase();
-    const shown = players.filter(p => !q || String(p.uid).includes(q) || (p.name || '').toLowerCase().includes(q) || (p.username || '').toLowerCase().includes(q));
-    $('#players tbody').replaceChildren(...shown.map(p => el('tr', { onclick: () => openPlayer(p.uid).catch(fail) },
-      el('td', {}, p.uid), el('td', {}, p.username), el('td', {}, p.name || '—'), el('td', {}, p.level ?? '—'),
-      el('td', { class: 'actions' }, el('button', { onclick: e => { e.stopPropagation(); openPlayer(p.uid).catch(fail); } }, T.openPlayer)))));
-  }
-  $('#playerFilter').addEventListener('input', renderPlayers);
-
-  // ---- one player ----
-  let viewing = null;
-  let player = null;
+  // ---- shared caches ----
   const catalogs = {};
-  async function catalog(kind) {
+  function catalog(kind) {
     if (!catalogs[kind]) {
-      catalogs[kind] = api('GET', '/catalog?' + new URLSearchParams({ kind })).then(r => r.items).catch(e => { delete catalogs[kind]; throw e; });
+      const path = ['item', 'character', 'equip', 'fashion'].includes(kind) ? '/catalog?' : '/cosmetics/catalog?';
+      catalogs[kind] = api('GET', path + new URLSearchParams({ kind })).then(r => {
+        r.byId = new Map(r.items.map(x => [x.id, x]));
+        return r;
+      }).catch(e => { delete catalogs[kind]; throw e; });
     }
     return catalogs[kind];
   }
-  const fullName = x => x.detail ? `${x.name} · ${x.detail}` : x.name;
-  const matches = (q, x) => !q || String(x.id) === q || fullName(x).toLowerCase().includes(q);
-  const stamp = unix => unix ? new Date(unix * 1000).toLocaleString() : '—';
+  const nameOf = x => x.detail ? `${x.name} · ${x.detail}` : x.name;
+  const matches = (q, x) => !q || String(x.id) === q || nameOf(x).toLowerCase().includes(q.toLowerCase());
 
-  function notice(text, isError) {
-    const n = $('#playerNotice');
-    n.hidden = !text; n.textContent = text || ''; n.classList.toggle('error', !!isError);
-    if (text && !isError) setTimeout(() => { if (n.textContent === text) n.hidden = true; }, 4000);
-  }
-  async function change(path, body, button, message) {
-    notice('');
-    const run = async () => {
-      try {
-        const data = await api('POST', '/player' + path, Object.assign({ uid: viewing }, body));
-        await openPlayer(viewing, true);
-        notice(message ? message(data.result) : T.savedChange);
-      } catch (e) { notice(e.message, true); }
-    };
-    return button ? busy(button, run) : run();
-  }
-
-  $('#playerBack').addEventListener('click', () => { viewing = null; loadPlayers().catch(fail); });
-  $('#playerRaw').addEventListener('click', () => openData('players', { 'player_data.Id': viewing }));
-
-  // Build-up steps: the same steps as the in-game /item, /character and /equip commands.
-  const outcome = r => T.outcome(r ? r.documents && r.changed : 0);
-  [['#itemsAll', '/item/all', T.confirmItemsAll], ['#charsAdd', '/character/all', T.confirmCharsAdd],
-    ['#charsMax', '/character/max', T.confirmCharsMax], ['#equipsAdd', '/equip/all', T.confirmEquipsAdd],
-    ['#equipsMax', '/equip/max', T.confirmEquipsMax]].forEach(([id, path, question]) => {
-    $(id).addEventListener('click', e => { if (confirm(question)) change(path, {}, e.target, outcome); });
-  });
-
-  async function openPlayer(uid, keep) {
-    const data = await api('GET', '/player?' + new URLSearchParams({ uid }));
-    const fresh = viewing !== uid;
-    viewing = uid; player = data.player;
-    $('#playerList').hidden = true; $('#playerView').hidden = false;
-    if (!keep) notice('');
-    const p = player.profile;
-    $('#playerTitle').textContent = `${p.name || '—'}  (UID ${p.uid})`;
-    if (fresh || !keep) {
-      $('#pfName').value = p.name || ''; $('#pfSign').value = p.sign || '';
-    }
-    $('#pfLevel').value = p.level; $('#pfLevel').max = p.maxLevel; $('#pfLevelMax').textContent = T.upTo(p.maxLevel);
-    $('#pfHonor').value = p.honorLevel; $('#pfHonor').max = p.maxHonorLevel; $('#pfHonorMax').textContent = T.upTo(p.maxHonorLevel);
-    $('#pfDates').textContent = T.created(stamp(p.createTime), stamp(p.lastLoginTime));
-    if (!player.hasInventory || !player.hasCharacters) notice(T.noGameData);
-    renderCurrencies(); renderItems(); renderCharacters(); renderEquips();
-    const noGame = !player.hasInventory || !player.hasCharacters;
-    ['#itemsAll', '#charsAdd', '#charsMax', '#equipsAdd', '#equipsMax'].forEach(id => { $(id).disabled = noGame; });
-    document.dispatchEvent(new CustomEvent('dbtool:player', { detail: { uid, keep: !!keep, fresh } }));
-    if (fresh) document.querySelectorAll('.picker').forEach(pk => { pk.querySelector('input').value = ''; pk.querySelector('.results').replaceChildren(); });
-    else document.querySelectorAll('.picker').forEach(pk => pk.querySelector('input').dispatchEvent(new Event('input')));
-  }
-
-  $('#profileForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const p = player.profile; const body = {};
-    if ($('#pfName').value.trim() !== (p.name || '')) body.name = $('#pfName').value;
-    if ($('#pfSign').value !== (p.sign || '')) body.sign = $('#pfSign').value;
-    if (Number($('#pfLevel').value) !== p.level) body.level = Number($('#pfLevel').value);
-    if (Number($('#pfHonor').value) !== p.honorLevel) body.honorLevel = Number($('#pfHonor').value);
-    if (!Object.keys(body).length) { notice(T.errors.missing); return; }
-    change('/profile', body, e.submitter || $('#profileForm button'));
-  });
-
-  function countForm(item, compact) {
-    const input = el('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 0, max: item.max, value: item.count, 'aria-label': item.name });
-    return el('form', { onsubmit: e => { e.preventDefault(); change('/item', { id: item.id, count: Number(input.value) }, e.submitter); } },
-      input, el('button', {}, T.set), compact ? '' : el('small', { class: 'muted' }, T.upTo(item.max)));
-  }
-  function renderCurrencies() {
-    $('#currencyList').replaceChildren(...player.currencies.map(c => el('form', {
-      onsubmit: e => { e.preventDefault(); change('/item', { id: c.id, count: Number(e.target.elements.n.value) }, e.submitter); },
-    }, el('label', { for: 'cur' + c.id }, c.name, el('small', { class: 'muted' }, ' ' + T.upTo(c.max))),
-      el('input', { id: 'cur' + c.id, name: 'n', class: 'num', type: 'number', inputmode: 'numeric', min: 0, max: c.max, value: c.count }),
-      el('button', {}, T.set))));
-  }
-
-  const LIMIT = 200;
-  function renderItems() {
-    const q = $('#itemFilter').value.trim().toLowerCase();
-    const shown = player.items.filter(x => matches(q, x));
-    $('#itemCount').textContent = T.count(player.items.length);
-    $('#itemList').replaceChildren(...shown.slice(0, LIMIT).map(item => el('tr', {},
-      el('td', { class: 'name' }, item.name, el('small', {}, `ID ${item.id}`)),
-      el('td', {}, countForm(item, true)),
-      el('td', { class: 'actions' }, el('button', { class: 'danger', onclick: e => {
-        if (confirm(T.confirmRemoveItem(item.name))) change('/item/remove', { id: item.id }, e.target);
-      } }, T.remove)))));
-    $('#itemMore').textContent = shown.length > LIMIT ? T.more(shown.length - LIMIT) : '';
-  }
-  $('#itemFilter').addEventListener('input', renderItems);
-
-  function options(values, current) {
-    return values.map(v => el('option', { value: v, selected: v === current }, v));
-  }
-  function renderCharacters() {
-    $('#charCount').textContent = T.count(player.characters.length);
-    $('#charList').replaceChildren(...player.characters.map(c => {
-      const level = el('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 1, max: c.maxLevel, value: c.level, 'aria-label': T.level });
-      const quality = el('select', { 'aria-label': T.quality }, ...options(c.qualities, c.quality));
-      const grade = el('select', { 'aria-label': T.grade }, ...options(c.grades, c.grade));
-      const save = el('button', { onclick: e => {
-        const body = { id: c.id };
-        if (Number(level.value) !== c.level) body.level = Number(level.value);
-        if (Number(quality.value) !== c.quality) body.quality = Number(quality.value);
-        if (Number(grade.value) !== c.grade) body.grade = Number(grade.value);
-        if (Object.keys(body).length === 1) { notice(T.errors.missing); return; }
-        change('/character/set', body, e.target);
-      } }, T.save);
-      return el('tr', {},
-        el('td', { class: 'name' }, c.name, el('small', {}, `${c.detail || ''}  ID ${c.id}`)),
-        el('td', {}, level, el('small', { class: 'muted' }, ' / ' + c.maxLevel)),
-        el('td', {}, quality), el('td', {}, grade), el('td', { class: 'actions' }, save,
-          el('button', { onclick: e => { if (confirm(T.confirmMaxChar(c.name))) change('/character/max', { id: c.id }, e.target, outcome); } }, T.max)));
-    }));
-  }
-
-  function renderEquips() {
-    const q = $('#equipFilter').value.trim().toLowerCase();
-    const shown = player.equips.filter(x => !q || String(x.id) === q || String(x.templateId) === q || x.name.toLowerCase().includes(q)
-      || (x.wearer || '').toLowerCase().includes(q));
-    $('#equipCount').textContent = T.count(player.equips.length);
-    $('#equipList').replaceChildren(...shown.slice(0, LIMIT).map(x => {
-      const level = el('input', { class: 'num', type: 'number', inputmode: 'numeric', min: 1, max: x.maxLevel, value: x.level, 'aria-label': T.level });
-      const breakthrough = el('select', { 'aria-label': T.breakthrough }, ...options(x.breakthroughs.length ? x.breakthroughs : [x.breakthrough], x.breakthrough));
-      return el('tr', {},
-        el('td', { class: 'name' }, x.name, el('small', {}, `ID ${x.templateId} · #${x.id}`)),
-        el('td', {}, x.wearer || '—'),
-        el('td', {}, level, el('small', { class: 'muted' }, ' / ' + x.maxLevel)),
-        el('td', {}, breakthrough),
-        el('td', { class: 'actions' },
-          el('button', { onclick: e => {
-            const body = { equipId: x.id };
-            if (Number(level.value) !== x.level) body.level = Number(level.value);
-            if (Number(breakthrough.value) !== x.breakthrough) body.breakthrough = Number(breakthrough.value);
-            if (Object.keys(body).length === 1) { notice(T.errors.missing); return; }
-            change('/equip/set', body, e.target);
-          } }, T.save),
-          el('button', { onclick: e => change('/equip/max', { equipId: x.id }, e.target, outcome) }, T.max),
-          el('button', { class: 'danger', disabled: x.characterId !== 0, onclick: e => {
-            if (confirm(T.confirmRemoveEquip(x.name))) change('/equip/remove', { equipId: x.id }, e.target);
-          } }, T.remove)));
-    }));
-    $('#equipMore').textContent = shown.length > LIMIT ? T.more(shown.length - LIMIT) : '';
-  }
-  $('#equipFilter').addEventListener('input', renderEquips);
-
-  // Search the game's tables and add from the results.
-  document.querySelectorAll('.picker').forEach(picker => {
-    const kind = picker.dataset.kind;
-    const input = picker.querySelector('input');
-    const results = picker.querySelector('.results');
-    let seq = 0;
-    input.addEventListener('input', async () => {
-      const q = input.value.trim().toLowerCase();
-      const mine = ++seq;
-      if (!q) { results.replaceChildren(); return; }
-      let list;
-      try { list = await catalog(kind); } catch (e) { notice(e.message, true); return; }
-      if (mine !== seq || !player) return;
-      const owned = kind === 'character' ? new Set(player.characters.map(c => c.id)) : null;
-      results.replaceChildren(...list.filter(x => matches(q, x)).slice(0, 30).map(x => {
-        const label = el('span', {}, el('span', { class: 'q' }, x.quality ? '★' + x.quality : ''), fullName(x), el('small', {}, `ID ${x.id}`));
-        if (kind === 'character' && owned.has(x.id)) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.owned));
-        return el('div', { class: 'hit' }, label, el('button', { onclick: e => change(kind === 'character' ? '/character' : '/equip', { id: x.id }, e.target) }, T.add));
-      }));
-    });
-  });
-
-  let current = { c: null, filter: '', skip: 0, limit: 50 };
-  async function loadCollections() {
-    await refreshStatus();
-    const list = $('#collections');
-    list.replaceChildren(...status.collections.map(c => el('li', {},
-      el('button', { class: c.name === current.c ? 'on' : '', onclick: () => { current = { c: c.name, filter: '', skip: 0, limit: 50 }; $('#filter').value = ''; loadCollections(); } },
-        c.name, el('span', { class: 'muted' }, ` ${c.count}`)))));
-    if (current.c) await loadDocs();
-  }
-  function openData(collection, filter) {
-    current = { c: collection, filter: JSON.stringify(filter), skip: 0, limit: 50 };
-    $('#filter').value = current.filter;
-    showTab('data');
-  }
-  $('#filterForm').addEventListener('submit', e => {
-    e.preventDefault();
-    current.filter = $('#filter').value.trim(); current.skip = 0;
-    loadDocs().catch(fail);
-  });
-  $('#prev').addEventListener('click', () => { current.skip = Math.max(0, current.skip - current.limit); loadDocs().catch(fail); });
-  $('#next').addEventListener('click', () => { current.skip += current.limit; loadDocs().catch(fail); });
-
-  async function loadDocs() {
-    if (!current.c) return;
-    const q = new URLSearchParams({ c: current.c, skip: current.skip, limit: current.limit });
-    if (current.filter) q.set('filter', current.filter);
-    const data = await api('GET', '/docs?' + q);
-    $('#docs').replaceChildren(
-      el('p', { class: 'muted' }, data.total ? T.docs(data.total) : T.noDocs),
-      ...data.items.map(d => el('button', { class: 'doc', onclick: () => openDoc(current.c, d.id).catch(fail) },
-        el('code', {}, d.id), ' ', d.summary, el('span', { class: 'muted' }, ` ${bytes(d.bytes)}`))));
-    $('#page').textContent = data.total ? `${data.skip + 1}–${Math.min(data.total, data.skip + data.limit)} / ${data.total}` : '';
-    $('#prev').disabled = data.skip === 0;
-    $('#next').disabled = data.skip + data.limit >= data.total;
-  }
-
-  let editing = null;
-  async function openDoc(collection, id) {
-    const data = await api('GET', '/doc?' + new URLSearchParams({ c: collection, id }));
-    editing = { c: collection, id: data.id };
-    $('#editorTitle').textContent = `${collection} ${data.id}`;
-    $('#editorText').value = data.json;
-    $('#editorError').textContent = '';
-    $('#deleteDoc').hidden = false;
-    $('#editor').showModal();
-  }
-  $('#newDoc').addEventListener('click', () => {
-    if (!current.c) return;
-    editing = { c: current.c, id: null };
-    $('#editorTitle').textContent = T.newTitle(current.c);
-    $('#editorText').value = '{\n  \n}';
-    $('#editorError').textContent = '';
-    $('#deleteDoc').hidden = true;
-    $('#editor').showModal();
-  });
-  $('#saveDoc').addEventListener('click', async () => {
-    $('#editorError').textContent = '';
-    try {
-      const saved = await api('POST', '/doc', { c: editing.c, id: editing.id, json: $('#editorText').value });
-      editing.id = saved.id;
-      $('#editorText').value = saved.json;
-      $('#deleteDoc').hidden = false;
-      $('#editorError').textContent = T.done;
-      loadDocs().catch(() => {});
-    } catch (e) { $('#editorError').textContent = e.message; }
-  });
-  $('#deleteDoc').addEventListener('click', async () => {
-    if (!editing.id || !confirm(T.confirmDelete)) return;
-    try {
-      await api('DELETE', '/doc?' + new URLSearchParams({ c: editing.c, id: editing.id }));
-      $('#editor').close();
-      loadCollections().catch(fail);
-    } catch (e) { $('#editorError').textContent = e.message; }
-  });
-
-  async function loadBackups() {
-    await refreshStatus();
-    const data = await api('GET', '/backups');
-    $('#backups tbody').replaceChildren(...data.items.map(b => el('tr', {},
-      el('td', {}, when(b.created)), el('td', {}, T.reasons[b.reason] || b.reason), el('td', {}, bytes(b.bytes)),
-      el('td', { class: 'actions' },
-        el('button', { onclick: () => restoreBackup(b.name) }, T.restore),
-        el('button', { class: 'danger', onclick: () => deleteBackup(b.name) }, T.delete)))));
-  }
-  async function busy(button, work) {
-    const label = button.textContent;
-    button.disabled = true; button.textContent = T.working;
-    try { return await work(); } finally { button.disabled = false; button.textContent = label; }
-  }
-  $('#backupNow').addEventListener('click', e => busy(e.target, async () => { await api('POST', '/backups'); await loadBackups(); }).catch(fail));
-  async function restoreBackup(name) {
-    if (!confirm(T.confirmRestore(name))) return;
-    try {
-      const r = await api('POST', '/backups/restore?' + new URLSearchParams({ name }));
-      alert(T.imported(r)); await loadBackups();
-    } catch (e) { fail(e); }
-  }
-  async function deleteBackup(name) {
-    if (!confirm(T.confirmDeleteBackup(name))) return;
-    try { await api('DELETE', '/backups?' + new URLSearchParams({ name })); await loadBackups(); } catch (e) { fail(e); }
-  }
-  $('#exportBtn').addEventListener('click', e => busy(e.target, async () => {
-    if (host && host.exportDb) { host.exportDb(); return; }
-    const response = await api('GET', '/export');
-    const blob = await response.blob();
-    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'cradle.ildb';
-    const url = URL.createObjectURL(blob);
-    el('a', { href: url, download: name }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }).catch(fail));
-  $('#importBtn').addEventListener('click', () => {
-    if (host && host.importDb) { host.importDb(); return; }
-    $('#importFile').value = '';
-    $('#importFile').click();
-  });
-  $('#importFile').addEventListener('change', async () => {
-    const file = $('#importFile').files[0];
-    if (!file || !confirm(T.confirmImport(file.name))) return;
-    await busy($('#importBtn'), async () => {
-      const r = await api('POST', '/import', file, true);
-      alert(T.imported(r)); await loadBackups();
-    }).catch(fail);
-  });
-  // The Android launcher reports the result of an import it streamed itself.
-  window.cradleImported = json => { try { alert(T.imported(JSON.parse(json))); } catch (e) { /* ignore */ } loadBackups().catch(fail); };
-  window.cradleFailed = message => alert(message);
-
-  async function loadHistory() {
-    const data = await api('GET', '/history');
-    $('#history tbody').replaceChildren(...data.items.map(h => el('tr', {},
-      el('td', {}, when(h.at)), el('td', {}, T.actions[h.action] || h.action), el('td', {}, h.note || `${h.collection} ${h.docId}`),
-      el('td', { class: 'actions' }, h.undone || h.action === 'undo' || (T.noUndo && T.noUndo[h.action]) ? el('span', { class: 'muted' }, h.undone ? T.undone : (T.noUndo && T.noUndo[h.action]) || '')
-        : el('button', { onclick: async () => { try { await api('POST', '/history/undo', { id: h.id }); await loadHistory(); } catch (e) { fail(e); } } }, T.undo)))));
-  }
-
-  // Pages added by admin.js (stages, account deletion, server settings) build on these.
-  window.DbTool = { T, api, el, busy, fail, notice, loaders, showTab, openPlayer: (uid, keep) => openPlayer(uid, keep), viewing: () => viewing, player: () => player };
+  window.App = {
+    T, t, el, icon, $, fmt, bytes, dateTime, unixTime, api, toast, fail, busy, sheet, closeSheets, confirm, row, list, section, empty, skeleton,
+    searchField, stepper, segmented, chips, menu, stars, route, go, back, render, screen, setBar, refreshStatus, status: () => status, catalog, nameOf, matches,
+    current,
+  };
 
   async function start() {
     if (!token) { showLogin(); return; }
     try { await refreshStatus(); } catch (e) { if (e.code !== 'forbidden') { showLogin(); fail(e); } return; }
-    $('#login').hidden = true; $('#tabs').hidden = false;
-    showTab('players');
+    if (!location.hash.startsWith('#/')) history.replaceState({ depth: 0 }, '', '#/players');
+    render();
     if (!start.polling) start.polling = setInterval(() => refreshStatus().catch(() => {}), 10000);
   }
-  start();
+  // Wait for the screen scripts to register their routes.
+  addEventListener('DOMContentLoaded', start);
 })();

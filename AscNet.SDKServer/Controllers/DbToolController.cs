@@ -19,6 +19,7 @@ namespace AscNet.SDKServer.Controllers
     {
         public const long MaxImportBytes = 4L * 1024 * 1024 * 1024;
         private const string Prefix = "/dbtool";
+        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "extras.js", "tree.js", "admin.js"];
         private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private static readonly SemaphoreSlim ArchiveGate = new(1, 1);
 
@@ -69,10 +70,10 @@ namespace AscNet.SDKServer.Controllers
                 }
                 return Asset(ctx, "index.html", "text/html; charset=utf-8");
             });
-            app.MapGet(Prefix + "/app.js", (HttpContext ctx) => Asset(ctx, "app.js", "text/javascript; charset=utf-8"));
+            // The page's own files, embedded in this assembly; nothing else is served from here.
+            foreach (string script in PageScripts)
+                app.MapGet(Prefix + "/" + script, (HttpContext ctx) => Asset(ctx, script, "text/javascript; charset=utf-8"));
             app.MapGet(Prefix + "/app.css", (HttpContext ctx) => Asset(ctx, "app.css", "text/css; charset=utf-8"));
-            app.MapGet(Prefix + "/admin.js", (HttpContext ctx) => Asset(ctx, "admin.js", "text/javascript; charset=utf-8"));
-            app.MapGet(Prefix + "/grants.js", (HttpContext ctx) => Asset(ctx, "grants.js", "text/javascript; charset=utf-8"));
 
             Api(app, "GET", "/status", Status);
             Api(app, "GET", "/docs", ListDocuments);

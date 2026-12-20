@@ -123,7 +123,6 @@ namespace AscNet.Test
                 }
 
                 AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/tree.js")).StatusCode, "the tree script loads");
-                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/tree.css")).StatusCode, "and its style sheet");
 
                 JsonArray listed = (await Get($"/dbtool/api/tree/documents?uid={uid}"))["items"]!.AsArray();
                 string[] listedCollections = listed.Select(d => d!["collection"]!.GetValue<string>()).ToArray();

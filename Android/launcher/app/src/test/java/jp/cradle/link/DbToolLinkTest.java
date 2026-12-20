@@ -19,6 +19,13 @@ public class DbToolLinkTest {
     }
 
     @Test
+    public void thePageOpensInTheLaunchersTheme() {
+        assertEquals("http://127.0.0.1:8080/dbtool/#t=" + TOKEN + "&theme=dark", DbToolLink.pageUrl(TOKEN, "dark"));
+        assertEquals("http://127.0.0.1:8080/dbtool/#t=" + TOKEN + "&theme=asc", DbToolLink.pageUrl(TOKEN, "asc"));
+        assertEquals("http://127.0.0.1:8080/dbtool/#t=" + TOKEN, DbToolLink.pageUrl(TOKEN, "neon&x=1"));
+    }
+
+    @Test
     public void aMalformedTokenNeverBuildsAnAddress() {
         for (String token : new String[] {null, "", "ABC", TOKEN.toUpperCase(), TOKEN + "0", TOKEN.substring(1) + "&", TOKEN.substring(1) + "#"}) {
             assertFalse(String.valueOf(token), DbToolLink.validToken(token));

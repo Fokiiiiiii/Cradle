@@ -62,9 +62,6 @@ stops cleanly. Code and tests: `AscNet.Launcher/src/dbtool.rs`.
 
 No CORS headers are sent, and the page has a strict Content-Security-Policy.
 
-Pages: players (account, name, level, links to their profile, items and characters), data (every collection, filter
-with a JSON query, edit or add a document as JSON), backups (export, load, back up now, restore, delete), history.
-
 Writes:
 
 - run only while no game session is connected; the game's listener refuses connections for the length of the write
@@ -74,6 +71,30 @@ Writes:
 
 After an import or restore through the editor the game stays closed until the server restarts, because the running
 server's caches no longer match the database.
+
+### Page layout
+
+The page is built for the phone launcher's WebView (360-412 px wide) and nothing else: one column, no hover, no wide
+tables, no sideways scroll. Text is 16 px, touch targets are at least 48 px, and the one main action of a screen sits in
+a bar at the bottom, where the thumb is.
+
+- A bottom bar switches between Players, History, Backups and Settings. Everything else is a stack of screens with a
+  back arrow; Android's back button walks the same stack (`history.pushState`), and closes an open sheet first.
+- Players -> a player's hub (level, last login, then Items, Characters, Equipment, Mail, Looks, Stages, Profile and
+  currencies, All data, Delete account). Each opens a searchable list; tapping a row opens a bottom sheet with a
+  stepper or choice chips and one save button. Bulk actions ("everything to the maximum", "unlock all") are in the
+  screen's menu and ask first.
+- Adding items: search by name or id, tap a result, pick a count (10 / 100 / 1,000 / up to the limit), then add it now
+  or collect several and add them together.
+- All data: the player's documents as a drill-down list (one level per screen, breadcrumbs, search). Changes collect
+  as "unsaved" in the bottom bar until Save; number fields get a +/- button because phone number pads have none.
+- Settings hold the server settings and "Look at the database directly" (every collection, JSON filter, a document as
+  JSON in a full-screen sheet).
+- Colours follow the launcher: it passes `&theme=dark|light|asc` after the token; without it the page follows the
+  system light/dark setting. Icons are drawn inline as SVG; there are no game images and no web fonts.
+- Files: `index.html`, `app.css`, `i18n.js` (Japanese and English strings, picked from the WebView's language),
+  `app.js` (API, router, sheets, list parts), `player.js`, `extras.js` (mail, looks, stages, account deletion),
+  `tree.js` (All data), `admin.js` (history, backups, settings, raw data).
 
 ### Player page
 
@@ -114,9 +135,8 @@ translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `
 
 ### Adding items, mail and cosmetics
 
-`DbTool/grants.js` adds these to the page: an "add items" form at the top of the items card (the one way to add an
-item; the old per-result count form is gone), a mail card, and a cosmetics card (medals, nameplates, emojis, titles,
-chat boards, portraits and frames, furniture, outfits; the old outfit card is folded into it).
+The Items, Mail and Looks screens (medals, nameplates, emojis, titles, chat boards, portraits and frames, furniture,
+outfits) use these routes.
 
 | Route | Does |
 | --- | --- |
@@ -145,7 +165,7 @@ chat boards, portraits and frames, furniture, outfits; the old outfit card is fo
 
 ### Stages, account deletion and server settings
 
-`DbTool/admin.js` adds these to the page.
+The Stages and Delete account screens and Settings use these routes.
 
 | Route | Does |
 | --- | --- |
@@ -174,7 +194,7 @@ chat boards, portraits and frames, furniture, outfits; the old outfit card is fo
 
 ### All data
 
-`DbTool/tree.js` adds "All data" to the player page: every document the server keeps for the player, edited field by
+"All data" on the player hub (`DbTool/tree.js`) shows every document the server keeps for the player, edited field by
 field (`DataTree` in `AscNet.SDKServer/Controllers/`). The player's collections are `players`, `inventory`,
 `characters`, `stages`, `commander_data`, `big_world_mainline_data`, `race_data`, `boss_activity_stories`, the
 personal ranking rows (`boss_inshot_rank_entries`, `transfinite_tower_rank_entries`, `same_color_game_rank_entries`)
@@ -208,7 +228,8 @@ Relink team rankings and vote records are shared, so they stay on the Data tab.
 
 Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.
 
-Tests: `dotnet AscNet.Test.dll --dbtool-only`.
+Tests: `dotnet AscNet.Test.dll --dbtool-only`. `--dbtool-demo-seed` fills the configured database with four demo
+players (two built up, one with items only, one account that never entered the game) for trying the page.
 
 The design took ideas from what [pgr-gm-tool](https://github.com/wacmkxiaoyi/pgr-gm-tool) offers; no code was taken from
 it (it is under the PolyForm Noncommercial license).

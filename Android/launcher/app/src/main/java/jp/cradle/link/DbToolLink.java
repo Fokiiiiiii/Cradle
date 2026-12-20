@@ -62,6 +62,12 @@ final class DbToolLink {
         return PAGE + "#t=" + token;
     }
 
+    /** The page in the launcher's own theme ({@code dark}, {@code light} or {@code asc}), so it looks like the rest of the app. */
+    static String pageUrl(String token, String theme) {
+        String page = pageUrl(token);
+        return "dark".equals(theme) || "light".equals(theme) || "asc".equals(theme) ? page + "&theme=" + theme : page;
+    }
+
     /** Whether {@code url} is part of the tool: plain http to this phone's server, under {@code /dbtool/}, nothing else. */
     static boolean inside(String url) {
         URI uri = parse(url);

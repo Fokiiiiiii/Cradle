@@ -86,7 +86,7 @@ namespace AscNet.Test
                     ["items"] = new JsonArray(entries.Select(e => (JsonNode)new JsonObject { ["id"] = e.Id, ["count"] = e.Count }).ToArray()),
                 };
 
-                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/grants.js")).StatusCode, "the grants script loads");
+                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/player.js")).StatusCode, "the player script loads");
 
                 // Plain materials the bag keeps as they are (no conversion), none of them owned yet.
                 JsonArray catalog = (await Get("/dbtool/api/catalog?kind=item"))["items"]!.AsArray();

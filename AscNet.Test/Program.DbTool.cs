@@ -372,6 +372,16 @@ namespace AscNet.Test
                 HttpResponseMessage page = await anonymous.GetAsync("/dbtool/");
                 AssertEqual(HttpStatusCode.OK, page.StatusCode, "the page itself loads: " + await page.Content.ReadAsStringAsync());
                 AssertEqual(HttpStatusCode.OK, (await anonymous.GetAsync("/dbtool/app.js")).StatusCode, "the script loads");
+                // Every file the page names is served, under the page's content security policy.
+                string pageHtml = await page.Content.ReadAsStringAsync();
+                var named = System.Text.RegularExpressions.Regex.Matches(pageHtml, "(?:src|href)=\"([a-z0-9]+\\.(?:js|css))\"").Select(m => m.Groups[1].Value).ToList();
+                AssertEqual(true, named.Count >= 3, "the page names its scripts and style sheet");
+                foreach (string file in named)
+                {
+                    HttpResponseMessage asset = await anonymous.GetAsync("/dbtool/" + file);
+                    AssertEqual(HttpStatusCode.OK, asset.StatusCode, file + " loads");
+                    AssertEqual(true, asset.Headers.TryGetValues("Content-Security-Policy", out var csp) && csp.First().Contains("script-src 'self'"), file + " carries the policy");
+                }
                 AssertEqual(HttpStatusCode.Forbidden, (await anonymous.GetAsync("/dbtool/api/status")).StatusCode, "the API needs the token");
                 using (HttpClient wrong = new() { BaseAddress = new Uri(BoundAddress(app)) })
                 {

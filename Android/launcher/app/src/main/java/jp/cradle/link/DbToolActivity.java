@@ -130,7 +130,7 @@ public final class DbToolActivity extends Activity {
         setContentView(host);
         host.requestApplyInsets();
         String pending = saved == null ? null : saved.getString(STATE_PENDING_IMPORT);
-        web.loadUrl(DbToolLink.pageUrl(token));
+        web.loadUrl(DbToolLink.pageUrl(token, pal.asc ? "asc" : pal.dark ? "dark" : "light"));
         if (pending != null) confirmImport(Uri.parse(pending));
     }
 
@@ -380,7 +380,7 @@ public final class DbToolActivity extends Activity {
         if (stopPanel != null) host.removeView(stopPanel);
         stopPanel = null;
         web.setVisibility(View.VISIBLE);
-        web.loadUrl(DbToolLink.pageUrl(token));
+        web.loadUrl(DbToolLink.pageUrl(token, pal.asc ? "asc" : pal.dark ? "dark" : "light"));
     }
 
     private int dialogTheme() {

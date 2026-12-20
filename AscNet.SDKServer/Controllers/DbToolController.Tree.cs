@@ -18,8 +18,6 @@ namespace AscNet.SDKServer.Controllers
 
         private static void RegisterTreeApi(WebApplication app)
         {
-            app.MapGet(Prefix + "/tree.js", (HttpContext ctx) => Asset(ctx, "tree.js", "text/javascript; charset=utf-8"));
-            app.MapGet(Prefix + "/tree.css", (HttpContext ctx) => Asset(ctx, "tree.css", "text/css; charset=utf-8"));
             Api(app, "GET", "/tree/documents", async ctx =>
             {
                 if (!long.TryParse(RequiredQuery(ctx, "uid"), out long uid))

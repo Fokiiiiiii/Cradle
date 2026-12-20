@@ -438,6 +438,7 @@ namespace AscNet.Test
                     return;
                 }
                 if (args.Contains("--p2p-only")) { ValidateP2P(); return; }
+                if (args.Contains("--dbtool-demo-seed")) { SeedDbToolDemo(); return; }
                 if (args.Contains("--dbtool-only"))
                 {
                     ValidateDbTool();

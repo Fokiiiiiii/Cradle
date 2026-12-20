@@ -372,6 +372,9 @@ Scripts/table
 dist/
 InfiniteLoop/
 
+# Native libraries BundleLocalRouter builds from Android/redtide at build time; never commit them statically.
+Android/launcher/app/src/main/assets/red-tide/
+
 # Local runtime/test artifacts
 .runtime/
 AscNet.Launcher/target/

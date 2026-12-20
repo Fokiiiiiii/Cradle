@@ -298,7 +298,6 @@ int hooked_il2cpp_init(const char* domain_name) {
     if (rc != 0) {
         std::call_once(g_hook_once, []() {
             refresh_plt_hooks();
-            install_unity_web_request_hook(g_il2cpp_handle);
         });
     }
     return rc;
@@ -309,7 +308,6 @@ int hooked_il2cpp_init_utf16(const uint16_t* domain_name) {
     if (rc != 0) {
         std::call_once(g_hook_once, []() {
             refresh_plt_hooks();
-            install_unity_web_request_hook(g_il2cpp_handle);
         });
     }
     return rc;

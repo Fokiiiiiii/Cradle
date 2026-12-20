@@ -15,7 +15,6 @@
 #include <ucontext.h>
 #include <unistd.h>
 #include "arm64_hook.hpp"
-#include "shield_apk_signature.hpp"
 
 namespace {
 
@@ -61,8 +60,6 @@ static int g_anort_fault_search_logged = 0;
 static int g_anort_uaf_alloc_patched = 0;
 static int g_anort_uaf_write_patched = 0;
 static int g_anort_hb_gate_patched = 0;
-static int g_anort_apk_sig_patched = 0;
-static int g_anort_apk_sig_search_logged = 0;
 static int g_anort_fixup_search_logged = 0;
 static std::atomic_flag g_anort_patch_lock = ATOMIC_FLAG_INIT;
 static std::atomic<int> g_ab_sig{1};
@@ -1171,14 +1168,6 @@ static uint32_t* find_anort_fault_initializer() {
     return match;
 }
 
-static uint32_t* find_anort_apk_signature_probe() {
-    if (!g_anort_base || g_anort_size < 8 * sizeof(uint32_t)) return nullptr;
-    const auto probe = redtide::find_apk_signature_probe(
-        reinterpret_cast<const uint32_t*>(g_anort_base), g_anort_size / sizeof(uint32_t));
-    if (!probe) return nullptr;
-    return reinterpret_cast<uint32_t*>(g_anort_base) + *probe;
-}
-
 static uint32_t* find_anort_uaf_alloc() {
     if (!g_anort_base || g_anort_size < 28 * sizeof(uint32_t)) return nullptr;
     const auto* code = reinterpret_cast<const uint32_t*>(g_anort_base);
@@ -1278,18 +1267,6 @@ static void patch_anort_fault_initializer() {
         } else if (!g_anort_fault_search_logged) {
             g_anort_fault_search_logged = 1;
             __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal registration call missing or ambiguous");
-        }
-    }
-
-    if (g_ab_sig.load(std::memory_order_acquire) != 0 && !g_anort_apk_sig_patched) {
-        if (auto* target = find_anort_apk_signature_probe()) {
-            // mov w0, #1; keep the task and its caller running
-            if (patch_anort_insn(target, 0x52800020u, "bypassed anort APK signature probe")) {
-                g_anort_apk_sig_patched = 1;
-            }
-        } else if (!g_anort_apk_sig_search_logged) {
-            g_anort_apk_sig_search_logged = 1;
-            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort APK signature probe missing or ambiguous");
         }
     }
 

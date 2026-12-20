@@ -116,7 +116,7 @@ public static class OfflinePlayerBuild
     /// Loads the player's saved data into a session that is never connected (nothing is sent anywhere), runs the step under
     /// the player's operation lock and journals the documents it changed.
     /// </summary>
-    private static Outcome Run(long uid, string note, Func<Session, int> step)
+    internal static Outcome Run(long uid, string note, Func<Session, int> step)
     {
         lock (Session.GetPlayerOperationLock(uid))
         {

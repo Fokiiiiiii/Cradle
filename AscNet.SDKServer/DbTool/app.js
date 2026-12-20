@@ -260,7 +260,6 @@
     $('#pfDates').textContent = T.created(stamp(p.createTime), stamp(p.lastLoginTime));
     if (!player.hasInventory || !player.hasCharacters) notice(T.noGameData);
     renderCurrencies(); renderItems(); renderCharacters(); renderEquips();
-    $('#fashionCount').textContent = T.count(player.fashions.length);
     const noGame = !player.hasInventory || !player.hasCharacters;
     ['#itemsAll', '#charsAdd', '#charsMax', '#equipsAdd', '#equipsMax'].forEach(id => { $(id).disabled = noGame; });
     document.dispatchEvent(new CustomEvent('dbtool:player', { detail: { uid, keep: !!keep, fresh } }));
@@ -375,21 +374,10 @@
       let list;
       try { list = await catalog(kind); } catch (e) { notice(e.message, true); return; }
       if (mine !== seq || !player) return;
-      const owned = kind === 'character' ? new Set(player.characters.map(c => c.id))
-        : kind === 'item' ? new Map(player.items.map(i => [i.id, i])) : null;
+      const owned = kind === 'character' ? new Set(player.characters.map(c => c.id)) : null;
       results.replaceChildren(...list.filter(x => matches(q, x)).slice(0, 30).map(x => {
         const label = el('span', {}, el('span', { class: 'q' }, x.quality ? '★' + x.quality : ''), fullName(x), el('small', {}, `ID ${x.id}`));
-        if (kind === 'item') {
-          if (x.coating) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.coating + ' '),
-            el('button', { onclick: e => change('/item', { id: x.id, count: 1 }, e.target) }, T.unlock));
-          const have = owned.get(x.id);
-          return el('div', { class: 'hit' }, label, countForm({ id: x.id, name: x.name, max: x.max, count: have ? have.count : 1 }, true));
-        }
         if (kind === 'character' && owned.has(x.id)) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.owned));
-        if (kind === 'fashion') {
-          if (player.fashions.includes(x.id)) return el('div', { class: 'hit' }, label, el('small', { class: 'muted' }, T.unlocked));
-          return el('div', { class: 'hit' }, label, el('button', { onclick: e => change('/fashion', { id: x.id }, e.target, outcome) }, T.unlock));
-        }
         return el('div', { class: 'hit' }, label, el('button', { onclick: e => change(kind === 'character' ? '/character' : '/equip', { id: x.id }, e.target) }, T.add));
       }));
     });
@@ -531,7 +519,7 @@
   }
 
   // Pages added by admin.js (stages, account deletion, server settings) build on these.
-  window.DbTool = { T, api, el, busy, fail, notice, loaders, showTab, openPlayer: (uid, keep) => openPlayer(uid, keep), viewing: () => viewing };
+  window.DbTool = { T, api, el, busy, fail, notice, loaders, showTab, openPlayer: (uid, keep) => openPlayer(uid, keep), viewing: () => viewing, player: () => player };
 
   async function start() {
     if (!token) { showLogin(); return; }

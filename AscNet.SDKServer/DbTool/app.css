@@ -69,3 +69,12 @@ label.stack { display: flex; flex-direction: column; gap: 4px; max-width: 420px;
 .fields label.check { flex-direction: row; align-items: center; gap: 8px; }
 .fields label.check span { font-size: inherit; color: inherit; }
 .small { font-size: 12px; overflow-wrap: anywhere; }
+.grant { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+.grant input[type=search], #mailCard input[type=search], #cosmeticCard input[type=search] { width: 100%; }
+textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); width: 100%; }
+label.stack.wide { max-width: none; margin-top: 8px; }
+.chips button { min-height: 32px; padding: 4px 10px; }
+.chips button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+table.queue:empty { display: none; }
+@media (max-width: 700px) { table.queue td, #mailCard td, #cosmeticCard td { display: block; border: none; padding: 2px 8px; } table.queue tr, #mailCard tr, #cosmeticCard tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; } }
+.notice { white-space: pre-line; }

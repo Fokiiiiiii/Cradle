@@ -112,6 +112,37 @@ history page undoes it document by document; a second run changes nothing. "Max"
 in-game `max ... gear` does); awakening groups each go to their own table maximum. Errors are `400` with a code the page
 translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `already-owned`, `equipped`, ...).
 
+### Adding items, mail and cosmetics
+
+`DbTool/grants.js` adds these to the page: an "add items" form at the top of the items card (the one way to add an
+item; the old per-result count form is gone), a mail card, and a cosmetics card (medals, nameplates, emojis, titles,
+chat boards, portraits and frames, furniture, outfits; the old outfit card is folded into it).
+
+| Route | Does |
+| --- | --- |
+| `POST /dbtool/api/player/items/add` | `{uid, items: [{id, count}]}` (1-100 entries, count 1-999,999,999): each item is granted through the reward path, as a pick-up from a reward; per item the answer gives `before`, `after`, `max`, `clamped` and what it `became` |
+| `GET /dbtool/api/player/mails?uid=` | the stored mails, newest first, with attachments |
+| `POST /dbtool/api/player/mail` | `{uid, title, content?, sender?, days?, goods?: [{id, count}]}`: stores a mail as the game does; it arrives at the next login |
+| `POST /dbtool/api/player/mail/delete` | `{uid, id}`; a notice the game restores at login (`is_forbid_delete`) is refused (`mail-protected`) |
+| `GET /dbtool/api/cosmetics/catalog?kind=` | `medal`, `nameplate`, `emoji`, `title`, `chatboard`, `portrait`, `furniture` (outfits use `/catalog?kind=fashion`) |
+| `GET /dbtool/api/player/cosmetics?uid=` | what the player owns of each kind, and what is in use |
+| `POST /dbtool/api/player/cosmetic` | `{uid, kind, id \| all: true, count?}`: unlocks with the `/unlock` rules; furniture takes a count, outfits unlock as a reward does |
+| `POST /dbtool/api/player/cosmetic/remove` | `{uid, kind, id}` |
+
+- Adding goes through `RewardHandler` on an unconnected session (`OfflineGrants.cs`, next to `OfflinePlayerBuild.cs`):
+  counts add to the balance and stop at the item's limit (the answer says when), a weapon coating unlocks its weapon
+  outfit, and a hidden item with a drop handler becomes what it stands for. A batch is all or nothing. Only the player,
+  character and bag documents a grant changed are saved, so each is journaled once and undoes from the history; rewards
+  that write elsewhere (Big World or commander items) are not journaled.
+- Mail attachments are items (up to the item's limit), characters, equipment and outfits (one each), checked with the
+  same rule the mail box uses when the player collects (`MailModule.TryProjectReward`). Collecting still fails in the
+  game if an item would pass its limit then.
+- The unlock rules live in `AscNet.GameServer/Game/Cosmetics.cs`, shared with the in-game `/unlock` command, which
+  behaves as before. Removing is refused for what is in use (current medal, nameplate, chat board, portrait or frame, a
+  worn outfit: `in-use`), for a character's default outfit (`default-outfit`) and for furniture whose copies are all
+  placed or locked; furniture removes one stored copy.
+- All writes pass the same gate as the rest (no game connected, no restart pending) and are journaled with a note.
+
 ### Stages, account deletion and server settings
 
 `DbTool/admin.js` adds these to the page.
@@ -140,6 +171,40 @@ translates (`no-player`, `no-game-data`, `bad-item`, `bad-count`, `bad-level`, `
   `setting-not-editable`. Every copy is read before any is written, every other key is kept (comments are not), files
   are replaced atomically, and a broken file is reported (`bad-config`) rather than overwritten. The server reads its
   settings at start, so a change applies after a restart. This is a file, not the database, so it is not in the history.
+
+### All data
+
+`DbTool/tree.js` adds "All data" to the player page: every document the server keeps for the player, edited field by
+field (`DataTree` in `AscNet.SDKServer/Controllers/`). The player's collections are `players`, `inventory`,
+`characters`, `stages`, `commander_data`, `big_world_mainline_data`, `race_data`, `boss_activity_stories`, the
+personal ranking rows (`boss_inshot_rank_entries`, `transfinite_tower_rank_entries`, `same_color_game_rank_entries`)
+and `accounts`; the test checks that this covers everything account deletion treats as the player's own. Guilds, DLC
+Relink team rankings and vote records are shared, so they stay on the Data tab.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/tree/documents?uid=` | the player's documents: collection, `_id` (canonical Extended JSON), a summary |
+| `GET /dbtool/api/tree/schema?c=` | the collection's shape from the server's C# models (cached) |
+| `GET /dbtool/api/tree/doc?c=&id=` | the document as canonical Extended JSON, its `version`, and the names of hidden fields |
+| `GET /dbtool/api/tree/names?kind=&ids=` | table names for ids (`item`, `character`, `equip`, `fashion`, `stage`) |
+| `POST /dbtool/api/tree/apply` | `{c, id, version, ops}`: applies the page's changes in order |
+
+- The schema walks the driver's class maps (`BsonClassMap`) and each member's serializer: element names, the stored
+  BSON type (found by serializing a sample, so `[BsonRepresentation]` and custom serializers count), list items, map
+  keys and values with their representation (`document`, `arrayOfDocuments` = `[{k, v}]`, `arrayOfArrays`), enum names,
+  and each field's default from a new instance. The models use the sparse convention, so most fields are absent until
+  set; the page shows them greyed and can set them. Item, character, equipment, outfit and stage ids get their names.
+- Values travel as canonical Extended JSON, so an Int64 stays an Int64 and large numbers never pass through a
+  JavaScript number. An op is `set` (a value, or the field's default), `unset` (a field or a list entry), `insert`
+  (into a list) or `move` (`to`); paths are field names and list positions. Each value is turned into its field's
+  stored type (an Int32 sent for an Int64 field is stored as Int64; a word for a number, or a number out of range, is
+  `bad-value`); fields the models do not describe keep the types they had, as raw edits do.
+- A save is refused when the document changed since the page loaded it (`version`, `409 changed-since`), when it
+  touches `_id` (`id-changed`) or an account's `password`/`token` (`secret-field`; they are never sent to the page), and
+  when the result would not load into the server's model (`not-loadable`, checked with `BsonSerializer.Deserialize`;
+  e.g. two `{k, v}` entries with one key). A document that already failed to load may still be fixed.
+- Saves pass the same write gate as every other write (game closed, no restart pending) and are journaled with the ops
+  as the note, so the history page undoes them. A raw JSON edit of one value saves at once with the pending changes.
 
 Server-side JavaScript (`$where`, `$function`, `$accumulator`) is refused in filters.
 

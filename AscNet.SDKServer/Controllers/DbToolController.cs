@@ -72,6 +72,7 @@ namespace AscNet.SDKServer.Controllers
             app.MapGet(Prefix + "/app.js", (HttpContext ctx) => Asset(ctx, "app.js", "text/javascript; charset=utf-8"));
             app.MapGet(Prefix + "/app.css", (HttpContext ctx) => Asset(ctx, "app.css", "text/css; charset=utf-8"));
             app.MapGet(Prefix + "/admin.js", (HttpContext ctx) => Asset(ctx, "admin.js", "text/javascript; charset=utf-8"));
+            app.MapGet(Prefix + "/grants.js", (HttpContext ctx) => Asset(ctx, "grants.js", "text/javascript; charset=utf-8"));
 
             Api(app, "GET", "/status", Status);
             Api(app, "GET", "/docs", ListDocuments);
@@ -89,6 +90,8 @@ namespace AscNet.SDKServer.Controllers
             Api(app, "DELETE", "/backups", DeleteBackup);
             RegisterPlayerApi(app);
             RegisterAdminApi(app);
+            RegisterTreeApi(app);
+            RegisterGrantApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)

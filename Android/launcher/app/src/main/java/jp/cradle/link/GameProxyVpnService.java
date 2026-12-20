@@ -119,7 +119,7 @@ public final class GameProxyVpnService extends VpnService {
                     .setSession("Infinite Loop")
                     .addAddress(TUNNEL_ADDRESS, 32)
                     .addAllowedApplication(gamePackage)
-                    .setHttpProxy(ProxyInfo.buildDirectProxy(PROXY_HOST, PROXY_PORT))
+                    .setHttpProxy(ProxyInfo.buildDirectProxy(PROXY_HOST, PROXY_PORT, java.util.List.of("127.0.0.1", "localhost")))
                     .establish();
                 if (tunnel != null) {
                     // A new connection makes an earlier "connection turned off" notice untrue.

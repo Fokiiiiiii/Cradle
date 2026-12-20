@@ -1429,8 +1429,11 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
     Dl_info di = {};
     dladdr(reinterpret_cast<void*>(fn), &di);
     if (di.dli_fname && (strstr(di.dli_fname, "libanort.so") || strstr(di.dli_fname, "libtprt.so")) && arg) {
-        dl_iterate_phdr(phdr_cb, nullptr);
-        patch_anort_fault_initializer();
+        // anort's own init/early worker threads call pthread_create on the caller's thread
+        // (observed to be the app main thread before SplashActivity even starts); scanning
+        // libanort.so here synchronously blew through Android's startup-ANR window. watch_thread
+        // already repeats this same dl_iterate_phdr/patch/refresh sequence every 1ms in the
+        // background, so just let it catch up instead of doing it inline here.
         refresh_guard_got_hooks();
         uintptr_t vt = *reinterpret_cast<uintptr_t*>(arg);
         if (vt > 0x10000 && vt < 0x800000000000ULL) {

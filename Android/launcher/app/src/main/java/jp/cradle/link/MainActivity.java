@@ -1908,17 +1908,20 @@ public final class MainActivity extends Activity {
         }
 
         // The game app itself: quieter rows, each saying why it waits when it cannot be used now.
-        boolean canSelectApk = clientCdnApplying == null && clientCdnWorking == null && !officialApkWorking && !localApkWorking
-            && !appUpdating && !dependencyBusy && officialApkState().getInt("session", -1) < 0 && !InstallResultReceiver.pending(this);
-        String apkWait = getString(R.string.client_manage_app_wait);
-        content.addView(w.divider());
-        content.addView(w.section(getString(R.string.client_manage_app)));
         if (installedGame) {
+            content.addView(w.divider());
+            content.addView(w.section(getString(R.string.client_manage_app)));
             content.addView(w.divider());
             content.addView(clientAppRow(getString(R.string.client_cdn_open), getString(distributionLoading
                 ? R.string.progress_check : R.string.client_manage_download_hint), !distributionLoading,
                 () -> openClientDistribution(region)));
+            content.addView(w.divider());
         }
+        // このクソを戻すな
+        /*
+        boolean canSelectApk = clientCdnApplying == null && clientCdnWorking == null && !officialApkWorking && !localApkWorking
+            && !appUpdating && !dependencyBusy && officialApkState().getInt("session", -1) < 0 && !InstallResultReceiver.pending(this);
+        String apkWait = getString(R.string.client_manage_app_wait);
         content.addView(w.divider());
         content.addView(clientAppRow(getString(R.string.local_apk_patch), localApkWorking ? getString(R.string.local_apk_preparing)
             : canSelectApk ? getString(R.string.client_manage_local_hint) : apkWait, canSelectApk,
@@ -1928,6 +1931,7 @@ public final class MainActivity extends Activity {
             ? getString(R.string.client_manage_official_hint) : apkWait, canSelectApk,
             () -> chooseGameApks(clientPackage(region), false)));
         content.addView(w.divider());
+        */
         content.addView(w.space(24));
         scheduleClientCdnProgress();
     }
@@ -5639,12 +5643,15 @@ public final class MainActivity extends Activity {
             installAppUpdate();
             return;
         }
+        // このクソを戻すな
+        /*
         for (String prefix : new String[] {"local-apk:", "official-apk:"}) {
             if (pending.startsWith(prefix) && ClientPackages.region(pending.substring(prefix.length())) != null) {
                 chooseGameApks(pending.substring(prefix.length()), prefix.equals("local-apk:"));
                 return;
             }
         }
+        */
         for (Dependencies.Kind kind : Dependencies.Kind.values()) {
             if (kind.name().equals(pending) && !installed(kind.packageName)) installDependency(kind);
         }
@@ -7437,7 +7444,8 @@ public final class MainActivity extends Activity {
                 + " data=" + (data != null) + " playStep=" + playStep);
         }
         if (requestCode == OFFICIAL_APK_REQUEST) {
-            prepareOfficialApks(resultCode == RESULT_OK ? data : null);
+            // このクソを戻すな
+            // prepareOfficialApks(resultCode == RESULT_OK ? data : null);
         } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
             completeOfficialUninstall(resultCode);
         } else if (requestCode == DB_TOOL_REQUEST) {

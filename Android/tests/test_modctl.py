@@ -763,6 +763,31 @@ system_bind=()
             self.assertEqual(1, modctl.main())
         publish.assert_not_called()
 
+    def test_discover_command_runs_detector_and_formats_results(self):
+        package = "com.herogame.gplay.punishing.grayraven.jp"
+        name = "e6b53fac297abd1a.uab"
+        for flags, detector_output, expected in (
+            (["--plain"], name, name),
+            ([], name, {"ok": True, "package": package, "bundle": name}),
+            (["--plain", "--allow-in-package"], "in-package " + name, "in-package " + name),
+            (["--allow-in-package"], "in-package " + name,
+             {"ok": True, "package": package, "bundle": name, "inPackage": True}),
+        ):
+            with self.subTest(flags=flags):
+                client = Mock()
+                client.run.return_value = detector_output
+                output = io.StringIO()
+                with (patch.object(sys, "argv", ["modctl.py", "discover", "--package", package, *flags]),
+                      patch.object(Path, "is_file", return_value=True),
+                      patch.object(modctl, "connected_client", return_value=client),
+                      patch.object(modctl, "publish_detector", return_value="0" * 64),
+                      patch.object(modctl, "detector_script", return_value="detector"),
+                      contextlib.redirect_stdout(output)):
+                    self.assertEqual(0, modctl.main())
+                actual = output.getvalue().strip()
+                self.assertEqual(expected, actual if "--plain" in flags else json.loads(actual))
+                client.run.assert_called_once()
+
     def test_detector_publishes_complete_binary_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

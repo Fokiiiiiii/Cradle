@@ -988,12 +988,12 @@ def main() -> int:
     audit.add_argument("--missing-only", action="store_true")
     audit.add_argument("--close-game", action="store_true")
     subcommands.add_parser("ping")
-    discover = subcommands.add_parser("discover")
-    discover.add_argument("--package", required=True)
-    discover.add_argument("--plain", action="store_true")
+    discover_parser = subcommands.add_parser("discover")
+    discover_parser.add_argument("--package", required=True)
+    discover_parser.add_argument("--plain", action="store_true")
     # The caller can copy an original that is only inside the game app out of it: such a bundle is then printed as
     # `in-package <name>` (--plain) or with "inPackage": true, instead of failing.
-    discover.add_argument("--allow-in-package", action="store_true")
+    discover_parser.add_argument("--allow-in-package", action="store_true")
     args = parser.parse_args()
 
     try:

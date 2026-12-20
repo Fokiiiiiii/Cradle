@@ -120,6 +120,7 @@ final class OfficialApkInstaller {
             byte[] gadget = localPatch && "JP".equals(ClientPackages.region(packageName))
                 ? LocalSdkApk.gadget(context) : null;
             if (localPatch) LocalSdkApk.loadOptionalWrap(context);
+            boolean debugMode = localPatch && LocalSdkApk.debugModeEnabled(context);
             boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);
@@ -178,31 +179,26 @@ final class OfficialApkInstaller {
                                         context.getCacheDir().getUsableSpace());
                                 }
                                 File input = source;
-                                boolean diagnosticBase = part.split().isEmpty()
-                                    && "JP".equals(ClientPackages.region(packageName));
-                                if (diagnosticBase && nativeMain) {
-                                    throw new IOException("Diagnostic build expects a separate ARM64 split");
-                                }
-                                if ((!refresh && part.split().isEmpty()) || nativeMain || diagnosticBase) {
+                                if (part.split().isEmpty() || nativeMain) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
                                     patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    if (diagnosticBase && !refresh) {
-                                        FreeSpace.require(source.length() * 2, context.getCacheDir().getUsableSpace());
-                                        File prepared = File.createTempFile("local-base-", ".apk", context.getCacheDir());
-                                        try {
-                                            LocalSdkApk.patch(source, prepared, true, null);
-                                            LocalSdkApk.enableDebuggable(prepared, patchedBase);
-                                        } finally {
-                                            deleteWorkFile(prepared);
+                                    if (nativeMain) {
+                                        if (refresh) {
+                                            LocalSdkApk.refresh(source, patchedBase, router, shield, gadget);
+                                        } else {
+                                            LocalSdkApk.patch(source, patchedBase, false, router, shield, gadget);
                                         }
-                                    } else if (diagnosticBase) {
-                                        LocalSdkApk.enableDebuggable(source, patchedBase);
                                     } else if (refresh) {
-                                        LocalSdkApk.refresh(source, patchedBase, router, shield, gadget);
+                                        // refresh() only rewrites native-loader splits; sync the base split's debug flag here.
+                                        LocalSdkApk.setDebugMode(source, patchedBase, debugMode);
                                     } else {
-                                        LocalSdkApk.patch(source, patchedBase, part.split().isEmpty(),
-                                            nativeMain ? router : null, nativeMain ? shield : null,
-                                            nativeMain ? gadget : null);
+                                        File prePatched = File.createTempFile("local-prepatch-", ".apk", context.getCacheDir());
+                                        try {
+                                            LocalSdkApk.patch(source, prePatched, true, null, null, null);
+                                            LocalSdkApk.setDebugMode(prePatched, patchedBase, debugMode);
+                                        } finally {
+                                            deleteWorkFile(prePatched);
+                                        }
                                     }
                                     if (!(borrowed && source == selected)) deleteWorkFile(source);
                                     input = patchedBase;

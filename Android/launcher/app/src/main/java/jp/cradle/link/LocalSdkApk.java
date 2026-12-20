@@ -242,24 +242,37 @@ final class LocalSdkApk {
         }
     }
 
-    static void enableDebuggable(File source, File target) throws IOException {
+    static void setDebugMode(File source, File target, boolean enabled) throws IOException {
         byte[] manifest;
         try (ZipFile zip = new ZipFile(source)) {
             ZipEntry entry = zip.getEntry("AndroidManifest.xml");
             if (entry == null || entry.getSize() <= 0 || entry.getSize() > 512 * 1024) {
-                throw new IOException("Diagnostic game manifest is missing or too large");
+                throw new IOException("Game manifest is missing or too large");
             }
             manifest = new byte[(int) entry.getSize()];
             try (java.io.DataInputStream input = new java.io.DataInputStream(zip.getInputStream(entry))) {
                 input.readFully(manifest);
-                if (input.read() != -1) throw new IOException("Diagnostic game manifest size changed");
+                if (input.read() != -1) throw new IOException("Game manifest size changed");
             }
         }
-        byte[] changed = GwpAsanManifest.enable(manifest);
+        byte[] changed = enabled ? GwpAsanManifest.enable(manifest) : GwpAsanManifest.disable(manifest);
         if (!ZipCopy.rewrite(source, target, name -> List.of(new ZipCopy.Out(name,
                 "AndroidManifest.xml".equals(name) ? changed : null, rawResource(name))))) {
-            throw new IOException("Diagnostic APK rewrite is unsupported");
+            throw new IOException("APK rewrite is unsupported");
         }
+    }
+
+    private static final String DEBUG_MODE_PREFS = "setup";
+    private static final String DEBUG_MODE_KEY = "localDebugMode";
+
+    static boolean debugModeEnabled(Context context) {
+        return context.getSharedPreferences(DEBUG_MODE_PREFS, Context.MODE_PRIVATE).getBoolean(DEBUG_MODE_KEY, false);
+    }
+
+    static boolean toggleDebugMode(Context context) {
+        boolean next = !debugModeEnabled(context);
+        context.getSharedPreferences(DEBUG_MODE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(DEBUG_MODE_KEY, next).apply();
+        return next;
     }
 
     private static List<ZipCopy.Out> refreshedEntry(String name, byte[] router, byte[] shield,

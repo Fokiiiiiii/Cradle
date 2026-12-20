@@ -37,6 +37,25 @@ public final class GwpAsanManifestTest {
         assertArrayEquals(once, GwpAsanManifest.enable(once));
     }
 
+    @Test public void disableClearsTheDebuggableValue() throws Exception {
+        byte[] enabled = GwpAsanManifest.enable(manifest());
+        byte[] disabled = GwpAsanManifest.disable(enabled);
+        ByteBuffer xml = ByteBuffer.wrap(disabled).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals("debuggable", string(disabled, 48 + 26));
+        assertEquals(0, xml.getInt(184 + 16));
+    }
+
+    @Test public void disableIsANoOpWhenNeverEnabled() throws Exception {
+        byte[] source = manifest();
+        assertArrayEquals(source, GwpAsanManifest.disable(source));
+    }
+
+    @Test public void enableDisableRoundTripRestoresTrue() throws Exception {
+        byte[] toggled = GwpAsanManifest.enable(GwpAsanManifest.disable(GwpAsanManifest.enable(manifest())));
+        ByteBuffer xml = ByteBuffer.wrap(toggled).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(-1, xml.getInt(184 + 16));
+    }
+
     @Test public void upgradesAlreadyGwpEnabledManifest() throws Exception {
         byte[] source = manifest();
         ByteBuffer xml = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN);
@@ -62,7 +81,7 @@ public final class GwpAsanManifestTest {
             out.write(unchanged);
             out.closeEntry();
         }
-        LocalSdkApk.enableDebuggable(source, target);
+        LocalSdkApk.setDebugMode(source, target, true);
         try (ZipFile zip = new ZipFile(target)) {
             try (var input = zip.getInputStream(zip.getEntry("AndroidManifest.xml"))) {
                 assertEquals("debuggable", string(input.readAllBytes(), 48 + 26));

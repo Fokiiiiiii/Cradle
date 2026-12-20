@@ -470,6 +470,8 @@
     <string name="official_apk_package_changed">已安裝的遊戲發生變更。請重新選擇官方 APK。</string>
     <string name="local_apk_patch">套用本機連線修補</string>
     <string name="local_apk_preparing">正在修補及簽署…</string>
+    <string name="debug_mode_enabled">已啟用本機偵錯模式</string>
+    <string name="debug_mode_disabled">已關閉本機偵錯模式</string>
     <string name="client_manage_app">遊戲應用程式</string>
     <string name="client_manage_app_wait">目前的操作完成後即可使用。</string>
     <string name="client_manage_download_hint">下載或更新遊戲的官方頁面</string>

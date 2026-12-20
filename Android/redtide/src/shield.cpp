@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <link.h>
 #include <pthread.h>
@@ -56,7 +57,13 @@ static uintptr_t tail_dbg = 0;
 static int g_patched = 0;
 static int g_anort_fault_patched = 0;
 static int g_anort_fault_search_logged = 0;
+static int g_anort_uaf_alloc_patched = 0;
+static int g_anort_uaf_write_patched = 0;
+static int g_anort_hb_gate_patched = 0;
+static int g_anort_fixup_search_logged = 0;
+static std::atomic_flag g_anort_patch_lock = ATOMIC_FLAG_INIT;
 static std::atomic<int> g_ab_sig{1};
+static std::atomic<int> g_ab_fix_anort{1};
 static std::atomic<int> g_ab_vm{1};
 static std::atomic<int> g_ab_f6{1};
 static std::atomic<int> g_ab_nop{2};
@@ -137,7 +144,13 @@ static std::atomic<void*> g_orig_malloc{nullptr};
 static std::atomic<void*> g_orig_free{nullptr};
 static std::atomic<void*> g_orig_calloc{nullptr};
 static std::atomic<void*> g_orig_realloc{nullptr};
-static void describe_fault_address(uintptr_t addr);
+static std::atomic<int> g_guard_mode{0};
+static int g_probe_pipe[2] = {-1, -1};
+static std::atomic_flag g_probe_lock = ATOMIC_FLAG_INIT;
+static constexpr size_t kMaxFaultTids = 16;
+static std::atomic<pid_t> g_fault_seen_tids[kMaxFaultTids]{};
+static std::atomic<int> g_fault_exiting{0};
+static void describe_fault_address(const char* label, uintptr_t addr);
 
 using tgkill_fn = int (*)(int, int, int);
 using tkill_fn = int (*)(int, int);
@@ -158,41 +171,187 @@ static void log_signal_sender(const char* via, long target, int sig, const void*
                         via, gettid(), target, sig, lib, rva);
 }
 
-static void fault_handler(int sig, siginfo_t* info, void* ucontext_raw) {
-    auto* uc = reinterpret_cast<ucontext_t*>(ucontext_raw);
-    unsigned long pc = uc->uc_mcontext.pc;
-    unsigned long lr = uc->uc_mcontext.regs[30];
-    unsigned long sp = uc->uc_mcontext.sp;
+static void resolve_symbol_rva(uintptr_t addr, const char*& out_lib, unsigned long& out_rva) {
+    out_lib = "?";
+    out_rva = 0;
     Dl_info di{};
+    if (addr && dladdr(reinterpret_cast<const void*>(addr), &di) && di.dli_fbase) {
+        out_lib = di.dli_fname ? di.dli_fname : "?";
+        const char* slash = strrchr(out_lib, '/');
+        if (slash) out_lib = slash + 1;
+        out_rva = static_cast<unsigned long>(addr - reinterpret_cast<uintptr_t>(di.dli_fbase));
+    }
+}
+
+static bool safe_read_mem(uintptr_t addr, void* out, size_t n) {
+    if (addr < 0x10000ULL || n == 0 || n > 64 || g_probe_pipe[0] < 0 || g_probe_pipe[1] < 0) return false;
+    bool acquired = false;
+    for (int spin = 0; spin < 200000; ++spin) {
+        if (!g_probe_lock.test_and_set(std::memory_order_acquire)) {
+            acquired = true;
+            break;
+        }
+    }
+    if (!acquired) return false;
+    char drain[64];
+    while (read(g_probe_pipe[0], drain, sizeof(drain)) > 0) {}
+    uintptr_t probe = addr;
+    ssize_t wrote = write(g_probe_pipe[1], reinterpret_cast<const void*>(probe), n);
+    if (wrote != static_cast<ssize_t>(n) && (addr >> 56) == 0xb4ULL) {
+        while (read(g_probe_pipe[0], drain, sizeof(drain)) > 0) {}
+        probe = addr & 0x00ffffffffffffffULL;
+        wrote = write(g_probe_pipe[1], reinterpret_cast<const void*>(probe), n);
+    }
+    bool ok = false;
+    if (wrote == static_cast<ssize_t>(n)) {
+        const ssize_t got = read(g_probe_pipe[0], out, n);
+        ok = (got == static_cast<ssize_t>(n));
+    } else {
+        while (read(g_probe_pipe[0], drain, sizeof(drain)) > 0) {}
+    }
+    g_probe_lock.clear(std::memory_order_release);
+    return ok;
+}
+
+static void log_mem_window(const char* label, int tid, uintptr_t addr) {
+    if (addr < 0x10000ULL) return;
+    const uintptr_t aligned = addr & ~15ULL;
+    uint64_t w[8]{};
+    const bool lo = safe_read_mem(aligned, w, 32);
+    const bool hi = lo && safe_read_mem(aligned + 32, w + 4, 32);
+    if (!lo) return;
+    if (hi) {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                            "FAULT_MEM tid=%d %s=0x%lx [0x%lx]: %016llx %016llx %016llx %016llx | %016llx %016llx %016llx %016llx",
+                            tid, label, static_cast<unsigned long>(addr), static_cast<unsigned long>(aligned),
+                            static_cast<unsigned long long>(w[0]), static_cast<unsigned long long>(w[1]),
+                            static_cast<unsigned long long>(w[2]), static_cast<unsigned long long>(w[3]),
+                            static_cast<unsigned long long>(w[4]), static_cast<unsigned long long>(w[5]),
+                            static_cast<unsigned long long>(w[6]), static_cast<unsigned long long>(w[7]));
+    } else {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                            "FAULT_MEM tid=%d %s=0x%lx [0x%lx]: %016llx %016llx %016llx %016llx",
+                            tid, label, static_cast<unsigned long>(addr), static_cast<unsigned long>(aligned),
+                            static_cast<unsigned long long>(w[0]), static_cast<unsigned long long>(w[1]),
+                            static_cast<unsigned long long>(w[2]), static_cast<unsigned long long>(w[3]));
+    }
+}
+
+static bool mark_fault_tid_first_time(pid_t tid) {
+    for (size_t i = 0; i < kMaxFaultTids; ++i) {
+        pid_t expected = 0;
+        const pid_t cur = g_fault_seen_tids[i].load(std::memory_order_acquire);
+        if (cur == tid) return false;
+        if (cur == 0 && g_fault_seen_tids[i].compare_exchange_strong(expected, tid, std::memory_order_acq_rel)) {
+            return true;
+        }
+        if (expected == tid) return false;
+    }
+    return false;
+}
+
+static void fault_handler(int sig, siginfo_t* info, void* ucontext_raw) {
+    const pid_t tid = gettid();
+    if (!ucontext_raw || !info) _exit(128 + sig);
+    if (!mark_fault_tid_first_time(tid)) {
+        if (g_ab_quarantine.load(std::memory_order_acquire) == 0) {
+            if (g_fault_exiting.exchange(1, std::memory_order_acq_rel) == 0) {
+                timespec ts{0, 100000000};
+                nanosleep(&ts, nullptr);
+                _exit(128 + sig);
+            }
+            for (;;) {
+                timespec ts{1, 0};
+                nanosleep(&ts, nullptr);
+            }
+        }
+    }
+
+    auto* uc = reinterpret_cast<ucontext_t*>(ucontext_raw);
+    const unsigned long pc = uc->uc_mcontext.pc;
+    const unsigned long lr = uc->uc_mcontext.regs[30];
+    const unsigned long sp = uc->uc_mcontext.sp;
     const char* lib = "?";
     unsigned long rva = 0;
-    if (dladdr(reinterpret_cast<void*>(pc), &di) && di.dli_fbase) {
-        lib = di.dli_fname ? di.dli_fname : "?";
-        const char* slash = strrchr(lib, '/');
-        if (slash) lib = slash + 1;
-        rva = static_cast<unsigned long>(pc - reinterpret_cast<uintptr_t>(di.dli_fbase));
-    }
-    Dl_info ldi{};
+    resolve_symbol_rva(pc, lib, rva);
     const char* llib = "?";
     unsigned long lrva = 0;
-    if (dladdr(reinterpret_cast<void*>(lr), &ldi) && ldi.dli_fbase) {
-        llib = ldi.dli_fname ? ldi.dli_fname : "?";
-        const char* slash = strrchr(llib, '/');
-        if (slash) llib = slash + 1;
-        lrva = static_cast<unsigned long>(lr - reinterpret_cast<uintptr_t>(ldi.dli_fbase));
-    }
+    resolve_symbol_rva(lr, llib, lrva);
     __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
                         "FIRST_FAULT sig=%d code=%d addr=%p tid=%d pc=0x%lx(%s+0x%lx) lr=0x%lx(%s+0x%lx) sp=0x%lx",
-                        sig, info->si_code, info->si_addr, gettid(), pc, lib, rva, lr, llib, lrva, sp);
-    describe_fault_address(reinterpret_cast<uintptr_t>(info->si_addr));
+                        sig, info->si_code, info->si_addr, tid, pc, lib, rva, lr, llib, lrva, sp);
+
+    const auto* r = uc->uc_mcontext.regs;
+    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                        "FAULT_REGS0 tid=%d x0=%llx x1=%llx x2=%llx x3=%llx x4=%llx x5=%llx x6=%llx x7=%llx x8=%llx x9=%llx",
+                        tid,
+                        static_cast<unsigned long long>(r[0]), static_cast<unsigned long long>(r[1]),
+                        static_cast<unsigned long long>(r[2]), static_cast<unsigned long long>(r[3]),
+                        static_cast<unsigned long long>(r[4]), static_cast<unsigned long long>(r[5]),
+                        static_cast<unsigned long long>(r[6]), static_cast<unsigned long long>(r[7]),
+                        static_cast<unsigned long long>(r[8]), static_cast<unsigned long long>(r[9]));
+    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                        "FAULT_REGS1 tid=%d x10=%llx x11=%llx x12=%llx x13=%llx x14=%llx x15=%llx x19=%llx x20=%llx x21=%llx x29=%llx pstate=%llx",
+                        tid,
+                        static_cast<unsigned long long>(r[10]), static_cast<unsigned long long>(r[11]),
+                        static_cast<unsigned long long>(r[12]), static_cast<unsigned long long>(r[13]),
+                        static_cast<unsigned long long>(r[14]), static_cast<unsigned long long>(r[15]),
+                        static_cast<unsigned long long>(r[19]), static_cast<unsigned long long>(r[20]),
+                        static_cast<unsigned long long>(r[21]), static_cast<unsigned long long>(r[29]),
+                        static_cast<unsigned long long>(uc->uc_mcontext.pstate));
+
+    uintptr_t fp = static_cast<uintptr_t>(r[29]);
+    for (int frame = 0; frame < 8 && fp >= 0x10000ULL && (fp & 7ULL) == 0; ++frame) {
+        uint64_t pair[2]{};
+        if (!safe_read_mem(fp, pair, sizeof(pair))) break;
+        const uintptr_t flr = static_cast<uintptr_t>(pair[1]) & 0x00ffffffffffffffULL;
+        const char* flib = "?";
+        unsigned long frva = 0;
+        resolve_symbol_rva(flr, flib, frva);
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                            "FAULT_BT tid=%d #%d fp=0x%lx lr=0x%lx(%s+0x%lx)",
+                            tid, frame, static_cast<unsigned long>(fp), static_cast<unsigned long>(flr), flib, frva);
+        const uintptr_t next_fp = static_cast<uintptr_t>(pair[0]);
+        if (next_fp <= fp || next_fp - fp > 0x100000ULL) break;
+        fp = next_fp;
+    }
+
+    struct RegCand { const char* name; uintptr_t val; };
+    const RegCand cands[] = {
+        {"addr", reinterpret_cast<uintptr_t>(info->si_addr)},
+        {"x0", static_cast<uintptr_t>(r[0])},
+        {"x1", static_cast<uintptr_t>(r[1])},
+        {"x8", static_cast<uintptr_t>(r[8])},
+        {"x9", static_cast<uintptr_t>(r[9])},
+        {"x10", static_cast<uintptr_t>(r[10])},
+        {"x12", static_cast<uintptr_t>(r[12])},
+        {"x19", static_cast<uintptr_t>(r[19])},
+        {"x20", static_cast<uintptr_t>(r[20])},
+        {"x21", static_cast<uintptr_t>(r[21])},
+        {"sp", static_cast<uintptr_t>(sp)},
+    };
+    uintptr_t dumped[12]{};
+    size_t dumped_cnt = 0;
+    for (const auto& c : cands) {
+        if (c.val != 0) describe_fault_address(c.name, c.val);
+        if (c.val < 0x10000ULL) continue;
+        const uintptr_t aligned = c.val & ~15ULL;
+        bool dup = false;
+        for (size_t j = 0; j < dumped_cnt; ++j) {
+            if (dumped[j] == aligned) { dup = true; break; }
+        }
+        if (dup) continue;
+        dumped[dumped_cnt++] = aligned;
+        log_mem_window(c.name, tid, c.val);
+    }
 
     // Quarantine: kill only the faulting worker thread (pthread_exit) instead of letting the
     // process die, by rewriting the signal context to resume at pthread_exit(NULL). The main
     // thread is excluded and still goes through the normal chain/SIG_DFL path below, since
     // killing it would leave the process in an unknown state anyway.
-    if (g_ab_quarantine.load(std::memory_order_acquire) != 0 && gettid() != getpid()) {
+    if (g_ab_quarantine.load(std::memory_order_acquire) != 0 && tid != getpid()) {
         __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
-                            "QUARANTINE killing tid=%d in place of process", gettid());
+                            "QUARANTINE killing tid=%d in place of process", tid);
         uc->uc_mcontext.pc = reinterpret_cast<unsigned long>(pthread_exit);
         uc->uc_mcontext.regs[0] = 0;
         return;
@@ -241,7 +400,556 @@ static int hook_sigaction(int signum, const struct sigaction* act, struct sigact
     return orig ? orig(signum, act, oldact) : -1;
 }
 
+using posix_memalign_fn = int (*)(void**, size_t, size_t);
 
+struct GuardSlot {
+    uintptr_t user_ptr{0};
+    size_t user_size{0};
+    uintptr_t alloc_caller{0};
+    uintptr_t free_caller{0};
+    int alloc_tid{0};
+    int free_tid{0};
+    uint8_t state{0}; // 0=unused, 1=live, 2=freed(quarantined)
+};
+
+struct LargeGuardSlot {
+    uintptr_t map_base{0};
+    size_t map_bytes{0};
+    uintptr_t user_ptr{0};
+    size_t user_size{0};
+    uintptr_t alloc_caller{0};
+    uintptr_t free_caller{0};
+    int alloc_tid{0};
+    int free_tid{0};
+    uint8_t state{0}; // 0=unused, 1=live, 2=freed
+};
+
+static constexpr size_t kGuardSlots = 12288;
+static std::atomic<int> g_guard_target{0};
+static constexpr size_t kLargeSlots = 128;
+static constexpr size_t kMinQuarantine = 256;
+
+static std::atomic<void*> g_real_malloc{nullptr};
+static std::atomic<void*> g_real_free{nullptr};
+static std::atomic<void*> g_real_calloc{nullptr};
+static std::atomic<void*> g_real_realloc{nullptr};
+static std::atomic<void*> g_real_posix_memalign{nullptr};
+
+static std::atomic_flag g_guard_lock = ATOMIC_FLAG_INIT;
+static size_t g_page_size = 4096;
+static uintptr_t g_arena_base = 0;
+static uintptr_t g_arena_end = 0;
+// Keep metadata completely out of the guarded mmap arena so heap corruption cannot clobber it.
+static GuardSlot g_guard_slots[kGuardSlots];
+static uint32_t g_q_ring[kGuardSlots];
+static size_t g_q_head = 0;
+static size_t g_q_tail = 0;
+static size_t g_q_count = 0;
+static size_t g_guard_next_fresh = 0;
+static LargeGuardSlot g_large_slots[kLargeSlots];
+static size_t g_large_next = 0;
+
+static uint64_t g_stat_allocs = 0;
+static uint64_t g_stat_frees = 0;
+static uint64_t g_stat_live = 0;
+static uint64_t g_stat_large = 0;
+static uint64_t g_stat_fallbacks = 0;
+static bool g_logged_first_fallback = false;
+
+static void acquire_guard_lock() {
+    while (g_guard_lock.test_and_set(std::memory_order_acquire)) {}
+}
+
+static void release_guard_lock() {
+    g_guard_lock.clear(std::memory_order_release);
+}
+
+static bool init_guard_arena() {
+    if (g_arena_base) return true;
+    long ps = sysconf(_SC_PAGESIZE);
+    g_page_size = ps > 0 ? static_cast<size_t>(ps) : 4096U;
+    const size_t total = (kGuardSlots * 2U + 1U) * g_page_size;
+    void* base = mmap(nullptr, total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED) {
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "guard arena mmap(%zu) failed errno=%d", total, errno);
+        return false;
+    }
+    g_arena_base = reinterpret_cast<uintptr_t>(base);
+    g_arena_end = g_arena_base + total;
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                        "GUARD_ARENA base=0x%lx end=0x%lx slots=%zu page=%zu",
+                        static_cast<unsigned long>(g_arena_base),
+                        static_cast<unsigned long>(g_arena_end),
+                        kGuardSlots, g_page_size);
+    return true;
+}
+
+static void* guard_alloc_impl(size_t size, size_t alignment, uintptr_t caller) {
+    if (alignment < 16U) alignment = 16U;
+    const size_t req = size == 0 ? 1U : size;
+    const size_t aligned = (req + alignment - 1U) & ~(alignment - 1U);
+
+    if (aligned <= g_page_size && alignment <= g_page_size) {
+        acquire_guard_lock();
+        if (!g_arena_base && !init_guard_arena()) {
+            release_guard_lock();
+        } else {
+            size_t slot_idx = kGuardSlots;
+            if (g_guard_next_fresh < kGuardSlots) {
+                slot_idx = g_guard_next_fresh++;
+            } else if (g_q_count > kMinQuarantine || g_q_count > 0) {
+                slot_idx = g_q_ring[g_q_head];
+                g_q_head = (g_q_head + 1U) % kGuardSlots;
+                --g_q_count;
+            }
+            if (slot_idx < kGuardSlots) {
+                const uintptr_t data_page = g_arena_base + (2U * slot_idx + 1U) * g_page_size;
+                if (mprotect(reinterpret_cast<void*>(data_page), g_page_size, PROT_READ | PROT_WRITE) == 0) {
+                    const bool left_align = g_guard_mode.load(std::memory_order_acquire) == 3;
+                    const uintptr_t user_ptr = left_align ? data_page : (data_page + g_page_size - aligned);
+                    if (!left_align && user_ptr > data_page) {
+                        memset(reinterpret_cast<void*>(data_page), 0xA5, user_ptr - data_page);
+                    } else if (left_align && aligned < g_page_size) {
+                        memset(reinterpret_cast<void*>(data_page + aligned), 0xA5, g_page_size - aligned);
+                    }
+                    GuardSlot& s = g_guard_slots[slot_idx];
+                    s.user_ptr = user_ptr;
+                    s.user_size = size;
+                    s.alloc_caller = caller;
+                    s.free_caller = 0;
+                    s.alloc_tid = gettid();
+                    s.free_tid = 0;
+                    s.state = 1;
+                    ++g_stat_allocs;
+                    ++g_stat_live;
+                    const uint64_t seq = g_stat_allocs;
+                    const uint64_t live = g_stat_live;
+                    const size_t qcnt = g_q_count;
+                    release_guard_lock();
+                    if (seq == 1 || (seq <= 16000ULL && (seq % 2000ULL) == 0) || (seq % 50000ULL) == 0) {
+                        __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                                            "GUARD_STATS allocs=%llu frees=%llu live=%llu q=%zu large=%llu fb=%llu",
+                                            static_cast<unsigned long long>(seq),
+                                            static_cast<unsigned long long>(g_stat_frees),
+                                            static_cast<unsigned long long>(live),
+                                            qcnt,
+                                            static_cast<unsigned long long>(g_stat_large),
+                                            static_cast<unsigned long long>(g_stat_fallbacks));
+                    }
+                    return reinterpret_cast<void*>(user_ptr);
+                }
+                if (g_guard_slots[slot_idx].state == 2) {
+                    g_q_ring[g_q_tail] = static_cast<uint32_t>(slot_idx);
+                    g_q_tail = (g_q_tail + 1U) % kGuardSlots;
+                    ++g_q_count;
+                }
+            }
+            const uint64_t fb = ++g_stat_fallbacks;
+            const uint64_t live = g_stat_live;
+            const bool log_fb = !g_logged_first_fallback || (fb % 50000ULL) == 0;
+            g_logged_first_fallback = true;
+            release_guard_lock();
+            if (log_fb) {
+                __android_log_print(ANDROID_LOG_WARN, "RedTideShield",
+                                    "GUARD_FALLBACK fb=%llu size=%zu live=%llu",
+                                    static_cast<unsigned long long>(fb), size, static_cast<unsigned long long>(live));
+            }
+        }
+    } else if (aligned <= 1048576U && alignment <= g_page_size) {
+        const size_t data_pages = (aligned + g_page_size - 1U) / g_page_size;
+        const size_t map_bytes = (data_pages + 1U) * g_page_size;
+        void* raw = mmap(nullptr, map_bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (raw != MAP_FAILED) {
+            const uintptr_t base = reinterpret_cast<uintptr_t>(raw);
+            const size_t rw_bytes = data_pages * g_page_size;
+            if (mprotect(raw, rw_bytes, PROT_READ | PROT_WRITE) == 0) {
+                const uintptr_t user_ptr = base + rw_bytes - aligned;
+                uintptr_t old_base = 0;
+                size_t old_bytes = 0;
+                acquire_guard_lock();
+                size_t chosen = kLargeSlots;
+                for (size_t k = 0; k < kLargeSlots; ++k) {
+                    const size_t idx = (g_large_next + k) % kLargeSlots;
+                    if (g_large_slots[idx].state == 0) { chosen = idx; break; }
+                }
+                if (chosen == kLargeSlots) {
+                    for (size_t k = 0; k < kLargeSlots; ++k) {
+                        const size_t idx = (g_large_next + k) % kLargeSlots;
+                        if (g_large_slots[idx].state == 2) { chosen = idx; break; }
+                    }
+                }
+                if (chosen < kLargeSlots) {
+                    LargeGuardSlot& ls = g_large_slots[chosen];
+                    if (ls.state == 2 && ls.map_base) {
+                        old_base = ls.map_base;
+                        old_bytes = ls.map_bytes;
+                    }
+                    ls.map_base = base;
+                    ls.map_bytes = map_bytes;
+                    ls.user_ptr = user_ptr;
+                    ls.user_size = size;
+                    ls.alloc_caller = caller;
+                    ls.free_caller = 0;
+                    ls.alloc_tid = gettid();
+                    ls.free_tid = 0;
+                    ls.state = 1;
+                    g_large_next = (chosen + 1U) % kLargeSlots;
+                    ++g_stat_large;
+                    release_guard_lock();
+                    if (old_base) munmap(reinterpret_cast<void*>(old_base), old_bytes);
+                    return reinterpret_cast<void*>(user_ptr);
+                }
+                release_guard_lock();
+            }
+            munmap(raw, map_bytes);
+        }
+    }
+
+    auto real_fn = reinterpret_cast<malloc_fn>(g_real_malloc.load(std::memory_order_acquire));
+    return real_fn ? real_fn(size) : nullptr;
+}
+
+static bool guard_try_free(void* ptr, uintptr_t caller, bool* was_ours) {
+    if (was_ours) *was_ours = false;
+    if (!ptr) return true;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+    if (g_arena_base && addr >= g_arena_base && addr < g_arena_end) {
+        if (was_ours) *was_ours = true;
+        const size_t pg = (addr - g_arena_base) / g_page_size;
+        if ((pg & 1U) == 0 || pg >= kGuardSlots * 2U + 1U) {
+            const char* clib = "?"; unsigned long crva = 0; resolve_symbol_rva(caller, clib, crva);
+            __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                "GUARD_BAD_FREE ptr=%p in guard page caller=%s+0x%lx", ptr, clib, crva);
+            return true;
+        }
+        const size_t idx = (pg - 1U) / 2U;
+        const uintptr_t data_page = g_arena_base + pg * g_page_size;
+        acquire_guard_lock();
+        GuardSlot& s = g_guard_slots[idx];
+        if (s.state != 1 || s.user_ptr != addr) {
+            const GuardSlot copy = s;
+            release_guard_lock();
+            const char* clib = "?"; unsigned long crva = 0; resolve_symbol_rva(caller, clib, crva);
+            const char* alib = "?"; unsigned long arva = 0; resolve_symbol_rva(copy.alloc_caller, alib, arva);
+            const char* flib = "?"; unsigned long frva = 0; resolve_symbol_rva(copy.free_caller, flib, frva);
+            __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                "GUARD_DOUBLE_OR_BAD_FREE ptr=%p state=%u expected=0x%lx size=%zu caller=%s+0x%lx alloc=%s+0x%lx(tid=%d) prev_free=%s+0x%lx(tid=%d)",
+                                ptr, copy.state, static_cast<unsigned long>(copy.user_ptr), copy.user_size,
+                                clib, crva, alib, arva, copy.alloc_tid, flib, frva, copy.free_tid);
+            return true;
+        }
+        const uintptr_t uptr = s.user_ptr;
+        const size_t usize = s.user_size;
+        const size_t ualigned = ((usize == 0 ? 1U : usize) + 15U) & ~15U;
+        if (uptr > data_page) {
+            const auto* pad = reinterpret_cast<const uint8_t*>(data_page);
+            for (size_t b = 0; b < uptr - data_page; ++b) {
+                if (pad[b] != 0xA5) {
+                    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                        "GUARD_UNDERFLOW_CANARY ptr=0x%lx size=%zu off=-%zu val=0x%02x",
+                                        static_cast<unsigned long>(uptr), usize,
+                                        (uptr - data_page) - b, pad[b]);
+                    break;
+                }
+            }
+        } else if (ualigned < g_page_size) {
+            const auto* pad = reinterpret_cast<const uint8_t*>(data_page + ualigned);
+            for (size_t b = 0; b < g_page_size - ualigned; ++b) {
+                if (pad[b] != 0xA5) {
+                    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                        "GUARD_OVERFLOW_CANARY ptr=0x%lx size=%zu off=+%zu val=0x%02x",
+                                        static_cast<unsigned long>(uptr), usize,
+                                        ualigned + b, pad[b]);
+                    break;
+                }
+            }
+        }
+        s.state = 2;
+        s.free_caller = caller;
+        s.free_tid = gettid();
+        // Coalesces back with neighboring guard pages in the kernel when freed & purged.
+        mprotect(reinterpret_cast<void*>(data_page), g_page_size, PROT_NONE);
+        madvise(reinterpret_cast<void*>(data_page), g_page_size, MADV_DONTNEED);
+        g_q_ring[g_q_tail] = static_cast<uint32_t>(idx);
+        g_q_tail = (g_q_tail + 1U) % kGuardSlots;
+        ++g_q_count;
+        ++g_stat_frees;
+        if (g_stat_live > 0) --g_stat_live;
+        release_guard_lock();
+        return true;
+    }
+
+    acquire_guard_lock();
+    for (size_t i = 0; i < kLargeSlots; ++i) {
+        LargeGuardSlot& ls = g_large_slots[i];
+        if (ls.state == 0) continue;
+        if (ls.user_ptr == addr) {
+            if (was_ours) *was_ours = true;
+            if (ls.state != 1) {
+                const LargeGuardSlot copy = ls;
+                release_guard_lock();
+                const char* clib = "?"; unsigned long crva = 0; resolve_symbol_rva(caller, clib, crva);
+                __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                    "GUARD_LARGE_DOUBLE_FREE ptr=%p size=%zu caller=%s+0x%lx",
+                                    ptr, copy.user_size, clib, crva);
+                return true;
+            }
+            ls.state = 2;
+            ls.free_caller = caller;
+            ls.free_tid = gettid();
+            mprotect(reinterpret_cast<void*>(ls.map_base), ls.map_bytes, PROT_NONE);
+            madvise(reinterpret_cast<void*>(ls.map_base), ls.map_bytes, MADV_DONTNEED);
+            release_guard_lock();
+            return true;
+        }
+    }
+    release_guard_lock();
+    return false;
+}
+
+static bool guard_lookup_size(void* ptr, size_t* out_size) {
+    if (!ptr || !out_size) return false;
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+    if (g_arena_base && addr >= g_arena_base && addr < g_arena_end) {
+        const size_t pg = (addr - g_arena_base) / g_page_size;
+        if ((pg & 1U) == 1U && pg < kGuardSlots * 2U + 1U) {
+            const size_t idx = (pg - 1U) / 2U;
+            acquire_guard_lock();
+            const bool ok = (g_guard_slots[idx].state == 1 && g_guard_slots[idx].user_ptr == addr);
+            if (ok) *out_size = g_guard_slots[idx].user_size;
+            release_guard_lock();
+            return ok;
+        }
+        return false;
+    }
+    acquire_guard_lock();
+    for (size_t i = 0; i < kLargeSlots; ++i) {
+        if (g_large_slots[i].state == 1 && g_large_slots[i].user_ptr == addr) {
+            *out_size = g_large_slots[i].user_size;
+            release_guard_lock();
+            return true;
+        }
+    }
+    release_guard_lock();
+    return false;
+}
+
+static void* hook_guard_malloc(size_t size) {
+    return guard_alloc_impl(size, 16U, reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+}
+
+static void hook_guard_free(void* ptr) {
+    bool ours = false;
+    if (guard_try_free(ptr, reinterpret_cast<uintptr_t>(__builtin_return_address(0)), &ours) || ours) return;
+    auto real_fn = reinterpret_cast<free_fn>(g_real_free.load(std::memory_order_acquire));
+    if (real_fn) real_fn(ptr);
+}
+
+static void* hook_guard_calloc(size_t n, size_t size) {
+    size_t total = 0;
+    if (__builtin_mul_overflow(n, size, &total)) return nullptr;
+    void* p = guard_alloc_impl(total, 16U, reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+    if (p && total) memset(p, 0, total);
+    return p;
+}
+
+static void* guard_realloc_impl(void* ptr, size_t size, bool alloc_target, uintptr_t caller) {
+    if (!ptr) {
+        if (alloc_target) return guard_alloc_impl(size, 16U, caller);
+        auto real_fn = reinterpret_cast<realloc_fn>(g_real_realloc.load(std::memory_order_acquire));
+        return real_fn ? real_fn(nullptr, size) : nullptr;
+    }
+    if (size == 0) {
+        bool ours = false;
+        if (!guard_try_free(ptr, caller, &ours) && !ours) {
+            auto real_free = reinterpret_cast<free_fn>(g_real_free.load(std::memory_order_acquire));
+            if (real_free) real_free(ptr);
+        }
+        return nullptr;
+    }
+    size_t old_size = 0;
+    if (guard_lookup_size(ptr, &old_size)) {
+        void* next = nullptr;
+        if (alloc_target) {
+            next = guard_alloc_impl(size, 16U, caller);
+        } else {
+            auto real_malloc = reinterpret_cast<malloc_fn>(g_real_malloc.load(std::memory_order_acquire));
+            next = real_malloc ? real_malloc(size) : nullptr;
+        }
+        if (!next) return nullptr;
+        const size_t copy_len = old_size < size ? old_size : size;
+        if (copy_len) memcpy(next, ptr, copy_len);
+        guard_try_free(ptr, caller, nullptr);
+        return next;
+    }
+    auto real_fn = reinterpret_cast<realloc_fn>(g_real_realloc.load(std::memory_order_acquire));
+    return real_fn ? real_fn(ptr, size) : nullptr;
+}
+
+static void* hook_guard_realloc_target(void* ptr, size_t size) {
+    return guard_realloc_impl(ptr, size, true, reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+}
+
+static void* hook_guard_realloc_compat(void* ptr, size_t size) {
+    return guard_realloc_impl(ptr, size, false, reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+}
+
+static int hook_guard_posix_memalign(void** memptr, size_t alignment, size_t size) {
+    if (!memptr) return EINVAL;
+    if (alignment < sizeof(void*) || (alignment & (alignment - 1U)) != 0) return EINVAL;
+    const uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+    if (alignment <= g_page_size) {
+        void* p = guard_alloc_impl(size, alignment, caller);
+        if (!p) return ENOMEM;
+        *memptr = p;
+        return 0;
+    }
+    auto real_fn = reinterpret_cast<posix_memalign_fn>(g_real_posix_memalign.load(std::memory_order_acquire));
+    return real_fn ? real_fn(memptr, alignment, size) : ENOMEM;
+}
+
+struct GuardGotPatchCtx {
+    int mode;
+    int patched_libs;
+};
+
+static bool patch_guard_got_slot(void** slot, void* repl) {
+    if (!slot || !repl || __atomic_load_n(slot, __ATOMIC_ACQUIRE) == repl) return false;
+    long ps = sysconf(_SC_PAGESIZE);
+    size_t page_size = ps > 0 ? static_cast<size_t>(ps) : 4096U;
+    uintptr_t page = reinterpret_cast<uintptr_t>(slot) & ~(page_size - 1U);
+    if (mprotect(reinterpret_cast<void*>(page), page_size, PROT_READ | PROT_WRITE) != 0) return false;
+    __atomic_store_n(slot, repl, __ATOMIC_RELEASE);
+    return true;
+}
+
+static void* lookup_guard_replacement(const char* sym, bool is_alloc_target, int mode) {
+    if (strcmp(sym, "free") == 0) return reinterpret_cast<void*>(&hook_guard_free);
+    if (strcmp(sym, "realloc") == 0) {
+        return reinterpret_cast<void*>(is_alloc_target ? &hook_guard_realloc_target : &hook_guard_realloc_compat);
+    }
+    if (mode >= 2 && (strcmp(sym, "_ZdlPv") == 0 || strcmp(sym, "_ZdaPv") == 0)) {
+        return reinterpret_cast<void*>(&hook_guard_free);
+    }
+    if (!is_alloc_target) return nullptr;
+    if (strcmp(sym, "malloc") == 0) return reinterpret_cast<void*>(&hook_guard_malloc);
+    if (strcmp(sym, "calloc") == 0) return reinterpret_cast<void*>(&hook_guard_calloc);
+    if (strcmp(sym, "posix_memalign") == 0) return reinterpret_cast<void*>(&hook_guard_posix_memalign);
+    if (mode >= 2 && (strcmp(sym, "_Znwm") == 0 || strcmp(sym, "_Znam") == 0)) {
+        return reinterpret_cast<void*>(&hook_guard_malloc);
+    }
+    return nullptr;
+}
+
+static uintptr_t g_guard_patched_bases[64]{};
+static size_t g_guard_patched_count = 0;
+
+static bool is_guard_base_done(uintptr_t base) {
+    for (size_t i = 0; i < g_guard_patched_count; ++i) {
+        if (g_guard_patched_bases[i] == base) return true;
+    }
+    return false;
+}
+
+static void mark_guard_base_done(uintptr_t base) {
+    if (g_guard_patched_count < 64) {
+        g_guard_patched_bases[g_guard_patched_count++] = base;
+    }
+}
+
+static int guard_phdr_cb(struct dl_phdr_info* info, size_t, void* arg) {
+    auto* ctx = reinterpret_cast<GuardGotPatchCtx*>(arg);
+    if (!info || !info->dlpi_addr || !info->dlpi_name || !*info->dlpi_name) return 0;
+    const char* name = info->dlpi_name;
+    const char* slash = strrchr(name, '/');
+    const char* base_name = slash ? slash + 1 : name;
+    const bool is_anogs_orig = strcmp(base_name, "libanogs_orig.so") == 0;
+    const bool is_anort = strcmp(base_name, "libanort.so") == 0 || strcmp(base_name, "libtprt.so") == 0;
+    const int tgt = g_guard_target.load(std::memory_order_acquire);
+    const bool is_alloc_target = (tgt == 0 && (is_anogs_orig || is_anort)) ||
+                                 (tgt == 1 && is_anogs_orig) ||
+                                 (tgt == 2 && is_anort);
+    // Patch free/realloc across all app /data/app/ libraries to prevent Scudo mismatch on cross-SO frees.
+    const bool is_app_so = strstr(name, "/data/app/") != nullptr && strcmp(base_name, "libanogs.so") != 0;
+    if (!is_alloc_target && !is_app_so) return 0;
+    if (is_guard_base_done(static_cast<uintptr_t>(info->dlpi_addr))) return 0;
+
+    const Elf64_Dyn* dyn = nullptr;
+    for (Elf64_Half i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const Elf64_Dyn*>(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return 0;
+    const Elf64_Sym* symtab = nullptr;
+    const char* strtab = nullptr;
+    const Elf64_Rela* jmprel = nullptr;
+    size_t pltrelsz = 0;
+    Elf64_Xword pltrel = DT_RELA;
+    const Elf64_Rela* rela = nullptr;
+    size_t relasz = 0;
+    auto resolve = [base = static_cast<uintptr_t>(info->dlpi_addr)](Elf64_Addr p) -> uintptr_t {
+        return p == 0 ? 0 : (p < base ? base + p : static_cast<uintptr_t>(p));
+    };
+    for (; dyn->d_tag != DT_NULL; ++dyn) {
+        switch (dyn->d_tag) {
+            case DT_SYMTAB: symtab = reinterpret_cast<const Elf64_Sym*>(resolve(dyn->d_un.d_ptr)); break;
+            case DT_STRTAB: strtab = reinterpret_cast<const char*>(resolve(dyn->d_un.d_ptr)); break;
+            case DT_JMPREL: jmprel = reinterpret_cast<const Elf64_Rela*>(resolve(dyn->d_un.d_ptr)); break;
+            case DT_PLTRELSZ: pltrelsz = static_cast<size_t>(dyn->d_un.d_val); break;
+            case DT_PLTREL: pltrel = dyn->d_un.d_val; break;
+            case DT_RELA: rela = reinterpret_cast<const Elf64_Rela*>(resolve(dyn->d_un.d_ptr)); break;
+            case DT_RELASZ: relasz = static_cast<size_t>(dyn->d_un.d_val); break;
+            default: break;
+        }
+    }
+    if (!symtab || !strtab) return 0;
+    int slots_patched = 0;
+    auto scan = [&](const Elf64_Rela* table, size_t bytes) {
+        if (!table || !bytes) return;
+        const size_t n = bytes / sizeof(Elf64_Rela);
+        for (size_t i = 0; i < n; ++i) {
+            const uint32_t type = ELF64_R_TYPE(table[i].r_info);
+            if (type != R_AARCH64_JUMP_SLOT && type != R_AARCH64_GLOB_DAT) continue;
+            const uint32_t sym_idx = ELF64_R_SYM(table[i].r_info);
+            const char* sym = strtab + symtab[sym_idx].st_name;
+            if (!sym || !*sym) continue;
+            void* repl = lookup_guard_replacement(sym, is_alloc_target, ctx->mode);
+            if (!repl) continue;
+            auto** slot = reinterpret_cast<void**>(info->dlpi_addr + table[i].r_offset);
+            if (patch_guard_got_slot(slot, repl)) ++slots_patched;
+        }
+    };
+    if (pltrel == DT_RELA) scan(jmprel, pltrelsz);
+    scan(rela, relasz);
+    mark_guard_base_done(static_cast<uintptr_t>(info->dlpi_addr));
+    if (slots_patched > 0 || is_alloc_target) {
+        ++ctx->patched_libs;
+        __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
+                            "GUARD_GOT patched lib=%s target=%d slots=%d",
+                            base_name, is_alloc_target ? 1 : 0, slots_patched);
+    }
+    return 0;
+}
+
+static void refresh_guard_got_hooks() {
+    const int mode = g_guard_mode.load(std::memory_order_acquire);
+    if (mode == 0) return;
+    static std::atomic_flag refresh_lock = ATOMIC_FLAG_INIT;
+    while (refresh_lock.test_and_set(std::memory_order_acquire)) {}
+    if (!g_real_malloc.load(std::memory_order_acquire)) {
+        g_real_malloc.store(dlsym(RTLD_DEFAULT, "malloc"), std::memory_order_release);
+        g_real_free.store(dlsym(RTLD_DEFAULT, "free"), std::memory_order_release);
+        g_real_calloc.store(dlsym(RTLD_DEFAULT, "calloc"), std::memory_order_release);
+        g_real_realloc.store(dlsym(RTLD_DEFAULT, "realloc"), std::memory_order_release);
+        g_real_posix_memalign.store(dlsym(RTLD_DEFAULT, "posix_memalign"), std::memory_order_release);
+        init_guard_arena();
+    }
+    GuardGotPatchCtx ctx{mode, 0};
+    dl_iterate_phdr(guard_phdr_cb, &ctx);
+    refresh_lock.clear(std::memory_order_release);
+}
 
 static void record_alloc(void* ptr, size_t size, void* caller, bool freed) {
     if (!ptr) return;
@@ -308,9 +1016,55 @@ static void install_alloc_tracking() {
     __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "alloc tracking installed=%d ring=%zu", ok ? 1 : 0, kAllocRingSize);
 }
 
-// Scans the most recent allocations (newest first) for one whose [ptr, ptr+size) range
-// contains the crash address, or whose freed pointer matches it exactly (UAF signal).
-static void describe_fault_address(uintptr_t addr) {
+static void describe_guard_slot(const char* label, const char* kind, uintptr_t addr, const GuardSlot& s) {
+    const char* alib = "?"; unsigned long arva = 0; resolve_symbol_rva(s.alloc_caller, alib, arva);
+    const char* flib = "?"; unsigned long frva = 0; resolve_symbol_rva(s.free_caller, flib, frva);
+    __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                        "GUARD_HIT %s=%s addr=0x%lx ptr=0x%lx size=%zu state=%u alloc=%s+0x%lx(tid=%d) free=%s+0x%lx(tid=%d)",
+                        label, kind, static_cast<unsigned long>(addr),
+                        static_cast<unsigned long>(s.user_ptr), s.user_size, s.state,
+                        alib, arva, s.alloc_tid, flib, frva, s.free_tid);
+}
+
+// Scans guard arena and recent tracked allocations for any pointer/register matching the fault.
+static void describe_fault_address(const char* label, uintptr_t addr) {
+    const uintptr_t raw = addr & 0x00ffffffffffffffULL;
+    if (g_guard_mode.load(std::memory_order_acquire) != 0 && g_arena_base && raw >= g_arena_base && raw < g_arena_end) {
+        const size_t pg = (raw - g_arena_base) / g_page_size;
+        if ((pg & 1U) == 0) {
+            if (pg > 0) {
+                const size_t prev_idx = (pg - 2U) / 2U;
+                if (prev_idx < kGuardSlots && g_guard_slots[prev_idx].state != 0) {
+                    describe_guard_slot(label, "GUARD_AFTER_PREV", raw, g_guard_slots[prev_idx]);
+                }
+            }
+            const size_t next_idx = pg / 2U;
+            if (next_idx < kGuardSlots && g_guard_slots[next_idx].state != 0) {
+                describe_guard_slot(label, "GUARD_BEFORE_NEXT", raw, g_guard_slots[next_idx]);
+            }
+        } else {
+            const size_t idx = (pg - 1U) / 2U;
+            if (idx < kGuardSlots && g_guard_slots[idx].state != 0) {
+                const char* kind = g_guard_slots[idx].state == 2 ? "UAF_PAGE" : "LIVE_SLOT";
+                describe_guard_slot(label, kind, raw, g_guard_slots[idx]);
+            }
+        }
+        return;
+    }
+    if (g_guard_mode.load(std::memory_order_acquire) != 0) {
+        for (size_t i = 0; i < kLargeSlots; ++i) {
+            const LargeGuardSlot& ls = g_large_slots[i];
+            if (ls.state != 0 && raw >= ls.map_base && raw < ls.map_base + ls.map_bytes) {
+                const char* alib = "?"; unsigned long arva = 0; resolve_symbol_rva(ls.alloc_caller, alib, arva);
+                const char* flib = "?"; unsigned long frva = 0; resolve_symbol_rva(ls.free_caller, flib, frva);
+                __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
+                                    "GUARD_LARGE_HIT %s addr=0x%lx ptr=0x%lx size=%zu state=%u alloc=%s+0x%lx(tid=%d) free=%s+0x%lx(tid=%d)",
+                                    label, static_cast<unsigned long>(raw), static_cast<unsigned long>(ls.user_ptr),
+                                    ls.user_size, ls.state, alib, arva, ls.alloc_tid, flib, frva, ls.free_tid);
+                return;
+            }
+        }
+    }
     if (!g_alloc_tracking.load(std::memory_order_acquire)) return;
     const uint64_t end = g_alloc_cursor.load(std::memory_order_acquire);
     const uint64_t begin = end > kAllocRingSize ? end - kAllocRingSize : 0;
@@ -323,26 +1077,27 @@ static void describe_fault_address(uintptr_t addr) {
         const bool in_range = size != 0 && addr >= start && addr < start + size;
         const bool exact_free = size == 0 && addr == start;
         if (!in_range && !exact_free) continue;
-        Dl_info di{};
         const char* lib = "?";
         unsigned long rva = 0;
-        void* caller = e.caller.load(std::memory_order_relaxed);
-        if (caller && dladdr(caller, &di) && di.dli_fbase) {
-            lib = di.dli_fname ? di.dli_fname : "?";
-            const char* slash = strrchr(lib, '/');
-            if (slash) lib = slash + 1;
-            rva = static_cast<unsigned long>(reinterpret_cast<uintptr_t>(caller) - reinterpret_cast<uintptr_t>(di.dli_fbase));
-        }
+        resolve_symbol_rva(reinterpret_cast<uintptr_t>(e.caller.load(std::memory_order_relaxed)), lib, rva);
         __android_log_print(ANDROID_LOG_ERROR, "RedTideShield",
-                            "FAULT_ADDR_OWNER addr=0x%lx block=0x%lx size=%zu freed=%d op_tid=%d op_caller=%s+0x%lx",
-                            static_cast<unsigned long>(addr), static_cast<unsigned long>(start), size,
+                            "FAULT_ADDR_OWNER(%s) addr=0x%lx block=0x%lx size=%zu freed=%d op_tid=%d op_caller=%s+0x%lx",
+                            label, static_cast<unsigned long>(addr), static_cast<unsigned long>(start), size,
                             e.freed.load(std::memory_order_relaxed), e.tid.load(std::memory_order_relaxed), lib, rva);
         return;
     }
-    __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "FAULT_ADDR_OWNER addr=0x%lx not found in tracked allocations", static_cast<unsigned long>(addr));
+    if (strcmp(label, "addr") == 0) {
+        __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "FAULT_ADDR_OWNER addr=0x%lx not found in tracked allocations", static_cast<unsigned long>(addr));
+    }
 }
 
 static void install_fault_trap() {
+    if (g_probe_pipe[0] < 0) {
+        if (pipe2(g_probe_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+            g_probe_pipe[0] = -1;
+            g_probe_pipe[1] = -1;
+        }
+    }
     struct sigaction sa{};
     sa.sa_sigaction = fault_handler;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
@@ -413,33 +1168,141 @@ static uint32_t* find_anort_fault_initializer() {
     return match;
 }
 
-static bool patch_anort_fault_initializer() {
-    if (g_ab_sig.load(std::memory_order_acquire) == 0) return false;
-    if (g_anort_fault_patched || !g_anort_base) return g_anort_fault_patched != 0;
-    auto* target = find_anort_fault_initializer();
-    if (!target) {
-        if (!g_anort_fault_search_logged) {
-            g_anort_fault_search_logged = 1;
-            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal registration call missing or ambiguous");
+static uint32_t* find_anort_uaf_alloc() {
+    if (!g_anort_base || g_anort_size < 28 * sizeof(uint32_t)) return nullptr;
+    const auto* code = reinterpret_cast<const uint32_t*>(g_anort_base);
+    const size_t words = g_anort_size / sizeof(uint32_t);
+    uint32_t* match = nullptr;
+    for (size_t i = 0; i + 28 <= words; ++i) {
+        if (code[i] != 0x52808015u ||      // mov w21, #0x400
+            code[i + 1] != 0x52820016u ||  // mov w22, #0x1000
+            code[i + 4] != 0xf100829fu ||  // cmp x20, #0x20
+            code[i + 15] != 0xf101029fu || // cmp x20, #0x40
+            code[i + 22] != 0xf108029fu || // cmp x20, #0x200
+            code[i + 24] != 0xa9424ff4u || // ldp x20, x19, [sp, #0x20]
+            code[i + 27] != 0xd65f03c0u) { // ret
+            continue;
         }
-        return false;
+        if (match) return nullptr;
+        match = const_cast<uint32_t*>(code + i);
     }
+    return match;
+}
+
+static uint32_t* find_anort_uaf_corruptor() {
+    if (!g_anort_base || g_anort_size < 22 * sizeof(uint32_t)) return nullptr;
+    const auto* code = reinterpret_cast<const uint32_t*>(g_anort_base);
+    const size_t words = g_anort_size / sizeof(uint32_t);
+    uint32_t* match = nullptr;
+    for (size_t i = 0; i + 22 <= words; ++i) {
+        if (code[i] != 0x5280800au ||      // mov w10, #0x400
+            code[i + 1] != 0x5282000bu ||  // mov w11, #0x1000
+            code[i + 5] != 0xf100811fu ||  // cmp x8, #0x20
+            code[i + 7] != 0x9a8a816fu ||  // csel x15, x11, x10, hi
+            code[i + 10] != 0x9b0c3610u || // madd x16, x16, x12, x13
+            code[i + 12] != 0xf82d69d0u || // str x16, [x14, x13]
+            code[i + 17] != 0xf101011fu || // cmp x8, #0x40
+            code[i + 19] != 0xa9417bfdu || // ldp x29, x30, [sp, #0x10]
+            code[i + 20] != 0x910083ffu || // add sp, sp, #0x20
+            code[i + 21] != 0xd65f03c0u) { // ret
+            continue;
+        }
+        if (match) return nullptr;
+        match = const_cast<uint32_t*>(code + i);
+    }
+    return match;
+}
+
+static uint32_t* find_anort_hb_gate() {
+    if (!g_anort_base || g_anort_size < 27 * sizeof(uint32_t)) return nullptr;
+    const auto* code = reinterpret_cast<const uint32_t*>(g_anort_base);
+    const size_t words = g_anort_size / sizeof(uint32_t);
+    uint32_t* match = nullptr;
+    for (size_t i = 0; i + 27 <= words; ++i) {
+        if (code[i] != 0x3940f408u ||      // ldrb w8, [x0, #0x3d]
+            code[i + 1] != 0x34000068u ||  // cbz w8, +0xc
+            code[i + 2] != 0x52800020u ||  // mov w0, #1
+            code[i + 3] != 0xd65f03c0u ||  // ret
+            code[i + 19] != 0xf100553fu || // cmp x9, #0x15
+            code[i + 21] != 0x2a1f03e0u || // mov w0, wzr
+            code[i + 22] != 0x3900f67fu || // strb wzr, [x19, #0x3d]
+            code[i + 26] != 0xd65f03c0u) { // ret
+            continue;
+        }
+        if (match) return nullptr;
+        match = const_cast<uint32_t*>(code + i + 1);
+    }
+    return match;
+}
+
+static bool patch_anort_insn(uint32_t* target, uint32_t insn, const char* log_prefix) {
+    if (!target) return false;
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) page_size = 4096;
     uintptr_t page = reinterpret_cast<uintptr_t>(target) & ~(static_cast<uintptr_t>(page_size) - 1U);
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch anort signal registration call");
+        __android_log_print(ANDROID_LOG_ERROR, "RedTideShield", "cannot patch %s", log_prefix);
         return false;
     }
-    __atomic_store_n(target, 0x52800000u, __ATOMIC_RELEASE); // mov w0, #0; keep initialization and cleanup
+    __atomic_store_n(target, insn, __ATOMIC_RELEASE);
     __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target + 1));
     if (mprotect(reinterpret_cast<void*>(page), static_cast<size_t>(page_size), PROT_READ | PROT_EXEC) != 0) {
         __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort patch page could not be restored RX");
     }
-    g_anort_fault_patched = 1;
-    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "skipped libanort signal registration call rva=0x%lx",
-                        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - g_anort_base));
+    __android_log_print(ANDROID_LOG_INFO, "RedTideShield", "%s rva=0x%lx",
+                        log_prefix, static_cast<unsigned long>(reinterpret_cast<uintptr_t>(target) - g_anort_base));
     return true;
+}
+
+static void patch_anort_fault_initializer() {
+    if (!g_anort_base) return;
+    if (g_anort_patch_lock.test_and_set(std::memory_order_acquire)) return;
+
+    if (g_ab_sig.load(std::memory_order_acquire) != 0 && !g_anort_fault_patched) {
+        if (auto* target = find_anort_fault_initializer()) {
+            // mov w0, #0; keep initialization and cleanup
+            if (patch_anort_insn(target, 0x52800000u, "skipped libanort signal registration call")) {
+                g_anort_fault_patched = 1;
+            }
+        } else if (!g_anort_fault_search_logged) {
+            g_anort_fault_search_logged = 1;
+            __android_log_print(ANDROID_LOG_WARN, "RedTideShield", "anort signal registration call missing or ambiguous");
+        }
+    }
+
+    if (g_ab_fix_anort.load(std::memory_order_acquire) != 0) {
+        struct FixupSpec {
+            int* done;
+            uint32_t* (*find)();
+            uint32_t insn;
+            const char* label;
+        };
+        const FixupSpec specs[] = {
+            // b +0x60 to epilogue: skip alloc+free that leaves dangling g_aco_array+0xf8 pointers
+            {&g_anort_uaf_alloc_patched, find_anort_uaf_alloc, 0x14000018u, "patched libanort dangling-alloc loop"},
+            // b +0x4c to epilogue: skip UAF write over freed g_aco_array+0xf8 blocks
+            {&g_anort_uaf_write_patched, find_anort_uaf_corruptor, 0x14000013u, "patched libanort uaf-write loop"},
+            // nop cbz: let offline/paused-VM HB timeout gate return 1 instead of triggering 0xe1d24 + random br
+            {&g_anort_hb_gate_patched, find_anort_hb_gate, 0xd503201fu, "patched libanort hb-timeout gate"},
+        };
+        bool any_missing = false;
+        for (const auto& spec : specs) {
+            if (*spec.done) continue;
+            if (auto* target = spec.find()) {
+                if (patch_anort_insn(target, spec.insn, spec.label)) *spec.done = 1;
+            } else {
+                any_missing = true;
+            }
+        }
+        if (any_missing && !g_anort_fixup_search_logged) {
+            g_anort_fixup_search_logged = 1;
+            __android_log_print(ANDROID_LOG_WARN, "RedTideShield",
+                                "anort stability fixups missing alloc=%d write=%d hb=%d",
+                                g_anort_uaf_alloc_patched, g_anort_uaf_write_patched, g_anort_hb_gate_patched);
+        }
+    }
+
+    g_anort_patch_lock.clear(std::memory_order_release);
 }
 
 static const uint8_t* find_bytes(const uint8_t* hay, size_t hay_len, const uint8_t* needle, size_t needle_len) {
@@ -568,6 +1431,7 @@ static int hook_pcreate(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*
     if (di.dli_fname && (strstr(di.dli_fname, "libanort.so") || strstr(di.dli_fname, "libtprt.so")) && arg) {
         dl_iterate_phdr(phdr_cb, nullptr);
         patch_anort_fault_initializer();
+        refresh_guard_got_hooks();
         uintptr_t vt = *reinterpret_cast<uintptr_t*>(arg);
         if (vt > 0x10000 && vt < 0x800000000000ULL) {
             void* vfn = *reinterpret_cast<void**>(vt + 0x10);
@@ -682,6 +1546,7 @@ static void* watch_thread(void*) {
             dl_iterate_phdr(phdr_cb, nullptr);
         }
         patch_anort_fault_initializer();
+        refresh_guard_got_hooks();
         if (g_anort_base) {
             bool ok = resolve_offsets();
             if (!logged_res) {
@@ -843,17 +1708,23 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     // payoff (FAULT_ADDR_OWNER) has observed almost nothing in practice. Opt in only
     // for a dedicated investigation.
     const int ab_alloc = read_prop_int("debug.redtide.alloc", 0);
+    const int ab_guard = read_prop_int("debug.redtide.guard", 0);
+    const int ab_guard_target = read_prop_int("debug.redtide.guard_target", 0);
     const int ab_quarantine = read_prop_int("debug.redtide.quarantine", 0);
+    const int ab_fix_anort = read_prop_int("debug.redtide.fix_anort", 1);
+    g_guard_mode.store(ab_guard, std::memory_order_release);
+    g_guard_target.store(ab_guard_target, std::memory_order_release);
     if (ab_alloc != 0) install_alloc_tracking();
     g_ab_quarantine.store(ab_quarantine, std::memory_order_release);
     g_ab_sig.store(ab_sig, std::memory_order_release);
+    g_ab_fix_anort.store(ab_fix_anort, std::memory_order_release);
     g_ab_vm.store(ab_vm, std::memory_order_release);
     g_ab_f6.store(ab_f6, std::memory_order_release);
     g_ab_nop.store(ab_nop, std::memory_order_release);
     g_ab_block_tkill.store(ab_block_tkill, std::memory_order_release);
     __android_log_print(ANDROID_LOG_INFO, "RedTideShield",
-                        "1.6.4 A/B config sig=%d vm=%d f6=%d nop=%d frida=%d block_tkill=%d alloc=%d",
-                        ab_sig, ab_vm, ab_f6, ab_nop, ab_frida, ab_block_tkill, ab_alloc);
+                        "1.6.4 A/B config sig=%d fix_anort=%d vm=%d f6=%d nop=%d frida=%d block_tkill=%d alloc=%d guard=%d",
+                        ab_sig, ab_fix_anort, ab_vm, ab_f6, ab_nop, ab_frida, ab_block_tkill, ab_alloc, ab_guard);
     if (void* fn = dlsym(RTLD_DEFAULT, "tgkill")) {
         void* orig = nullptr;
         if (redtide::install_inline_hook(fn, reinterpret_cast<void*>(hook_tgkill), &orig)) {
@@ -890,6 +1761,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
         if (started == 0) pthread_detach(fth);
     }
     void* h = load_orig();
+    refresh_guard_got_hooks();
     if (h && read_prop_int("debug.redtide.probe_anogs", 0) != 0) {
         install_anogs_probe_hooks();
     }

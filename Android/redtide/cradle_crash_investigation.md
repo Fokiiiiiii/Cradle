@@ -173,3 +173,91 @@
 - 条件付き breakpoint `+0x1f59c4` は Thread-64 で停止したが、停止時の `x1=0x5dd3`、guest PC `context+0x108=0xd0`、guest base `context+0x178=0x7dcab5d000`、r19=`1`。登録条件式を同じ停止点で評価すると `false` だった。条件に合わない通常値でも停止したため、この LLDB 条件付き hardware breakpoint では値の絞り込みが機能していない。
 - breakpoint 2〜7 の無効化コマンドは、存在しない breakpoint ID 5 でエラーになった。直後に `process continue` を実行すると LLDB は PID 15243 が status 11（SIGSEGV）で終了したと報告し、ADB の `/proc/15243/status` も消失を確認。終了直前の一次 fault PC と tombstone はこの PIDについて取得できておらず、通常クラッシュかデバッガ干渉かは判定できない。
 - この試行で upstream setter は特定できていない。次回は false 条件でプロセスが止まらないことを先に検証し、通常値で停止する設定をゲームに再適用しない。URL 書き換えと必要な shield は維持する。
+
+## VM メモリダンプとオフライン命令・呼出先デコード（2026-12-20）
+
+- 停止していた前回の LLDB タスク（`task-612`）および端末上の `lldb-server` を強制終了し、対象プロセスへ `SIGCONT` を送って停止状態を解除した。その後 `dump_bst.py` を `debugger.SetAsync(False)`・20 秒 watchdog timer・`SIGCONT`/`SIGSTOP` を含む主要シグナルの通過設定へ修正し、再起動した PID 29338（`libanogs_orig.so` base `0x7a7701e000`、`TARGET=0x7a77204300` = `base+0x1e6300`）で TID 29375 を停止して `vm_calls.json`（`vm_branches=2645`, `native_calls=2211`, 176 個の固有ネイティブ RVA）、`vm_context_bst.bin`（4096 B）、`vm_guest_bst.bin`（331776 B）、`vm_maps_bst.txt` を 14 秒で正常採取・detach した。
+- `vm_context_bst.bin`（`ctx_guest_pc=0x120`, `ctx_guest_base=0x7dcab5d000`, `ctx_stack_off=0x43d80`）および以前の `vm_context.bin` のいずれでも `ctx+0x3f8 == 0` であり、`0x1ecffc`（読込み）・`0x1f27d8`（書込み）・`0x1f2a28`（1-byte 書込み）はすべて境界検査を伴う分岐（`0x1f9690` / `0x1f9f84`）を通らず、直接 `*(guest_base + guest_reg + offset)` をアクセスする経路を取ることが静的逆アセンブルで確認できた。
+- `guest PC 0x295d8`（PID 15254 の `r0` watchpoint 捕捉箇所）をデコードした結果、直前の `0x295c4..0x295c8`（`ADRP` + `ADD`）はゲスト文字列 `0x310f`（`"ec_mult"`）を `r0` に設定し、`0x295d8` は `libanogs_orig.so+0x2d40f4` を呼んでいた。`0x2d40f4` は `0x1f5980(ctx, 0)` で関数名文字列、`0x1f5954` で raw `r1..r6` を取得し、`0x1eb154(root_obj, name)` で `".text.shellcode_%s"`（`.rodata` `0xa1112`、`0x1ec5bc` で復号）+ CRC32（`0x309a68`）により `[root_obj+0x88]` の BST を検索して `blr x8` で呼び出し、戻り値 `x0` 全体（64-bit）を `0x1f59c4` 経由で `guest_base` 減算なしに `ctx->r0` へ書く。続く `0x295dc` は `ADD x22, r26, r19, LSL #3` で `r0` を読まず、`0x295e0` が直ちに `MOV x0, r22` で `r0` を上書きするため、`0x295d8` での `r0=0x4a2f037b1b1200a4` は `0x2d40f4` 呼出し直後の生戻り値であり、ポインタ破壊やクラッシュ原因ではない。
+- `guest PC 0x0aff8..0x0b044`（PID 28352 の `0x0b028` クラッシュ箇所、`r19=0xb3fffffef1127ba0`）をデコードした結果、`0x0aff8` は `vm_branches` 上 63 箇所から呼ばれる共通の遅延初期化ゲッタだった。`0x0b004..0x0b008` で `LDR x19, [0x1520]` を読み、`0x0b00c` は `CBNZ x19, 0x0b038` で非ゼロなら確保と `0x0b028` をスキップする（`vm_guest_bst.bin` では `0x1520` が `0x0`、`vm_guest.bin` では `0xb3fffffef1129a40` = Scudo heap ポインタ相当）。`[0x1520]==0` の場合、`0x0b010` `MOVZ w0, #0x28` → `0x0b014` `0x1f5adc`（`malloc(0x28)` → `0x1f7c78` → `0x324344` の `0x21..0x40` byte 空きリスト `0x324564`）→ `0x0b018` `MOV x19, r0` → `0x0b024` `0x2d4bcc`（`0x1f8070` → `0x1f8efc` で `[ctx+0x198]` RB-tree へ登録）を経て `0x0b028` `STRB x31, [r19, #0x20]` を実行し、`0x0b034` で `[0x1520]` へ格納する。`0x0b010..0x0b028` へ途中分岐する `vm_branches` エントリは存在しないため、`0x0b028` 到達時点で `r19` が unmapped 領域（`0xb400007cbbc84ba0`）を指していた現象は、直前の `0x0b014`（`0x324344` / `0x324564` の空きリスト）が不正ポインタを返したか、非ロック状態の `[0x1520]` 初期化またはプール破壊を受けた可能性が高い（仮説）。
+- `guest PC 0x06950..0x06a0c`（PID 12756 の `0x069dc` クラッシュ箇所、`r0=0xf754980807f116e0`）は、VM 内サイズ別プールディスパッチャ `0x05dd8..0x06108` の `0x68` byte ノードプール関数だった。`0x06960` で `[r19+0x8]`（空きリスト先頭）を読み、空なら `0x0696c` で `0x3b0` byte を `0x1f5adc` 確保・`0x0697c` で `0x2d4bcc` 登録して `0x68` byte ノードへ分割し、`0x069d0` `LDR x0, [r19, #0x8]` の直後に `0x069dc` `STRB w8, [r0, #0x60]`（`w8=1`）で使用中フラグを書く。`0x05dd8..0x06a0c` および `0x0aff8` には VM 側のミューテックス等の排他命令が存在しない一方、ネイティブ側では VM ループ `0x1e60a8`（`0x1e6150` → `0x1e622c`）とは別に `0x27aa00`（呼出元 `0x27a8e8`, `0x27da90`, `0x2d4350`）が既存 `ctx` の 0x400 byte コピー（同一の `guest_base` `[ctx+0x178]` を共有）で `0x1e622c` へ入る経路を持つ。
+- 既報のネイティブ側空きリスト系クラッシュ箇所（`libanogs_orig.so+0x2f67a8` = `0x2f61f0` の `0x21..0x30` バケット `0x2f676c`、同 `+0x3247c0` = `0x324344` の `0x801..0x1000` バケット `0x3247a4`、`libanort.so+0x111bb8` = `0x111b88`）および VM 内 `0x069dc`・`0x0b028` はいずれも固定長/サイズ別空きリストからのポップおよびノード初期化地点であり、VM の明示的 `!do crash` 経路（`0x0d1b8` → `0x0d21c` → `0x2d470c` → `0x2f2de4`: `sleep(10)` 後にランダムな `0x1000..0x1fff` 番地へ `br x0`）とは異なる機序である。
+
+## GOT/PLT ガードページによる UAF の捕捉（2026-12-20）
+
+- 現行端末（`ASUSAI2501B`、ARM64 Android 16、page size `4096`、`MemTotal` 約 11 GB）での `vm=0`、`first_fault=1`、`guard=0` ベースライン（PID 4481）では、起動約 12 秒（`14:24:53.146`）に `libanort.so+0x139128`（`addr=0xd000d7b0d4425`）、`libanort.so+0x111bb8`（`addr=0x900097b090c19`）、`libanogs_orig.so+0x3518fc`（`addr=0x2300232b23232b`）、`libGLESv2_adreno.so+0x25e984`（`addr=0x40004bb04cd28`）、`libart.so+0x26d70c`（`addr=0x2800282728cc60`）の複数スレッドが同時多発で `SIGSEGV`（`SEGV_MAPERR`）を起こした。Android `libsigchain` 下では `SA_RESETHAND` だけでは再実行が止まらず、同アドレスでのフォールトログが反復してリングバッファを押し流していた。
+- これらの 5 箇所を `llvm-objdump` で逆アセンブルしたところ、いずれもオブジェクト／ノード先頭やリンクポインタを読み出した直後の参照（`libanort+0x139128`: `ldr w11,[x8,#0x18]`、`libanort+0x111bb8`: `strb w8,[x0,#0x10]`、`libanogs_orig+0x3518fc`: `ldrb w0,[x0,#0x8]`、`libGLESv2_adreno+0x25e984`: `ldr w11,[x12,#0x24]`、`libart+0x26d70c`: `ldr x8,[x8,#0x38]`）であり、共通してポインタの偶数バイト（byte 0, 2, 4, 6）のみが単一バイト値（`0x0d`, `0x09`, `0x23`, `0x04`, `0x28`）に置き換わり、奇数バイト（`0x7b`, `0x27`, `0x2b`, `0xbb` 等）や最上位タグが残存する破壊パターンを示した。
+- `Android/redtide/src/shield.cpp` に、`FIRST_FAULT` 時の再入抑止・全レジスタ／`pipe2` 経由の周辺メモリダンプ／FP バックトレース採取、および `debug.redtide.guard=1` によるオプトインの GOT/PLT ガードページアロケータ（`libanogs_orig.so` と `libanort.so` の C アロケータを `PROT_NONE` ガードページ付き 8192 スロット隔離アリーナへ向け、他アプリ `.so` の `free`/`realloc` 経由で非対象ポインタの Scudo ミスマッチを回避）を実装（ローカルビルド SHA-256 `86b80e523c9e192c935a8357080d0267bf786c27f015a92fb753ae07d1728baa`、Cradle ランチャー経由で実機再配置・検証）。
+- 実験 1（`vm=0`, `first_fault=1`, `guard=0`）では、PID 10761 が 11.97 秒（`libGLESv2_adreno.so+0x22a930`、`addr=0x1a001abb1ad73e`、続けて `libanogs_orig.so+0x3518fc`、`x0=0xb42100212b21ea21`）、再起動 PID 11336 が 10.51 秒（`VM thread` TID 11477、`libanort.so+0x139128`、`x8=0xb40c000c7b0c5b0c`、`[x0+0x10]=0xb400007b7bd4b968`）で再現した。`x19`・`x0` 等の上位構造体は有効であり、特定ポインタのみに偶数バイト上書きが起きていた。
+- 実験 2（`vm=0`, `first_fault=1`, `guard=1`）では、`GUARD_GOT`（`libanogs_orig.so` 7 スロット、`libanort.so` 4 スロット、`fb=0`）有効化のもと、PID 11780（11.75 秒、`VM thread` TID 11846）と再起動 PID 12289（10.36 秒、`VM thread` TID 12345）の **両方が同一箇所で `SIGSEGV`（`code=2` `SEGV_ACCERR`）を起こし、`GUARD_HIT` が Use-After-Free を直接捕捉** した（他ライブラリのクラッシュは発生せず）：
+  - 捕捉位置：`libanort.so+0x1447d8`（`strb w22, [x8, x0]`、VM の 1-byte store ハンドラ、呼出元 `0x1379ec → 0x1378f0 → 0x137868 → 0x137d8c → 0x11c79c`）
+  - 対象ブロック：`size=1024`、`state=2`（`UAF_PAGE`）、確保元 `libanort.so+0x13e240`（VM `malloc` ラッパ `0x13e228`）、解放元 `libanort.so+0x142378`（同一スレッドによる直前解放、VM `free` ラッパ `0x13e25c`）
+- **解釈（事実と仮説）**: `vm=0` の約 10〜12 秒クラッシュについては、`libanort.so` 内の VM が自身が確保・解放済み（`1024` バイト）のブロックへ `libanort.so+0x1447d8` から UAF 書込みを行っていることが実測で確認された。`guard=0`（通常 Scudo ヒープ）下では、解放済み 1024 バイト領域が他スレッド（`libart`・`libGLESv2_adreno`・`libanogs_orig`・`libanort`）に再利用された後で VM 側がそこへ書き込み、多スレッド同時の偶数バイト破壊に波及していた可能性が高い（仮説）。`vm=1` 下で発生する約 5 分クラッシュでも同様の解放後利用／境界破壊が `libanogs_orig.so` 等で起きているかを、引き続き `vm=1` + `guard=1` で実測中。
+- 実験 3（`vm=1`, `first_fault=1`, `guard=1`、同一バイナリ SHA-256 `86b80e52...`、PID `12716`）は、`14:35:29` の起動後 `0x1384bc` スレッド開始（`14:39:12`）および `0x147788` / `0xde92c` / `0xe4030`（`14:40:39..14:41:10`）を通過し、**17 分 45 秒（`t=1063s`）時点まで `FIRST_FAULT`・`GUARD_HIT` なしで生存** した。`14:53` 時点でログインダイアログの閉じるボタン（`1600, 265`）へのタップにも応答し、タイトル画面（`任意の場所をタップしてゲーム開始`）へ正常遷移することを確認した（ただし未ログインのタイトル待機状態であり、ログイン後の通常プレイ負荷での挙動は未確認。また起動 1.5 秒時点で `live=8192` に達し `GUARD_FALLBACK` `fb=1102064` が発生しているため、以降の割当の一部は通常 Scudo を通っている）。
+- `86b80e52...` には先行ビルド（`9800756d...`）に無かった `arm64_hook.cpp` の 4 バイト単一命令分岐アイランド修正と `debug.redtide.guard=1` の両方が含まれているため、要因を切り分けるべく同一バイナリで `guard=0`（実験 4: `vm=1`, `first_fault=1`, `guard=0`）の対照実験を実施した。
+- 実験 4（`vm=1`, `first_fault=1`, `guard=0`、同一バイナリ `86b80e52...`、PID `19433`）では、起動（`14:53:41`）から `0x1384bc` 開始（`14:56:52.747`）を経て **236 秒（`14:57:37.423`）に `UnityGfxDeviceW`（TID `19751`）が `libGLESv2_adreno.so+0x20a12c`（`ldr w13,[x0]`、`x0=0xaec579b8c1e77780`、`addr=0xc579b8c1e77780`）で `SEGV_MAPERR` クラッシュした**。これにより `arm64_hook.cpp` 単独ではなく **`guard=1`（`libanogs_orig.so` / `libanort.so` のアロケーション隔離）の有無が `vm=1` 下の 4〜5 分クラッシュ抑止と連動している**ことが対照比較で確認された。
+- `guard=1` では `GUARD_HIT` が一度も発火せずに 17 分超生存した理由を特定するため、カナリア検査（`0xA5`）および左詰めアンダーフロー即捕捉モード（`debug.redtide.guard=3`）・対象ライブラリ分離フラグ（`debug.redtide.guard_target=1/2`）・スロット数拡張（`16384`）を `shield.cpp` に追加し、ビルド（SHA-256 `3a3997ad1fc73f36ca61d1327f897b952a0948e573faf7efe971b0e848e9e1bc`）を実機配置中。
+- ビルド2（SHA-256 `3a3997ad1fc73f36ca61d1327f897b952a0948e573faf7efe971b0e848e9e1bc`）配置・APK適用完了。
+
+### 実験5（`vm=1, f6=0, nop=4, mode=4, first_fault=1, guard=3, guard_target=0`、左詰め + `_Znwm/_ZdlPv` フック、16384 スロット）
+
+- **観測事実**:
+  - `PID 22592` (`GUARD_ARENA base=0x7a6f80d000 end=0x7a7780e000 slots=16384`): `guard=3`（`mode >= 2`）では C++ `operator new/delete` (`_Znwm`/`_Znam`/`_ZdlPv`/`_ZdaPv`) も GOT パッチされ（例: `libanort.so slots=8`, `libil2cpp.so slots=5`、`guard=1` 時はそれぞれ `4`/`3`）、起動 16 秒（`15:00:20.367`）に `allocs=86000 frees=69640 live=16360 q=24 large=136 fb=0` の直後 `GUARD_FALLBACK first fallback size=32 live=16384` で全スロットが枯渇した。以後は `GUARD_STATS` 出力なし（`16384` スロット到達後は Scudo フォールバック継続とみられる）。
+  - `15:04:30.863` に `rva=0x1384bc`、さらに `15:05:29..50` に `0x147788`/`0xde92c`/`0xe4030` を通過した後の **`15:05:56.069`（起動約 5 分 52 秒、`0x1384bc` の 85 秒後）** に `tid=22810` (`UnityMain`) でクラッシュした。
+  - `FIRST_FAULT sig=11 code=1 addr=0xe33c052dc0800b tid=22810 pc=0x7b1f95552c(libxlua.so+0x3a52c) lr=0x7b1f94c0b8(libxlua.so+0x310b8)`、`FAULT_MEM x1=0xb400007cbf91efc1`（ASCII `""UiFubenPracticeCharacterDetail""`）。`GUARD_HIT`・`GUARD_UNDERFLOW_CANARY`・`GUARD_OVERFLOW_CANARY` はいずれも未出力。
+  - `/Users/chaos/.../scratch/libxlua.so` の `llvm-objdump` 逆アセンブル結果、`libxlua.so+0x3a52c` は `luaS_newlstr` 内の `ldrb w8, [x22, #0xb]` であり、`strt->hash[idx]` 連鎖（`TString*`）を辿る箇所で `x22` が破損値 `0xe33c052dc08000` となっていた（呼出元 `0x310b8` は `llex`）。
+- **解釈（検証中）**:
+  - `guard=3` では (1) `16384` スロットが起動 16 秒で枯渇して後続確保が Scudo へ落ちていた点、(2) 左詰めのためページ末尾の即時 `PROT_NONE` オーバーフロー捕捉が無効（`free` 時カナリア検査のみ）だった点、(3) `guard=1` では対象外だった `_Znwm`/`_ZdlPv` もフックしていた点が `guard=1`（実験3）と異なる。まず `guard=1` 条件に戻し、`guard_target=1`（`libanogs_orig.so` のみ）および `guard_target=2`（`libanort.so` のみ）を切り分けて検証する。
+
+### 実験6（`vm=1, f6=0, nop=4, mode=4, first_fault=1, guard=1, guard_target=1`、`libanogs_orig.so` のみ右詰めガード対象）
+
+- **観測事実**:
+  - `PID 26454` (`GUARD_GOT patched lib=libanogs_orig.so target=1 slots=7` / `libanort.so target=0 slots=2`): 起動 17 秒（`15:10:12.603`）に `libanogs_orig.so` 単体だけで `live=16384` に達し、`GUARD_FALLBACK first fallback size=55 live=16384` が発火。その後 `15:10:16.897` 時点で `fb=1092809`（`live=15798 q=586 large=221`）、`15:10:20.457`（`allocs=74000 frees=58145 live=15855 q=529 fb=1092809`）で一時フォールバックが停止。
+  - `15:14:50.362` に `rva=0x1384bc` を通過し、その **23.5 秒後（起動約 5 分 18 秒）の `15:15:13.860`** にメインスレッド（`tid=26454`）でクラッシュ。
+  - `FIRST_FAULT sig=11 code=1 addr=0xbc8cf382a2d4a8 tid=26454 pc=0x7dd31dfeb0(libutils.so+0x13eb0) lr=0x7dd31dfb94(libutils.so+0x13b94)`、`FAULT_MEM x8=0xb400007c4bc35440`（`Looper` バッファ上の `x9=0x20bc8cf382a2d4c0`、不正アドレス参照）。`GUARD_HIT`・カナリア異常は未検出。
+- **判明したこと**:
+  - 起動約 16 秒時点の ~109 万回確保バースト（`fb=1092809`）の主体は `libanort.so` ではなく **`libanogs_orig.so`** であった。
+  - **`libanogs_orig.so` のみガード対象（`libanort.so` は Scudo）では 5 分 18 秒のクラッシュを防げなかった**（`libanogs_orig.so` 側も `t=16s` の一時バースト中に Scudo フォールバックが走っている点には留意が必要）。続けて `guard=1, guard_target=2`（`libanort.so` のみ対象）で検証する。
+
+### 実験7（`vm=1, f6=0, nop=4, mode=4, first_fault=1, guard=1, guard_target=2`、`libanort.so` のみ右詰めガード対象）
+
+- **観測事実**:
+  - `PID 28852` (`GUARD_GOT patched lib=libanogs_orig.so target=0 slots=3` / `libanort.so target=1 slots=4`): 実験6と同じく起動約 17 秒（`15:16:14.459`）に `tid=29015` で `live=16384` に到達し `GUARD_FALLBACK first fallback size=40 live=16384` が発火、`15:16:25.895` 時点で `fb=1093086`（`live=16058 q=326 large=236`）を記録。
+  - `15:20:34.783` に `rva=0x1384bc` を通過し、その **39.5 秒後（起動約 5 分 17 秒）の `15:21:14.291`** に `tid=29015` でクラッシュ。
+  - `FIRST_FAULT sig=11 code=1 addr=0x7fbd76adcb9949 tid=29015 pc=0x7b1f84c360(libxlua.so+0x2d360) lr=0x7b1f84b798(libxlua.so+0x2c798)`、`GUARD_HIT`・カナリア異常は未検出。
+  - `/Users/chaos/.../scratch/libxlua.so` 逆アセンブルの結果、`libxlua.so+0x2d360` は GC の `propagatemark`（`Table->array[0]` の `TValue` 走査）であり、`x20=0xb400007cbecafa50`（`Table*`, `sizearray=0x100`）の `array` 領域 `x9=0xb400007c4bcf6040` の先頭 64 バイトが `4b7fbd76adcb9940 4b70665182f30e40 b9dae9de5fdf4640 42cd64f928b28640 59e23d7fd0508640 7d5ef4ec16a08640 b1bf54ee02208640 cf2b67f0f6208640` で上書きされていた（実験6の `x8=0xb400007c4bc35440` と同域かつ酷似したバイト列パターン）。
+- **重要な新事実（なぜ実験6・7とも `fb=1093000` を踏んだか）**:
+  - `/Users/chaos/.../scratch/libxlua.so` の `l_alloc` (`0x22d5c`) を逆アセンブルした結果、`libxlua.so` は新規確保も含めて **`realloc@plt(nullptr, nsize)`** を使用する実装だった。
+  - `guard_phdr_cb` はクロス SO 解放整合のために `target=0` 側（`libxlua.so`・`libil2cpp.so` 等）の GOT `realloc` も `hook_guard_realloc` へ張り替えており、`hook_guard_realloc` が `ptr == nullptr` を無条件に `guard_alloc_impl` へ流していたため、起動約 16〜17 秒に **`libxlua.so` の ~109 万回確保が `GUARD_ARENA` へ流入してスロットを枯渇させていた** ことが判明した。
+  - 同時に実験6（`x8=0xb400007c4bc35440`）と実験7（`x9=0xb400007c4bcf6040`）の破壊パターンを比較すると、破壊先 64 バイトはメモリ上でビッグエンディアン IEEE-754 `double` 値（実験6: `-21130.05, +13629.89, 5.52, 365.30, 367.46, 356.97, 352.97, 352.98`、その 360 秒後の実験7: `1650.92, 3.87, 45.75, 726.27, 714.10, 724.01, 708.00, 708.12`）と一致する規則的な数値列であった。
+  - 対策として `hook_guard_realloc` を `target=1` 用と `target=0` 用（`ptr == nullptr` または非ガード領域は素直に `real_realloc` に戻す）に分離した。
+
+### 実験8（ビルド3: `kGuardSlots=65536`, `realloc` ターゲット分離、`guard=1, guard_target=0`）
+
+- **観測事実**:
+  - `PID 2445` は `libxlua.so` の流入が止まったことで、起動 17〜25 秒（`15:28:44..52`）でも `libanogs_orig.so`＋`libanort.so` 合計の `live` 数は **`861〜1635` 個（`fb=0`）** に留まった（`15:28:52.650` に `allocs=30000 frees=29139 live=861 q=29139 large=63 fb=0`）。
+  - しかし `15:28:52.652` に `GUARD_FALLBACK fb=1 size=256 live=860` が発生し、直後の `15:28:52.718` に `libc: mprotect(0x7de99be000, 393216, 3) failed: Out of memory`、`15:29:55.280` に `tid=2485`（`libanogs_orig.so` 内の `dlopen` → `linker64` `ProtectedDataGuard`）で `SIGABRT`（`shadow stack read-write mprotect(...) failed: Out of memory`）が発生して終了した。
+- **判明した機構（`vm.max_map_count` 超過）**:
+  - `guard_alloc_impl` が隔離クアランティン（`q=29139`）があっても `g_guard_next_fresh < kGuardSlots` の間は未踏スロットを使い続ける実装であり、一度 `PROT_READ|PROT_WRITE` にして使用したページは `anon_vma` が付くため `free` 時に `mprotect(PROT_NONE)` しても未踏 `PROT_NONE` ページとカーネル内で VMA 統合されない。その結果 `30,000` スロット使用でガード領域だけで約 `60,000` VMAs を消費し、Linux のプロセスあたり VMA 上限（`vm.max_map_count`）に到達して `mprotect` が `ENOMEM` となった。
+  - 一方、`libanogs_orig.so`＋`libanort.so` 自体の実 `live` 数は最大 `~1635` に過ぎないため、`kGuardSlots = 12288`（最大 VMA 数 `~24576`、従来の半減以下で `live` の 7 倍超）に抑えれば `vm.max_map_count` を踏まずに `fb=0` を維持できる。
+
+### 実験8b（ビルド4: `kGuardSlots=12288`, `sig=1 vm=1 f6=0 nop=4 guard=1 guard_target=0`）
+
+- **観測事実**:
+  - ビルド4（`libred_tide_shield.so` SHA-256 `212f95204c68bc55f896e07e5cfaeb33e2aed29cb02fe5be352580431fe5e243`）を適用した `PID 5921` は、`15:32:49.325` に `sig=1 vm=1 f6=0 nop=4 frida=0 block_tkill=0 alloc=0 guard=1`・`GUARD_ARENA slots=12288 page=4096`（`libanogs_orig.so target=1 slots=7` / `libanort.so target=1 slots=4`、他 11 ライブラリは `target=0`）で起動した。
+  - 起動後 `allocs=2000 live=1604 q=396`（`15:32:50.237`）〜 `allocs=16000 live=862 q=11426`（`15:33:15.162`）〜 `allocs=50000 frees=48978 live=1022 q=11266 large=89 fb=0`（`15:33:51.870`）まで、`GUARD_FALLBACK`（`fb=0` 維持）も `ENOMEM` も発生しなかった。
+  - `15:35:51.166` に `tid=6137` で `pass thread vfn=0x7a6f7784bc rva=0x1384bc mode=4` が記録され、その **64.27 秒後（起動約 246 秒）の `15:36:55.436`** に同一スレッド `tid=6137` で `GUARD_HIT`（`code=2` `SEGV_ACCERR`）が発火した：
+    - `FIRST_FAULT sig=11 code=2 addr=0x7a70c0bc00 tid=6137 pc=0x7a6f721dd8(libanort.so+0xe1dd8) lr=0x7a6f721d9c(libanort.so+0xe1d9c) sp=0x795a9bada0`
+    - `GUARD_HIT addr=UAF_PAGE addr=0x7a70c0bc00 ptr=0x7a70c0bf00 size=256 state=2 alloc=libanogs_orig.so+0x521544(tid=5955) free=libanogs_orig.so+0x307f34(tid=5955)`
+    - `FAULT_REGS1`: `x9=0x7a6f7e4a40`、`x12=0x795a9bada8`（`sp+0x8`）、`x13=0x7a70c0bc00`、`x14=0x0`、`x15=0x400`
+    - `FAULT_BT`: `libanort.so+0x40c5c → +0x37a60 → +0x37c68 → +0x37d48 → libunity.so+0x1106958 → libc.so+0x74a2c`
+    - `FAULT_MEM x9=0x7a6f7e4a40`: `[0x7a6f7e4a40]` に `0000007a70c0bc00 0000007a70c0dc00 0000007a70c0fc00 0000007a70c11c00 | 0000007a70c13c00 0000007a70c15c00 0000007a70c17c00 0000007a70c19c00`（`0x2000` 間隔、`+0xc00` 開始＝右詰め `1024` バイト確保スロット群）。
+- **`libanort.so` の `llvm-objdump` 逆アセンブル確認結果（`/Users/chaos/Documents/Cradle-debug/libanort.so`）**:
+  - **`0xe2b1c`（`0xe2b2c` で `0xc177c` を呼出し、`[x0+0xd0]==0` で `0xe2be8` へ分岐）**: `0..32` 番目に `1024` バイト、`33..63` 番目に `4096` バイトの計 64 ブロックを `malloc@plt` で確保してポインタ配列 `0x1a4a40`（`<g_aco_array+0xf8>`）へ格納し、先頭 32 バイトの偶数オフセットへインデックスを書いた直後、`0xe2c30..0xe2c48` で 64 個すべてを `free@plt` で解放する（`0x1a4a40` 上のポインタはゼロクリアせず残置）。
+  - **`0xe1d24`（`FAULT_BT` 上の `0x40c5c` 呼出し先）**: `0xc177c` の `[x0+0xd0]==0`（`0xe1d38`）を確認すると `0xe2c5c`（同様に `[x0+0xd0]==0` 時に `0xe2d8c` 等を実行）を呼び、続けて `0xe1da4..0xe1df0` で `0x1a4a40` 配列内の 64 個の解放済みポインタすべてに対し、`0..32` 番目は `1024` バイト、`33..63` 番目は `4096` バイト分だけ `madd x16, x16, x12, x13`（`x12 = sp + 0x8`）の計算結果を `str x16, [x14, x13]`（`0xe1dd8`）で上書きする。
+  - **`0xc177c` / `0xc1f30`（`pthread_once(0x1a49f8, 0xc1f30)`）**: 正常初期化経路（`0xc24ac..0xc2548` → `0xc2278` → `0xc227c`）で `[x8, #0xd0]` に `0` を格納しており（`0xc20cc` 側は `-20`）、`[x0+0xd0]==0` が通常の初期化済み状態になっている。
+  - **`0x37a44` / `0x4078c`（`FAULT_BT` の呼出しチェーン）**: `0x37d44` / `0x37c64` → `0x37a44` → `0x4078c` の経路内に `0x40c58: bl 0xe1d24` が含まれ、また `0x37a44` 末尾は `0x4078c` 戻り値比較（`w8 = w19 ^ 0x20260108`）不一致時に `0x37a78` で `random@plt` の下位ビットから `0x1000..0x1fff` へ `br x0` する構造になっている。
+- **過去実験との整合**:
+  - `guard=0`（通常 Scudo）下では、`0xe2b1c` が解放した 64 個の領域を `libGLESv2_adreno.so`（実験4）・`libxlua.so`（実験5・7）・`libutils.so`（実験6）等が後から再利用した状態で `0xe1d24` が 1024/4096 バイトの UAF 上書きを実行するため、4〜6 分後に他ライブラリのデータ／ヒープ破損（実験6の `...7640` や実験7の `...8640` 等の定常下位ビット列を含む 64B 上書きなど）としてクラッシュしていたと説明できる。
+  - 本実験8bの `GUARD_HIT` に記録された `libanogs_orig.so+0x521544` / `free=+0x307f34`（`size=256`）は、`0xe2b1c` による解放後に同一 `GUARD_ARENA` スロットが再利用・再解放された際の最新メタデータであり、`FAULT_MEM x9=0x7a6f7e4a40` に並ぶ 8 個のアドレス（`0x7a70c0bc00..0x7a70c19c00`）の `+0xc00` オフセットは右詰め 1024 バイト領域と一致する。
+  - **方針上の区切り**: 4〜7 分クラッシュの発生元が `libanort.so` 内部の整合性検査・保護機構側（`0x37a44` / `0x4078c` → `0xe1d24`）にあることが特定できた

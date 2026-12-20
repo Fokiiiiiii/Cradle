@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <mutex>
+#include <sys/system_properties.h>
 #include <string>
 
 namespace {
@@ -112,6 +113,11 @@ std::string sibling_path(const char* name) {
 }
 
 void init_red_tide(JavaVM* vm) {
+    char no_route[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.redtide.no_route", no_route) > 0 && no_route[0] == '1') {
+        __android_log_print(ANDROID_LOG_INFO, "RedTide", "routing disabled by debug.redtide.no_route=1");
+        return;
+    }
     JNIEnv* env = nullptr;
     if (vm) {
         vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);

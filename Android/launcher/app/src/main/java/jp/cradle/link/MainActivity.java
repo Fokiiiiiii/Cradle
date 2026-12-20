@@ -2014,12 +2014,29 @@ public final class MainActivity extends Activity {
         title.setLineSpacing(0, 1.1f);
         title.setAccessibilityHeading(true);
         texts.addView(title);
-        texts.addView(w.text(gameLine(region, game), 13, pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
+        TextView line = w.text(gameLine(region, game), 13, pal.sub);
+        line.setOnClickListener(v -> onVersionLineTapped());
+        texts.addView(line, w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
         LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
         textParams.weight = 1;
         textParams.leftMargin = w.dp(14);
         head.addView(texts, textParams);
         return head;
+    }
+
+    private int debugTapCount;
+    private long debugTapWindowStart;
+
+    private void onVersionLineTapped() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - debugTapWindowStart > 3000) {
+            debugTapCount = 0;
+            debugTapWindowStart = now;
+        }
+        if (++debugTapCount < 7) return;
+        debugTapCount = 0;
+        boolean enabled = LocalSdkApk.toggleDebugMode(this);
+        Toast.makeText(this, enabled ? R.string.debug_mode_enabled : R.string.debug_mode_disabled, Toast.LENGTH_LONG).show();
     }
 
     /**

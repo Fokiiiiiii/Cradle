@@ -143,7 +143,7 @@ public final class MainActivity extends Activity {
         new RegionProfile("JP", "com.herogame.gplay.punishing.grayraven.jp"),
         new RegionProfile("TW", "com.kurogame.punishing.grayraven.tw"),
         new RegionProfile("KR", "com.kurogame.punishing.grayraven.kr"),
-        new RegionProfile("CN", "com.kurogame.haru.kuro")
+        new RegionProfile("CN", "com.kurogame.haru.hero")
     };
 
     static volatile boolean foreground;

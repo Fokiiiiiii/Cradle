@@ -163,7 +163,13 @@ final class OfficialApkInstaller {
                             File patchedBase = null;
                             try {
                                 Part part = inspect(source, expectedSigner, Build.VERSION.SDK_INT);
-                                if (!packageName.equals(part.packageName()) || !seenSplits.add(part.split())) {
+                                // Any build of the same region is accepted (e.g. CN ships as both haru.kuro and
+                                // haru.hero); all selected parts must still agree with each other on which one.
+                                String actual = parts.isEmpty() ? null : parts.get(0).packageName();
+                                boolean packageOk = actual == null
+                                    ? java.util.Objects.equals(ClientPackages.region(packageName), ClientPackages.region(part.packageName()))
+                                    : actual.equals(part.packageName());
+                                if (!packageOk || !seenSplits.add(part.split())) {
                                     throw new IOException("Package or split mismatch");
                                 }
                                 parts.add(part);
@@ -225,7 +231,7 @@ final class OfficialApkInstaller {
                 }
             }
 
-            Part base = verifySet(parts, packageName);
+            Part base = verifySet(parts, parts.isEmpty() ? packageName : parts.get(0).packageName());
             if (localPatch && !nativePatched) {
                 String other = otherAbiSplit(seenSplits);
                 // APK sites sometimes hand out the 32-bit build even when arm64 was asked for: say so, not "missing".
@@ -240,7 +246,7 @@ final class OfficialApkInstaller {
             if (current != null && !uninstall && base.version() < current.getLongVersionCode()) {
                 throw new IOException("APK is older than the current installation");
             }
-            return new Plan(sessionId, packageName, current == null ? 0 : current.firstInstallTime,
+            return new Plan(sessionId, base.packageName(), current == null ? 0 : current.firstInstallTime,
                 current == null ? 0 : current.lastUpdateTime, uninstall, localPatch);
         } catch (GeneralSecurityException error) {
             abandon(context, sessionId);

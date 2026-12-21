@@ -17,6 +17,10 @@ namespace AscNet.Common.Database.Transfer
 
         static readonly (string Kind, Regex Pattern)[] Notes = Build(
             // The specific notes first: generic ones below (e.g. "remove <kind> <id>") would also match some of these.
+            ("mode.reset", @"mode (?<mode>\w+) reset"),
+            ("mode.entryRemove", @"mode (?<mode>\w+) (?<field>\w+) (?<id>[\w-]+) removed"),
+            ("mode.entry", @"mode (?<mode>\w+) (?<field>\w+) (?<id>[\w-]+)"),
+            ("mode.set", @"mode (?<mode>\w+) (?<field>\w+)"),
             ("mission.period", @"mission period reset"),
             ("mission.claim", @"claim mission (?<task>\d+)"),
             ("mission.claimAll", @"claim all (?<missionKind>\w+) missions"),

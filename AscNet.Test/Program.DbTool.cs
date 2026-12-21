@@ -39,6 +39,7 @@ namespace AscNet.Test
                 ValidateDbToolRest().GetAwaiter().GetResult();
                 ValidateDbToolContent().GetAwaiter().GetResult();
                 ValidateDbToolModesA().GetAwaiter().GetResult();
+                ValidateDbToolModesB().GetAwaiter().GetResult();
                 ValidateDbToolReview(scratch).GetAwaiter().GetResult();
                 ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
                 ValidateDbToolTreeAfterRestartNeeded().GetAwaiter().GetResult();

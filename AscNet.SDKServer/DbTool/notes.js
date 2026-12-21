@@ -4,6 +4,9 @@
 (() => {
   const A = window.App;
   const fmt = n => A.fmt(Number(n));
+  // Mode and field names come from content.js and events.js, which load after this file.
+  const modeN = k => (A.contentModeName ? A.contentModeName(k) : k);
+  const fieldN = k => (A.modeFieldLabel ? A.modeFieldLabel(k) : k);
 
   // `v` holds the values, `n(key, fallback)` a name from the tables when the server found one.
   const ja = {
@@ -79,6 +82,8 @@
     'ppc.codex': () => '幻痛の檻の図鑑スコアをリセット', 'ppc.boss': v => `集中戦のボスを ${v.section} に`,
     'ppc.weakness': v => `集中戦の弱点を ${v.group} に`, 'ppc.default': () => '集中戦を今週の既定に戻した',
     'forge.clear': () => 'アリーナの自己ベストをすべて削除', 'forge.remove': () => 'アリーナの自己ベストを 1 件削除',
+    'mode.set': v => `${modeN(v.mode)}の「${fieldN(v.field)}」を変更`, 'mode.entry': v => `${modeN(v.mode)}の「${fieldN(v.field)}」${v.id} を変更`,
+    'mode.entryRemove': v => `${modeN(v.mode)}の「${fieldN(v.field)}」${v.id} を削除`, 'mode.reset': v => `${modeN(v.mode)}を最初からやり直し`,
     'err.teamPositions': () => '編成は 3 枠です。', 'err.noTeam': v => `編成 ${v.team} はありません。`, 'err.teamEmpty': () => 'キャラを 1 人以上入れてください。',
     'err.teamNotOwned': () => '持っていないキャラが入っています。', 'err.teamDuplicate': () => '同じキャラを 2 つの枠に入れられません。',
     'err.teamLeader': () => 'リーダーと最初に出るキャラは、キャラが入っている枠にしてください。',
@@ -169,6 +174,8 @@
     'ppc.codex': () => 'Reset Pain Cage codex scores', 'ppc.boss': v => `Intensive Battle boss ${v.section}`,
     'ppc.weakness': v => `Intensive Battle weakness ${v.group}`, 'ppc.default': () => 'Intensive Battle back to the weekly default',
     'forge.clear': () => 'Cleared Arena Forge personal bests', 'forge.remove': () => 'Removed an Arena Forge personal best',
+    'mode.set': v => `${modeN(v.mode)}: changed ${fieldN(v.field)}`, 'mode.entry': v => `${modeN(v.mode)}: changed ${fieldN(v.field)} (${v.id})`,
+    'mode.entryRemove': v => `${modeN(v.mode)}: removed ${fieldN(v.field)} (${v.id})`, 'mode.reset': v => `${modeN(v.mode)} started over`,
     'err.teamPositions': () => 'A team has three positions.', 'err.noTeam': v => `There is no team ${v.team}.`, 'err.teamEmpty': () => 'Put at least one character in.',
     'err.teamNotOwned': () => 'A chosen character is not owned.', 'err.teamDuplicate': () => 'A character can only be in one position.',
     'err.teamLeader': () => 'The leader and the first fighter must be filled positions.',

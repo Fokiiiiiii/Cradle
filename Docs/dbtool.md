@@ -342,6 +342,37 @@ in "All data" because the ranking projection is not rebuilt from them.
 Left in "All data" on purpose: Character Tower (its stage progress is stage records, edited on the Stages screen; the
 mode's own data is reward-claim receipts), Guild War personal data (only the list of popup actions already shown) and the
 Big World mainline (a separate world-state collection that no game handler edits safely).
+#### Story, theatre, event and minigame mode screens
+
+`events.js`, `DbToolController.Events.cs` and `AscNet.GameServer/Game/OfflineModes.cs` give 30 more modes a screen of their
+own (`#/p/<uid>/content/m/<mode>`); the mode list shows them under "own screens", and the rest keep the "All data" link.
+Each mode is a list of the fields of its saved state a player can sensibly change, with names from its tables:
+
+| Kind | Shown as | Write |
+|---|---|---|
+| `num` | a number with its range | `POST /api/player/mode/set {uid, mode, field, value}` |
+| `flag` | yes/no, tap to switch | same |
+| `ids` | "n / all", a checklist sheet (all/none, search) | same, `value` is the whole set; every id must be in the table |
+| `map`, `records` | a list screen; each entry opens a sheet (numbers, yes/no, id sets) | `POST /api/player/mode/entry {uid, mode, field, id, values}` or `{..., remove: true}`; a new entry's id must be in the table, and lists without a table can only be edited |
+| `count` | read only | — |
+
+`GET /api/player/mode?uid=&mode=` returns the fields with their values, ranges and table choices. `POST /api/player/mode/reset
+{uid, mode}` gives the mode the state of a player who never played; it is offered only for modes without run, receipt or
+reward-claim counters (Chapter 13 maze, Cerberus Game, Dreamscape Disequilibrium, Munchy Pixels, Time Trace, Course, Trial,
+Explore, Assign, Bfrt, Block puzzle, Whack-a-mole, Minesweeper, Dye Merge, 4.7 concert pre-heating, Rapid Pursuit), because
+restarting those counters would let later runs reuse claim keys the inventory already holds.
+
+What is covered: Theatre (best score, coins, cleared chapters), Theatre 3 (pass exp, cleared chapters, unlocked
+difficulties), Theatre 4 (pass exp, tech points, best score, techs), Theatre 5 (PvP results), Theatre 6 (stage and
+difficulty clear counts, which the game reads as unlock conditions), Bianca Theatre (best score, completions, exp,
+chapters, difficulties), Chapter 13 (endurance up to the game's maximum, memoirs; targets are shown but not changed,
+because the server derives them from cleared stages), the maze cards, shop and boss (damage, attempts, phase rewards),
+Cerberus Game (story points, which are saved apart from stage records, and existing stage records), Operation Guardians
+(action counters), Dreamhouse Tycoon (floor, event gold and items, which are activity state and not the bag), and the
+stage/score/claim records of the other events and minigames. Run state (current runs, fights, pending mutations, request
+receipts, seeds, boards) is never shown or written, so an edit cannot leave a run the server cannot resume. Lotto and
+Theatre 4/5 run data stay in "All data". Every write goes through the write gate, is journaled (`mode.set`, `mode.entry`,
+`mode.entryRemove`, `mode.reset` note kinds) and can be undone.
 
 ### Stages, account deletion and server settings
 

@@ -37,9 +37,9 @@
       noForge: '自己ベストはありません', noForgeText: 'ゲーム内で Arena Forge をクリアするとここに並びます。',
       changed: '変更しました。変更履歴から元に戻せます。', nothingChanged: '変更はありませんでした。',
       modes: {
-        awareness: ['境界の契約', '駐屯した章と挑戦'], stronghold: ['ノーマン復興計画', '拠点・電力・鉱石'],
-        transfinite: ['Clash Reflection', '超限の進行と報酬'], transfinite_tower: ['Transfinite Tower', '塔の進行'],
-        boss_inshot: ['Boss Inshot', 'ボス演習の進行'], character_tower: ['Character Tower', 'キャラ別の塔'],
+        awareness: ['境界の契約', '章のクリアと駐屯'], stronghold: ['ノーマン復興計画', '体力・電力・ステージグループ'],
+        transfinite: ['Clash Reflection', '進行中の挑戦と最短記録'], transfinite_tower: ['Overclock Simulation', '章ごとの進行と巻き戻し'],
+        boss_inshot: ['Boss Inshot', 'チュートリアルと解放したボス'], character_tower: ['Character Tower', 'キャラ別の塔'],
         trpg: ['第13章 探索', '目標・調査員・バフ'], trpg_maze: ['第13章 迷宮', '迷宮カードの進行'], trpg_shop_boss: ['第13章 商店とボス', '購入とボスの進行'],
         theatre: ['Theatre', 'ローグライクの進行'], theatre3: ['Theatre 3', 'ローグライクの進行'], theatre4: ['Theatre 4', 'ローグライクの進行'],
         theatre5: ['Theatre 5', 'ローグライクの進行'], theatre6: ['Theatre 6', 'ローグライクと対戦の進行'], bianca_theatre: ['Bianca Theatre', 'ローグライクの進行'],
@@ -90,9 +90,9 @@
       noForge: 'No personal bests', noForgeText: 'They appear here after clearing Arena Forge in the game.',
       changed: 'Changed. You can undo it from History.', nothingChanged: 'Nothing changed.',
       modes: {
-        awareness: ['Border Pact', 'Garrisoned chapters and challenges'], stronghold: ['Norman Revival Plan', 'Base, power and ore'],
-        transfinite: ['Clash Reflection', 'Transfinite progress and rewards'], transfinite_tower: ['Transfinite Tower', 'Tower progress'],
-        boss_inshot: ['Boss Inshot', 'Boss drill progress'], character_tower: ['Character Tower', 'Per-character tower'],
+        awareness: ['Border Pact', 'Chapter clears and garrisons'], stronghold: ['Norman Revival Plan', 'Stamina, power and stage groups'],
+        transfinite: ['Clash Reflection', 'Run in progress and best times'], transfinite_tower: ['Overclock Simulation', 'Chapter progress and rollback'],
+        boss_inshot: ['Boss Inshot', 'Tutorial and unlocked bosses'], character_tower: ['Character Tower', 'Per-character tower'],
         trpg: ['Chapter 13 exploration', 'Targets, investigators, buffs'], trpg_maze: ['Chapter 13 maze', 'Maze cards'], trpg_shop_boss: ['Chapter 13 shop and boss', 'Purchases and boss'],
         theatre: ['Theatre', 'Roguelike progress'], theatre3: ['Theatre 3', 'Roguelike progress'], theatre4: ['Theatre 4', 'Roguelike progress'],
         theatre5: ['Theatre 5', 'Roguelike progress'], theatre6: ['Theatre 6', 'Roguelike and PvP progress'], bianca_theatre: ['Bianca Theatre', 'Roguelike progress'],
@@ -189,14 +189,18 @@
       { key: 'forge', node: row({ lead: 'star', title: t('forge'), meta: t('forgeMeta', c.forge.length), chevron: true, onclick: go('forge') }) },
     ];
     const link = m => () => A.go(`/p/${uid}/data/${encodeURIComponent(JSON.stringify([m.collection, m.docId]))}/${encodeURIComponent(JSON.stringify(m.stored && m.field ? [m.field] : []))}`);
-    const fieldModes = data.modes.filter(m => m.field);
+    // Modes another file gives a screen of its own (A.modeScreens: mode key -> sub path) open that screen, not All data.
+    const screenOf = m => (A.modeScreens || {})[m.key];
+    data.modes.filter(m => m.field && screenOf(m)).forEach(m => own.push({ key: m.key, name: modeName(m.key), node: row({
+      lead: 'flag', title: modeName(m.key), meta: modeMeta(m.key), chevron: true, onclick: go(screenOf(m)) }) }));
+    const fieldModes = data.modes.filter(m => m.field && !screenOf(m));
     const docModes = data.modes.filter(m => !m.field);
     const docName = m => (T.tree && T.tree.collections && T.tree.collections[m.collection]) || m.collection;
     const holder = el('div');
     function draw(q) {
       const ql = (q || '').toLowerCase();
       const hit = (...texts) => !ql || texts.some(x => (x || '').toLowerCase().includes(ql));
-      const ownShown = own.filter(o => hit(t(o.key), o.key));
+      const ownShown = own.filter(o => hit(o.name || t(o.key), o.key));
       // Played modes first; those without data stay findable but quiet.
       const sorted = fieldModes.filter(m => hit(modeName(m.key), modeMeta(m.key), m.key)).sort((a, b) => Number(b.stored) - Number(a.stored));
       const docsShown = docModes.filter(m => hit(docName(m), m.collection));

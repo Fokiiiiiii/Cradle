@@ -35,6 +35,7 @@
     <EmbeddedResource Include="DbTool\more.js" LogicalName="AscNet.SDKServer.DbTool.more.js" />
     <EmbeddedResource Include="DbTool\rest.js" LogicalName="AscNet.SDKServer.DbTool.rest.js" />
     <EmbeddedResource Include="DbTool\content.js" LogicalName="AscNet.SDKServer.DbTool.content.js" />
+    <EmbeddedResource Include="DbTool\modes.js" LogicalName="AscNet.SDKServer.DbTool.modes.js" />
     <EmbeddedResource Include="DbTool\tree.js" LogicalName="AscNet.SDKServer.DbTool.tree.js" />
     <EmbeddedResource Include="DbTool\admin.js" LogicalName="AscNet.SDKServer.DbTool.admin.js" />
   </ItemGroup>

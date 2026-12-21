@@ -306,11 +306,42 @@ saved state without login reconciliation, so opening a screen saves nothing.
 | `POST /api/player/ppc/intensive/boss` `{id}`, `.../weakness` `{id}`, `.../reset` | Intensive Battle selection | `/ppc intensive boss/weakness/reset` |
 | `POST /api/player/forge/remove` `{code}` or `{all: true}` | Removes Arena Forge personal bests | — |
 
-Writes answer `{changed, documents, message}`; `message` is the command's own report, if it gave one. Every other mode
-the player document has a field for (Border Pact, Norman Revival Plan, Clash Reflection, the Theatre modes, Chapter 13
+Writes answer `{changed, documents, message}`; `message` is the command's own report, if it gave one. Border Pact,
+Norman Revival Plan, Clash Reflection, Overclock Simulation and Boss Inshot have their own screens (next section). Every
+other mode the player document has a field for (the Theatre modes, Chapter 13
 exploration, Dreamhouse Tycoon and the other events) is listed with whether it is stored, and opens "All data" at that
 field; mode documents kept in other collections (Big World, rankings) are listed the same way. Their rules (TRPG targets
 derived from stages, War Zone areas keeping separate bests, settlements and rewards) are server-owned and not replayed.
+
+### Border Pact, Norman, Clash Reflection, Overclock Simulation and Boss Inshot
+
+`modes.js`, `DbToolController.Modes.cs` and `AscNet.GameServer/Game/OfflineContentModes.cs` give these modes their own
+screens under `/p/:uid/content/awareness|norman|clash|overclock|inshot`. `content.js` lists them under "own screens"
+through `A.modeScreens` (mode key to sub-route), so the generic field row is no longer shown for them. Reads use
+`OfflinePlayerBuild.Read` and save nothing. Writes go through the write gate (game online / restart required), are
+journalled with one history group each, and wherever the game has a request for the step they run that request's own
+handler on the saved data (`OfflineRequests.Call`), so the game's checks and side effects apply unchanged.
+
+| Route | What it does | Refusals |
+|---|---|---|
+| `GET /api/player/modes?uid=` | Border Pact chapters (cleared, garrison, stage resets), Norman (period, endurance/power with caps, ore, groups and finished stages), Clash Reflection (period, run in progress, best times), Overclock Simulation (open activity, chapters, what each step allows), Boss Inshot (tutorial, bosses) | — |
+| `POST /api/player/awareness/clear` `{chapter}` or `{all: true}` | Marks a chapter (or every chapter) cleared, as `AwarenessModule.ClearAll` does | `bad-chapter` |
+| `POST /api/player/awareness/reset` `{chapter}` | Removes the chapter's challenge, chapter and team rows | `bad-chapter`, `unchanged` |
+| `POST /api/player/awareness/garrison` `{chapter, character}` | Garrison (0 removes it); game handler `AwarenessSetCharacterRequest` | `not-cleared`, `garrison-taken`, game code |
+| `POST /api/player/awareness/stage/reset` `{chapter, stage}` | Game handler `AwarenessResetStageRequest` | game code |
+| `POST /api/player/stronghold/set` `{field: endurance\|power, value}` | Up to the cap for the current period: initial value plus the per-level rows of `StrongholdEndurance` / `StrongholdElectricEnerge`, or the current value if higher | `mode-not-started`, `bad-field`, `bad-number` |
+| `POST /api/player/stronghold/reset` `{group, stage?}` | Game handlers `ResetStrongholdGroupRequest` / `ResetStrongholdStageRequest` | game code |
+| `POST /api/player/transfinite/end` | Ends the run in progress the way giving up in the game does (score paid by the game handler) | `no-run`, `mode-closed` |
+| `POST /api/player/transfinite/best/remove` `{group}` | Removes one best time | `unchanged` |
+| `POST /api/player/tower/step` `{chapter, step: rollback\|record reset}` | Game handlers for rollback and chapter record reset | `mode-closed`, `not-allowed`, `bad-field` |
+| `POST /api/player/inshot/teach` `{passed}` | Boss Inshot tutorial passed or not | `mode-not-started`, `unchanged` |
+
+Daily settlements, mining, rewards, rankings and score projections are not replayed. Boss Inshot scores and rankings stay
+in "All data" because the ranking projection is not rebuilt from them.
+
+Left in "All data" on purpose: Character Tower (its stage progress is stage records, edited on the Stages screen; the
+mode's own data is reward-claim receipts), Guild War personal data (only the list of popup actions already shown) and the
+Big World mainline (a separate world-state collection that no game handler edits safely).
 
 ### Stages, account deletion and server settings
 

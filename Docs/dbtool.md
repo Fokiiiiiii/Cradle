@@ -167,8 +167,9 @@ outfits) use these routes.
 
 Tapping a character on the player page opens its own screen (`#/p/<uid>/c/<id>`, `DbTool/character.js`): skills by
 slot, awakening, what each liberation step opens, the weapon and six memory slots, outfit and weapon coating, and the
-CUB the character takes. A gear slot opens a screen of its own (`#/p/<uid>/c/<id>/s/<site>`) for level, breakthrough,
-resonance and weapon overrun. `#/p/<uid>/cubs` lists the player's CUBs.
+CUB the character takes. A gear slot opens the equipment piece screen (see the next section) for what is in that slot,
+with "change" and "take off" added (`#/p/<uid>/c/<id>/s/<site>`). `#/p/<uid>/cubs` lists the player's CUBs; a CUB's sheet
+has overclock (breakthrough) first, then level, quality and skill levels, and opens the CUB's worn skills.
 
 | Route | Does |
 | --- | --- |
@@ -203,7 +204,41 @@ resonance and weapon overrun. `#/p/<uid>/cubs` lists the player's CUBs.
 - Each change is journaled with a note, one entry per document it changed (usually the player and characters
   documents), so the history page undoes it. Writes pass the same gate as the rest (`game-online`, `restart-required`).
 - The server's tables have no names for character or weapon skills, so the screen shows slot, place and skill id; CUB
-  skills use the client's `PartnerSkillInfo` names. Memory awakening slots and CUB skill wearing are not on this screen.
+  skills use the client's `PartnerSkillInfo` names.
+
+### Equipment, hypertune, overclock and CUB skills
+
+`#/p/<uid>/equips` lists every weapon and memory (`DbTool/gear.js`): search by name, id or wearer; weapons or memories;
+a filter sheet (rarity, worn or not, by character, locked only, memories that can hypertune, not at max only). "Select"
+turns the rows into checkboxes; the chosen pieces can be maxed, locked, unlocked, dismantled or deleted, each after a
+confirmation. Tapping a piece opens `#/p/<uid>/e/<equipId>`: who wears it (change or take off), the lock, level and
+breakthrough, resonance slots, hypertune slots with their effect, weapon overclock (overrun level, the memory set it
+uses, the sets it has opened, removable when not in use) and the set bonus of a memory with how many pieces are worn.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/gear?uid=` | every piece with kind, rarity, level, breakthrough, wearer, lock, saved-team use, resonance, hypertune and overrun counts |
+| `GET /dbtool/api/gear/detail?uid=&equipId=` | one piece: hypertune slots, its set and bonuses, overrun sets, wearers to choose from |
+| `POST /dbtool/api/gear/lock` | `{uid, ids, locked}`: through `EquipUpdateLockRequest` |
+| `POST /dbtool/api/gear/max` | `{uid, ids}`: each piece as `/equip max` maxes one |
+| `POST /dbtool/api/gear/dismantle` | `{uid, ids}`: through `EquipDecomposeRequest` (the game's materials come back) |
+| `POST /dbtool/api/gear/remove` | `{uid, ids}`: deletes; worn, locked and saved-team pieces are refused |
+| `POST /dbtool/api/gear/hypertune` | `{uid, equipId, slot, on}`: slot 1 or 2, with the game's rule (`EquipModule.CanAwakeEquipSlot`: resonance in the slot, highest level and breakthrough); no materials are taken |
+| `POST /dbtool/api/gear/suit/remove` | `{uid, equipId, suitId}`: an opened overrun set; the chosen one is refused (`in-use`) |
+| `GET /dbtool/api/partner/skills?uid=&partnerId=` | the CUB's main skill choices and support skills, with how many support slots its quality gives |
+| `POST /dbtool/api/partner/main` / `.../partner/support` | `{uid, partnerId, skillId}` / `{uid, partnerId, skills}`: through `PartnerSkillWearRequest`, so the slot count and skill rules are the game's |
+| `POST /dbtool/api/partner/lock` | `{uid, partnerId, locked}`: through `PartnerUpdateLockRequest` |
+
+Batches take up to 500 ids, are checked before anything changes, and are journaled like the rest (one history entry,
+undone document by document). Refusals are `400`/`409` with a code and the rule's message.
+
+### History notes and refusal text in the page's language
+
+Each history entry keeps its English note and, from now on, `note_kind` and `note_args` (`ToolText.Note` in
+`AscNet.Common/Database/Transfer/ToolText.cs`). `GET /dbtool/api/history` adds `text: {kind, args, names}`; older entries
+without the fields are classified from the note when read, and a note that matches nothing is shown as written. Refusals
+add `detail: {kind, args, names}` (`ToolText.Error`). `DbTool/notes.js` turns both into Japanese or English, with names
+looked up from the tables for character, item, outfit and equipment ids. The in-game commands' messages are unchanged.
 ### Profile display, sign-ins, research pity and battle pass
 
 The player hub's "More settings" section (`more.js`, `DbToolController.More.cs`, logic in

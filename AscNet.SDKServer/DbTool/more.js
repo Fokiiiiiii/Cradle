@@ -331,7 +331,7 @@
     api('GET', '/history').then(r => {
       const mine = r.items.filter(h => h.note && h.note.startsWith(`player ${uid}:`)).slice(0, 3);
       recent.fill(mine.length
-        ? list(mine.map(h => row({ lead: 'history', title: h.note.slice(`player ${uid}:`.length).trim() || h.note, meta: dateTime(h.at), chevron: true,
+        ? list(mine.map(h => row({ lead: 'history', title: A.noteText(h), meta: dateTime(h.at), chevron: true,
           onclick: () => A.go('/history') })))
         : el('p', { class: 'note' }, t('recentNone')));
     }).catch(() => recent.fill(null));

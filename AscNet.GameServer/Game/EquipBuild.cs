@@ -162,6 +162,41 @@ internal static class EquipBuild
         equip.IsRecycle = false;
     }
 
+    /// <summary>Memories that can be hypertuned (awakened): a memory with an EquipAwake row.</summary>
+    public static bool CanHypertune(EquipData equip) =>
+        Character.ResolveEquipTemplate(equip.TemplateId) is { Site: > 0 }
+        && TableReaderV2.Parse<EquipAwakeTable>().Any(row => row.Id == equip.TemplateId);
+
+    public static bool IsHypertuned(EquipData equip, int slot) => EquipModule.HasAwakeSlot(equip, slot);
+
+    /// <summary>
+    /// Hypertunes (awakens) one resonance slot of a memory, or takes it back, under the game's own rule
+    /// (EquipAwakeRequest): slot 1 or 2, a resonance in that slot, the memory at its highest breakthrough and level. The
+    /// tool grants it without the hypertune materials; taking it back is the tool's own step (the game has none).
+    /// </summary>
+    public static void SetHypertune(EquipData equip, int slot, bool on)
+    {
+        if (!CanHypertune(equip))
+            throw Reject($"#{equip.Id} cannot be hypertuned (only memories with a hypertune recipe can).");
+        if (slot is not (1 or 2))
+            throw Reject("hypertune slots are 1 and 2.");
+        equip.AwakeSlotList ??= [];
+        if (!on)
+        {
+            equip.AwakeSlotList.RemoveAll(value => Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) == slot);
+            return;
+        }
+        if (IsHypertuned(equip, slot))
+            return;
+        if (equip.ResonanceInfo?.Any(info => info.Slot == slot) != true)
+            throw Reject($"Resonance slot {slot} is empty; hypertuning needs its resonance first.");
+        if (!EquipModule.CanAwakeEquipSlot(equip, slot))
+            throw Reject("The memory must be at its highest level and breakthrough before hypertuning.");
+        equip.AwakeSlotList.Add(slot);
+        equip.AwakeSlotList.Sort((a, b) => Convert.ToInt32(a).CompareTo(Convert.ToInt32(b)));
+        equip.IsRecycle = false;
+    }
+
     /// <summary>Refuses an equip that is not a weapon; also makes sure its overrun state exists.</summary>
     public static EquipTable RequireWeapon(EquipData equip)
     {

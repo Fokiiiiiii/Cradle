@@ -109,11 +109,6 @@
       }
     });
   }
-  /** A resonance as a player reads it: stats by their effect, skills by kind and ID (the server's tables have no skill names). */
-  const resonanceTitle = r => {
-    const kind = c('resonanceKinds')[r.kind] || r.kind;
-    return r.kind === 'attrib' ? `${kind} · ${r.label}` : `${kind} ${r.id}`;
-  };
   const levelTag = (level, cap) => el('span', { class: 'value' }, c('levelOf', level, cap));
 
   // ---- the character screen ----
@@ -269,6 +264,8 @@
     return sh;
   }
 
+  A.choiceSheet = choiceSheet;
+
   function outfitSheet(uid, cid, d) {
     choiceSheet({
       title: c('outfit'), sub: d.name, current: d.fashionId, emptyText: c('noOutfits'),
@@ -312,36 +309,13 @@
       A.screen(seq, { title: slotName, subtitle: d.name, back, body: empty(c('emptySlot'), c('emptySlotText')), bar: changeBtn });
       return;
     }
-    const resRows = Array.from({ length: x.resonanceSlots }, (_, i) => {
-      const r = x.resonances.find(v => v.slot === i + 1);
-      return row({ title: c('slot', i + 1), meta: r ? resonanceTitle(r) : c('emptyRes'), cls: r ? '' : 'dim', chevron: true,
-        onclick: () => resonanceSheet(uid, x, i + 1, r) });
+    // The same piece view as the equipment list, with this slot's own back, title and "Change" bar.
+    const full = await A.gearDetail(uid, x.id);
+    await A.gearScreen(seq, uid, full, {
+      back, title: slotName, subtitle: d.name, bar: changeBtn,
+      menu: n > 0 ? [{ icon: 'close', label: c('takeOff'), run: async () => { if (await change(uid, '/character/gear/off', { equipId: x.id }) !== undefined) A.back(back); } }] : [],
     });
-    let suits = null;
-    const suitName = id => (suits && (suits.find(s => s.id === id) || {}).name) || `#${id}`;
-    if (x.overrun && x.overrun.choseSuit) suits = (await api('GET', '/equip/suits').catch(() => ({ items: [] }))).items;
-    A.screen(seq, {
-      title: slotName, subtitle: d.name, back,
-      menu: [
-        { icon: 'bolt', label: c('maxGear'), run: () => change(uid, '/player/equip/max', { equipId: x.id }, null, A.outcome) },
-        n > 0 ? { icon: 'close', label: c('takeOff'), run: async () => { if (await change(uid, '/character/gear/off', { equipId: x.id }) !== undefined) A.back(back); } } : null,
-      ].filter(Boolean),
-      body: [
-        el('div', { class: 'hero' }, el('h2', {}, x.name),
-          el('div', { class: 'facts' }, el('span', {}, `ID ${x.templateId} · #${x.id}`), x.quality ? el('span', {}, c('rarity', x.quality)) : null)),
-        section(c('progress'), list([
-          row({ title: c('level'), end: el('span', { class: 'value' }, `${x.level} / ${x.maxLevel}`), chevron: true, onclick: () => progressSheet(uid, x) }),
-          row({ title: c('breakthrough'), end: el('span', { class: 'value' }, `${x.breakthrough} / ${x.maxBreakthrough}`), chevron: true, onclick: () => progressSheet(uid, x) }),
-        ])),
-        x.resonanceSlots ? section(c('resonance'), list(resRows), x.characterId ? null : el('p', { class: 'note' }, c('resonanceNeedsWearer'))) : null,
-        x.overrun && (x.overrun.max > 0 || x.overrun.level > 0) ? section(c('overrun'), list([
-          row({ title: c('overrunLevel'), end: el('span', { class: 'value' }, `${x.overrun.level} / ${x.overrun.max}`), chevron: true, onclick: () => overrunSheet(uid, x) }),
-          row({ title: c('suit'), meta: x.overrun.choseSuit ? suitName(x.overrun.choseSuit) : c('noSuit'), chevron: true, onclick: () => suitSheet(uid, x) }),
-        ])) : null,
-        n === 0 ? el('p', { class: 'note' }, c('takeOffWeapon')) : null,
-      ],
-      bar: changeBtn,
-    });
+    if (n === 0) document.querySelector('#screen').append(el('p', { class: 'note' }, c('takeOffWeapon')));
   });
 
   async function gearPicker(uid, cid, site, slotName, charName) {
@@ -352,61 +326,6 @@
       footer: site === 0 ? [el('p', { class: 'meta' }, c('swapNote'))] : null,
       items: items.map(g => ({ id: g.id, title: g.name, meta: [g.quality ? c('rarity', g.quality) : null, c('gearMetaShort', g.level, g.breakthrough), g.wearer ? c('wornByOther', g.wearer) : null].filter(Boolean).join(' · '),
         choose: () => change(uid, '/character/gear', { id: Number(cid), equipId: g.id }) })),
-    });
-  }
-
-  function progressSheet(uid, x) {
-    const steps = x.breakthroughs.length ? x.breakthroughs : [x.breakthrough];
-    const bt = A.chips(steps.map(v => ({ value: v, label: String(v) })), x.breakthrough, () => {}, c('breakthrough'));
-    const st = A.stepper(x.level, { min: 1, max: x.maxLevel, label: c('level') });
-    const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
-    const sh = sheet({ title: c('progress'), sub: x.name, body: el('div', { class: 'form' },
-      el('div', { class: 'field' }, el('span', {}, c('breakthrough')), bt.node),
-      el('label', { class: 'field' }, el('span', {}, c('level')), st.node, el('small', {}, t('limitIs', x.maxLevel)))), footer: [save] });
-    save.addEventListener('click', async () => {
-      const body = { equipId: x.id };
-      if (bt.get() !== x.breakthrough) body.breakthrough = bt.get();
-      if (st.read() !== x.level || body.breakthrough !== undefined) body.level = st.read();
-      if (Object.keys(body).length === 1) { sh.close(); return; }
-      if (await change(uid, '/equip/progress', body, save) !== undefined) sh.close();
-    });
-  }
-
-  async function resonanceSheet(uid, x, slot, current) {
-    let items;
-    try { items = (await api('GET', '/equip/resonance?' + new URLSearchParams({ uid, equipId: x.id, slot }))).items; } catch (e) { fail(e); return; }
-    const kinds = c('resonanceKinds');
-    const curId = current ? `${current.kind}:${current.id}` : null;
-    const clear = current ? el('button', { class: 'btn danger', type: 'button' }, icon('trash'), c('clearResonance')) : null;
-    const sh = choiceSheet({
-      title: c('chooseResonance', slot), sub: x.name, current: curId, emptyText: c('noChoices'), search: items.length > 12 ? c('search') : null,
-      footer: clear ? [clear] : null,
-      items: items.map(r => ({ id: `${r.kind}:${r.id}`, title: resonanceTitle(r), meta: r.kind === 'attrib' ? `${kinds.attrib} · ID ${r.id}` : null,
-        choose: () => change(uid, '/equip/resonance', { equipId: x.id, slot, kind: r.kind, resonanceId: r.id }) })),
-    });
-    if (clear) clear.addEventListener('click', async () => { if (await change(uid, '/equip/resonance', { equipId: x.id, slot, kind: 'clear' }, clear) !== undefined) sh.close(); });
-  }
-
-  function overrunSheet(uid, x) {
-    const st = A.stepper(x.overrun.level, { min: 0, max: x.overrun.max, label: c('overrunLevel') });
-    const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
-    const toMax = el('button', { class: 'btn', type: 'button' }, icon('bolt'), t('toLimit'));
-    const sh = sheet({ title: c('overrun'), sub: x.name, body: el('div', { class: 'form' },
-      el('label', { class: 'field' }, el('span', {}, c('overrunLevel')), st.node, el('small', {}, t('limitIs', x.overrun.max)))), footer: [toMax, save] });
-    toMax.addEventListener('click', () => st.set(x.overrun.max));
-    save.addEventListener('click', async () => {
-      if (st.read() === x.overrun.level) { sh.close(); return; }
-      if (await change(uid, '/equip/overrun', { equipId: x.id, level: st.read() }, save) !== undefined) sh.close();
-    });
-  }
-
-  async function suitSheet(uid, x) {
-    if (!x.overrun.level) { toast(c('overrunFirst'), { bad: true }); return; }
-    let suits;
-    try { suits = (await api('GET', '/equip/suits')).items; } catch (e) { fail(e); return; }
-    choiceSheet({
-      title: c('chooseSuit'), sub: x.name, current: x.overrun.choseSuit, search: t('filterEquips'),
-      items: suits.map(s => ({ id: s.id, title: s.name, meta: `ID ${s.id}`, choose: () => change(uid, '/equip/overrun/suit', { equipId: x.id, suitId: s.id }) })),
     });
   }
 
@@ -433,6 +352,7 @@
     const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
     const max = el('button', { class: 'btn', type: 'button' }, icon('bolt'), c('maxCub'));
     const send = el('button', { class: 'btn text', type: 'button' }, icon('person'), c('sendWith'));
+    const wear = el('button', { class: 'btn text', type: 'button' }, icon('sparkle'), t('gr.cubSkills'));
     const sh = sheet({
       title: x.name, sub: `ID ${x.templateId} · #${x.id}`,
       body: el('div', { class: 'form' },
@@ -441,7 +361,7 @@
         x.qualities.length ? el('div', { class: 'field' }, el('span', {}, c('quality')), q.node) : null,
         skillSteppers.map(({ s, st: ss }) => el('label', { class: 'field' },
           el('span', {}, `${s.type === 1 ? c('mainSkill') : c('passiveSkill')} · ${s.name || 'ID ' + s.id}`), ss.node, el('small', {}, t('limitIs', s.max)))),
-        el('div', {}, send)),
+        el('div', { class: 'inline-actions' }, wear, send)),
       footer: [max, save],
     });
     save.addEventListener('click', () => busy(save, async () => {
@@ -457,6 +377,7 @@
       if (ok) sh.close();
     }));
     max.addEventListener('click', async () => { if (await change(uid, '/partner/max', { partnerId: x.id }, max, A.outcome) !== undefined) sh.close(); });
+    wear.addEventListener('click', async () => { await sh.close(); A.cubSkillsSheet(uid, x); });
     send.addEventListener('click', async () => {
       await sh.close();
       choiceSheet({

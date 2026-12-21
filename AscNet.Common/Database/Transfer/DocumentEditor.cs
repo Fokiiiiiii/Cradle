@@ -216,7 +216,15 @@ namespace AscNet.Common.Database.Transfer
                 { "after", (BsonValue?)after ?? BsonNull.Value },
             };
             if (!string.IsNullOrEmpty(note))
+            {
                 entry["note"] = note;
+                // The kind and values let the page say the note in the player's language (ToolText).
+                if (ToolText.Note(note) is { } info)
+                {
+                    entry["note_kind"] = info.Kind;
+                    entry["note_args"] = new BsonDocument(info.Args.Select(pair => new BsonElement(pair.Key, pair.Value)));
+                }
+            }
             history.InsertOne(entry);
             BsonDocument? oldest = history.Find(FilterDefinition<BsonDocument>.Empty).Sort(new BsonDocument("_id", -1))
                 .Skip(HistoryLimit).Limit(1).FirstOrDefault();

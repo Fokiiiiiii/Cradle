@@ -2204,7 +2204,7 @@ namespace AscNet.GameServer.Handlers
             return true;
         }
 
-        private static bool CanAwakeEquipSlot(EquipData equip, int slot)
+        internal static bool CanAwakeEquipSlot(EquipData equip, int slot)
         {
             if (slot is not (1 or 2)
                 || equip.ResonanceInfo?.Any(info => info.Slot == slot) != true)
@@ -2218,7 +2218,7 @@ namespace AscNet.GameServer.Handlers
                 && Character.ResolveEquipBreakThrough(equip.TemplateId, equip.Breakthrough + 1) is null;
         }
 
-        private static bool HasAwakeSlot(EquipData equip, int slot)
+        internal static bool HasAwakeSlot(EquipData equip, int slot)
         {
             return equip.AwakeSlotList?.Any(value =>
                 Convert.ToInt32(value, CultureInfo.InvariantCulture) == slot) == true;

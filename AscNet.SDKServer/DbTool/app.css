@@ -318,3 +318,22 @@ body.has-bar #toasts, dialog.sheet #toasts { bottom: calc(88px + var(--safe-bott
 /* more.js: how far a count has run toward its limit */
 .meter { display: block; height: 6px; margin-top: 8px; border-radius: 3px; background: var(--raised); overflow: hidden; }
 .meter .fill { display: block; height: 100%; border-radius: 3px; background: var(--brand); }
+
+/* ---- equipment (gear.js) ---- */
+.filterbar { display: flex; gap: 8px; align-items: center; padding: 4px var(--pad) 0; }
+.filterbar .segmented { flex: 1; }
+.filterbtn { position: relative; width: var(--touch); height: var(--touch); border: 1px solid var(--rule); border-radius: 24px; }
+.filterbtn.on { border-color: var(--brand); color: var(--brand-ink); background: var(--brand-tint); }
+.filterline { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px var(--pad) 0; color: var(--sub); font-size: 14px; }
+.tag.icon-only { padding: 0 6px; }
+.tag.icon-only svg.icon { margin: 0; }
+.row .end .tags { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.tag svg.icon { width: 12px; height: 12px; margin-right: 3px; }
+.switchrow.pad { padding: 4px var(--pad); background: var(--band); border-bottom: 1px solid var(--rule); }
+.switchrow .title { display: block; }
+.switchrow small.meta { display: block; color: var(--sub); font-size: 14px; }
+.meta.pad { margin: 0; padding: 0 var(--pad) 8px; }
+h3.label { padding-top: 12px; }
+.inline-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.form > .list { margin: 0 calc(var(--pad) * -1); }
+.form > .switches { display: grid; }

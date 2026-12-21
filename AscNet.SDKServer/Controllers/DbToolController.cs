@@ -19,7 +19,7 @@ namespace AscNet.SDKServer.Controllers
     {
         public const long MaxImportBytes = 4L * 1024 * 1024 * 1024;
         private const string Prefix = "/dbtool";
-        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "character.js", "extras.js", "more.js", "tree.js", "admin.js"];
+        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "character.js", "gear.js", "notes.js", "extras.js", "more.js", "tree.js", "admin.js"];
         private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private static readonly SemaphoreSlim ArchiveGate = new(1, 1);
 
@@ -95,6 +95,7 @@ namespace AscNet.SDKServer.Controllers
             RegisterGrantApi(app);
             RegisterCharacterApi(app);
             RegisterMoreApi(app);
+            RegisterGearApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)
@@ -115,7 +116,7 @@ namespace AscNet.SDKServer.Controllers
                 catch (EditRejected ex)
                 {
                     ctx.Response.StatusCode = ex.Code is "not-found" ? 404 : ex.Code is "changed-since" or "duplicate-id" ? 409 : 400;
-                    await WriteJson(ctx, new { ok = false, error = ex.Code, message = ex.Message });
+                    await WriteJson(ctx, new { ok = false, error = ex.Code, message = ex.Message, detail = ErrorDetail(ex.Message) });
                 }
                 catch (ArchiveException ex)
                 {
@@ -333,6 +334,7 @@ namespace AscNet.SDKServer.Controllers
                     ["docId"] = DocumentEditor.ToJson(entry["doc_id"]),
                     ["undone"] = entry.GetValue("undone", false).ToBoolean(),
                     ["note"] = entry.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null,
+                    ["text"] = NoteDetail(entry),
                 });
             await WriteJson(ctx, new { ok = true, items });
         }

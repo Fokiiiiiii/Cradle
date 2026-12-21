@@ -386,38 +386,7 @@
   A.addFromCatalog = addFromCatalog;
 
   // ---- equipment ----
-  A.route('/p/:uid/equips', async ({ uid }, seq) => {
-    A.screen(seq, { title: t('equips'), back: `/p/${uid}`, body: skeleton(8) });
-    const p = await player(uid);
-    const holder = el('div');
-    let query = '';
-    let shownLimit = LIMIT;
-    const search = A.searchField(t('filterEquips'), q => { query = q; shownLimit = LIMIT; draw(); });
-    function draw() {
-      if (!p.hasCharacters) { holder.fill(empty(t('noGameDataTitle'), t('noGameData'))); return; }
-      const q = query.toLowerCase();
-      const eq = p.equips.filter(x => !q || String(x.id) === q || String(x.templateId) === q || x.name.toLowerCase().includes(q) || (x.wearer || '').toLowerCase().includes(q));
-      if (!eq.length) { holder.fill(query ? empty(t('noMatch'), t('noOwnedMatch')) : empty(t('noEquipsTitle'), t('noEquipsText'))); return; }
-      holder.fill(el('h2', { class: 'label' }, t('ownedPieces', fmt(eq.length))), list(eq.slice(0, shownLimit).map(x => row({
-        title: x.name, meta: [t('equipMeta', x.level, x.maxLevel, x.breakthrough), x.wearer ? t('wornBy', x.wearer) : null].filter(Boolean).join(' · '),
-        end: x.wearer ? el('span', { class: 'tag' }, t('worn')) : null, chevron: true, onclick: () => equipSheet(uid, x),
-      }))), eq.length > shownLimit ? el('button', { class: 'more', type: 'button', onclick: () => { shownLimit += 200; draw(); } }, t('showMore', fmt(eq.length - shownLimit))) : null);
-    }
-    draw();
-    A.screen(seq, {
-      title: t('equips'), subtitle: p.profile.name, back: `/p/${uid}`,
-      menu: p.hasCharacters ? [
-        { icon: 'plus', label: t('equipsAdd'), meta: t('equipsAddMeta'), run: async () => {
-          if (await confirm({ title: t('equipsAdd'), body: t('confirmEquipsAdd'), ok: t('equipsAddOk') })) write(uid, '/player/equip/all', {}, null, outcome);
-        } },
-        { icon: 'bolt', label: t('equipsMax'), meta: t('equipsMaxMeta'), run: async () => {
-          if (await confirm({ title: t('equipsMax'), body: t('confirmEquipsMax'), ok: t('equipsMaxOk') })) write(uid, '/player/equip/max', {}, null, outcome);
-        } },
-      ] : null,
-      body: [el('div', { class: 'searchbar' }, search.node), holder],
-      bar: p.hasCharacters ? el('button', { class: 'btn primary', type: 'button', onclick: () => addFromCatalog(uid, 'equip') }, icon('plus'), t('addEquip')) : null,
-    });
-  });
+  // The equipment list lives in gear.js (filters, selection and bulk steps).
 
   function equipSheet(uid, x) {
     const st = A.stepper(x.level, { min: 1, max: x.maxLevel, label: t('level') });

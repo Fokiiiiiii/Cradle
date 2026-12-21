@@ -13,7 +13,7 @@
     const items = (await api('GET', '/history')).items;
     const undoable = h => !h.undone && h.action !== 'undo' && h.action !== 'delete-account';
     async function undo(h) {
-      if (!await confirm({ title: t('undoTitle'), body: h.note || `${h.collection} ${h.docId}`, ok: t('undo') })) return;
+      if (!await confirm({ title: t('undoTitle'), body: A.noteText(h), ok: t('undo') })) return;
       try {
         await api('POST', '/history/undo', { id: h.id });
         A.forgetAllPlayers();
@@ -24,7 +24,7 @@
     function entrySheet(h) {
       const btn = undoable(h) ? el('button', { class: 'btn primary', type: 'button' }, icon('undo'), t('undo')) : null;
       const s = sheet({ title: actionName(h.action), sub: dateTime(h.at),
-        body: el('div', { class: 'form' }, el('div', {}, h.note || `${h.collection} ${h.docId}`),
+        body: el('div', { class: 'form' }, el('div', {}, A.noteText(h)),
           el('div', { class: 'meta mono' }, `${h.collection} · ${h.docId}`),
           h.undone ? el('div', { class: 'meta' }, t('alreadyUndone')) : null,
           h.action === 'delete-account' ? el('div', { class: 'meta' }, t('errors.use-backup')) : null),
@@ -42,7 +42,7 @@
       title: t('nav.history'), nav: 'history',
       body: items.length ? [el('p', { class: 'note' }, t('historyHelp')), [...groups].map(([day, hs]) => section(day, list(hs.map(h => row({
         lead: h.undone ? 'check' : h.action === 'delete' || h.action === 'delete-account' ? 'trash' : h.action === 'undo' ? 'undo' : 'save',
-        title: h.note || `${h.collection} ${h.docId}`, cls: h.undone ? 'dim' : '',
+        title: A.noteText(h), cls: h.undone ? 'dim' : '',
         meta: `${actionName(h.action)} · ${new Date(h.at).toLocaleTimeString(A.T.locale, { hour: '2-digit', minute: '2-digit' })}`,
         end: h.undone ? el('span', { class: 'tag' }, t('undoneTag')) : null, chevron: !h.undone && undoable(h),
         onclick: () => entrySheet(h),

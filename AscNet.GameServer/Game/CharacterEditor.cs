@@ -72,9 +72,9 @@ public static class CharacterEditor
 
     // ---- table helpers ----
 
-    static CharacterTable? CharacterRow(uint id) => TableReaderV2.Parse<CharacterTable>().Find(row => row.Id == id);
+    internal static CharacterTable? CharacterRow(uint id) => TableReaderV2.Parse<CharacterTable>().Find(row => row.Id == id);
 
-    static string CharacterName(uint id)
+    internal static string CharacterName(uint id)
     {
         CharacterTable? row = CharacterRow(id);
         return row is null ? "#" + id : string.IsNullOrWhiteSpace(row.TradeName) ? row.Name : $"{row.Name} · {row.TradeName}";
@@ -89,13 +89,13 @@ public static class CharacterEditor
         return names;
     });
 
-    static string SuitName(int suitId)
+    internal static string SuitName(int suitId)
     {
         EquipTable? member = TableReaderV2.Parse<EquipTable>().Find(row => row.SuitId == suitId && row.Site > 0);
         return member?.Name ?? "#" + suitId;
     }
 
-    static string? PartnerSkillName(int skillId, int level) =>
+    internal static string? PartnerSkillName(int skillId, int level) =>
         TableReaderV2.Parse<PartnerSkillInfoTable>().Find(row => row.SkillId == skillId && row.Level == Math.Max(1, level))?.Name
             ?? TableReaderV2.Parse<PartnerSkillInfoTable>().Find(row => row.SkillId == skillId)?.Name;
 
@@ -204,7 +204,7 @@ public static class CharacterEditor
             gear, character.FashionId, fashions, weaponFashionId, weaponFashions, carried is null ? null : Partner(session, carried));
     });
 
-    static GearView Gear(Session session, EquipData equip)
+    internal static GearView Gear(Session session, EquipData equip)
     {
         EquipTable? row = Character.ResolveEquipTemplate(equip.TemplateId);
         List<int> breakthroughs = TableReaderV2.Parse<EquipBreakThroughTable>().Where(step => step.EquipId == equip.TemplateId)

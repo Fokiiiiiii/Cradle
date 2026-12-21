@@ -38,6 +38,9 @@
     alert: 'M12 9v4M12 17h.01M10.3 3.9 2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z', star: 'm12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
     database: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
     cub: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM9 10h.01M15 10h.01M9 15c1.7 1.3 4.3 1.3 6 0M5 6 3 4M19 6l2-2', list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4', unlock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.6-1.7', filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+    circle: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', checked: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.5l3 3 5-6.5',
+    select: 'M9 11l3 3 9-9M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10',
     bolt: 'M13 2 4 14h7l-1 8 9-12h-7z', info: 'M12 8h.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', coin: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9h4.5a2 2 0 0 1 0 4H10.5a2 2 0 0 0 0 4H15M12 7v2M12 17v-2',
   };
   function icon(name) {
@@ -81,6 +84,8 @@
   const unixTime = s => s ? dateTime(s * 1000) : '—';
 
   // ---- API ----
+  // A refusal's detail in the page's language (notes.js), when the server sent its kind.
+  const A_describe = d => (d && window.App && window.App.describeError ? window.App.describeError(d) : null);
   class ApiError extends Error { constructor(code, message) { super(message); this.code = code; } }
   async function api(method, path, body, raw) {
     let response;
@@ -97,7 +102,8 @@
     const data = await response.json().catch(() => ({ ok: false, error: 'network' }));
     if (!data.ok) {
       const known = T.errors[data.error];
-      const message = known ? (known.endsWith(': ') || known.endsWith('：') ? known + (data.message || '') : known) : (data.message || data.error);
+      const detail = A_describe(data.detail) || data.message || '';
+      const message = known ? (known.endsWith(': ') || known.endsWith('：') ? known + detail : known) : (detail || data.error);
       throw new ApiError(data.error, message);
     }
     return data;

@@ -409,3 +409,8 @@ Resources/table.pre-4.7.7/
 # direnv cache and local editor state
 .direnv/
 .vscode/
+
+# Serena local project state (generated per checkout)
+.serena/
+# cbm
+.codebase-memory/

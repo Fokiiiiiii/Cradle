@@ -9,6 +9,8 @@ namespace AscNet.Common.Database.Transfer.P2P
         public long Bytes { get; set; }
         public string Sha256 { get; set; } = "";
         public ArchiveManifest Manifest { get; set; } = new();
+        /// <summary>The sending device's name, shown on the receiving screen before the user agrees.</summary>
+        public string Sender { get; set; } = "";
     }
 
     public sealed class TransferAck
@@ -20,7 +22,8 @@ namespace AscNet.Common.Database.Transfer.P2P
     public sealed record ReceivedArchive(string Path, TransferHeader Header, ArchiveManifest Verified);
 
     /// <summary>
-    /// Sends one .ildb archive over a <see cref="SecureChannel"/>: header, chunks, end, then the receiver's verdict.
+    /// Sends one .ildb archive over a <see cref="SecureChannel"/>: header, the receiver's go (after its user agreed), chunks,
+    /// end, then the receiver's verdict.
     /// The receiver keeps the file only if its size and SHA-256 match the header and <see cref="DatabaseArchive.Verify(string, CancellationToken)"/>
     /// passes. Importing is left to the caller, after the user confirms on the receiving screen; <see cref="DatabaseArchive.ImportAsync"/>
     /// takes a backup first.
@@ -29,6 +32,8 @@ namespace AscNet.Common.Database.Transfer.P2P
     {
         public const int ChunkBytes = 64 * 1024;
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+        /// <summary>How long the sender waits for the receiving user to agree.</summary>
+        public static readonly TimeSpan DecisionTimeout = TimeSpan.FromMinutes(5);
         private const int MaxHeaderBytes = 1024 * 1024;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -36,8 +41,10 @@ namespace AscNet.Common.Database.Transfer.P2P
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         };
 
-        public static async Task SendAsync(SecureChannel channel, string archivePath, CancellationToken ct = default)
+        public static async Task SendAsync(SecureChannel channel, string archivePath, string senderName, CancellationToken ct = default)
         {
+            if (!PairingCode.IsValidLabel(senderName, PairingCode.MaxNameBytes))
+                throw new P2PException("Invalid device name.");
             ArchiveManifest manifest = DatabaseArchive.ReadManifest(archivePath);
             string sha;
             long bytes;
@@ -46,10 +53,14 @@ namespace AscNet.Common.Database.Transfer.P2P
                 bytes = hashing.Length;
                 sha = Convert.ToHexString(await SHA256.HashDataAsync(hashing, ct)).ToLowerInvariant();
             }
-            byte[] header = JsonSerializer.SerializeToUtf8Bytes(new TransferHeader { Bytes = bytes, Sha256 = sha, Manifest = manifest }, JsonOptions);
+            byte[] header = JsonSerializer.SerializeToUtf8Bytes(new TransferHeader { Bytes = bytes, Sha256 = sha, Manifest = manifest, Sender = senderName }, JsonOptions);
             if (header.Length > MaxHeaderBytes)
                 throw new P2PException("The archive's description is too large to send.");
             await channel.SendAsync(RecordType.Header, header, ct);
+
+            // Nothing of the save leaves this device until the receiver's user has seen the description and agreed.
+            // The wait for a person is longer than the idle timeout between records.
+            await ExpectOk(await ReceiveWithTimeout(channel, ct, DecisionTimeout), "The other device did not accept the archive");
 
             byte[] buffer = new byte[ChunkBytes];
             await using (FileStream input = File.OpenRead(archivePath))
@@ -66,14 +77,19 @@ namespace AscNet.Common.Database.Transfer.P2P
             }
             await channel.SendAsync(RecordType.End, ReadOnlyMemory<byte>.Empty, ct);
 
-            Record reply = await ReceiveWithTimeout(channel, ct);
+            await ExpectOk(await ReceiveWithTimeout(channel, ct), "The other device refused the archive");
+        }
+
+        private static Task ExpectOk(Record reply, string refused)
+        {
             if (reply.Type == RecordType.Abort)
                 throw new P2PException("The other device stopped the transfer: " + Text(reply.Payload));
             if (reply.Type != RecordType.Ack)
                 throw new P2PException("The other device sent an unexpected reply.");
             TransferAck? ack = Deserialize<TransferAck>(reply.Payload);
             if (ack is null || !ack.Ok)
-                throw new P2PException("The other device refused the archive: " + (ack?.Message ?? "no reason given"));
+                throw new P2PException(refused + ": " + (ack?.Message ?? "no reason given"));
+            return Task.CompletedTask;
         }
 
         /// <summary>
@@ -88,12 +104,15 @@ namespace AscNet.Common.Database.Transfer.P2P
             if (first.Type != RecordType.Header || first.Payload.Length > MaxHeaderBytes)
                 throw await Refuse(channel, "the transfer did not start with a description", ct);
             TransferHeader? header = Deserialize<TransferHeader>(first.Payload);
-            if (header is null || header.Bytes <= 0 || header.Sha256.Length != 64)
+            if (header is null || header.Bytes <= 0 || header.Sha256 is null || header.Sha256.Length != 64
+                || !header.Sha256.All(Uri.IsHexDigit) || header.Manifest?.Collections is null || header.Manifest.Collections.Any(c => c?.Name is null)
+                || !PairingCode.IsValidLabel(header.Sender, PairingCode.MaxNameBytes))
                 throw await Refuse(channel, "the description is malformed", ct);
             if (header.Bytes > maxBytes)
                 throw await Refuse(channel, $"the archive is {header.Bytes} bytes, over the {maxBytes} byte limit", ct);
             if (accept is not null && !accept(header))
                 throw await Refuse(channel, "declined on this device", ct);
+            await channel.SendAsync(RecordType.Ack, JsonSerializer.SerializeToUtf8Bytes(new TransferAck { Ok = true, Message = "ready" }, JsonOptions), ct);
 
             string temp = Path.Combine(directory, $".incoming-{Guid.NewGuid():N}{DatabaseArchive.Extension}.part");
             bool keep = false;
@@ -112,6 +131,9 @@ namespace AscNet.Common.Database.Transfer.P2P
                             throw new P2PException("The other device stopped the transfer: " + Text(record.Payload));
                         if (record.Type != RecordType.Chunk)
                             throw await Refuse(channel, "unexpected record during the transfer", ct);
+                        // An empty chunk moves nothing and would only keep the idle timeout from ever firing.
+                        if (record.Payload.Length == 0)
+                            throw await Refuse(channel, "an empty record arrived", ct);
                         received += record.Payload.Length;
                         if (received > header.Bytes)
                             throw await Refuse(channel, "more data arrived than announced", ct);
@@ -151,9 +173,13 @@ namespace AscNet.Common.Database.Transfer.P2P
             }
         }
 
+        /// <summary>The description the user agreed to must be the archive that arrived, in every field they were shown.</summary>
         private static bool SameContents(ArchiveManifest announced, ArchiveManifest verified)
         {
-            if (announced.Collections.Count != verified.Collections.Count)
+            if (announced.Collections.Count != verified.Collections.Count
+                || announced.Format != verified.Format || announced.Version != verified.Version
+                || announced.Platform != verified.Platform || announced.Database != verified.Database
+                || announced.Reason != verified.Reason || announced.CreatedUtc != verified.CreatedUtc)
                 return false;
             Dictionary<string, ArchiveCollection> byName = verified.Collections.ToDictionary(c => c.Name, StringComparer.Ordinal);
             return announced.Collections.All(c => byName.TryGetValue(c.Name, out ArchiveCollection? v)
@@ -172,10 +198,10 @@ namespace AscNet.Common.Database.Transfer.P2P
             return new P2PException("Transfer refused: " + reason);
         }
 
-        private static async Task<Record> ReceiveWithTimeout(SecureChannel channel, CancellationToken ct)
+        private static async Task<Record> ReceiveWithTimeout(SecureChannel channel, CancellationToken ct, TimeSpan? timeout = null)
         {
             using CancellationTokenSource idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            idle.CancelAfter(IdleTimeout);
+            idle.CancelAfter(timeout ?? IdleTimeout);
             try
             {
                 return await channel.ReceiveAsync(idle.Token);

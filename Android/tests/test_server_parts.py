@@ -93,6 +93,8 @@ class PublishPartsTests(unittest.TestCase):
         self.addCleanup(mock.stop)
 
     def github(self, *args):
+        if args[:2] == ("release", "edit"):
+            return ""
         if args[:2] == ("release", "upload"):
             path = Path(args[3])
             data = path.read_bytes()
@@ -108,7 +110,7 @@ class PublishPartsTests(unittest.TestCase):
         if "/git/ref/tags/" in endpoint:
             return self.commit
         if "/releases/tags/" in endpoint:
-            return "1"
+            return json.dumps([1, publisher.TITLE, publisher.NOTES])
         if "--paginate" in args:
             return "\n".join(json.dumps({k: v for k, v in item.items() if k != "data"}) for item in self.files.values())
         asset = next(item for item in self.files.values() if item["id"] == int(endpoint.rsplit("/", 1)[1]))

@@ -249,6 +249,7 @@
   /** A full-screen list of choices; tapping one runs `choose(item)` and closes the list when it succeeds. */
   function choiceSheet({ title, sub, items, current, emptyText, footer, search }) {
     let sh;
+    let choosing = false;
     const holder = el('div');
     const field = search ? A.searchField(search, q => draw(q), { autofocus: true }) : null;
     function draw(q = '') {
@@ -256,7 +257,14 @@
       holder.fill(shown.length ? list(shown.map(x => row({
         lead: x.lead, title: x.title, meta: x.meta, cls: x.id === current ? 'selected' : '',
         end: x.id === current ? el('span', { class: 'tag brand' }, c('wearing')) : x.end || null,
-        onclick: async () => { if (await x.choose() !== undefined) sh.close(); },
+        // one choice at a time: a double tap must not add (or apply) it twice
+        onclick: async ev => {
+          if (choosing) return;
+          choosing = true;
+          const button = ev.currentTarget;
+          button.classList.add('busy');
+          try { if (await x.choose() !== undefined) await sh.close(); } finally { choosing = false; button.classList.remove('busy'); }
+        },
       }))) : empty(emptyText || t('noMatch'), null));
     }
     draw();
@@ -345,8 +353,10 @@
   });
 
   function cubSheet(uid, x, p) {
-    const bt = A.chips(x.breakthroughs.map(v => ({ value: v, label: String(v) })), x.breakthrough, () => {}, c('overclock'));
-    const st = A.stepper(x.level, { min: 1, max: 999, label: t('level') });
+    const st = A.stepper(x.level, { min: 1, max: Math.max(x.levelLimit, 1), label: t('level') });
+    const limitText = el('small', {}, t('limitIs', x.levelLimit));
+    const link = A.linkLevelCap(x.breakthroughs, x.levelCaps, st, limitText, x.level);
+    const bt = A.chips(x.breakthroughs.map(v => ({ value: v, label: String(v) })), x.breakthrough, link.onBreakthrough, c('overclock'));
     const q = A.chips(x.qualities.map(v => ({ value: v, label: String(v) })), x.quality, () => {}, c('quality'));
     const skillSteppers = x.skills.map(s => ({ s, st: A.stepper(s.level, { min: 1, max: Math.max(s.max, 1), label: s.name || `ID ${s.id}` }) }));
     const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
@@ -357,7 +367,7 @@
       title: x.name, sub: `ID ${x.templateId} · #${x.id}`,
       body: el('div', { class: 'form' },
         el('div', { class: 'field' }, el('span', {}, c('overclock')), bt.node),
-        el('label', { class: 'field' }, el('span', {}, t('level')), st.node, el('small', {}, t('limitIs', x.levelLimit))),
+        el('label', { class: 'field' }, el('span', {}, t('level')), st.node, limitText),
         x.qualities.length ? el('div', { class: 'field' }, el('span', {}, c('quality')), q.node) : null,
         skillSteppers.map(({ s, st: ss }) => el('label', { class: 'field' },
           el('span', {}, `${s.type === 1 ? c('mainSkill') : c('passiveSkill')} · ${s.name || 'ID ' + s.id}`), ss.node, el('small', {}, t('limitIs', s.max)))),
@@ -367,7 +377,10 @@
     save.addEventListener('click', () => busy(save, async () => {
       const body = { partnerId: x.id };
       if (q.get() !== x.quality) body.quality = q.get();
-      if (bt.get() !== x.breakthrough || st.read() !== x.level) { body.breakthrough = bt.get(); body.level = st.read(); }
+      // the level goes only when it was changed (or capped down by a lower overclock), so lowering never sends a stale level
+      if (bt.get() !== x.breakthrough) body.breakthrough = bt.get();
+      const level = link.levelToSend();
+      if (level !== undefined) body.level = level;
       let ok = true;
       if (Object.keys(body).length > 1) ok = await change(uid, '/partner/set', body) !== undefined;
       for (const { s, st: ss } of skillSteppers) {

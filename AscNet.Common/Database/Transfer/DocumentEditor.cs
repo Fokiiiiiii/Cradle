@@ -170,29 +170,102 @@ namespace AscNet.Common.Database.Transfer
                 .Sort(new BsonDocument("_id", -1)).Limit(Math.Clamp(limit, 1, HistoryLimit)).ToList();
         }
 
-        /// <summary>Puts the document back as it was before the journaled change; the undo is journaled too.</summary>
+        /// <summary>The change group the current write records under; set by <see cref="BeginGroup"/>.</summary>
+        private static readonly AsyncLocal<ObjectId?> CurrentGroup = new();
+
+        /// <summary>
+        /// Starts one change group: everything <see cref="Record"/> journals until the result is disposed belongs to it, and
+        /// undoing any of its entries undoes all of them, so documents one action changed together never disagree.
+        /// </summary>
+        public static IDisposable BeginGroup()
+        {
+            ObjectId? previous = CurrentGroup.Value;
+            CurrentGroup.Value = ObjectId.GenerateNewId();
+            return new GroupScope(previous);
+        }
+
+        /// <summary>The change group the running write records under, if any.</summary>
+        public static ObjectId? CurrentGroupId => CurrentGroup.Value;
+
+        /// <summary>One history entry of <paramref name="group"/>, or null when the group journaled nothing.</summary>
+        public static ObjectId? EntryOfGroup(IMongoDatabase db, ObjectId group) =>
+            db.GetCollection<BsonDocument>(HistoryCollection).Find(new BsonDocument("group", group))
+                .Project(Builders<BsonDocument>.Projection.Include("_id")).FirstOrDefault()?["_id"].AsObjectId;
+
+        private sealed class GroupScope(ObjectId? previous) : IDisposable
+        {
+            public void Dispose() => CurrentGroup.Value = previous;
+        }
+
+        /// <summary>
+        /// After an import or restore the history describes another database: its entries stay listed but can no longer be
+        /// undone (an old "delete" would otherwise bring a document back into the new data).
+        /// </summary>
+        public static void MarkHistoryForeign(IMongoDatabase db) =>
+            db.GetCollection<BsonDocument>(HistoryCollection).UpdateMany(FilterDefinition<BsonDocument>.Empty,
+                new BsonDocument("$set", new BsonDocument("foreign", true)));
+
+        /// <summary>
+        /// Puts the documents back as they were before the journaled change, together with every other document the same
+        /// action changed; the undo is journaled too (as one group).
+        /// </summary>
         public static void Undo(IMongoDatabase db, ObjectId entryId)
         {
             IMongoCollection<BsonDocument> history = db.GetCollection<BsonDocument>(HistoryCollection);
             BsonDocument entry = history.Find(new BsonDocument("_id", entryId)).FirstOrDefault()
                 ?? throw new EditRejected("not-found", "That change is no longer in the history.");
-            if (entry.GetValue("action", "").ToString() == "delete-account")
+            List<BsonDocument> entries = entry.GetValue("group", BsonNull.Value) is { IsObjectId: true } group
+                ? history.Find(new BsonDocument("group", group)).Sort(new BsonDocument("_id", 1)).ToList()
+                : new List<BsonDocument> { entry };
+            if (entries.Any(e => e.GetValue("action", "").ToString() == "delete-account"))
                 throw new EditRejected("use-backup", "An account deletion is undone by restoring the backup taken before it.");
-            string collection = entry["collection"].AsString;
-            CheckCollection(collection);
-            BsonValue id = entry["doc_id"];
-            IMongoCollection<BsonDocument> target = db.GetCollection<BsonDocument>(collection);
-            BsonDocument? current = target.Find(new BsonDocument("_id", id)).FirstOrDefault();
-            BsonDocument? expected = entry["after"].IsBsonDocument ? entry["after"].AsBsonDocument : null;
-            if (!Equals(current, expected))
-                throw new EditRejected("changed-since", "The document changed after that edit; undo the later change first.");
-            BsonDocument? before = entry["before"].IsBsonDocument ? entry["before"].AsBsonDocument : null;
-            if (before is null)
-                target.DeleteOne(new BsonDocument("_id", id));
-            else
-                target.ReplaceOne(new BsonDocument("_id", id), before, new ReplaceOptions { IsUpsert = true });
-            history.UpdateOne(new BsonDocument("_id", entryId), new BsonDocument("$set", new BsonDocument("undone", true)));
-            Record(db, "undo", collection, id, current, before, entry.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null);
+            if (entries.Any(e => e.GetValue("foreign", false).ToBoolean()))
+                throw new EditRejected("before-import", "This change was made before the data was imported or restored; it cannot be undone now.");
+            if (entries.Any(e => e.GetValue("undone", false).ToBoolean()))
+                throw new EditRejected("already-undone", "This change was already undone.");
+            if (entries.Count > HistoryLimit)
+                throw new EditRejected("group-changed", "Part of this change is no longer in the history.");
+
+            // Walk the group backwards over a picture of each document, so a document changed twice in one action is
+            // checked against its last state and put back to its first.
+            Dictionary<(string Collection, BsonValue Id), BsonDocument?> state = new();
+            BsonDocument? Current(string collection, BsonValue id)
+            {
+                if (!state.TryGetValue((collection, id), out BsonDocument? doc))
+                {
+                    CheckCollection(collection);
+                    doc = db.GetCollection<BsonDocument>(collection).Find(new BsonDocument("_id", id)).FirstOrDefault();
+                    state[(collection, id)] = doc;
+                }
+                return doc;
+            }
+            List<(string Collection, BsonValue Id, BsonDocument? From, BsonDocument? To, string? Note)> steps = new();
+            for (int i = entries.Count - 1; i >= 0; i--)
+            {
+                BsonDocument e = entries[i];
+                string collection = e["collection"].AsString;
+                BsonValue id = e["doc_id"];
+                BsonDocument? current = Current(collection, id);
+                BsonDocument? expected = e["after"].IsBsonDocument ? e["after"].AsBsonDocument : null;
+                if (!Equals(current, expected))
+                    throw new EditRejected("changed-since", "The document changed after that edit; undo the later change first.");
+                BsonDocument? before = e["before"].IsBsonDocument ? e["before"].AsBsonDocument : null;
+                state[(collection, id)] = before;
+                steps.Add((collection, id, current, before, e.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null));
+            }
+            foreach (((string collection, BsonValue id), BsonDocument? final) in state)
+            {
+                IMongoCollection<BsonDocument> target = db.GetCollection<BsonDocument>(collection);
+                if (final is null)
+                    target.DeleteOne(new BsonDocument("_id", id));
+                else
+                    target.ReplaceOne(new BsonDocument("_id", id), final, new ReplaceOptions { IsUpsert = true });
+            }
+            history.UpdateMany(new BsonDocument("_id", new BsonDocument("$in", new BsonArray(entries.Select(e => e["_id"])))),
+                new BsonDocument("$set", new BsonDocument("undone", true)));
+            using IDisposable? scope = CurrentGroup.Value is null ? BeginGroup() : null;
+            foreach ((string collection, BsonValue id, BsonDocument? from, BsonDocument? to, string? note) in steps)
+                Record(db, "undo", collection, id, from, to, note);
         }
 
         private static void Journal(IMongoDatabase db, string action, string collection, BsonValue id, BsonDocument? before, BsonDocument? after) =>
@@ -215,6 +288,8 @@ namespace AscNet.Common.Database.Transfer
                 { "before", (BsonValue?)before ?? BsonNull.Value },
                 { "after", (BsonValue?)after ?? BsonNull.Value },
             };
+            if (CurrentGroup.Value is ObjectId group)
+                entry["group"] = group;
             if (!string.IsNullOrEmpty(note))
             {
                 entry["note"] = note;

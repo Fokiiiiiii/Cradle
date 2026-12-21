@@ -9,9 +9,9 @@
     <string name="stopped">Stopped</string>
     <string name="services">Partly running</string>
     <string name="checking_server">Checking server…</string>
-    <string name="updating_runtime_to">Updating the server to %1$s…</string>
+    <string name="updating_runtime_to">Updating to the latest server…</string>
     <string name="runtime_updated">Server updated</string>
-    <string name="update_server">Update server to %1$s</string>
+    <string name="update_server">Update to the latest server</string>
     <string name="gm_menu">GM Menu</string>
     <string name="lua_mods">Lua MODs</string>
     <string name="gate_mod">Game server connection</string>
@@ -501,6 +501,7 @@
     <string name="dbtool_err_game_online">Close the game, then try again.</string>
     <string name="dbtool_err_restart_first">Restart the server first, then try again.</string>
     <string name="dbtool_err_bad_file">This file is not saved game data. Choose another file.</string>
+    <string name="dbtool_err_too_large">This file is too large to import. Choose a smaller file.</string>
     <string name="dbtool_err_reopen">Close this screen and open Data management again.</string>
     <string name="dbtool_err_offline">The server is not responding. Start it, then try again.</string>
     <string name="dbtool_err_file">The file could not be read or saved. Choose another place and try again.</string>

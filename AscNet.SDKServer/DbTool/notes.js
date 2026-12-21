@@ -4,6 +4,9 @@
 (() => {
   const A = window.App;
   const fmt = n => A.fmt(Number(n));
+  // Mode and field names come from content.js and events.js, which load after this file.
+  const modeN = k => (A.contentModeName ? A.contentModeName(k) : k);
+  const fieldN = k => (A.modeFieldLabel ? A.modeFieldLabel(k) : k);
 
   // `v` holds the values, `n(key, fallback)` a name from the tables when the server found one.
   const ja = {
@@ -34,6 +37,7 @@
     'cub.max': v => `CUB #${v.partner} を最大`, 'cub.carry': (v, n) => v.character === '0' ? `CUB #${v.partner} をキャラから外した` : `CUB #${v.partner} を ${n('character', 'キャラ ' + v.character)} に付けた`,
     'cub.main': v => `CUB #${v.partner} のメインスキルを変更`, 'cub.passive': v => `CUB #${v.partner} の付けるサポートスキル`,
     'cub.lock': v => `CUB #${v.partner} を${v.state === 'locked' ? 'ロック' : 'ロック解除'}`,
+    'player.importNew': v => `UID ${v.source} のファイルを新しいプレイヤーとして取り込んだ`, 'player.importReplace': v => `UID ${v.source} のファイルで置き換えた`,
     'mail.send': v => `メール「${v.title}」を送った`, 'mail.delete': v => `メール「${v.title}」を削除`,
     unlock: v => (v.target === 'all' ? `${kindJa(v.kind)}をすべて解放` : `${kindJa(v.kind)} ${v.target} を解放`) + (v.count ? `（×${v.count}）` : ''),
     'cosmetic.remove': v => `${kindJa(v.kind)} ${v.id} を取り除いた`, look: v => `プロフィールの表示（${parts(v.parts, LOOK_JA)}）`,
@@ -64,12 +68,23 @@
     'friend.request': (v, n) => `${n('player', 'UID ' + v.player)} にフレンド申請`,
     'draw.clear': v => `研究の記録（グループ ${v.group}）を消去`, 'draw.today': v => `研究 ${v.draw} の今日の回数をリセット`,
     'guild.wait': () => '指揮局の再加入待ちを解除',
+    'bp.clearAll': () => '境界の契約の全章をクリア済みに', 'bp.clear': v => `境界の契約 章 ${v.chapter} をクリア済みに`,
+    'bp.reset': v => `境界の契約 章 ${v.chapter} を未クリアに戻した`, 'bp.stage': v => `境界の契約 章 ${v.chapter} のステージ ${v.stage} を未クリアに`,
+    'bp.garrisonOff': v => `境界の契約 章 ${v.chapter} の駐屯を外した`,
+    'bp.garrison': (v, n) => `境界の契約 章 ${v.chapter} に ${n('character', 'キャラ ' + v.character)} を駐屯`,
+    'norman.set': v => `ノーマン復興計画の${v.field === 'endurance' ? '体力' : '電力'}を ${fmt(v.value)} に`,
+    'norman.group': v => `ノーマン復興計画 グループ ${v.group} をリセット`, 'norman.stage': v => `ノーマン復興計画 グループ ${v.group} のステージ ${v.stage} を未クリアに`,
+    'clash.end': () => 'Clash Reflection の挑戦を終えた', 'clash.best': v => `Clash Reflection グループ ${v.group} の最短記録を消した`,
+    'oc.rollback': v => `Overclock Simulation 章 ${v.chapter} を巻き戻した`, 'oc.record': v => `Overclock Simulation 章 ${v.chapter} の前回の記録を消した`,
+    'inshot.teach': v => v.state === 'passed' ? 'Boss Inshot のチュートリアルを通過に' : 'Boss Inshot のチュートリアルを未通過に',
     'wz.tier': v => `戦区の段位を ${v.tier} に`, 'wz.zone': v => v.area === 'auto' ? '戦区のゾーンを自動に' : `戦区のゾーンを ${v.area} に`,
     'wz.fluctuation': v => v.level === '0' ? '戦区の敵レベル変動をオフ' : `戦区の敵レベル変動を ${v.level} に`, 'wz.reset': () => '戦区を最初の段位に戻した',
     'ppc.tier': v => `幻痛の檻の段位を ${v.tier} に`, 'ppc.attempts': v => `幻痛の檻の今日の挑戦回数を ${v.count} に`,
     'ppc.codex': () => '幻痛の檻の図鑑スコアをリセット', 'ppc.boss': v => `集中戦のボスを ${v.section} に`,
     'ppc.weakness': v => `集中戦の弱点を ${v.group} に`, 'ppc.default': () => '集中戦を今週の既定に戻した',
     'forge.clear': () => 'アリーナの自己ベストをすべて削除', 'forge.remove': () => 'アリーナの自己ベストを 1 件削除',
+    'mode.set': v => `${modeN(v.mode)}の「${fieldN(v.field)}」を変更`, 'mode.entry': v => `${modeN(v.mode)}の「${fieldN(v.field)}」${v.id} を変更`,
+    'mode.entryRemove': v => `${modeN(v.mode)}の「${fieldN(v.field)}」${v.id} を削除`, 'mode.reset': v => `${modeN(v.mode)}を最初からやり直し`,
     'err.teamPositions': () => '編成は 3 枠です。', 'err.noTeam': v => `編成 ${v.team} はありません。`, 'err.teamEmpty': () => 'キャラを 1 人以上入れてください。',
     'err.teamNotOwned': () => '持っていないキャラが入っています。', 'err.teamDuplicate': () => '同じキャラを 2 つの枠に入れられません。',
     'err.teamLeader': () => 'リーダーと最初に出るキャラは、キャラが入っている枠にしてください。',
@@ -117,6 +132,7 @@
     'cub.max': v => `Maxed CUB #${v.partner}`, 'cub.carry': (v, n) => v.character === '0' ? `CUB #${v.partner} brought back` : `CUB #${v.partner} goes with ${n('character', 'character ' + v.character)}`,
     'cub.main': v => `Main skill of CUB #${v.partner}`, 'cub.passive': v => `Support skills worn by CUB #${v.partner}`,
     'cub.lock': v => `CUB #${v.partner} ${v.state}`,
+    'player.importNew': v => `Imported UID ${v.source}'s file as a new player`, 'player.importReplace': v => `Replaced with UID ${v.source}'s file`,
     'mail.send': v => `Sent mail "${v.title}"`, 'mail.delete': v => `Deleted mail "${v.title}"`,
     unlock: v => `Unlocked ${v.target === 'all' ? 'every ' + v.kind : v.kind + ' ' + v.target}${v.count ? ` ×${v.count}` : ''}`,
     'cosmetic.remove': v => `Removed ${v.kind} ${v.id}`, look: v => `Profile display (${v.parts})`,
@@ -145,12 +161,23 @@
     'friend.request': (v, n) => `Friend request to ${n('player', 'UID ' + v.player)}`,
     'draw.clear': v => `Cleared research history (group ${v.group})`, 'draw.today': v => `Reset today's count of research ${v.draw}`,
     'guild.wait': () => 'Cleared the guild rejoin wait',
+    'bp.clearAll': () => 'Border Pact: every chapter marked cleared', 'bp.clear': v => `Border Pact chapter ${v.chapter} marked cleared`,
+    'bp.reset': v => `Border Pact chapter ${v.chapter} reset`, 'bp.stage': v => `Border Pact chapter ${v.chapter}: stage ${v.stage} not cleared`,
+    'bp.garrisonOff': v => `Border Pact chapter ${v.chapter}: garrison removed`,
+    'bp.garrison': (v, n) => `Border Pact chapter ${v.chapter}: ${n('character', 'character ' + v.character)} garrisoned`,
+    'norman.set': v => `Norman Revival Plan ${v.field === 'endurance' ? 'stamina' : 'power'} ${fmt(v.value)}`,
+    'norman.group': v => `Norman Revival Plan group ${v.group} reset`, 'norman.stage': v => `Norman Revival Plan group ${v.group}: stage ${v.stage} not cleared`,
+    'clash.end': () => 'Clash Reflection run ended', 'clash.best': v => `Clash Reflection best time removed (group ${v.group})`,
+    'oc.rollback': v => `Overclock Simulation chapter ${v.chapter} rolled back`, 'oc.record': v => `Overclock Simulation chapter ${v.chapter}: last record cleared`,
+    'inshot.teach': v => v.state === 'passed' ? 'Boss Inshot tutorial marked passed' : 'Boss Inshot tutorial marked not passed',
     'wz.tier': v => `War Zone tier ${v.tier}`, 'wz.zone': v => v.area === 'auto' ? 'War Zone zone: auto' : `War Zone zone ${v.area}`,
     'wz.fluctuation': v => v.level === '0' ? 'War Zone fluctuation off' : `War Zone fluctuation ${v.level}`, 'wz.reset': () => 'War Zone back to the first tier',
     'ppc.tier': v => `Pain Cage tier ${v.tier}`, 'ppc.attempts': v => `Pain Cage attempts used: ${v.count}`,
     'ppc.codex': () => 'Reset Pain Cage codex scores', 'ppc.boss': v => `Intensive Battle boss ${v.section}`,
     'ppc.weakness': v => `Intensive Battle weakness ${v.group}`, 'ppc.default': () => 'Intensive Battle back to the weekly default',
     'forge.clear': () => 'Cleared Arena Forge personal bests', 'forge.remove': () => 'Removed an Arena Forge personal best',
+    'mode.set': v => `${modeN(v.mode)}: changed ${fieldN(v.field)}`, 'mode.entry': v => `${modeN(v.mode)}: changed ${fieldN(v.field)} (${v.id})`,
+    'mode.entryRemove': v => `${modeN(v.mode)}: removed ${fieldN(v.field)} (${v.id})`, 'mode.reset': v => `${modeN(v.mode)} started over`,
     'err.teamPositions': () => 'A team has three positions.', 'err.noTeam': v => `There is no team ${v.team}.`, 'err.teamEmpty': () => 'Put at least one character in.',
     'err.teamNotOwned': () => 'A chosen character is not owned.', 'err.teamDuplicate': () => 'A character can only be in one position.',
     'err.teamLeader': () => 'The leader and the first fighter must be filled positions.',

@@ -37,9 +37,9 @@
       noForge: '自己ベストはありません', noForgeText: 'ゲーム内で Arena Forge をクリアするとここに並びます。',
       changed: '変更しました。変更履歴から元に戻せます。', nothingChanged: '変更はありませんでした。',
       modes: {
-        awareness: ['境界の契約', '駐屯した章と挑戦'], stronghold: ['ノーマン復興計画', '拠点・電力・鉱石'],
-        transfinite: ['Clash Reflection', '超限の進行と報酬'], transfinite_tower: ['Transfinite Tower', '塔の進行'],
-        boss_inshot: ['Boss Inshot', 'ボス演習の進行'], character_tower: ['Character Tower', 'キャラ別の塔'],
+        awareness: ['境界の契約', '章のクリアと駐屯'], stronghold: ['ノーマン復興計画', '体力・電力・ステージグループ'],
+        transfinite: ['Clash Reflection', '進行中の挑戦と最短記録'], transfinite_tower: ['Overclock Simulation', '章ごとの進行と巻き戻し'],
+        boss_inshot: ['Boss Inshot', 'チュートリアルと解放したボス'], character_tower: ['Character Tower', 'キャラ別の塔'],
         trpg: ['第13章 探索', '目標・調査員・バフ'], trpg_maze: ['第13章 迷宮', '迷宮カードの進行'], trpg_shop_boss: ['第13章 商店とボス', '購入とボスの進行'],
         theatre: ['Theatre', 'ローグライクの進行'], theatre3: ['Theatre 3', 'ローグライクの進行'], theatre4: ['Theatre 4', 'ローグライクの進行'],
         theatre5: ['Theatre 5', 'ローグライクの進行'], theatre6: ['Theatre 6', 'ローグライクと対戦の進行'], bianca_theatre: ['Bianca Theatre', 'ローグライクの進行'],
@@ -50,7 +50,7 @@
         bfrt: ['Bfrt', '進行'], punishaar: ['Punishaar', '進行'], fang_kuai: ['ブロックパズル', '進行'], hit_mouse: ['もぐらたたき', '進行'],
         mine_sweeping: ['マインスイーパー', '盤面と報酬'], same_color_game: ['同色消し', '進行'], lotto: ['くじ', '引いた記録'],
         dye_merge: ['Dye Merge', 'クリアしたステージ'], version47_envelope: ['4.7 イベント（封筒）', '開いたキャラ'],
-        version47_pbr: ['4.7 イベント（PBR）', 'ステージとショップ'], version47_concert_preheating: ['4.7 コンサート予熱', 'クリアしたステージ'],
+        version47_pbr: ['4.7 イベント（PBR）', 'ステージとショップ'], version47_concert_preheating: ['4.7 コンサート予熱', 'クリアしたステージ'], bounty_challenge: ['Rapid Pursuit', 'モンスターごとの難易度と最速タイム'],
         guild_war: ['ギルド戦（個人）', '個人の行動記録'], simulated_battlefield: ['戦区・幻痛の囚籠（生データ）', '専用画面にない項目'],
         arena_forge_pbs: ['Arena Forge（生データ）', '自己ベストの記録'],
       },
@@ -90,9 +90,9 @@
       noForge: 'No personal bests', noForgeText: 'They appear here after clearing Arena Forge in the game.',
       changed: 'Changed. You can undo it from History.', nothingChanged: 'Nothing changed.',
       modes: {
-        awareness: ['Border Pact', 'Garrisoned chapters and challenges'], stronghold: ['Norman Revival Plan', 'Base, power and ore'],
-        transfinite: ['Clash Reflection', 'Transfinite progress and rewards'], transfinite_tower: ['Transfinite Tower', 'Tower progress'],
-        boss_inshot: ['Boss Inshot', 'Boss drill progress'], character_tower: ['Character Tower', 'Per-character tower'],
+        awareness: ['Border Pact', 'Chapter clears and garrisons'], stronghold: ['Norman Revival Plan', 'Stamina, power and stage groups'],
+        transfinite: ['Clash Reflection', 'Run in progress and best times'], transfinite_tower: ['Overclock Simulation', 'Chapter progress and rollback'],
+        boss_inshot: ['Boss Inshot', 'Tutorial and unlocked bosses'], character_tower: ['Character Tower', 'Per-character tower'],
         trpg: ['Chapter 13 exploration', 'Targets, investigators, buffs'], trpg_maze: ['Chapter 13 maze', 'Maze cards'], trpg_shop_boss: ['Chapter 13 shop and boss', 'Purchases and boss'],
         theatre: ['Theatre', 'Roguelike progress'], theatre3: ['Theatre 3', 'Roguelike progress'], theatre4: ['Theatre 4', 'Roguelike progress'],
         theatre5: ['Theatre 5', 'Roguelike progress'], theatre6: ['Theatre 6', 'Roguelike and PvP progress'], bianca_theatre: ['Bianca Theatre', 'Roguelike progress'],
@@ -103,7 +103,7 @@
         bfrt: ['Bfrt', 'Progress'], punishaar: ['Punishaar', 'Progress'], fang_kuai: ['Block puzzle', 'Progress'], hit_mouse: ['Whack-a-mole', 'Progress'],
         mine_sweeping: ['Minesweeper', 'Board and rewards'], same_color_game: ['Same color', 'Progress'], lotto: ['Lotto', 'Draws'],
         dye_merge: ['Dye Merge', 'Cleared stages'], version47_envelope: ['4.7 event (envelope)', 'Opened characters'],
-        version47_pbr: ['4.7 event (PBR)', 'Stages and shop'], version47_concert_preheating: ['4.7 concert pre-heating', 'Cleared stages'],
+        version47_pbr: ['4.7 event (PBR)', 'Stages and shop'], version47_concert_preheating: ['4.7 concert pre-heating', 'Cleared stages'], bounty_challenge: ['Rapid Pursuit', 'Difficulties and best times per monster'],
         guild_war: ['Guild War (personal)', 'Personal action records'], simulated_battlefield: ['War Zone and Pain Cage (raw)', 'Fields without a screen'],
         arena_forge_pbs: ['Arena Forge (raw)', 'Personal best records'],
       },
@@ -129,6 +129,7 @@
     }
     return cache.get(uid);
   }
+  A.onForget(uid => { if (uid == null) cache.clear(); else cache.delete(uid); });
   const result = r => (r && r.documents === 0 ? t('nothingChanged') : t('changed'));
   function save(uid, path, body, button) {
     cache.delete(uid);
@@ -136,6 +137,7 @@
   }
   const modeName = key => (S.modes[key] || [key])[0];
   const modeMeta = key => (S.modes[key] || [null, null])[1];
+  A.contentModeName = modeName; // the mode screens (events.js) title themselves with these names
   const duration = ms => {
     const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
     return `${m}:${String(s % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
@@ -188,19 +190,29 @@
       { key: 'forge', node: row({ lead: 'star', title: t('forge'), meta: t('forgeMeta', c.forge.length), chevron: true, onclick: go('forge') }) },
     ];
     const link = m => () => A.go(`/p/${uid}/data/${encodeURIComponent(JSON.stringify([m.collection, m.docId]))}/${encodeURIComponent(JSON.stringify(m.stored && m.field ? [m.field] : []))}`);
-    const fieldModes = data.modes.filter(m => m.field);
+    // Modes another file gives a screen of its own (A.modeScreens: mode key -> sub path) open that screen, not All data.
+    const screenOf = m => (A.modeScreens || {})[m.key];
+    data.modes.filter(m => m.field && screenOf(m)).forEach(m => own.push({ key: m.key, name: modeName(m.key), node: row({
+      lead: 'flag', title: modeName(m.key), meta: modeMeta(m.key), chevron: true, onclick: go(screenOf(m)) }) }));
+    const fieldModes = data.modes.filter(m => m.field && !screenOf(m));
     const docModes = data.modes.filter(m => !m.field);
     const docName = m => (T.tree && T.tree.collections && T.tree.collections[m.collection]) || m.collection;
     const holder = el('div');
     function draw(q) {
       const ql = (q || '').toLowerCase();
       const hit = (...texts) => !ql || texts.some(x => (x || '').toLowerCase().includes(ql));
-      const ownShown = own.filter(o => hit(t(o.key), o.key));
+      // Modes with a screen of their own (events.js) join War Zone and the others; played modes come first.
+      const played = (a, b) => Number(b.stored) - Number(a.stored);
+      const screens = fieldModes.filter(m => m.screen && hit(modeName(m.key), modeMeta(m.key), m.key)).sort(played);
+      const ownShown = own.filter(o => hit(o.name || t(o.key), o.key)).map(o => o.node).concat(screens.map(m => row({
+        lead: 'flag', title: modeName(m.key), meta: modeMeta(m.key), chevron: true,
+        end: el('span', { class: 'tag' + (m.stored ? ' good' : '') }, m.stored ? t('stored') : t('notStored')),
+        onclick: () => A.go(`/p/${uid}/content/m/${m.key}`) })));
       // Played modes first; those without data stay findable but quiet.
-      const sorted = fieldModes.filter(m => hit(modeName(m.key), modeMeta(m.key), m.key)).sort((a, b) => Number(b.stored) - Number(a.stored));
+      const sorted = fieldModes.filter(m => !m.screen && hit(modeName(m.key), modeMeta(m.key), m.key)).sort(played);
       const docsShown = docModes.filter(m => hit(docName(m), m.collection));
       holder.fill(
-        ownShown.length ? section(t('ownScreens'), list(ownShown.map(o => o.node))) : null,
+        ownShown.length ? section(t('ownScreens'), list(ownShown)) : null,
         sorted.length ? section(t('otherModes'), list(sorted.map(m => row({
           lead: 'braces', title: modeName(m.key), meta: modeMeta(m.key), chevron: true,
           end: el('span', { class: 'tag' + (m.stored ? ' good' : '') }, m.stored ? t('stored') : t('notStored')),

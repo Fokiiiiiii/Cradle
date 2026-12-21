@@ -13,7 +13,7 @@ namespace AscNet.SDKServer.Controllers
     public partial class DbToolController
     {
         /// <summary>A mode without its own editor: where its data lives in the player's documents.</summary>
-        public sealed record ModeLink(string Key, string Collection, string DocId, string? Field, bool Stored);
+        public sealed record ModeLink(string Key, string Collection, string DocId, string? Field, bool Stored, bool Screen = false);
 
         // Player-document fields of game modes and events, in the order the list shows them. Mode names are in the page.
         private static readonly string[] ModeFields =
@@ -22,7 +22,7 @@ namespace AscNet.SDKServer.Controllers
             "trpg_shop_boss", "theatre", "theatre3", "theatre4", "theatre5", "theatre6", "bianca_theatre", "cerberus_game",
             "maintainer_action", "sky_tower", "reform", "pacman2", "anniversary_preheating", "course", "trial", "explore", "assign",
             "bfrt", "punishaar", "fang_kuai", "hit_mouse", "mine_sweeping", "same_color_game", "lotto", "dye_merge",
-            "version47_envelope", "version47_pbr", "version47_concert_preheating", "guild_war", "simulated_battlefield",
+            "version47_envelope", "version47_pbr", "version47_concert_preheating", "bounty_challenge", "guild_war", "simulated_battlefield",
             "arena_forge_pbs",
         ];
 
@@ -68,7 +68,7 @@ namespace AscNet.SDKServer.Controllers
                 foreach (string field in ModeFields)
                 {
                     bool stored = raw is not null && raw.TryGetValue(field, out BsonValue value) && (value.IsBsonDocument || value.IsBsonArray);
-                    links.Add(new ModeLink(field, "players", playerDoc.Id, field, stored));
+                    links.Add(new ModeLink(field, "players", playerDoc.Id, field, stored, OfflineModes.Has(field)));
                 }
             }
             foreach (TreeDocument doc in documents.Where(d => !CoreCollections.Contains(d.Collection)))

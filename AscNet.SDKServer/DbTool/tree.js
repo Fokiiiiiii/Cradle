@@ -45,29 +45,29 @@
     }
   }
   function make(kind, text) {
-    const t = String(text).trim();
+    const v = String(text).trim();
     switch (kind) {
       case 'int32': case 'int64':
-        if (!/^-?\d+$/.test(t)) throw new Error(t('tree.badNumber'));
-        return kind === 'int32' ? { $numberInt: String(BigInt(t)) } : { $numberLong: String(BigInt(t)) };
+        if (!/^-?\d+$/.test(v)) throw new Error(t('tree.badNumber'));
+        return kind === 'int32' ? { $numberInt: String(BigInt(v)) } : { $numberLong: String(BigInt(v)) };
       case 'double': {
-        const n = Number(t);
-        if (t === '' || isNaN(n)) throw new Error(t('tree.badDecimal'));
+        const n = Number(v);
+        if (v === '' || isNaN(n)) throw new Error(t('tree.badDecimal'));
         const text = String(n);
         return { $numberDouble: Number.isInteger(n) && !/e/i.test(text) ? text + '.0' : text };
       }
       case 'decimal':
-        if (t === '' || isNaN(Number(t))) throw new Error(t('tree.badDecimal'));
-        return { $numberDecimal: t };
+        if (v === '' || isNaN(Number(v))) throw new Error(t('tree.badDecimal'));
+        return { $numberDecimal: v };
       case 'date': {
-        const ms = Date.parse(t);
+        const ms = Date.parse(v);
         if (isNaN(ms)) throw new Error(t('tree.badDate'));
         return { $date: { $numberLong: String(ms) } };
       }
       case 'objectid':
-        if (!/^[0-9a-fA-F]{24}$/.test(t)) throw new Error(t('tree.badOid'));
-        return { $oid: t.toLowerCase() };
-      case 'bool': return t === 'true';
+        if (!/^[0-9a-fA-F]{24}$/.test(v)) throw new Error(t('tree.badOid'));
+        return { $oid: v.toLowerCase() };
+      case 'bool': return v === 'true';
       default: return String(text);
     }
   }
@@ -156,6 +156,14 @@
 
   // ---- the open document and its pending changes ----
   let cur = null; // { uid, c, id, version, doc, hidden, schema, ops }
+  // Every opened document keeps its own pending changes, so opening another one never drops them.
+  const opened = new Map(); // docKey -> state
+  const pendingDocs = uid => [...opened.values()].filter(d => String(d.uid) === String(uid) && d.ops.length);
+  // Leaving "All data" for another screen with changes still pending asks first; discarding drops them all.
+  function guardData(uid) {
+    A.guard(dest => pendingDocs(uid).length > 0 && !(dest && dest.startsWith(`/p/${uid}/data`)),
+      () => { for (const d of pendingDocs(uid)) opened.delete(docKey(d.c, d.id)); if (cur && !opened.has(docKey(cur.c, cur.id))) cur = null; });
+  }
   const schemas = {};
   const names = { item: new Map(), character: new Map(), equip: new Map(), fashion: new Map(), stage: new Map() };
   const docKey = (c, id) => JSON.stringify([c, id]);
@@ -168,11 +176,17 @@
     return schemas[c];
   }
   async function openDoc(uid, c, id, force) {
-    if (!force && cur && cur.uid === uid && cur.c === c && cur.id === id) return cur;
+    const key = docKey(c, id);
+    const known = opened.get(key);
+    if (!force && known && String(known.uid) === String(uid)) { cur = known; return cur; }
     const [schema, doc] = await Promise.all([schemaOf(c), api('GET', '/tree/doc?' + new URLSearchParams({ c, id }))]);
-    cur = { uid, c, id, schema, version: doc.version, doc: JSON.parse(doc.json), hidden: doc.hidden || [], ops: [], shown: new Map() };
+    cur = { uid, c, id, schema, version: doc.version, doc: JSON.parse(doc.json), hidden: doc.hidden || [], ops: [], shown: known ? known.shown : new Map() };
+    opened.set(key, cur);
     return cur;
   }
+  // After an undo, import or restore elsewhere: documents without pending changes are read again when next opened.
+  A.forgetTree = uid => { for (const [k, d] of opened) if ((uid == null || String(d.uid) === String(uid)) && !d.ops.length) opened.delete(k); if (cur && !opened.has(docKey(cur.c, cur.id))) cur = null; };
+  A.onForget(uid => A.forgetTree(uid));
   function at(path) {
     let v = cur.doc;
     for (const s of path) { if (v == null) return undefined; v = v[s]; }
@@ -201,7 +215,10 @@
       try {
         const r = await api('POST', '/tree/apply', { c: cur.c, id: cur.id, version: cur.version, ops: ops.map(o => ({ op: o.op, path: o.path, value: o.value, to: o.to })) });
         Object.assign(cur, { doc: JSON.parse(r.json), version: r.version, hidden: r.hidden || [], ops: [] });
+        // the player's other screens reload; this document is already the saved one
+        const keep = cur;
         A.forgetPlayer(cur.uid);
+        opened.set(docKey(keep.c, keep.id), keep); cur = keep;
         toast(t('tree.saved'));
         A.render();
         return true;
@@ -321,12 +338,15 @@
   }
 
   // ---- sheets that change one value ----
+  // A sheet acts once: a second tap while it closes must not apply the change again (e.g. remove the next entry).
+  const latch = () => { let used = false; return fn => async (...a) => { if (used) return; used = true; await fn(...a); }; };
   function createSheet(e) {
     const ok = el('button', { class: 'btn primary', type: 'button' }, t('tree.create'));
     const s = sheet({ title: pathText(e.path), sub: t('tree.notStoredSheet'),
       body: el('p', {}, e.field && e.field.default != null && e.field.default !== 'null' ? t('tree.createWithDefault', textOf(JSON.parse(e.field.default))) : t('tree.createEmpty')),
       footer: [ok] });
-    ok.addEventListener('click', async () => { await s.close(); change({ op: 'set', path: e.path, local: defaultFor(e.node, e.field) }); });
+    const one = latch();
+    ok.addEventListener('click', one(async () => { await s.close(); change({ op: 'set', path: e.path, local: defaultFor(e.node, e.field) }); }));
   }
 
   function valueSheet(target, own, container) {
@@ -365,11 +385,12 @@
     const owner = own && own !== target ? own : target;
     const inArray = Array.isArray(container) && typeof owner.path[owner.path.length - 1] === 'number';
     const i = inArray ? owner.path[owner.path.length - 1] : -1;
+    const one = latch();
     const acts = isId ? [] : [
-      el('button', { class: 'btn text', type: 'button', onclick: async () => { await s.close(); rawSheet(owner.path, at(owner.path)); } }, icon('braces'), t('tree.asJson')),
-      inArray && i > 0 ? el('button', { class: 'btn text', type: 'button', onclick: async () => { await s.close(); change({ op: 'move', path: owner.path, to: i - 1 }); } }, t('tree.up')) : null,
-      inArray && i < container.length - 1 ? el('button', { class: 'btn text', type: 'button', onclick: async () => { await s.close(); change({ op: 'move', path: owner.path, to: i + 1 }); } }, t('tree.down')) : null,
-      el('button', { class: 'btn text danger', type: 'button', onclick: async () => { await s.close(); change({ op: 'unset', path: owner.path }); } }, icon('trash'), inArray ? t('tree.removeEntry') : t('tree.removeField')),
+      el('button', { class: 'btn text', type: 'button', onclick: one(async () => { await s.close(); rawSheet(owner.path, at(owner.path)); }) }, icon('braces'), t('tree.asJson')),
+      inArray && i > 0 ? el('button', { class: 'btn text', type: 'button', onclick: one(async () => { await s.close(); change({ op: 'move', path: owner.path, to: i - 1 }); }) }, t('tree.up')) : null,
+      inArray && i < container.length - 1 ? el('button', { class: 'btn text', type: 'button', onclick: one(async () => { await s.close(); change({ op: 'move', path: owner.path, to: i + 1 }); }) }, t('tree.down')) : null,
+      el('button', { class: 'btn text danger', type: 'button', onclick: one(async () => { await s.close(); change({ op: 'unset', path: owner.path }); }) }, icon('trash'), inArray ? t('tree.removeEntry') : t('tree.removeField')),
     ];
     const named = idName(target.node, target.value);
     const s = sheet({
@@ -382,8 +403,7 @@
     apply.addEventListener('click', async () => {
       let local;
       try { local = read(); } catch (e) { error.textContent = e.message; return; }
-      await s.close();
-      change({ op: 'set', path: target.path, local });
+      await one(async () => { await s.close(); change({ op: 'set', path: target.path, local }); })();
     });
   }
 
@@ -411,19 +431,23 @@
         inputmode: node.key && isNumberKind(node.key.kind) ? 'numeric' : null });
       const error = el('div', { class: 'error-text', role: 'alert' });
       const ok = el('button', { class: 'btn primary', type: 'button' }, t('tree.addKey'));
+      let added = false;
       const s = sheet({ title: t('tree.addKey'), sub: pathText(path), body: el('div', { class: 'form' }, el('label', { class: 'field' }, el('span', {}, t('tree.keyAsk')), key), error), footer: [ok] });
       ok.addEventListener('click', async () => {
         const text = key.value.trim();
         if (!text) { error.textContent = t('tree.keyAsk'); return; }
+        if (added) return;
         try {
           if (node.rep === 'document') {
             if (value && Object.prototype.hasOwnProperty.call(value, text)) throw new Error(t('tree.duplicateKey'));
             if (node.key && isNumberKind(node.key.kind) && !/^-?\d+$/.test(text)) throw new Error(t('tree.badNumber'));
+            added = true;
             await s.close();
             change({ op: 'set', path: path.concat(text), local: defaultFor(node.value) });
           } else {
             const k = make(node.key ? node.key.kind : 'string', text);
             if ((value || []).some(e => e && textOf(e.k) === textOf(k))) throw new Error(t('tree.duplicateKey'));
+            added = true;
             await s.close();
             change({ op: 'insert', path: path.concat((value || []).length), local: { k, v: defaultFor(node.value) } });
           }
@@ -465,11 +489,12 @@
       title: t('allData'), subtitle: p.profile.name, back: `/p/${uid}`,
       body: docs.length ? [el('p', { class: 'note' }, t('tree.help')), section(null, list(docs.map(d => row({
         lead: 'braces', title: collectionName(d.collection), meta: d.summary, chevron: true,
-        end: cur && cur.c === d.collection && cur.id === d.id && cur.ops.length ? el('span', { class: 'tag warn' }, t('tree.unsaved')) : null,
+        end: (opened.get(docKey(d.collection, d.id)) || { ops: [] }).ops.length ? el('span', { class: 'tag warn' }, t('tree.unsaved')) : null,
         onclick: () => A.go(`/p/${uid}/data/${encodeURIComponent(docKey(d.collection, d.id))}/${encodePath([])}`),
       }))))] : empty(t('tree.noDocsTitle'), t('tree.noDocs')),
       bar: cur && String(cur.uid) === String(uid) ? pendingBar() : null,
     });
+    guardData(uid);
   });
 
   A.route('/p/:uid/data/:doc/:path', async ({ uid, doc, path: rawPath }, seq) => {
@@ -524,5 +549,6 @@
       body: [crumbs, el('div', { class: 'searchbar' }, filterField.node), holder],
       bar: pendingBar(),
     });
+    guardData(uid);
   });
 })();

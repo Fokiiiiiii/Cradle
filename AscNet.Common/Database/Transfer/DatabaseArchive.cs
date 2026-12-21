@@ -60,14 +60,14 @@ namespace AscNet.Common.Database.Transfer
         /// <summary>Collections that belong to this machine's tooling, never to the save itself.</summary>
         public static readonly IReadOnlySet<string> LocalOnlyCollections = new HashSet<string>(StringComparer.Ordinal)
         {
-            "dbtool_access", "dbtool_history",
+            "dbtool_access", "dbtool_history", "dbtool_presets",
         };
 
         public const long MaxDocumentBytes = 16 * 1024 * 1024 + 16 * 1024;
         public const long MaxTotalBytes = 8L * 1024 * 1024 * 1024;
         private const int MaxCollections = 1000;
         private const int InsertBatchBytes = 4 * 1024 * 1024;
-        private static readonly Regex CollectionName = new("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$", RegexOptions.CultureInvariant);
+        private static readonly Regex CollectionName = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\z", RegexOptions.CultureInvariant);
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -155,7 +155,7 @@ namespace AscNet.Common.Database.Transfer
             try
             {
                 ArchiveManifest manifest;
-                await using (FileStream file = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
+                await using (FileStream file = DatabaseBackups.CreatePrivateFile(temporary))
                 {
                     manifest = await ExportAsync(db, file, reason, ct);
                     await file.FlushAsync(ct);
@@ -197,6 +197,23 @@ namespace AscNet.Common.Database.Transfer
         }
 
         public static ArchiveManifest Verify(Stream seekable, CancellationToken ct = default)
+        {
+            try
+            {
+                return VerifyCore(seekable, ct);
+            }
+            catch (Exception ex) when (IsDamage(ex))
+            {
+                // A broken deflate stream, BSON the driver cannot read, a manifest with missing parts: the file is damaged.
+                throw new ArchiveException("The archive is damaged: " + ex.Message, ex);
+            }
+        }
+
+        private static bool IsDamage(Exception ex) =>
+            ex is InvalidDataException or BsonException or FormatException or ArgumentException or NullReferenceException
+                or InvalidOperationException or EndOfStreamException or OverflowException or JsonException;
+
+        private static ArchiveManifest VerifyCore(Stream seekable, CancellationToken ct)
         {
             using ZipArchive zip = OpenForRead(seekable);
             ArchiveManifest manifest = ReadManifest(zip);
@@ -247,6 +264,8 @@ namespace AscNet.Common.Database.Transfer
             }
             if (manifest is null || manifest.Format != FormatName)
                 throw new ArchiveException("The file is not a database archive.");
+            if (manifest.Collections is null || manifest.Collections.Any(c => c is null))
+                throw new ArchiveException("The archive manifest is invalid.");
             if (manifest.Version > FormatVersion)
                 throw new ArchiveException($"The archive was made by a newer version (format {manifest.Version}); update this server first.");
             if (manifest.Collections.Count > MaxCollections)
@@ -255,10 +274,15 @@ namespace AscNet.Common.Database.Transfer
             long total = 0;
             foreach (ArchiveCollection collection in manifest.Collections)
             {
-                if (!IsTransferable(collection.Name) || !seen.Add(collection.Name))
+                if (collection.Name is null || !IsTransferable(collection.Name) || !seen.Add(collection.Name))
                     throw new ArchiveException($"The archive names an invalid collection '{collection.Name}'.");
-                if (collection.Count < 0 || collection.Bytes < 0 || collection.Sha256.Length != 64)
+                if (collection.Count < 0 || collection.Bytes < 0 || collection.Sha256 is null || !Sha256Hex.IsMatch(collection.Sha256))
                     throw new ArchiveException($"The archive manifest is invalid for '{collection.Name}'.");
+                collection.Indexes ??= new();
+                if (collection.Indexes.Count > 64)
+                    throw new ArchiveException($"Collection '{collection.Name}' has too many indexes.");
+                foreach (string spec in collection.Indexes)
+                    _ = SafeIndex(collection.Name, spec);
                 total += collection.Bytes;
                 if (total > MaxTotalBytes)
                     throw new ArchiveException("The archive is too large.");
@@ -321,7 +345,7 @@ namespace AscNet.Common.Database.Transfer
         /// staged and swapped in. Collections that are not in the archive are dropped, except local tooling ones.
         /// </summary>
         public static async Task<ImportResult> ImportAsync(IMongoDatabase db, string archivePath, string? backupDirectory,
-            CancellationToken ct = default)
+            CancellationToken ct = default, Action? onSwap = null)
         {
             ArchiveManifest manifest = Verify(archivePath, ct);
             string? backupPath = null;
@@ -343,6 +367,8 @@ namespace AscNet.Common.Database.Transfer
             }
 
             List<string> dropped = new();
+            // From here the live collections change (and are put back on failure): the caller's caches are stale either way.
+            onSwap?.Invoke();
             try
             {
                 // Past this point a failure leaves a mix of old and new collections: put the backup back.
@@ -402,17 +428,61 @@ namespace AscNet.Common.Database.Transfer
             await FlushAsync();
             foreach (string spec in collection.Indexes)
             {
-                BsonDocument index = BsonDocument.Parse(spec);
-                if (!index.TryGetValue("key", out BsonValue key) || !key.IsBsonDocument)
-                    throw new ArchiveException($"Collection '{collection.Name}' has an invalid index.");
-                index.Remove("ns");
-                index.Remove("v");
+                BsonDocument index = SafeIndex(collection.Name, spec);
                 await db.RunCommandAsync<BsonDocument>(new BsonDocument
                 {
                     { "createIndexes", staging },
                     { "indexes", new BsonArray { index } },
                 }, cancellationToken: ct);
             }
+        }
+
+        private static readonly Regex Sha256Hex = new(@"^[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
+
+        /// <summary>Index options an archive may carry; anything else (a TTL that deletes documents, storage settings) is dropped.</summary>
+        private static readonly IReadOnlySet<string> IndexOptions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "key", "name", "unique", "sparse", "partialFilterExpression", "weights", "default_language", "language_override",
+        };
+
+        private static readonly IReadOnlySet<string> IndexKinds = new HashSet<string>(StringComparer.Ordinal) { "hashed", "text", "2dsphere", "2d" };
+
+        /// <summary>
+        /// The index as it will be created: only <see cref="IndexOptions"/> are kept, and the key must be a plain index
+        /// specification. A file could otherwise add, say, a TTL index that empties a collection after the import.
+        /// </summary>
+        internal static BsonDocument SafeIndex(string collection, string spec)
+        {
+            BsonDocument parsed;
+            try
+            {
+                parsed = BsonDocument.Parse(spec);
+            }
+            catch (Exception ex) when (ex is FormatException or BsonException or ArgumentException)
+            {
+                throw new ArchiveException($"Collection '{collection}' has an invalid index.", ex);
+            }
+            if (!parsed.TryGetValue("key", out BsonValue key) || key is not BsonDocument keys || keys.ElementCount is 0 or > 32
+                || keys.Any(k => !(k.Value.IsNumeric && Math.Abs(k.Value.ToDouble()) == 1) && !(k.Value.IsString && IndexKinds.Contains(k.Value.AsString))))
+                throw new ArchiveException($"Collection '{collection}' has an invalid index.");
+            BsonDocument index = new();
+            foreach (BsonElement element in parsed)
+            {
+                if (!IndexOptions.Contains(element.Name))
+                    continue;
+                bool ok = element.Name switch
+                {
+                    "key" => true,
+                    "name" or "default_language" or "language_override" => element.Value.IsString && element.Value.AsString.Length is > 0 and <= 128,
+                    "unique" or "sparse" => element.Value.IsBoolean,
+                    "partialFilterExpression" or "weights" => element.Value.IsBsonDocument,
+                    _ => false,
+                };
+                if (!ok)
+                    throw new ArchiveException($"Collection '{collection}' has an invalid index option '{element.Name}'.");
+                index.Add(element);
+            }
+            return index;
         }
 
         private static async Task DropStagingAsync(IMongoDatabase db, CancellationToken ct)

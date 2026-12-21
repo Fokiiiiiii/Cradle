@@ -430,6 +430,10 @@ public final class MainActivity extends Activity {
     /** The user tried to turn the custom server on without a usable address: the hint shows even for an empty field. */
     private boolean addressInsist;
     private String notice;
+    /** A home-screen shortcut still to run ({@link LauncherShortcuts}), and how often it has waited for the server. */
+    private String shortcut;
+    private int shortcutTries;
+    private final Runnable shortcutRun = this::runShortcut;
     private ModSelection pendingModSelection;
     private boolean modBusy;
     /** Whether Shizuku's service answers rish: null until checked. */
@@ -705,7 +709,7 @@ public final class MainActivity extends Activity {
             updatePhase = Phase.INSTALLING;
             if (runtimeFlow == null) runtimeFlow = LogFlow.start("runtime-update", "resumed: an update was already running when this screen started");
             updateStartedAt = SystemClock.elapsedRealtime() - Math.max(0, RuntimeUpdate.TIMEOUT_MS - (expires - System.currentTimeMillis()));
-            updateDetail = getString(R.string.updating_runtime_to, currentVersion());
+            updateDetail = getString(R.string.updating_runtime_to);
             updateStepLabel = null;
             ui.postDelayed(updateProgressPoll, 500);
         } else if (updatePhase == Phase.INSTALLING) {
@@ -742,6 +746,7 @@ public final class MainActivity extends Activity {
             + (expires > 0 ? seconds(expires - System.currentTimeMillis()) : "none") + " taskRoot=" + isTaskRoot() + heapNow());
         // A restored activity gets its original launch intent back: the alert was already handled the first time.
         if (savedInstanceState == null) openMainIfFromAlert(getIntent(), "onCreate");
+        if (savedInstanceState == null) shortcut = LauncherShortcuts.take(getIntent());
         // The state only: onStart, which always comes next, builds the screen, so it is not built twice before it shows.
         readAvailableUpdate();
         updateWizardState();
@@ -1199,8 +1204,7 @@ public final class MainActivity extends Activity {
             () -> go(Screen.ACCOUNT)));
         content.addView(w.divider());
         // The database tool needs this phone's server up and answering; until then the row says what to do.
-        boolean dbTool = !customServer() && runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null
-            && servicesReady() && !busy;
+        boolean dbTool = dbToolReady();
         LinearLayout data = w.row(getString(R.string.dbtool_title), dbTool ? null : getString(R.string.dbtool_needs_server), pal.sub,
             w.chevronBox(), !dbTool ? null : () -> DbToolAccess.open(this, runtimeState.databasePassword, DB_TOOL_REQUEST, () -> {
                 errorText = getString(R.string.dbtool_unavailable);
@@ -1614,7 +1618,7 @@ public final class MainActivity extends Activity {
         if (runtimeMetadataChecking || updatePhase != Phase.IDLE) return getString(R.string.checking_server);
         if (updateChecking) return getString(R.string.progress_check);
         if (availableTag != null) return getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), currentVersion());
-        if (runtimeOutdated()) return getString(R.string.update_server, currentVersion());
+        if (runtimeOutdated()) return getString(R.string.update_server);
         if (updateCheckFailed) return getString(R.string.update_check_failed);
         return getString(updateChecked ? R.string.up_to_date : R.string.update_unchecked);
     }
@@ -1656,7 +1660,7 @@ public final class MainActivity extends Activity {
         action.setEnabled(canRequestRuntimeUpdate());
         UpdateChecker.ServerBuild build = cachedServerBuild();
         String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
-        return w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null);
+        return w.row(getString(R.string.update_server), revision, pal.sub, action, null);
     }
 
     /** Whether the server update can start now; a MOD change builds with the server's files, so it waits for its answer. */
@@ -1688,7 +1692,7 @@ public final class MainActivity extends Activity {
             case UPDATING_SERVER: status = getString(R.string.st_updating); break;
             case CHECKING: status = getString(runtimeMetadataChecking ? R.string.checking_server : R.string.progress_check); break;
             case APP_AVAILABLE: status = getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), appVersion); break;
-            case SERVER_AVAILABLE: status = getString(R.string.update_server, appVersion); break;
+            case SERVER_AVAILABLE: status = getString(R.string.update_server); break;
             case CHECK_FAILED: status = getString(R.string.update_check_failed); break;
             case UP_TO_DATE: status = getString(R.string.up_to_date); break;
             default: status = getString(R.string.update_unchecked);
@@ -6221,7 +6225,7 @@ public final class MainActivity extends Activity {
         // An install writes server files again, so "deleted" from the uninstall screen no longer holds.
         getSharedPreferences("setup", MODE_PRIVATE).edit().remove("serverDataDeleted").apply();
         LogFlow.step(runtimeFlow, "update-runtime.sh prepared (" + arguments.length + " arguments); dispatching");
-        updateDetail = getString(R.string.updating_runtime_to, currentVersion());
+        updateDetail = getString(R.string.updating_runtime_to);
         updateStepLabel = null;
         updateStartedAt = SystemClock.elapsedRealtime();
         logFolderReadable = false;
@@ -7304,6 +7308,50 @@ public final class MainActivity extends Activity {
         LauncherLog.event("life", "onNewIntent " + describeIntent(intent) + " screen=" + screen);
         setIntent(intent);
         if (openMainIfFromAlert(intent, "onNewIntent")) render();
+        shortcut = LauncherShortcuts.take(intent);
+        shortcutTries = 0;
+        runShortcut();
+    }
+
+    /**
+     * A home-screen shortcut (long-press on the app icon): the log export, or the database tool once this phone's server
+     * answers. It waits a few seconds for the service check after a cold start; if the server is still not up, the main
+     * screen says so, as its database row does.
+     */
+    private void runShortcut() {
+        ui.removeCallbacks(shortcutRun);
+        String kind = shortcut;
+        if (kind == null || !visible) return;
+        if (LauncherShortcuts.LOGS.equals(kind)) {
+            shortcut = null;
+            LauncherLog.event("nav", "home-screen shortcut: log export");
+            if (screen != Screen.EXPORT) go(Screen.EXPORT);
+            return;
+        }
+        if (dbToolReady()) {
+            shortcut = null;
+            LauncherLog.event("nav", "home-screen shortcut: database tool");
+            DbToolAccess.open(this, runtimeState.databasePassword, DB_TOOL_REQUEST, () -> {
+                errorText = getString(R.string.dbtool_unavailable);
+                render();
+            });
+            return;
+        }
+        if (++shortcutTries < LauncherShortcuts.WAIT_TRIES) {
+            ui.postDelayed(shortcutRun, LauncherShortcuts.WAIT_STEP_MS);
+            return;
+        }
+        shortcut = null;
+        LauncherLog.event("nav", "home-screen shortcut: database tool, but the server is not up; main screen");
+        backStack.clear();
+        screen = Screen.MAIN;
+        notice = getString(R.string.dbtool_needs_server);
+        render();
+    }
+
+    private boolean dbToolReady() {
+        return !customServer() && runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null
+            && servicesReady() && startDeadline == 0 && updatePhase == Phase.IDLE;
     }
 
     /**
@@ -8589,6 +8637,8 @@ public final class MainActivity extends Activity {
             shizukuRecheck = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) checkShizuku();
         }
+        shortcutTries = 0;
+        runShortcut();
     }
 
     @Override

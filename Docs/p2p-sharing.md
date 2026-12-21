@@ -48,19 +48,25 @@ Text form: `cradle-pair:v1:` + base64url (no padding) of this record, all intege
 | expires | 8 | Unix seconds; default now + 5 min, at most 10 min ahead |
 | port | 2 | non-zero |
 | address count | 1 | 1–8 |
-| addresses | 1 + 4/16 each | length byte (4 or 16) + IPv4/IPv6 bytes |
+| addresses | 1 + 4/16 each | length byte (4 or 16) + IPv4/IPv6 bytes; local network only (see below) |
 | secret | 32 | random, single use |
 | key fingerprint | 32 | SHA-256 of the receiver's uncompressed P-256 public key (65 bytes) |
 | platform | 1 + ≤16 | UTF-8, e.g. `windows`, `android` |
-| device name | 1 + ≤64 | UTF-8, no control characters |
+| device name | 1 + ≤64 | UTF-8, no control, format (e.g. U+202E), separator or private-use characters |
 
 A typical code is about 130–200 characters (one to three addresses), which fits a QR code that phones read easily. Parsing is strict: wrong prefix,
 bad or non-canonical base64url, wrong lengths, extra bytes, unknown version, zero addresses, an expired code, or a code
 that claims to be valid for more than 10 minutes (clock skew or forgery) are refused with a plain message.
 
+Addresses must be private, link-local or loopback (10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, fc00::/7,
+fe80::/10, ::1; IPv4-mapped forms count as IPv4). A code naming any other address is refused, so scanning a crafted
+QR can never send the save to a host on the internet.
+
 The code is a secret while it is valid. Anyone who photographs the screen within those 5 minutes and reaches the
 network could pair instead of the intended phone; the receiving screen shows the connecting device's name and asks for
-confirmation before importing, and the code works only once.
+confirmation before importing, and the code works only once. It is used up only by a connection that completed the
+handshake (proved it has the secret); a device that merely connects first, such as a port scan, fails the handshake
+and the real device can still pair.
 
 ## Handshake
 
@@ -113,16 +119,20 @@ plaintext = type (1) | payload (≤ 64 KiB)
 
 `ArchiveTransfer.SendAsync` / `ReceiveAsync`:
 
-1. `Header` — JSON `{ bytes, sha256, manifest }`, where `manifest` is the archive's own manifest (collections, counts,
-   per-collection hashes). The receiver refuses if `bytes` is over its limit or if the user declines (`accept`
-   callback), before any data is written.
-2. `Chunk` × n — 64 KiB each, written to a temporary `.part` file while hashing.
-3. `End`.
-4. The receiver checks: byte count, SHA-256 (constant-time compare), `DatabaseArchive.Verify` (zip structure,
-   per-collection hashes, BSON), and that the verified manifest matches the announced one. Then it renames the file
+1. `Header` — JSON `{ bytes, sha256, manifest, sender }`, where `manifest` is the archive's own manifest (collections,
+   counts, per-collection hashes) and `sender` the sending device's name (same rules as a pairing-code name). The
+   receiver refuses a malformed header (missing hash or manifest), one over its size limit, or one the user declines
+   (`accept` callback). Otherwise it answers `Ack { ok: true, message: "ready" }`.
+2. The sender waits up to 5 minutes for that answer and sends nothing of the save before it.
+3. `Chunk` × n — 64 KiB each (never empty), written to a temporary `.part` file while hashing.
+4. `End`.
+5. The receiver checks: byte count, SHA-256 (constant-time compare), `DatabaseArchive.Verify` (zip structure,
+   per-collection hashes, BSON), and that the verified manifest matches the announced one in every field the user was
+   shown (format, version, platform, database, reason, creation time, collections). Then it renames the file
    and sends `Ack { ok: true }`. On any failure it sends `Ack { ok: false, message }` and deletes the partial file.
 
-Each step has a 60-second idle timeout. Importing is not part of the transfer: the caller shows the confirmation
+Each step has a 60-second idle timeout. A cancelled send or receive marks the channel broken, since a record may be
+half written or read. Importing is not part of the transfer: the caller shows the confirmation
 screen and calls `DatabaseArchive.ImportAsync`, which backs up first.
 
 ## Sharing modes
@@ -155,7 +165,8 @@ Copy one player's data (by `uid`) into another save without touching other accou
 | Threat | Handling |
 | --- | --- |
 | Someone on the same Wi-Fi watches traffic | AES-256-GCM with keys from fresh ECDH; nothing readable |
-| Someone on the network connects first | Cannot finish the handshake without the QR secret; code is single use |
+| Someone on the network connects first | Cannot finish the handshake without the QR secret; the code is spent only by a completed handshake |
+| A crafted QR pointing elsewhere | Only local-network addresses are accepted |
 | Another device impersonates the receiver | Fingerprint in the QR must match the receiver's key |
 | Tampering, replay, reordering of records | Authenticated encryption with expected counters; transfer stops |
 | Corrupted or truncated archive | Size, SHA-256 and archive verification before anything is kept |

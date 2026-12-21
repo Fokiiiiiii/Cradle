@@ -16,7 +16,10 @@
     return cache.get(uid);
   }
   const extras = new Map(); // uid -> { mails, stages } promises, loaded for the hub's counts
-  function forget(uid) { cache.delete(uid); extras.delete(uid); }
+  // Other screens keep their own copies (more, cosmetics, modes, All data); they drop them with the player's.
+  const forgetHooks = [];
+  A.onForget = fn => { forgetHooks.push(fn); };
+  function forget(uid) { cache.delete(uid); extras.delete(uid); forgetHooks.forEach(fn => fn(uid)); }
 
   /** Posts a change for the player, reloads their data and redraws the screen in place. */
   async function write(uid, path, body, button, message) {
@@ -40,24 +43,32 @@
 
   // ---- the player list ----
   let allPlayers = null;
+  const PLAYER_PAGE = 100;
   A.route('/players', async (_, seq) => {
     const search = A.searchField(t('findPlayer'), q => draw(q));
     const holder = el('div', {}, skeleton(5));
     A.screen(seq, { title: t('nav.players'), subtitle: A.status() ? A.status().database : null, nav: 'players',
       body: [el('div', { class: 'searchbar' }, search.node), holder] });
+    let limit = PLAYER_PAGE;
+    let lastQuery = '';
     allPlayers = (await api('GET', '/players')).items;
-    draw('');
+    draw(search.input.value.trim());
     function draw(q) {
+      if (!allPlayers) return; // typed before the list arrived; drawn once it does
+      if (q !== lastQuery) { lastQuery = q; limit = PLAYER_PAGE; }
       const shown = allPlayers.filter(p => !q || String(p.uid).includes(q) || (p.name || '').toLowerCase().includes(q.toLowerCase())
         || (p.username || '').toLowerCase().includes(q.toLowerCase()));
       if (!allPlayers.length) { holder.fill(empty(t('noPlayersTitle'), t('noPlayersText'))); return; }
       if (!shown.length) { holder.fill(empty(t('noMatch'), t('noMatchText'))); return; }
-      holder.fill(list(shown.map(p => row({
+      // thousands of players would make a page the phone cannot scroll: show a page, then more on request
+      const more = shown.length > limit ? el('button', { class: 'more', type: 'button', onclick: () => { limit += PLAYER_PAGE; draw(q); } },
+        t('showMore', fmt(shown.length - limit))) : null;
+      holder.fill(list(shown.slice(0, limit).map(p => row({
         title: p.name || t('notInGame'), cls: p.name ? '' : 'dim',
         meta: [`UID ${p.uid}`, p.username ? t('accountName', p.username) : null, p.lastLogin ? t('lastLogin', unixTime(p.lastLogin)) : null].filter(Boolean).join(' · '),
         end: p.level != null ? el('span', { class: 'value' }, `Lv ${p.level}`) : null, chevron: true,
         onclick: () => A.go(`/p/${p.uid}`),
-      }))));
+      }))), more);
     }
   });
 
@@ -117,7 +128,8 @@
     A.screen(seq, {
       title: pr.name || t('notInGame'), subtitle: `UID ${pr.uid}`, back: '/players',
       actions: A.hubActions ? A.hubActions(uid, p) : null,
-      menu: [{ icon: 'database', label: t('rawData'), run: () => A.go('/settings/raw/players/' + encodeURIComponent(JSON.stringify({ 'player_data._id': Number(uid) }))) }],
+      menu: [...(A.hubMenu ? A.hubMenu(uid, p) : []),
+        { icon: 'database', label: t('rawData'), run: () => A.go('/settings/raw/players/' + encodeURIComponent(JSON.stringify({ 'player_data._id': Number(uid) }))) }],
       body: [
         el('div', { class: 'hero' },
           el('div', { class: 'facts' },
@@ -175,12 +187,15 @@
 
   // ---- items ----
   const LIMIT = 80;
+  const itemsView = new Map(); // uid -> { limit, query }
   A.route('/p/:uid/items', async ({ uid }, seq) => {
     A.screen(seq, { title: t('items'), back: `/p/${uid}`, body: skeleton(8) });
     const p = await player(uid);
-    let shownLimit = LIMIT;
+    // how far the list was opened survives redrawing after a save
+    if (!itemsView.has(uid)) itemsView.set(uid, { limit: LIMIT, query: '' });
+    const v = itemsView.get(uid);
     let query = '';
-    const search = A.searchField(t('filterOwned'), q => { query = q; shownLimit = LIMIT; draw(); });
+    const search = A.searchField(t('filterOwned'), q => { if (q !== v.query) { v.query = q; v.limit = LIMIT; } query = q; draw(); });
     const holder = el('div');
     function draw() {
       const items = p.items.filter(x => A.matches(query, x));
@@ -188,11 +203,11 @@
       if (!items.length) { holder.fill(query ? empty(t('noMatch'), t('noOwnedMatch')) : empty(t('noItemsTitle'), t('noItemsText'))); return; }
       holder.fill(
         el('h2', { class: 'label' }, t('ownedCount', fmt(items.length))),
-        list(items.slice(0, shownLimit).map(x => row({
+        list(items.slice(0, v.limit).map(x => row({
           title: x.name, meta: `ID ${x.id} · ${t('limitIs', fmt(x.max))}`, end: el('span', { class: 'value' }, fmt(x.count)),
           onclick: () => countSheet(uid, x, { removable: true }),
         }))),
-        items.length > shownLimit ? el('button', { class: 'more', type: 'button', onclick: () => { shownLimit += 200; draw(); } }, t('showMore', fmt(items.length - shownLimit))) : null);
+        items.length > v.limit ? el('button', { class: 'more', type: 'button', onclick: () => { v.limit += 200; draw(); } }, t('showMore', fmt(items.length - v.limit))) : null);
     }
     draw();
     A.screen(seq, {
@@ -234,6 +249,7 @@
     function draw() {
       if (!query) {
         holder.fill(el('p', { class: 'note' }, t('addHelp')),
+          A.itemSets ? A.itemSets.section(setsCtx) : null,
           section(t('quickPicks'), list(p.currencies.map(c => resultRow(cat.byId.get(c.id) || { id: c.id, name: c.name, max: c.max })))));
         return;
       }
@@ -243,6 +259,14 @@
           found.length > 60 ? el('p', { class: 'note' }, t('narrowDown')) : null]
         : empty(t('noMatch'), t('noItemMatch')));
     }
+    // Saved item sets (handy.js): added at once, or moved to the list to change their counts first.
+    const setsCtx = {
+      cat, give: (entries, button) => give(entries, button),
+      enqueue: entries => {
+        for (const e of entries) queue.set(e.entry.id, { entry: e.entry, count: e.entry.coating ? 1 : Math.max(1, Math.min(e.count, e.entry.max || e.count)) });
+        draw(); updateBar();
+      },
+    };
     function updateBar() {
       const n = queue.size;
       barInfo.fill(t('queueCount', n));
@@ -280,7 +304,10 @@
       const fill = () => body.fill(list([...queue.values()].map(q => row({ title: A.nameOf(q.entry), meta: `ID ${q.entry.id}`,
         end: el('span', { class: 'value' }, '×' + fmt(q.count)), onclick: async () => { await s.close(); pickSheet(q.entry); } }))));
       fill();
-      const s = sheet({ title: t('queueTitle'), sub: t('queueCount', queue.size), body, footer: [clear, give2] });
+      const keep = A.itemSets ? el('div', { class: 'form' }, el('div', { class: 'chips' }, el('button', { class: 'chip', type: 'button', onclick: async () => {
+        await s.close(); if (await A.itemSets.saveAsSet([...queue.values()])) draw();
+      } }, icon('save'), A.itemSets.saveLabel()))) : null;
+      const s = sheet({ title: t('queueTitle'), sub: t('queueCount', queue.size), body: [body, keep], footer: [clear, give2] });
       clear.addEventListener('click', async () => { queue.clear(); await s.close(); draw(); updateBar(); });
       give2.addEventListener('click', async () => { if (await give([...queue.values()], give2)) s.close(); });
     }
@@ -392,6 +419,7 @@
     const p = await player(uid);
     const cat = await A.catalog(kind);
     const ownedChars = new Set(p.characters.map(c => c.id));
+    const adding = new Set();
     const holder = el('div');
     const search = A.searchField(t(kind === 'character' ? 'searchCharacters' : 'searchEquips'), q => draw(q), { autofocus: true });
     function draw(q) {
@@ -400,10 +428,16 @@
         const have = kind === 'character' && ownedChars.has(x.id);
         return row({ title: A.nameOf(x), meta: `ID ${x.id}${x.quality ? ' · ★' + x.quality : ''}`, cls: have ? 'dim' : '',
           end: have ? el('span', { class: 'tag' }, t('owned')) : el('span', { class: 'chev' }, icon('plus')),
-          onclick: have ? null : async () => {
-            const done = await write(uid, kind === 'character' ? '/player/character' : '/player/equip', { id: x.id }, null,
-              t('addedOne', x.name));
-            if (done !== undefined && kind === 'character') { ownedChars.add(x.id); draw(search.input.value.trim()); }
+          onclick: have ? null : async ev => {
+            // a second tap while the first is on its way would add a second copy
+            const button = ev.currentTarget;
+            if (adding.has(x.id)) return;
+            adding.add(x.id);
+            try {
+              const done = await write(uid, kind === 'character' ? '/player/character' : '/player/equip', { id: x.id }, button,
+                t('addedOne', x.name));
+              if (done !== undefined && kind === 'character') { ownedChars.add(x.id); draw(search.input.value.trim()); }
+            } finally { adding.delete(x.id); }
           } });
       })), found.length > 80 ? el('p', { class: 'note' }, t('narrowDown')) : null);
     }
@@ -419,7 +453,9 @@
   function equipSheet(uid, x) {
     const st = A.stepper(x.level, { min: 1, max: x.maxLevel, label: t('level') });
     const steps = x.breakthroughs.length ? x.breakthroughs : [x.breakthrough];
-    const bt = A.chips(steps.map(v => ({ value: v, label: String(v) })), x.breakthrough, () => {}, t('breakthrough'));
+    const limitText = el('small', {}, t('limitIs', x.maxLevel));
+    const link = A.linkLevelCap(steps, x.levelCaps, st, limitText, x.level);
+    const bt = A.chips(steps.map(v => ({ value: v, label: String(v) })), x.breakthrough, link.onBreakthrough, t('breakthrough'));
     const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
     const max = el('button', { class: 'btn', type: 'button' }, icon('bolt'), t('maxOne'));
     const remove = x.characterId === 0 ? el('button', { class: 'btn text danger', type: 'button' }, icon('trash'), t('removeEquip')) : null;
@@ -427,14 +463,15 @@
       title: x.name, sub: `ID ${x.templateId} · #${x.id}`,
       body: el('div', { class: 'form' },
         x.wearer ? el('div', { class: 'meta' }, t('wornBy', x.wearer)) : null,
-        el('label', { class: 'field' }, el('span', {}, t('level')), st.node, el('small', {}, t('limitIs', x.maxLevel))),
+        el('label', { class: 'field' }, el('span', {}, t('level')), st.node, limitText),
         el('div', { class: 'field' }, el('span', {}, t('breakthrough')), bt.node),
         remove ? el('div', {}, remove) : el('p', { class: 'meta' }, t('wornCannotRemove'))),
       footer: [max, save],
     });
     save.addEventListener('click', async () => {
       const body = { equipId: x.id };
-      if (st.read() !== x.level) body.level = st.read();
+      const level = link.levelToSend();
+      if (level !== undefined) body.level = level;
       if (bt.get() !== x.breakthrough) body.breakthrough = bt.get();
       if (Object.keys(body).length === 1) { await s.close(); return; }
       if (await write(uid, '/player/equip/set', body, save) !== undefined) s.close();
@@ -465,6 +502,7 @@
       return body;
     };
     const refresh = () => { save.disabled = !Object.keys(changes()).length; };
+    A.guard(() => Object.keys(changes()).length > 0); // leaving with typed changes asks first
     [name, sign, level.input, honor.input].forEach(i => i.addEventListener('input', refresh));
     save.addEventListener('click', () => { const body = changes(); if (Object.keys(body).length) write(uid, '/player/profile', body, save); });
     A.screen(seq, {
@@ -488,7 +526,7 @@
   A.playerSheets = { countSheet, charSheet, equipSheet };
   A.player = player;
   A.forgetPlayer = forget;
-  A.forgetAllPlayers = () => { cache.clear(); extras.clear(); };
+  A.forgetAllPlayers = () => { cache.clear(); extras.clear(); allPlayers = null; forgetHooks.forEach(fn => fn(null)); };
   A.writePlayer = write;
   A.charSheet = charSheet;
   A.outcome = outcome;

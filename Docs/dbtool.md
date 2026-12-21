@@ -11,7 +11,7 @@ A zip file:
   (`android`, `windows`, `macos`, `linux`), `reason`, and per collection its `count`, `bytes`, `sha256` and secondary
   index specifications (canonical Extended JSON).
 
-`system.*`, the staging prefix `__import_` and this machine's tooling collections (`dbtool_access`, `dbtool_history`)
+`system.*`, the staging prefix `__import_` and this machine's tooling collections (`dbtool_access`, `dbtool_history`, `dbtool_presets`)
 are never exported or replaced. Two exports of the same data have the same hashes.
 
 ## Import
@@ -22,10 +22,15 @@ are never exported or replaced. Two exports of the same data have the same hashe
    BSON. A newer format version is refused.
 2. Exports the current database to the backup folder (`before-import`). The newest 20 automatic backups are kept;
    manual ones stay until deleted.
-3. Loads every collection into `__import_<name>`, with its indexes. Any failure drops the staging collections and leaves
-   the database as it was.
+3. Loads every collection into `__import_<name>`, with its indexes. Only plain index options are taken from the file
+   (`key`, `name`, `unique`, `sparse`, `partialFilterExpression`, text `weights`/languages); anything else, such as a TTL
+   that would delete documents after the import, is dropped. Any failure drops the staging collections and leaves the
+   database as it was.
 4. Renames each staging collection over its target and drops collections the archive does not have. A failure here
    imports the backup back.
+
+A damaged file (broken zip or deflate data, unreadable BSON, a manifest with missing parts) is always refused as
+`invalid-archive` (400). Backups and uploads are created mode 600 on Unix, since they hold every player's save.
 
 The backup folder is `<tool dir>/db-backups`. The tool dir is `ASCNET_DB_TOOL_DIR` (Android sets it to
 `~/.local/share/infinite-loop/dbtool` in the guest, beside the database; the PC launcher sets it to
@@ -64,13 +69,29 @@ No CORS headers are sent, and the page has a strict Content-Security-Policy.
 
 Writes:
 
+- run one at a time (a single server-side lock), so two requests never interleave their read and save, and nothing
+  edits while an import or restore replaces the database;
 - run only while no game session is connected; the game's listener refuses connections for the length of the write
-  (`DbMaintenance`), since a live session would save its in-memory copy over the change;
+  (`DbMaintenance`), since a live session would save its in-memory copy over the change. The listener adds a session
+  first and then checks, so a connection that arrives as a write starts is either seen by the write or removed;
 - keep each number's BSON type (an Int64 edited from 5 to 6 stays Int64), and cannot change `_id`;
 - are journaled in `dbtool_history` (newest 500) and can be undone; an undo is refused if the document changed again.
+  Everything one request journals shares a `group`: undoing any of its entries undoes them all together, or none of
+  them (`changed-since`), so documents changed by one action never disagree. An undo of an undo redoes the action.
+  Entries from before an import or restore are marked `foreign` and refused (`before-import`).
+
+The raw document editor (`/api/doc`) sends the document's version with the load and must send it back with the save
+(`changed-since` if it changed, for example because a game was played in between). A save the server's model could not
+load is refused (`not-loadable`). An account's `password` and `token` are never shown and cannot be set
+(`secret-field`); a save keeps the stored ones.
+
+Export and manual backup also wait for no game session and hold the game closed while they read, so every collection
+comes from the same moment (`game-online` otherwise). Uploads may be up to 4 GiB (Kestrel's own ~28.6 MB body limit is
+lifted for `/api/import`); a larger one is `too-large` (413).
 
 After an import or restore through the editor the game stays closed until the server restarts, because the running
-server's caches no longer match the database.
+server's caches no longer match the database. A failure before any collection changed (a damaged file, a staging
+error) does not need the restart.
 
 ### Page layout
 
@@ -285,11 +306,73 @@ saved state without login reconciliation, so opening a screen saves nothing.
 | `POST /api/player/ppc/intensive/boss` `{id}`, `.../weakness` `{id}`, `.../reset` | Intensive Battle selection | `/ppc intensive boss/weakness/reset` |
 | `POST /api/player/forge/remove` `{code}` or `{all: true}` | Removes Arena Forge personal bests | — |
 
-Writes answer `{changed, documents, message}`; `message` is the command's own report, if it gave one. Every other mode
-the player document has a field for (Border Pact, Norman Revival Plan, Clash Reflection, the Theatre modes, Chapter 13
+Writes answer `{changed, documents, message}`; `message` is the command's own report, if it gave one. Border Pact,
+Norman Revival Plan, Clash Reflection, Overclock Simulation and Boss Inshot have their own screens (next section). Every
+other mode the player document has a field for (the Theatre modes, Chapter 13
 exploration, Dreamhouse Tycoon and the other events) is listed with whether it is stored, and opens "All data" at that
 field; mode documents kept in other collections (Big World, rankings) are listed the same way. Their rules (TRPG targets
 derived from stages, War Zone areas keeping separate bests, settlements and rewards) are server-owned and not replayed.
+
+### Border Pact, Norman, Clash Reflection, Overclock Simulation and Boss Inshot
+
+`modes.js`, `DbToolController.Modes.cs` and `AscNet.GameServer/Game/OfflineContentModes.cs` give these modes their own
+screens under `/p/:uid/content/awareness|norman|clash|overclock|inshot`. `content.js` lists them under "own screens"
+through `A.modeScreens` (mode key to sub-route), so the generic field row is no longer shown for them. Reads use
+`OfflinePlayerBuild.Read` and save nothing. Writes go through the write gate (game online / restart required), are
+journalled with one history group each, and wherever the game has a request for the step they run that request's own
+handler on the saved data (`OfflineRequests.Call`), so the game's checks and side effects apply unchanged.
+
+| Route | What it does | Refusals |
+|---|---|---|
+| `GET /api/player/modes?uid=` | Border Pact chapters (cleared, garrison, stage resets), Norman (period, endurance/power with caps, ore, groups and finished stages), Clash Reflection (period, run in progress, best times), Overclock Simulation (open activity, chapters, what each step allows), Boss Inshot (tutorial, bosses) | — |
+| `POST /api/player/awareness/clear` `{chapter}` or `{all: true}` | Marks a chapter (or every chapter) cleared, as `AwarenessModule.ClearAll` does | `bad-chapter` |
+| `POST /api/player/awareness/reset` `{chapter}` | Removes the chapter's challenge, chapter and team rows | `bad-chapter`, `unchanged` |
+| `POST /api/player/awareness/garrison` `{chapter, character}` | Garrison (0 removes it); game handler `AwarenessSetCharacterRequest` | `not-cleared`, `garrison-taken`, game code |
+| `POST /api/player/awareness/stage/reset` `{chapter, stage}` | Game handler `AwarenessResetStageRequest` | game code |
+| `POST /api/player/stronghold/set` `{field: endurance\|power, value}` | Up to the cap for the current period: initial value plus the per-level rows of `StrongholdEndurance` / `StrongholdElectricEnerge`, or the current value if higher | `mode-not-started`, `bad-field`, `bad-number` |
+| `POST /api/player/stronghold/reset` `{group, stage?}` | Game handlers `ResetStrongholdGroupRequest` / `ResetStrongholdStageRequest` | game code |
+| `POST /api/player/transfinite/end` | Ends the run in progress the way giving up in the game does (score paid by the game handler) | `no-run`, `mode-closed` |
+| `POST /api/player/transfinite/best/remove` `{group}` | Removes one best time | `unchanged` |
+| `POST /api/player/tower/step` `{chapter, step: rollback\|record reset}` | Game handlers for rollback and chapter record reset | `mode-closed`, `not-allowed`, `bad-field` |
+| `POST /api/player/inshot/teach` `{passed}` | Boss Inshot tutorial passed or not | `mode-not-started`, `unchanged` |
+
+Daily settlements, mining, rewards, rankings and score projections are not replayed. Boss Inshot scores and rankings stay
+in "All data" because the ranking projection is not rebuilt from them.
+
+Left in "All data" on purpose: Character Tower (its stage progress is stage records, edited on the Stages screen; the
+mode's own data is reward-claim receipts), Guild War personal data (only the list of popup actions already shown) and the
+Big World mainline (a separate world-state collection that no game handler edits safely).
+#### Story, theatre, event and minigame mode screens
+
+`events.js`, `DbToolController.Events.cs` and `AscNet.GameServer/Game/OfflineModes.cs` give 30 more modes a screen of their
+own (`#/p/<uid>/content/m/<mode>`); the mode list shows them under "own screens", and the rest keep the "All data" link.
+Each mode is a list of the fields of its saved state a player can sensibly change, with names from its tables:
+
+| Kind | Shown as | Write |
+|---|---|---|
+| `num` | a number with its range | `POST /api/player/mode/set {uid, mode, field, value}` |
+| `flag` | yes/no, tap to switch | same |
+| `ids` | "n / all", a checklist sheet (all/none, search) | same, `value` is the whole set; every id must be in the table |
+| `map`, `records` | a list screen; each entry opens a sheet (numbers, yes/no, id sets) | `POST /api/player/mode/entry {uid, mode, field, id, values}` or `{..., remove: true}`; a new entry's id must be in the table, and lists without a table can only be edited |
+| `count` | read only | — |
+
+`GET /api/player/mode?uid=&mode=` returns the fields with their values, ranges and table choices. `POST /api/player/mode/reset
+{uid, mode}` gives the mode the state of a player who never played; it is offered only for modes without run, receipt or
+reward-claim counters (Chapter 13 maze, Cerberus Game, Dreamscape Disequilibrium, Munchy Pixels, Time Trace, Course, Trial,
+Explore, Assign, Bfrt, Block puzzle, Whack-a-mole, Minesweeper, Dye Merge, 4.7 concert pre-heating, Rapid Pursuit), because
+restarting those counters would let later runs reuse claim keys the inventory already holds.
+
+What is covered: Theatre (best score, coins, cleared chapters), Theatre 3 (pass exp, cleared chapters, unlocked
+difficulties), Theatre 4 (pass exp, tech points, best score, techs), Theatre 5 (PvP results), Theatre 6 (stage and
+difficulty clear counts, which the game reads as unlock conditions), Bianca Theatre (best score, completions, exp,
+chapters, difficulties), Chapter 13 (endurance up to the game's maximum, memoirs; targets are shown but not changed,
+because the server derives them from cleared stages), the maze cards, shop and boss (damage, attempts, phase rewards),
+Cerberus Game (story points, which are saved apart from stage records, and existing stage records), Operation Guardians
+(action counters), Dreamhouse Tycoon (floor, event gold and items, which are activity state and not the bag), and the
+stage/score/claim records of the other events and minigames. Run state (current runs, fights, pending mutations, request
+receipts, seeds, boards) is never shown or written, so an edit cannot leave a run the server cannot resume. Lotto and
+Theatre 4/5 run data stay in "All data". Every write goes through the write gate, is journaled (`mode.set`, `mode.entry`,
+`mode.entryRemove`, `mode.reset` note kinds) and can be undone.
 
 ### Stages, account deletion and server settings
 
@@ -355,6 +438,60 @@ These stay in "All data", because the editor cannot set them correctly here:
 - Free research tickets: they are bag items, edited under Items.
 - Guild documents: they are shared by every member, so the screen shows only the player's own part.
 - Event and activity progress: it has its own screens.
+
+### Conveniences: one player's file, item sets, automatic backup, undo from the toast
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/player/export?uid=` | one player's file (`.ilplayer`, below); gated like a whole export (the game must be closed), allowed while a restart is pending |
+| `POST /dbtool/api/player/import?mode=new&username=` | the raw file as the body: load it as a new player (new uid and account; `username` optional, the file's by default) |
+| `POST /dbtool/api/player/import?mode=replace&target=` | load it in place of player `target`, who keeps their uid, account and sign-in |
+| `GET`/`POST`/`DELETE /dbtool/api/presets/items` | saved item sets: list; `{id?, name, items:[{id,count}]}` creates or (with `id`) replaces one; `?id=` deletes one |
+| `GET`/`POST /dbtool/api/backups/auto` | the automatic backup: `{settings:{enabled,hours,keep}, last, next, autoCount}`; post any of `enabled`, `hours` (1-720), `keep` (1-50) |
+| `POST /dbtool/api/history/undo` | also takes `{group}`: undoes the change group a write's answer named |
+
+**One player's file.** `PlayerArchive` (`AscNet.SDKServer/Controllers/`): a zip with `manifest.json` (`format`
+`cradle-player-archive`, `version` 1, the source `uid`, `username`, name, level, platform, time, and per collection its
+count and SHA-256) and `collections/<name>.bson` for every collection that holds the player's documents (`DataTree.Owned`:
+the account, player, inventory, characters, stages, mode documents keyed by uid). Sign-in tokens are not written.
+Leaderboard rows are left out: they belong to the boards of the install they were earned on, and a replaced player's
+rows stay as they are. Loading checks the whole file first (names, counts, checksums, exactly one account, at most one
+player, every document belongs to the file's uid; a damaged or foreign file is `invalid-archive`), then, under the
+archive lock and the write gate (game closed, no restart pending), rewrites it to the uid it lands on: fresh `_id`s,
+`_id` = uid where the collection keys by it, `{uid}:...` story keys, and every `uid`/`player_id`/`owner_id`-style field
+equal to the old uid. Links to other players of the old install (friends, requests, remarks, blocks, gifts, dorm visits,
+a mentor) are cleared, because those uids mean other people here. Every document must load as the server's model
+(`not-loadable`). A whole-database backup is taken first (`before-player-import`); a replace removes the target's
+documents and writes the file's, keeping the target's account document; everything is journaled as one change group, so
+History (or the toast) undoes the whole load. A new player gets a new random token and keeps the file's password;
+`username-taken` (409) when the name is used here. On Android the page calls `CradleHost.exportPlayer(uid)` /
+`CradleHost.importPlayer(mode, target, username)`; `DbToolActivity` picks the file with the system picker and streams
+it (`DbToolLink.playerImportUrl` builds the address), then reports the server's answer to `cradlePlayerResult(json)`.
+
+**Item sets.** Named lists of items and counts (1-200 items, names 1-32 characters, at most 100 sets) in
+`dbtool_presets`, which belongs to this install and is not exported or replaced. Saving or deleting a set is the tool's
+own data, so it works while the game is connected. Adding a set to a player is the ordinary
+`POST /dbtool/api/player/items/add` (gated, journaled, undoable). On the add-items screen: the sets above the
+currencies, a set's sheet (add it now, move it to the picks to change counts, rename, delete), and "Save as a set" in the
+picks sheet.
+
+**Automatic backup.** On by default: when the newest backup of any kind is older than `hours` (24), the server takes one
+(reason `auto`) and deletes automatic backups beyond the newest `keep` (5); manual and before-load backups are never
+pruned by it. It checks five seconds after start and then every 15 minutes, and skips a check (it tries again at the
+next) while a game session is connected, a restart is pending, or another write or archive job runs. The settings are
+`auto-backup.json` in the tool folder, so they belong to the install. Lowering `keep` prunes at once. The settings sheet
+is on the Backups tab and the Settings tab.
+
+**Undo from the toast.** Every write that the history journaled answers with `X-DbTool-Group: <change group>`. The
+page's success toast that follows such a write within a few seconds gets an Undo button, which posts
+`/history/undo {group}` (the same check as History: refused when something in the group changed again since).
+
+**Home-screen shortcuts (Android).** Long-pressing the app icon offers Data tool and Export logs
+(`res/xml/shortcuts.xml`, labels from the existing strings in all five languages). `LauncherShortcuts` accepts only those
+two names from the launch intent. Export logs opens the export screen. Data tool opens the editor once this phone's
+server answers, waiting up to eight seconds for the service check after a cold start; if the server is not up the main
+screen says so, as its Data tool row does. Starting or stopping the server is not offered as a shortcut: starting goes
+through Termux and the setup checks on the main screen.
 
 ### All data
 

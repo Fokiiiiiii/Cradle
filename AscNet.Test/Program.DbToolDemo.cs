@@ -1,3 +1,4 @@
+using AscNet.Common.Util;
 using AscNet.Common.Database;
 using AscNet.Common.MsgPack;
 using AscNet.GameServer.Game;
@@ -27,7 +28,9 @@ namespace AscNet.Test
             {
                 if (db.GetCollection<BsonDocument>("accounts").CountDocuments(new BsonDocument("uid", p.Uid)) > 0)
                     continue;
-                db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "uid", p.Uid }, { "username", p.Account } });
+                db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "uid", p.Uid }, { "username", p.Account },
+                    // As a real sign-up stores them: a password hash, and the sign-in token the player document carries.
+                    { "password", PasswordHasher.Hash("demo-" + p.Uid) }, { "token", $"draw-compat-{p.Uid}" } });
                 if (p.Name.Length == 0)
                     continue; // signed up, never entered the game
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

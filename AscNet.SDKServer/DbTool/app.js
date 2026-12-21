@@ -98,9 +98,18 @@
       throw new ApiError('network', t('errors.network'));
     }
     if (response.status === 403) { showLogin(); throw new ApiError('forbidden', t('errors.forbidden')); }
-    if (path.startsWith('/export') && response.ok) return response;
-    const data = await response.json().catch(() => ({ ok: false, error: 'network' }));
+    if ((path.startsWith('/export') || path.startsWith('/player/export')) && response.ok) return response;
+    // A write the server journaled names its change group; the toast that reports it can offer to undo it.
+    if (method !== 'GET') {
+      const group = response.ok && !path.startsWith('/history/undo') ? response.headers.get('X-DbTool-Group') : null;
+      lastWrite = group && /^[0-9a-f]{24}$/.test(group) ? { group, at: Date.now() } : null;
+    }
+    const data = await response.json().catch(() => ({ ok: false, error: response.status >= 500 ? 'server' : 'network' }));
     if (!data.ok) {
+      if (response.status >= 500 && (!data.error || data.error === 'network')) data.error = 'server';
+      // 'missing' means both "nothing changed" and "'x' is required"; the second has its own wording.
+      const required = data.error === 'missing' && /^'([^']+)' is required/.exec(data.message || '');
+      if (required) throw new ApiError('missing', t('errors.required') + required[1]);
       const known = T.errors[data.error];
       const detail = A_describe(data.detail) || data.message || '';
       const message = known ? (known.endsWith(': ') || known.endsWith('：') ? known + detail : known) : (detail || data.error);
@@ -110,6 +119,17 @@
   }
 
   // ---- feedback ----
+  // The change group of the write that just finished, for the undo button on its toast.
+  let lastWrite = null;
+  const UNDO_WINDOW_MS = 6000;
+  async function undoWrite(group) {
+    try {
+      await api('POST', '/history/undo', { group });
+      if (window.App.forgetAllPlayers) window.App.forgetAllPlayers();
+      toast(t('undone'));
+      render();
+    } catch (e) { fail(e); }
+  }
   // A modal sheet sits in the top layer, so the toast stack moves into the topmost open sheet.
   function placeToasts() {
     const box = $('#toasts');
@@ -119,6 +139,12 @@
   }
   function toast(message, opts = {}) {
     const box = placeToasts();
+    // A success toast right after a journaled write gets "Undo" for that write (once; the next toast does not).
+    if (!opts.bad && !opts.action && opts.undo !== false && lastWrite && Date.now() - lastWrite.at < UNDO_WINDOW_MS) {
+      const group = lastWrite.group;
+      opts = Object.assign({}, opts, { long: true, action: { label: t('undo'), run: () => undoWrite(group) } });
+    }
+    lastWrite = null;
     const node = el('div', { class: 'toast' + (opts.bad ? ' bad' : ''), role: opts.bad ? 'alert' : 'status' },
       el('span', { class: 'msg' }, message),
       opts.action ? el('button', { type: 'button', onclick: () => { node.remove(); opts.action.run(); } }, opts.action.label) : null,
@@ -149,7 +175,8 @@
     const entry = { dialog, onClose, closing: null };
     const close = () => {
       if (!dialog.open) return Promise.resolve();
-      if (!entry.closing) entry.closing = new Promise(resolve => { entry.resolve = resolve; history.back(); });
+      // A closing sheet takes no more taps: a double tap on "remove" or "undo" must not act a second time.
+      if (!entry.closing) { dialog.inert = true; entry.closing = new Promise(resolve => { entry.resolve = resolve; history.back(); }); }
       return entry.closing;
     };
     entry.close = close;
@@ -194,8 +221,19 @@
       el('span', { class: 'main' }, el('span', { class: 'title' }, title), meta ? el('span', { class: 'meta' }, meta) : null),
       end != null || chevron ? el('span', { class: 'end' }, end, chevron ? el('span', { class: 'chev' }, icon('chevron')) : null) : null,
     ];
-    const node = onclick
-      ? el('button', { class: 'row' + (meta ? ' two' : '') + (cls ? ' ' + cls : ''), type: 'button', onclick, 'aria-label': label || null }, inner)
+    // A row whose action takes a while (a write, or loading a sheet) shows it is working and takes no second tap
+    // until it is done, so a double tap neither writes twice nor opens two sheets.
+    let node;
+    const handler = onclick && (async ev => {
+      if (node.dataset.running) return;
+      const result = onclick(ev);
+      if (!result || typeof result.then !== 'function') return;
+      const slow = setTimeout(() => node.classList.add('busy'), 150);
+      node.dataset.running = '1';
+      try { await result; } finally { clearTimeout(slow); node.classList.remove('busy'); delete node.dataset.running; }
+    });
+    node = onclick
+      ? el('button', { class: 'row' + (meta ? ' two' : '') + (cls ? ' ' + cls : ''), type: 'button', onclick: handler, 'aria-label': label || null }, inner)
       : el(tag || 'div', { class: 'row' + (meta ? ' two' : '') + (cls ? ' ' + cls : '') }, inner);
     return node;
   }
@@ -209,16 +247,48 @@
     input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => oninput(input.value.trim()), opts.delay ?? 120); });
     return { node: el('div', { class: 'field-search' }, icon('search'), input), input };
   }
-  function stepper(value, { min = 0, max = 999999999, label }) {
+  function stepper(value, { min = 0, max: maxStart = 999999999, label }) {
+    let max = maxStart;
     const input = el('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', value: String(value), 'aria-label': label, class: 'num' });
     const clamp = n => Math.min(max, Math.max(min, n));
-    const read = () => { const n = parseInt(String(input.value).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? clamp(n) : min; };
+    // An empty or non-numeric field never saves as the minimum (a count of 0 would remove the item): it means the
+    // last valid number, and the field shows that number again when it loses focus.
+    let last = clamp(Number(value) || 0);
+    const parse = () => { const n = parseInt(String(input.value).replace(/[^0-9]/g, ''), 10); return Number.isFinite(n) ? clamp(n) : null; };
+    const read = () => { const n = parse(); return n == null ? last : n; };
     const set = n => { input.value = String(clamp(n)); input.dispatchEvent(new Event('input')); };
+    input.addEventListener('input', () => {
+      const n = parse();
+      if (n != null) last = n;
+      if (n == null) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    });
+    input.addEventListener('blur', () => { if (parse() == null || String(parse()) !== input.value.trim()) { input.value = String(read()); input.removeAttribute('aria-invalid'); } });
     const node = el('div', { class: 'stepper' },
       el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('decrease'), onclick: () => set(read() - 1) }, icon('minus')),
       input,
       el('button', { class: 'iconbtn', type: 'button', 'aria-label': t('increase'), onclick: () => set(read() + 1) }, icon('plus')));
-    return { node, input, read, set };
+    // The cap can follow another choice (a lower breakthrough lowers the level cap); the number follows it down.
+    const setMax = n => { max = n; last = clamp(last); const now = parse(); if (now != null) input.value = String(now); };
+    return { node, input, read, set, setMax };
+  }
+  /**
+   * A breakthrough choice and a level stepper that stay consistent: picking a breakthrough moves the level cap (and its
+   * "limit" text) to that step's cap and lowers the level if it is above. `caps[i]` is the cap at `steps[i]`.
+   * Returns the level to send: only when the player changed it, or when the new cap forced it down.
+   */
+  function linkLevelCap(steps, caps, stepperObj, limitEl, initialLevel) {
+    const capOf = bt => { const i = steps.indexOf(bt); return caps && i >= 0 && caps[i] ? caps[i] : null; };
+    let forced = false;
+    const onBreakthrough = bt => {
+      const cap = capOf(bt);
+      if (cap == null) return;
+      stepperObj.setMax(cap);
+      if (limitEl) limitEl.textContent = t('limitIs', fmt(cap));
+      forced = stepperObj.read() > cap;
+      if (forced) stepperObj.set(cap);
+    };
+    const levelToSend = () => (stepperObj.read() !== initialLevel || forced ? stepperObj.read() : undefined);
+    return { onBreakthrough, levelToSend };
   }
   function segmented(options, current, onchange, label) {
     const node = el('div', { class: 'segmented', role: 'group', 'aria-label': label || null });
@@ -239,9 +309,15 @@
     node.append(...buttons);
     return { node, get: () => value };
   }
+  // Runs one action once: a second tap while it is closing or running does nothing.
+  function once(run) {
+    let running = false;
+    return async (...args) => { if (running) return undefined; running = true; try { return await run(...args); } finally { running = false; } };
+  }
   function menu(items) {
+    let chosen = false;
     const s = sheet({ title: t('moreActions'), body: list(items.map(i => row({ lead: i.icon, title: i.label, meta: i.meta, cls: i.danger ? 'danger' : '',
-      onclick: async () => { await s.close(); i.run(); } }))) });
+      onclick: async () => { if (chosen) return; chosen = true; await s.close(); await i.run(); } }))) });
   }
 
   // ---- screens and routes ----
@@ -254,11 +330,35 @@
     routes.push({ rx, keys, render });
   }
   const pathNow = () => (location.hash.startsWith('#/') ? location.hash.slice(1) : '/players');
+  // ---- unsaved changes: a screen with edits not yet saved registers a check, and leaving it asks first ----
+  // check(dest) is true when going to dest would leave edits behind; dest is undefined when it is not known.
+  let guardFn = null;
+  let guardDrop = null;
+  const dirty = dest => { try { return !!(guardFn && guardFn(dest)); } catch { return false; } };
+  function guard(check, drop) { guardFn = check; guardDrop = drop || null; }
+  async function askDiscard() {
+    const yes = await confirm({ title: t('unsavedTitle'), body: t('unsavedBody'), ok: t('discard'), danger: true });
+    if (yes) { const drop = guardDrop; guardFn = null; guardDrop = null; if (drop) drop(); }
+    return yes;
+  }
+  async function leave(next, dest) {
+    if (dirty(dest) && !await askDiscard()) return false;
+    await next();
+    return true;
+  }
+  addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+  // Players deleted in this visit: the back button must not open their screens again.
+  const gone = new Set();
+  const markGone = uid => gone.add(String(uid));
   async function render() {
     if (!token) { showLogin(); return; }
+    const goneMatch = /^\/p\/([^/]+)/.exec(pathNow());
+    if (goneMatch && gone.has(decodeURIComponent(goneMatch[1]))) { history.replaceState({ depth: depth() }, '', '#/players'); }
     const path = pathNow();
     const seq = ++renderSeq;
     const same = path === current.path;
+    if (!same && !dirty(path)) { guardFn = null; guardDrop = null; }
     const y = window.scrollY;
     for (const r of routes) {
       const m = r.rx.exec(path);
@@ -266,9 +366,20 @@
       current.path = path;
       current.params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       current.seq = seq;
+      // Drawing the same screen again (after a save, or names arriving) keeps what is typed in its search fields,
+      // the keyboard on the field being typed in, and the scroll position.
+      const searches = same ? [...document.querySelectorAll('#screen .field-search input')].map(i => i.value) : [];
+      const typing = same ? [...document.querySelectorAll('#screen .field-search input')].indexOf(document.activeElement) : -1;
       try {
         await r.render(current.params, seq);
-        if (same && seq === renderSeq) window.scrollTo(0, y);
+        if (same && seq === renderSeq) {
+          const inputs = [...document.querySelectorAll('#screen .field-search input')];
+          searches.forEach((v, i) => { const input = inputs[i]; if (input && v && !input.value) { input.value = v; input.dispatchEvent(new Event('input')); } });
+          if (typing >= 0 && inputs[typing]) { inputs[typing].focus({ preventScroll: true }); const n = inputs[typing].value.length; inputs[typing].setSelectionRange(n, n); }
+          window.scrollTo(0, y);
+          // the restored search filters after its short delay; keep the place once it has
+          if (searches.some(Boolean)) setTimeout(() => window.scrollTo(0, y), 200);
+        }
       } catch (e) {
         if (seq !== renderSeq) return;
         if (e.code === 'forbidden') return;
@@ -278,16 +389,25 @@
     }
     go('/players', true);
   }
-  function go(path, replace) {
+  function goNow(path, replace) {
     if (replace) history.replaceState({ depth: depth() }, '', '#' + path); else history.pushState({ depth: depth() + 1 }, '', '#' + path);
     window.scrollTo(0, 0);
     render();
   }
+  const go = (path, replace) => leave(() => goNow(path, replace), path);
   function back(fallback) {
-    if (depth() > 0) history.back(); else go(fallback || '/players', true);
+    // history.back() is checked in popstate, where the destination is known.
+    if (depth() > 0) history.back(); else leave(() => goNow(fallback || '/players', true), fallback || '/players');
   }
-  addEventListener('popstate', () => {
+  addEventListener('popstate', async () => {
     if (sheets.length) { dropTopSheet(); return; }
+    // The phone's back button with unsaved edits: put the screen back, then ask.
+    if (pathNow() !== current.path && dirty(pathNow())) {
+      const leaving = current.path;
+      history.pushState({ depth: depth() + 1 }, '', '#' + leaving);
+      if (await askDiscard()) history.back();
+      return;
+    }
     render();
   });
 
@@ -311,7 +431,7 @@
     const navEl = $('#nav');
     navEl.hidden = !nav;
     navEl.replaceChildren(...NAV.map(([key, ic, path]) => el('button', { type: 'button', 'aria-current': key === nav ? 'page' : null,
-      onclick: () => { if (key !== nav || pathNow() !== path) go(path); } }, el('span', { class: 'pill' }, icon(ic)), t('nav.' + key))));
+      onclick: () => { if (key !== nav || pathNow() !== path) go(path, NAV.some(n => n[2] === pathNow())); } }, el('span', { class: 'pill' }, icon(ic)), t('nav.' + key))));
     return true;
   }
   function setBar(bar) {
@@ -336,15 +456,22 @@
   }
 
   function showLogin() {
+    // The status poll can land here every 10 seconds: keep the form (and what is typed in it) when it is already up.
+    if ($('#screen form.login')) return;
     $('#nav').hidden = true; $('#actionbar').hidden = true; $('#banner').hidden = true;
+    document.body.classList.remove('with-nav', 'has-bar');
     $('#appbar').replaceChildren(el('div', { class: 'titles' }, el('h1', {}, t('appTitle'))));
-    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('tokenLabel') });
+    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': t('tokenLabel'), 'aria-describedby': 'login-error' });
+    const error = el('p', { class: 'field-error', id: 'login-error', role: 'alert', hidden: true });
     $('#screen').replaceChildren(el('form', { class: 'login', onsubmit: e => {
       e.preventDefault();
-      token = input.value.trim();
+      const typed = input.value.trim();
+      if (!/^[0-9a-f]{64}$/i.test(typed)) { error.textContent = t('tokenInvalid'); error.hidden = false; input.setAttribute('aria-invalid', 'true'); input.focus(); return; }
+      token = typed;
       sessionStorage.setItem('dbtool-token', token);
+      $('#screen').replaceChildren();
       start();
-    } }, el('h1', {}, t('needToken')), el('p', {}, t('tokenHelp')), el('label', { class: 'field' }, el('span', {}, t('tokenLabel')), input),
+    } }, el('h1', {}, t('needToken')), el('p', {}, t('tokenHelp')), el('label', { class: 'field' }, el('span', {}, t('tokenLabel')), input), error,
       el('button', { class: 'btn primary block' }, t('open'))));
   }
 
@@ -365,13 +492,21 @@
 
   window.App = {
     T, t, el, icon, $, fmt, bytes, dateTime, unixTime, api, toast, fail, busy, sheet, closeSheets, confirm, row, list, section, empty, skeleton,
-    searchField, stepper, segmented, chips, menu, stars, route, go, back, render, screen, setBar, refreshStatus, status: () => status, catalog, nameOf, matches,
-    current,
+    searchField, stepper, linkLevelCap, segmented, chips, menu, stars, route, go, back, render, screen, setBar, refreshStatus, status: () => status, catalog, nameOf, matches,
+    current, guard, leave, dirty, once, markGone,
   };
 
   async function start() {
     if (!token) { showLogin(); return; }
-    try { await refreshStatus(); } catch (e) { if (e.code !== 'forbidden') { showLogin(); fail(e); } return; }
+    try { await refreshStatus(); } catch (e) {
+      // Only a refused token asks for a new one; an unreachable or failing server keeps the token and offers a retry.
+      if (e.code !== 'forbidden') {
+        $('#nav').hidden = true; $('#actionbar').hidden = true;
+        $('#appbar').replaceChildren(el('div', { class: 'titles' }, el('h1', {}, t('appTitle'))));
+        $('#screen').fill(empty(t('errorTitle'), e.message, el('button', { class: 'btn', type: 'button', onclick: () => start() }, t('retry'))));
+      }
+      return;
+    }
     if (!location.hash.startsWith('#/')) history.replaceState({ depth: 0 }, '', '#/players');
     render();
     if (!start.polling) start.polling = setInterval(() => refreshStatus().catch(() => {}), 10000);

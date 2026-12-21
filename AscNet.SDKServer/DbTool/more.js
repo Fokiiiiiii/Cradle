@@ -347,7 +347,7 @@
   };
   A.hubActions = uid => [{ icon: 'search', label: t('searchInPlayer'), run: () => A.go(`/p/${uid}/search`) }];
 
-  const SCREENS = [
+  const SCREENS = A.searchScreens = [
     ['items', 'items', 'box'], ['items/add', 'addItems', 'plus'], ['chars', 'characters', 'person'], ['equips', 'equips', 'sword'],
     ['mail', 'mail', 'mail'], ['looks', 'looks', 'sparkle'], ['stages', 'stages', 'flag'], ['profile', 'profileAndMoney', 'id'],
     ['look', 'look', 'person'], ['signin', 'signIns', 'flag'], ['pity', 'pity', 'star'], ['passport', 'passport', 'bolt'], ['data', 'allData', 'braces'],

@@ -191,6 +191,7 @@ button.row:active, a.row:active { background: var(--raised); }
 .empty .btn { margin-top: 16px; }
 .note { margin: 12px var(--pad) 0; color: var(--sub); font-size: 14px; }
 .note + .form { padding-top: 16px; }
+.note + .list { margin-top: 12px; }
 .callout { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; background: var(--band); border: 1px solid var(--rule); }
 .callout > svg { flex: none; margin-top: 2px; }
 .callout strong { display: block; font-size: 16px; line-height: 1.45; }

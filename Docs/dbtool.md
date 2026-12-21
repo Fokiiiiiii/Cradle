@@ -259,6 +259,34 @@ The battle pass needs an open season that is the player's current one (`no-seaso
 by these edits. The hub also lists the player's last three changes from the history, and its search button
 (`/p/:uid/search`) finds screens, owned items, characters and equipment by name or id.
 
+### Modes and events
+
+The hub's "Modes and events" entry (`content.js`, `DbToolController.Content.cs`, logic in
+`AscNet.GameServer/Game/OfflineContent.cs`) gives War Zone, Phantom Pain Cage and Arena Forge their own screens. Each
+write runs the in-game command's own step (`ArenaModule.*FromCommand`, `BossModule.*FromCommand`) on the saved data
+through `OfflinePlayerBuild.Run`, after checking the input against the same lists the command offers; Pain Cage steps
+also journal the stage document, which they can rewrite. Reads (`ArenaModule.ToolRead`, `BossModule.ToolRead`) show the
+saved state without login reconciliation, so opening a screen saves nothing.
+
+| Route | What it does | Same step as |
+|---|---|---|
+| `GET /api/player/content?uid=` | War Zone (tier, tiers at this level, zones with elements/type/active, fluctuation, points), Pain Cage (tier, tiers, attempts used today and limits, scores, Intensive Battle bosses/weaknesses and lock state, codex record count), Arena Forge personal bests, and the mode list | — |
+| `POST /api/player/warzone/tier` `{id}` | Tier; this week's points and progress are cleared | `/warzone tier` |
+| `POST /api/player/warzone/zone` `{id}` | Zone override (`0` = auto) | `/warzone zone` |
+| `POST /api/player/warzone/fluctuation` `{level}` | Enemy level fluctuation, 0 (off) to 10× the base | `/warzone fluctuation` |
+| `POST /api/player/warzone/reset` | First tier, progress cleared, zone auto, fluctuation off | `/warzone reset` |
+| `POST /api/player/ppc/tier` `{id}` | Weekly tier and boss list | `/ppc tier` |
+| `POST /api/player/ppc/attempts` `{count}` | Attempts used today (0 = all available) | `/ppc attempts` |
+| `POST /api/player/ppc/codex/reset` | Codex (Current Threats, Ultimate Zone) bests cleared, stage scores restored | `/ppc codex reset` |
+| `POST /api/player/ppc/intensive/boss` `{id}`, `.../weakness` `{id}`, `.../reset` | Intensive Battle selection | `/ppc intensive boss/weakness/reset` |
+| `POST /api/player/forge/remove` `{code}` or `{all: true}` | Removes Arena Forge personal bests | — |
+
+Writes answer `{changed, documents, message}`; `message` is the command's own report, if it gave one. Every other mode
+the player document has a field for (Border Pact, Norman Revival Plan, Clash Reflection, the Theatre modes, Chapter 13
+exploration, Dreamhouse Tycoon and the other events) is listed with whether it is stored, and opens "All data" at that
+field; mode documents kept in other collections (Big World, rankings) are listed the same way. Their rules (TRPG targets
+derived from stages, War Zone areas keeping separate bests, settlements and rewards) are server-owned and not replayed.
+
 ### Stages, account deletion and server settings
 
 The Stages and Delete account screens and Settings use these routes.

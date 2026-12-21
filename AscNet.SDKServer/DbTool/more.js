@@ -362,7 +362,9 @@
       if (!q) { holder.fill(el('p', { class: 'note' }, t('searchHint'))); return; }
       const ql = q.toLowerCase();
       const screens = SCREENS.filter(([, key]) => t(key).toLowerCase().includes(ql))
-        .map(([path, key, ic]) => row({ lead: ic, title: t(key), chevron: true, onclick: () => A.go(`/p/${uid}/${path}`, true) }));
+        .map(([path, key, ic]) => row({ lead: ic, title: t(key), chevron: true, onclick: () => A.go(`/p/${uid}/${path}`, true) }))
+        .concat((A.searchScreens || []).filter(([, label]) => label.toLowerCase().includes(ql))
+          .map(([path, label, ic]) => row({ lead: ic, title: label, chevron: true, onclick: () => A.go(`/p/${uid}/${path}`, true) })));
       const items = p.items.filter(x => A.matches(q, x)).slice(0, 20)
         .map(x => row({ title: x.name, meta: `ID ${x.id}`, end: el('span', { class: 'value' }, fmt(x.count)), onclick: () => sheets.countSheet(uid, x, { removable: true }) }));
       const chars = p.characters.filter(c => A.matches(q, c)).slice(0, 20)

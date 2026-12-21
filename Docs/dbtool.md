@@ -288,6 +288,42 @@ The Stages and Delete account screens and Settings use these routes.
   are replaced atomically, and a broken file is reported (`bad-config`) rather than overwritten. The server reads its
   settings at start, so a change applies after a restart. This is a file, not the database, so it is not in the history.
 
+### Missions, dormitory, teams, friends, research records and guild
+
+The hub's "暮らしと記録" (Daily life and records) section (`rest.js`, `DbToolController.Rest.cs`, logic in
+`AscNet.GameServer/Game/OfflinePlayerRest.cs`) has six screens: 任務, 寮, 編成, フレンド, 研究の記録 and 指揮局.
+Every write passes through the same gate as other player writes (409 `game-online` / `restart-required`). Each one runs
+through `OfflinePlayerBuild.Run`, so it is journaled and can be undone from the history. Where the game has a request
+handler, the write runs that handler offline (`OfflineRequests.Call`), so the game's own checks and side effects apply.
+Names come from the tables.
+
+| Route | Does | Same rule as |
+|---|---|---|
+| `GET /api/player/missions?uid&kind&filter&q` | Current missions of one kind (`daily`, `weekly`, `achievement`, `story`, `dorm`, `other`), with state (active / waiting / claimed), progress and waiting counts per kind, plus daily and weekly activeness. It runs inside the write gate because loading applies the game's daily and weekly resets, which save | `TaskModule.BuildTaskData` |
+| `POST /api/player/missions/claim` `{id}` / `claim-all` `{kind}` | Claim with rewards | `FinishTaskRequest` |
+| `POST /api/player/missions/achieve` `{id}` | Progress counters raised to the goal and the mission re-checked; `derived` when its state comes from other data and a counter cannot achieve it | task condition evaluation |
+| `POST /api/player/missions/mark-claimed` / `unclaim` `{id}` | Marked claimed without rewards / made claimable again, so the next claim pays again (the reward receipt is cleared). Story missions keep their claims with the stage records, as the game does; the stage document is journaled with the rest | the claim's own receipt key (`TaskModule.TaskClaimKeyFor`) |
+| `POST /api/player/activeness` `{type, value}`, `/claim` `{type}`, `/reset` `{type}` | Daily (1) or weekly (2) activeness points, claim every reachable milestone, make claimed milestones claimable again | `GetActivenessRewardRequest` |
+| `GET /api/player/dorm` | Rooms (open or not, furniture count), every owned character with room, mood and vitality | — |
+| `POST /api/player/dorm/room` `{id}` | A room opened without spending its cost (the cost is granted then spent by the game's handler) | `ActiveDormItemRequest` |
+| `POST /api/player/dorm/rename` `{id, name}` | Room name, length from `DormReNameLen` | `DormRenameRequest` |
+| `POST /api/player/dorm/place` `{characterId, roomId}` | Character moved into a room (0 = out) | `DormPutCharacter` / `DormRemoveCharacter` |
+| `POST /api/player/dorm/character` `{characterId?, mood?, vitality?}` | Mood and vitality 0-100 (stored ×100); no `characterId` means every character. Recovery up to now is settled first | `DormModule.SettleRecovery` |
+| `GET /api/player/teams`, `POST /api/player/team` `{id, members[3], captainPos, firstFightPos, name?}`, `POST /api/player/team/prefab/delete` `{id}` | Teams and saved presets; a team takes owned, distinct characters with the leader and first-in positions filled | `TeamSetTeamRequest`, `TeamPrefabDelRequest` |
+| `GET /api/player/social` | Friends with remarks, requests both ways, blocked players | — |
+| `POST /api/player/friend/remove` / `remark` / `unblock` / `answer` `{accept}` / `apply` `{id}` | The other player's document is journaled too, so undo restores both sides | the `SocialModule` handlers |
+| `GET /api/player/draws` | Research groups with their latest 30 records (named) and per-pool counts | — |
+| `POST /api/player/draws/clear` `{id}` (group) / `today` `{id}` (pool) | Record list cleared (pity is on the "More settings" screen) / today's count reset; the total stays | — |
+| `GET /api/player/guild`, `POST /api/player/guild/cooldown` | The player's guild, rank and join wait; clears the wait to join again (`no-cooldown` when there is none) | — |
+
+These stay in "All data", because the editor cannot set them correctly here:
+- Furniture placement and room layouts: positions depend on the dorm scene.
+- Dorm quests, the terminal, pending dorm rewards and the work list: their states hang off timers and event data that
+  have no request handler to reuse.
+- Free research tickets: they are bag items, edited under Items.
+- Guild documents: they are shared by every member, so the screen shows only the player's own part.
+- Event and activity progress: it has its own screens.
+
 ### All data
 
 "All data" on the player hub (`DbTool/tree.js`) shows every document the server keeps for the player, edited field by

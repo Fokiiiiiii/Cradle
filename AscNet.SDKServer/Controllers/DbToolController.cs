@@ -19,7 +19,7 @@ namespace AscNet.SDKServer.Controllers
     {
         public const long MaxImportBytes = 4L * 1024 * 1024 * 1024;
         private const string Prefix = "/dbtool";
-        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "character.js", "gear.js", "notes.js", "extras.js", "more.js", "tree.js", "admin.js"];
+        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "character.js", "gear.js", "notes.js", "extras.js", "more.js", "rest.js", "tree.js", "admin.js"];
         private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private static readonly SemaphoreSlim ArchiveGate = new(1, 1);
 
@@ -96,6 +96,7 @@ namespace AscNet.SDKServer.Controllers
             RegisterCharacterApi(app);
             RegisterMoreApi(app);
             RegisterGearApi(app);
+            RegisterRestApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)

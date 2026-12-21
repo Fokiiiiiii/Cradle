@@ -111,6 +111,7 @@
           row({ lead: 'id', title: t('profileAndMoney'), meta: t('profileMeta'), chevron: true, onclick: go('profile') }),
         ])),
         A.hubMore ? A.hubMore(uid, p) : null,
+        A.hubRest ? A.hubRest(uid, p) : null,
         section(t('hubAdvanced'), list([
           row({ lead: 'braces', title: t('allData'), meta: t('allDataMeta'), chevron: true, onclick: go('data') }),
           row({ lead: 'trash', title: t('deleteAccount'), cls: 'danger', chevron: true, onclick: go('account') }),

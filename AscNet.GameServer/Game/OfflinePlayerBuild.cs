@@ -116,15 +116,25 @@ public static class OfflinePlayerBuild
     /// Loads the player's saved data into a session that is never connected (nothing is sent anywhere), runs the step under
     /// the player's operation lock and journals the documents it changed.
     /// </summary>
-    internal static Outcome Run(long uid, string note, Func<Session, int> step)
+    internal static Outcome Run(long uid, string note, Func<Session, int> step) => Run(uid, note, [], step);
+
+    /// <summary>
+    /// As <see cref="Run(long, string, Func{Session, int})"/>, also journaling other players' documents that the step
+    /// changes (a friendship ends on both sides).
+    /// </summary>
+    internal static Outcome Run(long uid, string note, IReadOnlyList<(string Collection, ObjectId Id)> others, Func<Session, int> step)
     {
         lock (Session.GetPlayerOperationLock(uid))
         {
             Session session = Load(uid, out Player player, out Character character, out Inventory inventory, out TcpClient unconnected);
             using TcpClient socket = unconnected;
             int changed = 0;
-            int documents = PlayerEditor.JournalDocuments(note,
-                [("players", player.Id), ("characters", character.Id), ("inventory", inventory.Id)], () =>
+            // The stage document holds story mission claims; it is journaled when the player has one.
+            List<(string Collection, ObjectId Id)> documentsToJournal =
+                [("players", player.Id), ("characters", character.Id), ("inventory", inventory.Id), .. others];
+            if (session.stage.Id != ObjectId.Empty)
+                documentsToJournal.Add(("stages", session.stage.Id));
+            int documents = PlayerEditor.JournalDocuments(note, documentsToJournal, () =>
                 {
                     try
                     {
@@ -157,7 +167,9 @@ public static class OfflinePlayerBuild
             ?? throw new EditRejected("no-game-data", "This player has not entered the game yet, so there are no characters to change.");
         inventory = Inventory.collection.Find(Builders<Inventory>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault()
             ?? throw new EditRejected("no-game-data", "This player has not entered the game yet, so there is no bag to change.");
-        Stage stage = Stage.collection.Find(Builders<Stage>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault() ?? new Stage { Uid = uid };
+        Stage stage = Stage.collection.Find(Builders<Stage>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault()
+            // A player with no stage document yet: the same empty shape the game starts from, never saved from here.
+            ?? new Stage { Uid = uid, Stages = new(), Course = new(), FinishedTasks = new(), PrequelRewardedStages = new(), UnlockEvents = new() };
 
         unconnected = new();
         Session session = new($"dbtool:{uid}", unconnected);

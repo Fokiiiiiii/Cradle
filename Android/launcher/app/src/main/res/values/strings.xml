@@ -501,6 +501,7 @@
     <string name="dbtool_err_game_online">Close the game, then try again.</string>
     <string name="dbtool_err_restart_first">Restart the server first, then try again.</string>
     <string name="dbtool_err_bad_file">This file is not saved game data. Choose another file.</string>
+    <string name="dbtool_err_too_large">This file is too large to import. Choose a smaller file.</string>
     <string name="dbtool_err_reopen">Close this screen and open Data management again.</string>
     <string name="dbtool_err_offline">The server is not responding. Start it, then try again.</string>
     <string name="dbtool_err_file">The file could not be read or saved. Choose another place and try again.</string>

@@ -220,8 +220,9 @@
 
   async function docSheet(c, id) {
     let json = '{\n  \n}';
+    let version = null; // the save must match the document as loaded, so a game played in between is not overwritten
     if (id !== null) {
-      try { json = (await api('GET', '/doc?' + new URLSearchParams({ c, id }))).json; } catch (e) { fail(e); return; }
+      try { const d = await api('GET', '/doc?' + new URLSearchParams({ c, id })); json = d.json; version = d.version; } catch (e) { fail(e); return; }
     }
     const text = el('textarea', { class: 'code', spellcheck: 'false' });
     text.value = json;
@@ -232,8 +233,8 @@
     save.addEventListener('click', () => busy(save, async () => {
       error.textContent = '';
       try {
-        const r = await api('POST', '/doc', { c, id, json: text.value });
-        id = r.id; text.value = r.json;
+        const r = await api('POST', '/doc', { c, id, version, json: text.value });
+        id = r.id; version = r.version; text.value = r.json;
         toast(t('saved'));
         await s.close(); A.render();
       } catch (e) { error.textContent = e.message; }

@@ -318,6 +318,7 @@ public final class DbToolActivity extends Activity {
             case GAME_ONLINE: return R.string.dbtool_err_game_online;
             case RESTART_FIRST: return R.string.dbtool_err_restart_first;
             case BAD_FILE: return R.string.dbtool_err_bad_file;
+            case TOO_LARGE: return R.string.dbtool_err_too_large;
             case REOPEN: return R.string.dbtool_err_reopen;
             case UNAVAILABLE: return R.string.dbtool_unavailable;
             case OFFLINE: return R.string.dbtool_err_offline;
@@ -584,7 +585,7 @@ public final class DbToolActivity extends Activity {
             long size = sizeOf(file);
             if (DbToolLink.tooLargeToImport(size)) {
                 LogDetail.event("dbtool", "import file is too large: " + size + " bytes");
-                return DbToolLink.Failure.BAD_FILE;
+                return DbToolLink.Failure.TOO_LARGE;
             }
             InputStream source;
             try {

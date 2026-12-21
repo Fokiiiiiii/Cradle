@@ -22,10 +22,15 @@ are never exported or replaced. Two exports of the same data have the same hashe
    BSON. A newer format version is refused.
 2. Exports the current database to the backup folder (`before-import`). The newest 20 automatic backups are kept;
    manual ones stay until deleted.
-3. Loads every collection into `__import_<name>`, with its indexes. Any failure drops the staging collections and leaves
-   the database as it was.
+3. Loads every collection into `__import_<name>`, with its indexes. Only plain index options are taken from the file
+   (`key`, `name`, `unique`, `sparse`, `partialFilterExpression`, text `weights`/languages); anything else, such as a TTL
+   that would delete documents after the import, is dropped. Any failure drops the staging collections and leaves the
+   database as it was.
 4. Renames each staging collection over its target and drops collections the archive does not have. A failure here
    imports the backup back.
+
+A damaged file (broken zip or deflate data, unreadable BSON, a manifest with missing parts) is always refused as
+`invalid-archive` (400). Backups and uploads are created mode 600 on Unix, since they hold every player's save.
 
 The backup folder is `<tool dir>/db-backups`. The tool dir is `ASCNET_DB_TOOL_DIR` (Android sets it to
 `~/.local/share/infinite-loop/dbtool` in the guest, beside the database; the PC launcher sets it to
@@ -64,13 +69,29 @@ No CORS headers are sent, and the page has a strict Content-Security-Policy.
 
 Writes:
 
+- run one at a time (a single server-side lock), so two requests never interleave their read and save, and nothing
+  edits while an import or restore replaces the database;
 - run only while no game session is connected; the game's listener refuses connections for the length of the write
-  (`DbMaintenance`), since a live session would save its in-memory copy over the change;
+  (`DbMaintenance`), since a live session would save its in-memory copy over the change. The listener adds a session
+  first and then checks, so a connection that arrives as a write starts is either seen by the write or removed;
 - keep each number's BSON type (an Int64 edited from 5 to 6 stays Int64), and cannot change `_id`;
 - are journaled in `dbtool_history` (newest 500) and can be undone; an undo is refused if the document changed again.
+  Everything one request journals shares a `group`: undoing any of its entries undoes them all together, or none of
+  them (`changed-since`), so documents changed by one action never disagree. An undo of an undo redoes the action.
+  Entries from before an import or restore are marked `foreign` and refused (`before-import`).
+
+The raw document editor (`/api/doc`) sends the document's version with the load and must send it back with the save
+(`changed-since` if it changed, for example because a game was played in between). A save the server's model could not
+load is refused (`not-loadable`). An account's `password` and `token` are never shown and cannot be set
+(`secret-field`); a save keeps the stored ones.
+
+Export and manual backup also wait for no game session and hold the game closed while they read, so every collection
+comes from the same moment (`game-online` otherwise). Uploads may be up to 4 GiB (Kestrel's own ~28.6 MB body limit is
+lifted for `/api/import`); a larger one is `too-large` (413).
 
 After an import or restore through the editor the game stays closed until the server restarts, because the running
-server's caches no longer match the database.
+server's caches no longer match the database. A failure before any collection changed (a damaged file, a staging
+error) does not need the restart.
 
 ### Page layout
 

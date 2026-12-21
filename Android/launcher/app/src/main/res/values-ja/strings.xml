@@ -501,6 +501,7 @@
     <string name="dbtool_err_game_online">ゲームを閉じてから、もう一度お試しください。</string>
     <string name="dbtool_err_restart_first">先にサーバーを再起動してから、もう一度お試しください。</string>
     <string name="dbtool_err_bad_file">このファイルは保存したゲームデータではありません。別のファイルを選んでください。</string>
+    <string name="dbtool_err_too_large">このファイルは大きすぎて取り込めません。小さいファイルを選んでください。</string>
     <string name="dbtool_err_reopen">この画面を閉じて、データ管理を開き直してください。</string>
     <string name="dbtool_err_offline">サーバーが応答しません。起動してから、もう一度お試しください。</string>
     <string name="dbtool_err_file">ファイルを読み書きできませんでした。別の場所を選んで、もう一度お試しください。</string>

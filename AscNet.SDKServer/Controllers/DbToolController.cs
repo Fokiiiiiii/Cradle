@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Http.Features;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -117,13 +118,25 @@ namespace AscNet.SDKServer.Controllers
                 }
                 catch (EditRejected ex)
                 {
-                    ctx.Response.StatusCode = ex.Code is "not-found" ? 404 : ex.Code is "changed-since" or "duplicate-id" ? 409 : 400;
+                    ctx.Response.StatusCode = ex.Code switch
+                    {
+                        "not-found" => 404,
+                        "changed-since" or "duplicate-id" or "before-import" or "group-changed" => 409,
+                        "too-large" => 413,
+                        _ => 400,
+                    };
                     await WriteJson(ctx, new { ok = false, error = ex.Code, message = ex.Message, detail = ErrorDetail(ex.Message) });
                 }
                 catch (ArchiveException ex)
                 {
                     ctx.Response.StatusCode = 400;
                     await WriteJson(ctx, new { ok = false, error = "invalid-archive", message = ex.Message });
+                }
+                catch (BadHttpRequestException ex) when (!ctx.Response.HasStarted)
+                {
+                    // Kestrel's own limits (body size, a broken upload).
+                    ctx.Response.StatusCode = ex.StatusCode;
+                    await WriteJson(ctx, new { ok = false, error = ex.StatusCode == 413 ? "too-large" : "bad-request", message = ex.Message });
                 }
                 catch (MongoException ex)
                 {
@@ -197,23 +210,54 @@ namespace AscNet.SDKServer.Controllers
         private static string RequiredQuery(HttpContext ctx, string name) =>
             ctx.Request.Query[name].FirstOrDefault() is { Length: > 0 } value ? value : throw new EditRejected("missing", $"'{name}' is required.");
 
+        /// <summary>One write at a time: two edits never interleave their read and save, and nothing edits during an import.</summary>
+        private static readonly SemaphoreSlim WriteGate = new(1, 1);
+
         /// <summary>Runs a write with the game closed; answers 409 when someone is playing.</summary>
-        private static async Task Write(HttpContext ctx, Func<Task> write)
+        private static Task Write(HttpContext ctx, Func<Task> write) => Exclusive(ctx, refuseAfterImport: true, write);
+
+        /// <summary>
+        /// Runs <paramref name="work"/> alone (no other write runs) with the game closed, so what it reads is one consistent
+        /// state. <paramref name="refuseAfterImport"/>: a write waits for the restart that follows an import; a read-only
+        /// export or backup may still run then.
+        /// </summary>
+        private static async Task Exclusive(HttpContext ctx, bool refuseAfterImport, Func<Task> work)
         {
-            if (DbMaintenance.RestartRequired)
+            if (refuseAfterImport && DbMaintenance.RestartRequired)
             {
-                ctx.Response.StatusCode = 409;
-                await WriteJson(ctx, new { ok = false, error = "restart-required", message = "Restart the server before changing more data." });
+                await RestartRequiredAnswer(ctx);
                 return;
             }
-            using IDisposable? closed = DbMaintenance.TryBegin(ActiveSessions);
-            if (closed is null)
+            await WriteGate.WaitAsync(ctx.RequestAborted);
+            try
             {
-                ctx.Response.StatusCode = 409;
-                await WriteJson(ctx, new { ok = false, error = "game-online", message = "Close the game first: a running game would overwrite the change." });
-                return;
+                // Checked again under the gate: an import that finished while this request waited changed the database.
+                if (refuseAfterImport && DbMaintenance.RestartRequired)
+                {
+                    await RestartRequiredAnswer(ctx);
+                    return;
+                }
+                using IDisposable? closed = DbMaintenance.TryBegin(ActiveSessions);
+                if (closed is null)
+                {
+                    ctx.Response.StatusCode = 409;
+                    await WriteJson(ctx, new { ok = false, error = "game-online", message = "Close the game first: a running game would overwrite the change." });
+                    return;
+                }
+                // Everything this request journals is one change group: undoing it puts all its documents back together.
+                using IDisposable group = DocumentEditor.BeginGroup();
+                await work();
             }
-            await write();
+            finally
+            {
+                WriteGate.Release();
+            }
+        }
+
+        private static async Task RestartRequiredAnswer(HttpContext ctx)
+        {
+            ctx.Response.StatusCode = 409;
+            await WriteJson(ctx, new { ok = false, error = "restart-required", message = "Restart the server before changing more data." });
         }
 
         private static async Task Status(HttpContext ctx)
@@ -295,7 +339,16 @@ namespace AscNet.SDKServer.Controllers
             string collection = RequiredQuery(ctx, "c");
             BsonValue id = DocumentEditor.ParseValue(RequiredQuery(ctx, "id"));
             BsonDocument doc = DocumentEditor.Get(Common.Common.db, collection, id) ?? throw new EditRejected("not-found", "The document no longer exists.");
-            await WriteJson(ctx, new { ok = true, id = DocumentEditor.ToJson(doc["_id"]), json = DocumentEditor.ToJson(doc, indent: true) });
+            // An account's password and sign-in token are never shown, here as in "All data".
+            (BsonDocument shown, List<string> hidden) = DataTree.Redact(collection, doc);
+            await WriteJson(ctx, new
+            {
+                ok = true,
+                id = DocumentEditor.ToJson(doc["_id"]),
+                json = DocumentEditor.ToJson(shown, indent: true),
+                version = DataTree.Version(doc),
+                hidden,
+            });
         }
 
         private static async Task SaveDocument(HttpContext ctx)
@@ -304,11 +357,45 @@ namespace AscNet.SDKServer.Controllers
             string collection = body["c"]?.GetValue<string>() ?? throw new EditRejected("missing", "'c' is required.");
             string json = body["json"]?.GetValue<string>() ?? throw new EditRejected("missing", "'json' is required.");
             BsonValue? id = body["id"]?.GetValue<string>() is { Length: > 0 } idJson ? DocumentEditor.ParseValue(idJson) : null;
+            string? version = OptionalString(body, "version");
             BsonDocument edited = DocumentEditor.ParseDocument(json);
+            DocumentEditor.CheckCollection(collection);
+            foreach (BsonElement element in edited)
+                if (DataTree.IsSecretField(collection, element.Name))
+                    throw new EditRejected("secret-field", "Passwords and sign-in tokens are not changed here.");
             await Write(ctx, async () =>
             {
+                BsonDocument? before = null;
+                if (id is not null)
+                {
+                    before = DocumentEditor.Get(Common.Common.db, collection, id) ?? throw new EditRejected("not-found", "The document no longer exists.");
+                    // The page must have the document as it is now: a game played in between would otherwise be overwritten.
+                    if (version is null)
+                        throw new EditRejected("missing", "'version' is required: open the document again.");
+                    if (version != DataTree.Version(before))
+                        throw new EditRejected("changed-since", "The document changed after the page loaded it; open it again.");
+                    // The hidden secrets are kept as stored.
+                    foreach (BsonElement element in before)
+                        if (DataTree.IsSecretField(collection, element.Name))
+                            edited[element.Name] = element.Value;
+                }
+                if (DataTree.KnownModel(collection) is { } model)
+                {
+                    BsonDocument candidate = before is null ? edited : DocumentEditor.PreserveTypes(before, edited).AsBsonDocument;
+                    if (!candidate.Contains("_id") && before is not null)
+                        candidate.InsertAt(0, new BsonElement("_id", before["_id"]));
+                    DataTree.CheckLoads(model, before, candidate);
+                }
                 BsonDocument saved = DocumentEditor.Save(Common.Common.db, collection, id, edited);
-                await WriteJson(ctx, new { ok = true, id = DocumentEditor.ToJson(saved["_id"]), json = DocumentEditor.ToJson(saved, indent: true) });
+                (BsonDocument shown, List<string> hidden) = DataTree.Redact(collection, saved);
+                await WriteJson(ctx, new
+                {
+                    ok = true,
+                    id = DocumentEditor.ToJson(saved["_id"]),
+                    json = DocumentEditor.ToJson(shown, indent: true),
+                    version = DataTree.Version(saved),
+                    hidden,
+                });
             });
         }
 
@@ -335,6 +422,9 @@ namespace AscNet.SDKServer.Controllers
                     ["collection"] = entry["collection"].AsString,
                     ["docId"] = DocumentEditor.ToJson(entry["doc_id"]),
                     ["undone"] = entry.GetValue("undone", false).ToBoolean(),
+                    // Entries of one action share a group; undoing one undoes the group. Foreign entries predate an import.
+                    ["group"] = entry.GetValue("group", BsonNull.Value) is { IsObjectId: true } g ? g.AsObjectId.ToString() : null,
+                    ["foreign"] = entry.GetValue("foreign", false).ToBoolean(),
                     ["note"] = entry.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null,
                     ["text"] = NoteDetail(entry),
                 });
@@ -396,7 +486,16 @@ namespace AscNet.SDKServer.Controllers
                 string temporary = Path.Combine(DatabaseBackups.ToolDirectory, "outgoing-" + Guid.NewGuid().ToString("N") + DatabaseArchive.Extension);
                 try
                 {
-                    await DatabaseArchive.ExportToFileAsync(Common.Common.db, temporary, "export", ctx.RequestAborted);
+                    bool exported = false;
+                    // Read with the game closed and no edit running, so every collection comes from the same moment. The
+                    // download itself streams the finished file afterwards, with the game open again.
+                    await Exclusive(ctx, refuseAfterImport: false, async () =>
+                    {
+                        await DatabaseArchive.ExportToFileAsync(Common.Common.db, temporary, "export", ctx.RequestAborted);
+                        exported = true;
+                    });
+                    if (!exported)
+                        return;
                     ctx.Response.ContentType = "application/octet-stream";
                     ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"{name}\"";
                     ctx.Response.ContentLength = new FileInfo(temporary).Length;
@@ -417,12 +516,15 @@ namespace AscNet.SDKServer.Controllers
         private static async Task Import(HttpContext ctx)
         {
             if (ctx.Request.ContentLength is > MaxImportBytes)
-                throw new ArchiveException("The archive is too large.");
+                throw new EditRejected("too-large", "The archive is too large.");
+            // Kestrel stops a request body at about 28.6 MB unless the route says otherwise; a save is often larger.
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = MaxImportBytes;
             string temporary = Path.Combine(DatabaseBackups.ToolDirectory, "incoming-" + Guid.NewGuid().ToString("N") + DatabaseArchive.Extension);
             Directory.CreateDirectory(DatabaseBackups.ToolDirectory);
             try
             {
-                await using (FileStream file = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
+                await using (FileStream file = DatabaseBackups.CreatePrivateFile(temporary))
                 {
                     byte[] buffer = new byte[1 << 16];
                     long total = 0;
@@ -431,7 +533,7 @@ namespace AscNet.SDKServer.Controllers
                     {
                         total += read;
                         if (total > MaxImportBytes)
-                            throw new ArchiveException("The archive is too large.");
+                            throw new EditRejected("too-large", "The archive is too large.");
                         await file.WriteAsync(buffer.AsMemory(0, read), ctx.RequestAborted);
                     }
                 }
@@ -453,15 +555,21 @@ namespace AscNet.SDKServer.Controllers
                 await Write(ctx, async () =>
                 {
                     ImportResult result;
+                    bool swapping = false;
                     try
                     {
-                        result = await DatabaseArchive.ImportAsync(Common.Common.db, archive, DatabaseBackups.DefaultDirectory, CancellationToken.None);
+                        result = await DatabaseArchive.ImportAsync(Common.Common.db, archive, DatabaseBackups.DefaultDirectory, CancellationToken.None,
+                            onSwap: () => swapping = true);
                     }
                     finally
                     {
-                        // Even a failed import may have run part of the way; the server's caches are not to be trusted.
-                        DbMaintenance.RequireRestart();
+                        // Once collections started to change, the server's caches are not to be trusted, even if the swap
+                        // failed and the backup was put back. A failure before that changed nothing.
+                        if (swapping)
+                            DbMaintenance.RequireRestart();
                     }
+                    // The history now describes another database's documents; its entries can no longer be undone.
+                    DocumentEditor.MarkHistoryForeign(Common.Common.db);
                     await WriteJson(ctx, new
                     {
                         ok = true,
@@ -495,8 +603,12 @@ namespace AscNet.SDKServer.Controllers
             await ArchiveGate.WaitAsync(ctx.RequestAborted);
             try
             {
-                BackupInfo backup = await DatabaseBackups.CreateAsync(Common.Common.db, DatabaseBackups.DefaultDirectory, "manual", ctx.RequestAborted);
-                await WriteJson(ctx, new { ok = true, name = backup.Name });
+                // Like an export: one consistent moment, so the game is closed while it is taken.
+                await Exclusive(ctx, refuseAfterImport: false, async () =>
+                {
+                    BackupInfo backup = await DatabaseBackups.CreateAsync(Common.Common.db, DatabaseBackups.DefaultDirectory, "manual", ctx.RequestAborted);
+                    await WriteJson(ctx, new { ok = true, name = backup.Name });
+                });
             }
             finally
             {
@@ -514,10 +626,19 @@ namespace AscNet.SDKServer.Controllers
 
         private static async Task DeleteBackup(HttpContext ctx)
         {
-            string path = DatabaseBackups.Resolve(DatabaseBackups.DefaultDirectory, RequiredQuery(ctx, "name"))
-                ?? throw new EditRejected("not-found", "That backup does not exist.");
-            File.Delete(path);
-            await WriteJson(ctx, new { ok = true });
+            // Not while a restore or backup is using the files.
+            await ArchiveGate.WaitAsync(ctx.RequestAborted);
+            try
+            {
+                string path = DatabaseBackups.Resolve(DatabaseBackups.DefaultDirectory, RequiredQuery(ctx, "name"))
+                    ?? throw new EditRejected("not-found", "That backup does not exist.");
+                File.Delete(path);
+                await WriteJson(ctx, new { ok = true });
+            }
+            finally
+            {
+                ArchiveGate.Release();
+            }
         }
     }
 }

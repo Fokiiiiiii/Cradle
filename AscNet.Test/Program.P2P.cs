@@ -74,6 +74,29 @@ namespace AscNet.Test
             bool threw = false;
             try { P2POffer(51234, TimeSpan.FromHours(1)).Dispose(); } catch (ArgumentOutOfRangeException) { threw = true; }
             AssertEqual(true, threw, "P2P offer refuses a long lifetime");
+
+            // A code names only addresses on the local network: scanning one never sends the save across the internet.
+            foreach (string outside in new[] { "8.8.8.8", "100.64.0.1", "2001:4860:4860::8888", "::ffff:8.8.4.4" })
+            {
+                bool refused = false;
+                try { PairingOffer.Create("PC", "windows", new[] { IPAddress.Parse(outside) }, 40000).Dispose(); } catch (P2PException) { refused = true; }
+                AssertEqual(true, refused, "P2P code refuses the public address " + outside);
+            }
+            foreach (string inside in new[] { "10.1.2.3", "172.16.0.9", "172.31.255.1", "192.168.0.2", "169.254.1.1", "fe80::1", "fd12::5", "::ffff:192.168.1.4" })
+                PairingOffer.Create("PC", "windows", new[] { IPAddress.Parse(inside) }, 40000).Dispose();
+            byte[] publicCode = Convert.FromBase64String(PadBase64(body));
+            // version (1) + expiry (8) + port (2) + address count (1) + length (1): the first address starts at byte 13.
+            AssertEqual((byte)4, publicCode[12], "P2P first address is IPv4");
+            publicCode[13] = 8; publicCode[14] = 8; publicCode[15] = 8; publicCode[16] = 8;
+            Refused(PairingCode.Prefix + Convert.ToBase64String(publicCode).TrimEnd('=').Replace('+', '-').Replace('/', '_'), "P2P code naming a public address");
+
+            // Names the screen shows cannot hide what they are.
+            foreach (string name in new[] { "evil\u202Eexe.cod", "a\u200Bb", "line\nbreak", "   ", "\uE000" })
+            {
+                bool refused = false;
+                try { PairingOffer.Create(name, "windows", new[] { IPAddress.Loopback }, 40000).Dispose(); } catch (P2PException) { refused = true; }
+                AssertEqual(true, refused, "P2P device name with hidden or control characters is refused");
+            }
         }
 
         private static string PadBase64(string url)
@@ -318,6 +341,9 @@ namespace AscNet.Test
                 AssertEqual(false, InvokeTryUse(once), "P2P offer second use refused");
             }
 
+            await ValidateP2POfferSurvivesStrangers();
+            await ValidateP2PCancelBreaksChannel();
+
             // An expired code is refused before connecting.
             using (PairingOffer brief = PairingOffer.Create("Old", "windows", new[] { IPAddress.Loopback }, 1, TimeSpan.FromMinutes(1),
                        DateTimeOffset.UtcNow.AddMinutes(-2)))
@@ -331,6 +357,81 @@ namespace AscNet.Test
             }
 
             await ValidateP2PArchiveTransfer();
+        }
+
+        /// <summary>A device that connects first without the code (a port scan) does not use up the QR.</summary>
+        private static async Task ValidateP2POfferSurvivesStrangers()
+        {
+            TcpListener listener = new(IPAddress.Loopback, 0);
+            listener.Start(2);
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            using PairingOffer offer = P2POffer(port);
+            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(30));
+            try
+            {
+                PairingCode real = PairingCode.Parse(offer.Code.Encode());
+                PairingCode stranger = new(real.DeviceName, real.Platform, real.Addresses, real.Port, real.ExpiresUtc, RandomNumberGenerator.GetBytes(32), real.KeyFingerprint);
+                async Task<(Exception? Scanner, Exception? Receiver)> Attempt(PairingCode code)
+                {
+                    Task<Exception?> receiver = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using TcpClient accepted = await listener.AcceptTcpClientAsync(cts.Token);
+                            await using SecureChannel channel = await SecureChannel.AcceptAsync(accepted.GetStream(), offer, cts.Token);
+                            return null;
+                        }
+                        catch (Exception e) { return e; }
+                    });
+                    Task<Exception?> scanner = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using TcpClient client = new();
+                            await client.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+                            await using SecureChannel channel = await SecureChannel.ConnectAsync(client.GetStream(), code, cts.Token);
+                            return null;
+                        }
+                        catch (Exception e) { return e; }
+                    });
+                    return (await scanner, await receiver);
+                }
+                var strangerRun = await Attempt(stranger);
+                AssertP2PFailure(strangerRun.Receiver, "P2P stranger without the code is refused");
+                AssertEqual(false, offer.IsUsed, "P2P a stranger does not use up the code");
+                var realRun = await Attempt(real);
+                AssertP2PSuccess(realRun.Scanner, "P2P the real device still pairs (scanner)");
+                AssertP2PSuccess(realRun.Receiver, "P2P the real device still pairs (receiver)");
+                AssertEqual(true, offer.IsUsed, "P2P the code is used by the paired device");
+                var again = await Attempt(real);
+                AssertP2PFailure(again.Receiver, "P2P the code admits one paired device only");
+            }
+            finally
+            {
+                listener.Stop();
+            }
+        }
+
+        /// <summary>A cancelled read may stop mid-record; the channel refuses further use instead of reading out of step.</summary>
+        private static async Task ValidateP2PCancelBreaksChannel()
+        {
+            Exception? afterCancel = null;
+            bool cancelled = false;
+            var run = await P2PRun(null,
+                async ch =>
+                {
+                    await Task.Delay(800);
+                    try { await ch.SendAsync(RecordType.Chunk, "late"u8.ToArray()); } catch (P2PException) { }
+                },
+                async ch =>
+                {
+                    using CancellationTokenSource quick = new(TimeSpan.FromMilliseconds(150));
+                    try { await ch.ReceiveAsync(quick.Token); } catch (OperationCanceledException) { cancelled = true; }
+                    try { await ch.ReceiveAsync(); } catch (Exception e) { afterCancel = e; }
+                });
+            AssertP2PSuccess(run.Responder, "P2P cancel run (receiver)");
+            AssertEqual(true, cancelled, "P2P the read was cancelled");
+            AssertEqual(true, afterCancel is P2PException, "P2P a cancelled channel is not used again");
         }
 
         private static bool InvokeTryUse(PairingOffer offer) =>
@@ -357,7 +458,7 @@ namespace AscNet.Test
                 ReceivedArchive? received = null;
                 TransferHeader? shown = null;
                 var transfer = await P2PRun(null,
-                    ch => ArchiveTransfer.SendAsync(ch, source),
+                    ch => ArchiveTransfer.SendAsync(ch, source, "Test PC"),
                     async ch => received = await ArchiveTransfer.ReceiveAsync(ch, inbox, 64L * 1024 * 1024, h => { shown = h; return true; }));
                 AssertP2PSuccess(transfer.Initiator, "P2P archive send");
                 AssertP2PSuccess(transfer.Responder, "P2P archive receive");
@@ -369,7 +470,7 @@ namespace AscNet.Test
                 // Over the receiver's size limit: refused, nothing left behind.
                 string small = Path.Combine(scratch, "small-inbox");
                 var oversize = await P2PRun(null,
-                    ch => ArchiveTransfer.SendAsync(ch, source),
+                    ch => ArchiveTransfer.SendAsync(ch, source, "Test PC"),
                     ch => ArchiveTransfer.ReceiveAsync(ch, small, 1024));
                 AssertP2PFailure(oversize.Responder, "P2P oversize archive refused (receiver)");
                 AssertP2PFailure(oversize.Initiator, "P2P oversize archive refused (sender)");
@@ -378,11 +479,48 @@ namespace AscNet.Test
                 // User declines on the receiving screen.
                 string declined = Path.Combine(scratch, "declined-inbox");
                 var no = await P2PRun(null,
-                    ch => ArchiveTransfer.SendAsync(ch, source),
+                    ch => ArchiveTransfer.SendAsync(ch, source, "Test PC"),
                     ch => ArchiveTransfer.ReceiveAsync(ch, declined, 64L * 1024 * 1024, _ => false));
                 AssertP2PFailure(no.Responder, "P2P declined archive (receiver)");
                 AssertP2PFailure(no.Initiator, "P2P declined archive (sender)");
                 AssertEqual(0, Directory.Exists(declined) ? Directory.GetFiles(declined).Length : 0, "P2P declined leaves no file");
+                AssertEqual(true, no.Initiator!.Message.Contains("did not accept"), "P2P the sender stops at the receiver's no, before sending data");
+                AssertEqual("Test PC", shown.Sender, "P2P the receiver is told who sends");
+
+                // A description that does not match what arrives, an empty record, or a malformed description is refused.
+                ArchiveManifest real = DatabaseArchive.ReadManifest(source);
+                string sha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))).ToLowerInvariant();
+                async Task<Exception?> Manual(string label, Func<TransferHeader, TransferHeader> header, bool emptyChunk = false)
+                {
+                    string box = Path.Combine(scratch, "manual-" + label);
+                    var result = await P2PRun(null,
+                        async ch =>
+                        {
+                            TransferHeader h = header(new TransferHeader { Bytes = new FileInfo(source).Length, Sha256 = sha, Manifest = DatabaseArchive.ReadManifest(source), Sender = "Test PC" });
+                            await ch.SendAsync(RecordType.Header, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(h,
+                                new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
+                            Record go = await ch.ReceiveAsync();
+                            if (!System.Text.Encoding.UTF8.GetString(go.Payload).Contains("\"ok\":true"))
+                                return;
+                            if (emptyChunk)
+                                await ch.SendAsync(RecordType.Chunk, ReadOnlyMemory<byte>.Empty);
+                            byte[] all = File.ReadAllBytes(source);
+                            for (int at = 0; at < all.Length; at += ArchiveTransfer.ChunkBytes)
+                                await ch.SendAsync(RecordType.Chunk, all.AsMemory(at, Math.Min(ArchiveTransfer.ChunkBytes, all.Length - at)));
+                            await ch.SendAsync(RecordType.End, ReadOnlyMemory<byte>.Empty);
+                            try { await ch.ReceiveAsync(); } catch (P2PException) { }
+                        },
+                        ch => ArchiveTransfer.ReceiveAsync(ch, box, 64L * 1024 * 1024));
+                    AssertEqual(result.Responder is null ? 1 : 0, Directory.Exists(box) ? Directory.GetFiles(box).Length : 0, $"P2P {label}: only an accepted transfer keeps a file");
+                    return result.Responder;
+                }
+                AssertP2PFailure(await Manual("platform", h => { h.Manifest.Platform = "android-other"; return h; }), "P2P a description from another device is refused");
+                AssertP2PFailure(await Manual("created", h => { h.Manifest.CreatedUtc = h.Manifest.CreatedUtc.AddDays(-1); return h; }), "P2P a description with another date is refused");
+                AssertP2PFailure(await Manual("empty", h => h, emptyChunk: true), "P2P an empty record is refused");
+                AssertP2PFailure(await Manual("nullsha", h => { h.Sha256 = null!; return h; }), "P2P a description without a checksum is refused");
+                AssertP2PFailure(await Manual("nomanifest", h => { h.Manifest = null!; return h; }), "P2P a description without contents is refused");
+                AssertP2PFailure(await Manual("bidi", h => { h.Sender = "evil\u202Ecod"; return h; }), "P2P a sender name with hidden characters is refused");
+                AssertP2PSuccess(await Manual("good", h => h), "P2P a hand-made but correct transfer is accepted");
             }
             finally
             {

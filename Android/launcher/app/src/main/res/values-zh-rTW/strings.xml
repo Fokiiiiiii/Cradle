@@ -501,6 +501,7 @@
     <string name="dbtool_err_game_online">請關閉遊戲後再試一次。</string>
     <string name="dbtool_err_restart_first">請先重新啟動伺服器，然後再試一次。</string>
     <string name="dbtool_err_bad_file">此檔案不是儲存的遊戲資料。請選擇其他檔案。</string>
+    <string name="dbtool_err_too_large">此檔案太大，無法匯入。請選擇較小的檔案。</string>
     <string name="dbtool_err_reopen">請關閉此畫面，然後重新開啟資料管理。</string>
     <string name="dbtool_err_offline">伺服器沒有回應。請啟動伺服器後再試一次。</string>
     <string name="dbtool_err_file">無法讀取或儲存檔案。請選擇其他位置後再試一次。</string>

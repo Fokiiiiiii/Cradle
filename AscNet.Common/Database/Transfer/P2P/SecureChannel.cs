@@ -148,7 +148,7 @@ namespace AscNet.Common.Database.Transfer.P2P
         {
             if (offer.Code.IsExpired(DateTimeOffset.UtcNow))
                 throw new P2PException("The pairing code has expired; show a new one.");
-            if (!offer.TryUse())
+            if (offer.IsUsed)
                 throw new P2PException("This pairing code was already used; show a new one.");
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(HandshakeTimeout);
@@ -178,6 +178,9 @@ namespace AscNet.Common.Database.Transfer.P2P
                     byte[] expected = HMACSHA256.HashData(keys.InitiatorConfirm, Concat(keys.Transcript, "initiator"u8));
                     if (!CryptographicOperations.FixedTimeEquals(expected, confirm))
                         throw new P2PException("Pairing failed: the other device does not have this code.");
+                    // Spent only now that the other side proved it has the code.
+                    if (!offer.TryUse())
+                        throw new P2PException("This pairing code was already used; show a new one.");
                     return new SecureChannel(stream, keys.ResponderToInitiator, keys.InitiatorToResponder, initiator: false);
                 }
                 finally
@@ -291,6 +294,12 @@ namespace AscNet.Common.Database.Transfer.P2P
                 await stream.WriteAsync(frame, ct);
                 await stream.FlushAsync(ct);
             }
+            catch (OperationCanceledException)
+            {
+                // A frame may be half written; the counters no longer match what the other side has.
+                broken = true;
+                throw;
+            }
             catch (IOException e)
             {
                 throw Break("The connection was lost.", e);
@@ -331,6 +340,12 @@ namespace AscNet.Common.Database.Transfer.P2P
                 if (!Enum.IsDefined(type))
                     throw Break("The other device sent an unknown record.");
                 return new Record(type, plain[1..]);
+            }
+            catch (OperationCanceledException)
+            {
+                // A frame may be half read; nothing after it can be read in step any more.
+                broken = true;
+                throw;
             }
             catch (EndOfStreamException e)
             {

@@ -83,7 +83,8 @@ public class DbToolLinkTest {
             "{\"ok\":false,\"error\":\"game-online\",\"message\":\"Close the game first\"}"));
         assertEquals(DbToolLink.Failure.RESTART_FIRST, DbToolLink.failure(409, "{\"ok\":false,\"error\":\"restart-required\"}"));
         assertEquals(DbToolLink.Failure.BAD_FILE, DbToolLink.failure(400, "{\"ok\":false,\"error\":\"invalid-archive\",\"message\":\"x\"}"));
-        assertEquals(DbToolLink.Failure.BAD_FILE, DbToolLink.failure(413, ""));
+        assertEquals(DbToolLink.Failure.TOO_LARGE, DbToolLink.failure(413, ""));
+        assertEquals(DbToolLink.Failure.TOO_LARGE, DbToolLink.failure(413, "{\"ok\":false,\"error\":\"too-large\"}"));
         assertEquals(DbToolLink.Failure.REOPEN, DbToolLink.failure(403, "{\"ok\":false,\"error\":\"forbidden\"}"));
         assertEquals(DbToolLink.Failure.REOPEN, DbToolLink.failure(401, null));
         assertEquals(DbToolLink.Failure.UNAVAILABLE, DbToolLink.failure(404, "{\"ok\":false,\"error\":\"disabled\"}"));

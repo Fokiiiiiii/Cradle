@@ -38,8 +38,10 @@ final class DbToolLink {
         GAME_ONLINE,
         /** An earlier import is waiting for the server to restart. */
         RESTART_FIRST,
-        /** The file is not a database archive (or is too large to be one). */
+        /** The file is not a database archive. */
         BAD_FILE,
+        /** The file is larger than the server takes in one import. */
+        TOO_LARGE,
         /** The token no longer matches: the server restarted since the screen opened. */
         REOPEN,
         /** The server has no tool to offer (an older server, or not ready). */
@@ -145,7 +147,8 @@ final class DbToolLink {
         String code = errorCode(body);
         if ("game-online".equals(code)) return Failure.GAME_ONLINE;
         if ("restart-required".equals(code)) return Failure.RESTART_FIRST;
-        if ("invalid-archive".equals(code) || status == 413) return Failure.BAD_FILE;
+        if ("too-large".equals(code) || status == 413) return Failure.TOO_LARGE;
+        if ("invalid-archive".equals(code)) return Failure.BAD_FILE;
         if ("forbidden".equals(code) || status == 401 || status == 403) return Failure.REOPEN;
         if ("disabled".equals(code) || status == 404) return Failure.UNAVAILABLE;
         return Failure.FAILED;

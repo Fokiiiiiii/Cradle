@@ -42,8 +42,8 @@ namespace AscNet.Common.Database.Transfer.P2P
         {
             if (!IsValidLabel(deviceName, MaxNameBytes) || !IsValidLabel(platform, MaxPlatformBytes))
                 throw new P2PException("Invalid device name or platform.");
-            if (addresses.Count is 0 or > MaxAddresses || addresses.Any(a => a.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)))
-                throw new P2PException("Invalid addresses.");
+            if (addresses.Count is 0 or > MaxAddresses || addresses.Any(a => !IsLocalNetwork(a)))
+                throw new P2PException("Invalid addresses: a pairing code names only addresses on the local network.");
             if (port is < 1 or > 65535)
                 throw new P2PException("Invalid port.");
             if (secret.Length != SecretBytes || keyFingerprint.Length != FingerprintBytes)
@@ -57,8 +57,65 @@ namespace AscNet.Common.Database.Transfer.P2P
             KeyFingerprint = keyFingerprint.ToArray();
         }
 
-        private static bool IsValidLabel(string value, int maxBytes) =>
-            value.Length > 0 && Encoding.UTF8.GetByteCount(value) <= maxBytes && !value.Any(char.IsControl);
+        /// <summary>
+        /// A name shown to the user: no control or format characters (a right-to-left override could make "evil" read as
+        /// another name), no line breaks, no lone surrogates.
+        /// </summary>
+        public static bool IsValidLabel(string? value, int maxBytes)
+        {
+            if (string.IsNullOrEmpty(value) || value.Trim().Length == 0)
+                return false;
+            try
+            {
+                if (new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(value) > maxBytes)
+                    return false;
+            }
+            catch (EncoderFallbackException)
+            {
+                return false;
+            }
+            foreach (char c in value)
+            {
+                switch (char.GetUnicodeCategory(c))
+                {
+                    case System.Globalization.UnicodeCategory.Control:
+                    case System.Globalization.UnicodeCategory.Format:
+                    case System.Globalization.UnicodeCategory.LineSeparator:
+                    case System.Globalization.UnicodeCategory.ParagraphSeparator:
+                    case System.Globalization.UnicodeCategory.PrivateUse:
+                    case System.Globalization.UnicodeCategory.OtherNotAssigned:
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Private, link-local and loopback addresses only. Scanning a code must never send this device's save to a host on
+        /// the internet, whatever the code says.
+        /// </summary>
+        public static bool IsLocalNetwork(IPAddress address)
+        {
+            if (address.IsIPv4MappedToIPv6)
+                address = address.MapToIPv4();
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] b = address.GetAddressBytes();
+                return b[0] == 10
+                    || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                    || (b[0] == 192 && b[1] == 168)
+                    || (b[0] == 169 && b[1] == 254)
+                    || b[0] == 127;
+            }
+            if (address.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                byte[] b = address.GetAddressBytes();
+                return IPAddress.IPv6Loopback.Equals(address)
+                    || (b[0] & 0xFE) == 0xFC          // fc00::/7, unique local
+                    || (b[0] == 0xFE && (b[1] & 0xC0) == 0x80); // fe80::/10, link local
+            }
+            return false;
+        }
 
         public static byte[] Fingerprint(ReadOnlySpan<byte> publicKey) => SHA256.HashData(publicKey);
 
@@ -208,8 +265,13 @@ namespace AscNet.Common.Database.Transfer.P2P
             return new PairingOffer(code, key, publicKey);
         }
 
-        /// <summary>An offer admits one connection; a second scan of the same QR is refused.</summary>
+        /// <summary>
+        /// An offer admits one paired connection; a second scan of the same QR is refused. It is spent only by a connection
+        /// that proved it has the code, so a device that merely connects first (a port scan) cannot use it up.
+        /// </summary>
         internal bool TryUse() => Interlocked.Exchange(ref used, 1) == 0;
+
+        public bool IsUsed => Volatile.Read(ref used) != 0;
 
         public void Dispose() => Key.Dispose();
     }

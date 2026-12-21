@@ -14,8 +14,8 @@ namespace AscNet.Common.Database.Transfer
     public static class DatabaseBackups
     {
         public const int KeepAutomatic = 20;
-        private static readonly Regex FileName = new(@"^(\d{8}-\d{6}-\d{3})-([a-z0-9-]{1,40})\.ildb$", RegexOptions.CultureInvariant);
-        private static readonly Regex Reason = new("^[a-z0-9-]{1,40}$", RegexOptions.CultureInvariant);
+        private static readonly Regex FileName = new(@"^(\d{8}-\d{6}-\d{3})-([a-z0-9-]{1,40})\.ildb\z", RegexOptions.CultureInvariant);
+        private static readonly Regex Reason = new(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant);
 
         public static string ToolDirectory
         {
@@ -34,6 +34,25 @@ namespace AscNet.Common.Database.Transfer
         public static string DefaultDirectory => Path.Combine(ToolDirectory, "db-backups");
 
         public static bool IsValidName(string name) => FileName.IsMatch(name);
+
+        /// <summary>
+        /// A new file only this user can read (0600 on Unix): backups and uploads hold every player's save, account
+        /// password hashes included.
+        /// </summary>
+        public static FileStream CreatePrivateFile(string path)
+        {
+            FileStreamOptions options = new()
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 1 << 16,
+                Options = FileOptions.Asynchronous,
+            };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            return new FileStream(path, options);
+        }
 
         public static async Task<BackupInfo> CreateAsync(IMongoDatabase db, string directory, string reason, CancellationToken ct = default)
         {

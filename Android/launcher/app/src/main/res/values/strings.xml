@@ -9,9 +9,9 @@
     <string name="stopped">Stopped</string>
     <string name="services">Partly running</string>
     <string name="checking_server">Checking server…</string>
-    <string name="updating_runtime_to">Updating the server to %1$s…</string>
+    <string name="updating_runtime_to">Updating to the latest server…</string>
     <string name="runtime_updated">Server updated</string>
-    <string name="update_server">Update server to %1$s</string>
+    <string name="update_server">Update to the latest server</string>
     <string name="gm_menu">GM Menu</string>
     <string name="lua_mods">Lua MODs</string>
     <string name="gate_mod">Game server connection</string>

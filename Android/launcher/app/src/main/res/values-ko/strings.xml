@@ -9,9 +9,9 @@
     <string name="stopped">중지됨</string>
     <string name="services">일부만 실행 중</string>
     <string name="checking_server">서버 확인 중…</string>
-    <string name="updating_runtime_to">서버를 %1$s(으)로 업데이트 중…</string>
+    <string name="updating_runtime_to">최신 서버로 업데이트 중…</string>
     <string name="runtime_updated">서버를 업데이트했습니다</string>
-    <string name="update_server">서버를 %1$s(으)로 업데이트</string>
+    <string name="update_server">최신 서버로 업데이트</string>
     <string name="gm_menu">GM 메뉴</string>
     <string name="lua_mods">Lua 모드</string>
     <string name="gate_mod">게임 서버 연결</string>

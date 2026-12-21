@@ -64,6 +64,25 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual("android-server-${{ github.sha }}", download["with"]["name"])
         self.assertEqual('python3 Android/publish-server.py "dist/$GITHUB_SHA"', publish["steps"][-1]["run"])
 
+    def test_rolling_server_builds_only_when_the_server_sources_changed(self):
+        workflow = yaml.safe_load((WORKFLOW.parent / "android-server.yml").read_text(encoding="utf-8"))
+        trigger = workflow.get("on", workflow.get(True))
+        paths = trigger["push"]["paths"]
+        self.assertFalse([path for path in paths if "tests/" in path or path.startswith("Docs")])
+        self.assertIn("!AscNet*/**/*.md", paths)
+        self.assertEqual("boolean", trigger["workflow_dispatch"]["inputs"]["force"]["type"])
+        plan = workflow["jobs"]["plan"]
+        self.assertEqual({"contents": "read"}, plan["permissions"])
+        self.assertIn("server_source.py", plan["steps"][-1]["run"])
+        build = workflow["jobs"]["build"]
+        self.assertEqual("plan", build["needs"])
+        self.assertEqual("needs.plan.outputs.build == 'true'", build["if"])
+        record = next(step for step in build["steps"] if step.get("name") == "Record the server sources")
+        package = next(step for step in build["steps"] if step.get("name") == "Package Android server")
+        self.assertLess(build["steps"].index(record), build["steps"].index(package))
+        self.assertIn("source:$source", package["run"])
+        self.assertEqual("build", workflow["jobs"]["publish"]["needs"])
+
     def test_the_tag_prefix_is_the_one_the_updater_looks_for(self):
         java = UPDATE_CHECKER.read_text(encoding="utf-8")
         prefix = re.search(r'TAG_PREFIX = "([^"]+)"', java).group(1)

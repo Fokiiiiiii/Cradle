@@ -705,7 +705,7 @@ public final class MainActivity extends Activity {
             updatePhase = Phase.INSTALLING;
             if (runtimeFlow == null) runtimeFlow = LogFlow.start("runtime-update", "resumed: an update was already running when this screen started");
             updateStartedAt = SystemClock.elapsedRealtime() - Math.max(0, RuntimeUpdate.TIMEOUT_MS - (expires - System.currentTimeMillis()));
-            updateDetail = getString(R.string.updating_runtime_to, currentVersion());
+            updateDetail = getString(R.string.updating_runtime_to);
             updateStepLabel = null;
             ui.postDelayed(updateProgressPoll, 500);
         } else if (updatePhase == Phase.INSTALLING) {
@@ -1614,7 +1614,7 @@ public final class MainActivity extends Activity {
         if (runtimeMetadataChecking || updatePhase != Phase.IDLE) return getString(R.string.checking_server);
         if (updateChecking) return getString(R.string.progress_check);
         if (availableTag != null) return getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), currentVersion());
-        if (runtimeOutdated()) return getString(R.string.update_server, currentVersion());
+        if (runtimeOutdated()) return getString(R.string.update_server);
         if (updateCheckFailed) return getString(R.string.update_check_failed);
         return getString(updateChecked ? R.string.up_to_date : R.string.update_unchecked);
     }
@@ -1656,7 +1656,7 @@ public final class MainActivity extends Activity {
         action.setEnabled(canRequestRuntimeUpdate());
         UpdateChecker.ServerBuild build = cachedServerBuild();
         String revision = build == null ? null : getString(R.string.server_revision, build.commit.substring(0, 12));
-        return w.row(getString(R.string.update_server, currentVersion()), revision, pal.sub, action, null);
+        return w.row(getString(R.string.update_server), revision, pal.sub, action, null);
     }
 
     /** Whether the server update can start now; a MOD change builds with the server's files, so it waits for its answer. */
@@ -1688,7 +1688,7 @@ public final class MainActivity extends Activity {
             case UPDATING_SERVER: status = getString(R.string.st_updating); break;
             case CHECKING: status = getString(runtimeMetadataChecking ? R.string.checking_server : R.string.progress_check); break;
             case APP_AVAILABLE: status = getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), appVersion); break;
-            case SERVER_AVAILABLE: status = getString(R.string.update_server, appVersion); break;
+            case SERVER_AVAILABLE: status = getString(R.string.update_server); break;
             case CHECK_FAILED: status = getString(R.string.update_check_failed); break;
             case UP_TO_DATE: status = getString(R.string.up_to_date); break;
             default: status = getString(R.string.update_unchecked);
@@ -6221,7 +6221,7 @@ public final class MainActivity extends Activity {
         // An install writes server files again, so "deleted" from the uninstall screen no longer holds.
         getSharedPreferences("setup", MODE_PRIVATE).edit().remove("serverDataDeleted").apply();
         LogFlow.step(runtimeFlow, "update-runtime.sh prepared (" + arguments.length + " arguments); dispatching");
-        updateDetail = getString(R.string.updating_runtime_to, currentVersion());
+        updateDetail = getString(R.string.updating_runtime_to);
         updateStepLabel = null;
         updateStartedAt = SystemClock.elapsedRealtime();
         logFolderReadable = false;

@@ -116,7 +116,6 @@
   };
   const S = STRINGS[T.lang] || STRINGS.en;
   Object.assign(T.errors, S.errors);
-  T.content = S.content; // the hub search finds this screen by name
   const t = (key, ...args) => Object.prototype.hasOwnProperty.call(S, key)
     ? (typeof S[key] === 'function' ? S[key](...args) : S[key]) : A.t(key, ...args);
 
@@ -348,14 +347,8 @@
     });
   }
 
-  // ---- the hub entry, right after the "more settings" section ----
-  const previous = A.hubMore;
-  A.hubMore = (uid, p) => {
-    const before = previous ? previous(uid, p) : null;
-    if (!p.hasInventory || !p.hasCharacters) return before;
-    const entry = section(null, list([row({ lead: 'flag', title: t('content'), meta: t('contentMeta'), chevron: true, onclick: () => A.go(`/p/${uid}/content`) })]));
-    if (!Array.isArray(before)) return before ? [before, entry] : [entry];
-    return [before[0], entry, ...before.slice(1)];
-  };
-  if (Array.isArray(A.searchScreens)) A.searchScreens.push(['content', 'content', 'flag']);
+  // ---- the hub entry: the last row of 進み具合・見た目 ----
+  A.hubAdd({ slot: 'progress', order: 10, rows: (uid, p) => (!p.hasInventory || !p.hasCharacters) ? null
+    : [row({ lead: 'flag', title: t('content'), meta: t('contentMeta'), chevron: true, onclick: () => A.go(`/p/${uid}/content`) })] });
+  A.searchAdd([['content', t('content'), 'flag']]);
 })();

@@ -520,19 +520,19 @@
   });
 
   // ---- the hub section and search entries ----
-  A.hubRest = (uid, p) => {
+  A.hubAdd({ slot: 'life', title: () => t('hubRest'), rows: (uid, p) => {
     if (!p.hasInventory || !p.hasCharacters) return null;
     const go = sub => () => A.go(`/p/${uid}/${sub}`);
-    return section(t('hubRest'), list([
+    return [
       row({ lead: 'check', title: t('missions'), meta: t('missionsMeta'), chevron: true, onclick: go('missions') }),
       row({ lead: 'archive', title: t('dorm'), meta: t('dormMeta'), chevron: true, onclick: go('dorm') }),
       row({ lead: 'players', title: t('teams'), meta: t('teamsMeta'), chevron: true, onclick: go('teams') }),
       row({ lead: 'person', title: t('friends'), meta: t('friendsMeta'), chevron: true, onclick: go('friends') }),
       row({ lead: 'history', title: t('draws'), meta: t('drawsMeta'), chevron: true, onclick: go('draws') }),
       row({ lead: 'flag', title: t('guild'), meta: t('guildMeta'), chevron: true, onclick: go('guild') }),
-    ]));
-  };
-  A.searchScreens = (A.searchScreens || []).concat([
+    ];
+  } });
+  A.searchAdd([
     ['missions', t('missions'), 'check'], ['dorm', t('dorm'), 'archive'], ['teams', t('teams'), 'players'],
     ['friends', t('friends'), 'person'], ['draws', t('draws'), 'history'], ['guild', t('guild'), 'flag'],
   ]);

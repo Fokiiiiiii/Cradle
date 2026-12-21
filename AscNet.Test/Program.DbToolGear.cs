@@ -280,6 +280,26 @@ namespace AscNet.Test
             Kind("equip.suit", ToolText.Note("player 12: #5 overrun suit 7"), "a suit choice");
             Kind("tree", ToolText.Note("players: set player_data.Name"), "an all-data note");
             Kind("account.delete", ToolText.Note("UID 12 (abc) deleted; backup 20261221-before-delete-account.ildb"), "an account deletion");
+            // Notes the missions, dorm, teams, friends, research, guild and game-mode screens write (rest and content).
+            foreach ((string kind, string note) in new[]
+            {
+                ("mission.period", "mission period reset"), ("mission.claim", "claim mission 101"), ("mission.claimAll", "claim all daily missions"),
+                ("mission.achieve", "achieve mission 101"), ("mission.marked", "mission 101 marked claimed"), ("mission.again", "mission 101 claimable again"),
+                ("active.set", "weekly activeness 60"), ("active.claim", "claim daily activeness rewards"), ("active.again", "daily activeness rewards claimable again"),
+                ("dorm.open", "open dorm room 2"), ("dorm.rename", "rename dorm room 2"), ("dorm.place", "dorm character 1021001 to room 0"),
+                ("dorm.moodAll", "dorm all characters mood/vitality"), ("dorm.mood", "dorm character 1021001 mood/vitality"),
+                ("team.set", "team 3"), ("team.delete", "delete saved team 3"), ("friend.remove", "remove friend 10002"),
+                ("friend.remark", "remark for friend 10002"), ("friend.unblock", "unblock 10002"), ("friend.answer", "refuse friend request from 10002"),
+                ("friend.request", "friend request to 10002"), ("draw.clear", "clear research history 1"), ("draw.today", "research 101 today count reset"),
+                ("guild.wait", "guild join wait cleared"), ("wz.tier", "War Zone tier 3"), ("wz.zone", "War Zone zone auto"), ("wz.zone", "War Zone zone 12"),
+                ("wz.fluctuation", "War Zone fluctuation 2"), ("wz.reset", "War Zone reset"), ("ppc.tier", "Pain Cage tier 2"),
+                ("ppc.attempts", "Pain Cage attempts used 1"), ("ppc.codex", "Pain Cage codex scores reset"), ("ppc.boss", "Intensive Battle boss 5"),
+                ("ppc.weakness", "Intensive Battle weakness 4"), ("ppc.default", "Intensive Battle back to the weekly default"),
+                ("forge.clear", "Arena Forge personal bests cleared"), ("forge.remove", "Arena Forge personal best removed"),
+            })
+                Kind(kind, ToolText.Note("player 12: " + note), "note: " + note);
+            Kind("err.teamPositions", ToolText.Error("A team has three positions."), "a team refusal");
+            Kind("err.noTeam", ToolText.Error("There is no saved team 4."), "a missing saved team");
             Kind(null, ToolText.Note("player 12: something new"), "an unknown note stays unknown");
             Kind(null, ToolText.Note(null), "no note");
             Kind("err.gameRefused", ToolText.Error("The game refused this outfit (code 20021012)."), "a game refusal");

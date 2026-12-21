@@ -62,6 +62,33 @@
   });
 
   // ---- one player's hub ----
+  // The hub is a fixed sequence of slots; each screen module adds its rows to a slot (A.hubAdd) instead of building
+  // sections of its own, so the order stays the same however the files load. A part returns rows, or for a slot that
+  // holds one block (recent changes) an element; null hides it (e.g. no game data yet).
+  const HUB_SLOTS = ['edit', 'progress', 'life', 'more', 'recent'];
+  const hubTitles = { edit: () => t('hubEdit'), progress: () => t('hubProgress') };
+  const hubParts = [];
+  /** Adds rows to a hub slot. `order` sorts parts inside the slot (built-in rows come first); `title` names the slot. */
+  A.hubAdd = ({ slot, order = 0, title, rows }) => {
+    if (!HUB_SLOTS.includes(slot)) throw new Error('unknown hub slot ' + slot);
+    if (title && !hubTitles[slot]) hubTitles[slot] = title;
+    hubParts.push({ slot, order, rows });
+  };
+  function hubSections(uid, p, builtIn) {
+    return HUB_SLOTS.map(slot => {
+      const parts = hubParts.filter(x => x.slot === slot).sort((a, b) => a.order - b.order).map(x => x.rows(uid, p)).filter(Boolean);
+      const blocks = parts.filter(x => !Array.isArray(x));
+      const rows = (builtIn[slot] || []).concat(...parts.filter(Array.isArray));
+      const body = rows.length ? [list(rows), ...blocks] : blocks;
+      if (!body.length) return null;
+      return section(hubTitles[slot] ? hubTitles[slot]() : null, ...body);
+    });
+  }
+  /** Screens the hub's search can jump to: [path under the player, label (already translated), icon]. */
+  const searchScreens = [];
+  A.searchAdd = entries => { searchScreens.push(...entries); };
+  A.searchScreens = () => searchScreens.slice();
+
   A.route('/p/:uid', async ({ uid }, seq) => {
     A.screen(seq, { title: t('loading'), back: '/players', body: skeleton(7) });
     const go = sub => () => A.go(`/p/${uid}/${sub}`);
@@ -99,19 +126,19 @@
             el('span', {}, t('lastLogin', unixTime(pr.lastLoginTime)))),
           pr.sign ? el('div', { class: 'sign' }, `“${pr.sign}”`) : null),
         game ? null : el('p', { class: 'note' }, t('noGameData')),
-        section(t('hubEdit'), list([
-          row({ lead: 'box', title: t('items'), end: count(p.items.length, 'unitKinds'), chevron: true, onclick: go('items') }),
-          row({ lead: 'person', title: t('characters'), end: count(p.characters.length, 'unitPeople'), chevron: true, onclick: go('chars') }),
-          row({ lead: 'sword', title: t('equips'), end: count(p.equips.length, 'unitPieces'), chevron: true, onclick: go('equips') }),
-          row({ lead: 'mail', title: t('mail'), end: count(mails ? mails.length : null, 'unitLetters'), chevron: true, onclick: go('mail') }),
-        ])),
-        section(t('hubProgress'), list([
-          row({ lead: 'sparkle', title: t('looks'), meta: t('looksMeta'), chevron: true, onclick: go('looks') }),
-          row({ lead: 'flag', title: t('stages'), end: cleared != null ? count(cleared, 'unitClears') : null, chevron: true, onclick: go('stages') }),
-          row({ lead: 'id', title: t('profileAndMoney'), meta: t('profileMeta'), chevron: true, onclick: go('profile') }),
-        ])),
-        A.hubMore ? A.hubMore(uid, p) : null,
-        A.hubRest ? A.hubRest(uid, p) : null,
+        ...hubSections(uid, p, {
+          edit: [
+            row({ lead: 'box', title: t('items'), end: count(p.items.length, 'unitKinds'), chevron: true, onclick: go('items') }),
+            row({ lead: 'person', title: t('characters'), end: count(p.characters.length, 'unitPeople'), chevron: true, onclick: go('chars') }),
+            row({ lead: 'sword', title: t('equips'), end: count(p.equips.length, 'unitPieces'), chevron: true, onclick: go('equips') }),
+            row({ lead: 'mail', title: t('mail'), end: count(mails ? mails.length : null, 'unitLetters'), chevron: true, onclick: go('mail') }),
+          ],
+          progress: [
+            row({ lead: 'sparkle', title: t('looks'), meta: t('looksMeta'), chevron: true, onclick: go('looks') }),
+            row({ lead: 'flag', title: t('stages'), end: cleared != null ? count(cleared, 'unitClears') : null, chevron: true, onclick: go('stages') }),
+            row({ lead: 'id', title: t('profileAndMoney'), meta: t('profileMeta'), chevron: true, onclick: go('profile') }),
+          ],
+        }),
         section(t('hubAdvanced'), list([
           row({ lead: 'braces', title: t('allData'), meta: t('allDataMeta'), chevron: true, onclick: go('data') }),
           row({ lead: 'trash', title: t('deleteAccount'), cls: 'danger', chevron: true, onclick: go('account') }),

@@ -324,34 +324,39 @@
   }
 
   // ---- the hub: more rows, recent changes for this player, and search ----
-  A.hubMore = (uid, p) => {
+  A.hubAdd({ slot: 'more', title: () => t('hubMore'), rows: (uid, p) => {
     if (!p.hasInventory || !p.hasCharacters) return null;
     const go = sub => () => A.go(`/p/${uid}/${sub}`);
+    return [
+      row({ lead: 'person', title: t('look'), meta: t('lookMeta'), chevron: true, onclick: go('look') }),
+      row({ lead: 'flag', title: t('signIns'), meta: t('signInsMeta'), chevron: true, onclick: go('signin') }),
+      row({ lead: 'star', title: t('pity'), meta: t('pityMeta'), chevron: true, onclick: go('pity') }),
+      row({ lead: 'bolt', title: t('passport'), meta: t('passportMeta'), chevron: true, onclick: go('passport') }),
+    ];
+  } });
+  // The player's last three changes, at the end of the hub. Entries that changed nothing are never journaled.
+  A.hubAdd({ slot: 'recent', title: () => t('recent'), rows: (uid, p) => {
+    if (!p.hasInventory || !p.hasCharacters) return null;
     const recent = el('div', {}, skeleton(2));
     api('GET', '/history').then(r => {
-      const mine = r.items.filter(h => h.note && h.note.startsWith(`player ${uid}:`)).slice(0, 3);
+      // One write can journal several documents (the player, their stages, a friend's record) under the same note;
+      // the hub shows it once.
+      const mine = r.items.filter(h => h.note && h.note.startsWith(`player ${uid}:`))
+        .filter((h, i, all) => i === 0 || all[i - 1].note !== h.note || all[i - 1].action !== h.action).slice(0, 3);
       recent.fill(mine.length
         ? list(mine.map(h => row({ lead: 'history', title: A.noteText(h), meta: dateTime(h.at), chevron: true,
           onclick: () => A.go('/history') })))
         : el('p', { class: 'note' }, t('recentNone')));
     }).catch(() => recent.fill(null));
-    return [
-      section(t('hubMore'), list([
-        row({ lead: 'person', title: t('look'), meta: t('lookMeta'), chevron: true, onclick: go('look') }),
-        row({ lead: 'flag', title: t('signIns'), meta: t('signInsMeta'), chevron: true, onclick: go('signin') }),
-        row({ lead: 'star', title: t('pity'), meta: t('pityMeta'), chevron: true, onclick: go('pity') }),
-        row({ lead: 'bolt', title: t('passport'), meta: t('passportMeta'), chevron: true, onclick: go('passport') }),
-      ])),
-      section(t('recent'), recent),
-    ];
-  };
+    return recent;
+  } });
   A.hubActions = uid => [{ icon: 'search', label: t('searchInPlayer'), run: () => A.go(`/p/${uid}/search`) }];
 
-  const SCREENS = A.searchScreens = [
+  A.searchAdd([
     ['items', 'items', 'box'], ['items/add', 'addItems', 'plus'], ['chars', 'characters', 'person'], ['equips', 'equips', 'sword'],
     ['mail', 'mail', 'mail'], ['looks', 'looks', 'sparkle'], ['stages', 'stages', 'flag'], ['profile', 'profileAndMoney', 'id'],
     ['look', 'look', 'person'], ['signin', 'signIns', 'flag'], ['pity', 'pity', 'star'], ['passport', 'passport', 'bolt'], ['data', 'allData', 'braces'],
-  ];
+  ].map(([path, key, ic]) => [path, t(key), ic]));
   A.route('/p/:uid/search', async ({ uid }, seq) => {
     A.screen(seq, { title: t('searchInPlayer'), back: `/p/${uid}`, body: skeleton(4) });
     const p = await A.player(uid);
@@ -361,10 +366,8 @@
     function draw(q) {
       if (!q) { holder.fill(el('p', { class: 'note' }, t('searchHint'))); return; }
       const ql = q.toLowerCase();
-      const screens = SCREENS.filter(([, key]) => t(key).toLowerCase().includes(ql))
-        .map(([path, key, ic]) => row({ lead: ic, title: t(key), chevron: true, onclick: () => A.go(`/p/${uid}/${path}`, true) }))
-        .concat((A.searchScreens || []).filter(([, label]) => label.toLowerCase().includes(ql))
-          .map(([path, label, ic]) => row({ lead: ic, title: label, chevron: true, onclick: () => A.go(`/p/${uid}/${path}`, true) })));
+      const screens = A.searchScreens().filter(([, label]) => label.toLowerCase().includes(ql))
+        .map(([path, label, ic]) => row({ lead: ic, title: label, chevron: true, onclick: () => A.go(`/p/${uid}/${path}`, true) }));
       const items = p.items.filter(x => A.matches(q, x)).slice(0, 20)
         .map(x => row({ title: x.name, meta: `ID ${x.id}`, end: el('span', { class: 'value' }, fmt(x.count)), onclick: () => sheets.countSheet(uid, x, { removable: true }) }));
       const chars = p.characters.filter(c => A.matches(q, c)).slice(0, 20)

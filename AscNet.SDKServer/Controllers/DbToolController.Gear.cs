@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using AscNet.Common.Database.Transfer;
 using AscNet.GameServer.Game;
 using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace AscNet.SDKServer.Controllers
 {
@@ -70,6 +71,16 @@ namespace AscNet.SDKServer.Controllers
             return info is null ? null : TextJson(info);
         }
 
+        /// <summary>A player's name for a history note about them (a friend, a request); null when there is none.</summary>
+        private static string? PlayerName(long uid)
+        {
+            BsonDocument? doc = Common.Common.db.GetCollection<BsonDocument>("players")
+                .Find(new BsonDocument("$or", new BsonArray { new BsonDocument("player_data._id", uid), new BsonDocument("player_data.Id", uid) }))
+                .Project(new BsonDocument("player_data.Name", 1)).FirstOrDefault();
+            return doc is not null && doc.TryGetValue("player_data", out BsonValue data) && data.IsBsonDocument
+                && data.AsBsonDocument.TryGetValue("Name", out BsonValue name) && name.IsString && name.AsString.Length > 0 ? name.AsString : null;
+        }
+
         private static JsonObject? ErrorDetail(string? message) => ToolText.Error(message) is { } info ? TextJson(info) : null;
 
         private static JsonObject TextJson(ToolTextInfo info)
@@ -82,6 +93,18 @@ namespace AscNet.SDKServer.Controllers
             {
                 if (!int.TryParse(value, out int id) || id <= 0)
                     continue;
+                string? other = key switch
+                {
+                    "task" => OfflinePlayerRest.MissionName(id),
+                    "room" => OfflinePlayerRest.RoomName(id),
+                    "player" => PlayerName(id),
+                    _ => null,
+                };
+                if (other is not null)
+                {
+                    names[key] = other;
+                    continue;
+                }
                 string? kind = key switch
                 {
                     "character" => "character",

@@ -49,6 +49,14 @@ public static class OfflinePlayerRest
     private static readonly Lazy<Dictionary<int, TaskTable>> Tasks = new(() =>
         TableReaderV2.Parse<TaskTable>().GroupBy(row => row.Id).ToDictionary(group => group.Key, group => group.First()));
 
+    /// <summary>A mission's title from the tables, for history notes; null when the id is unknown.</summary>
+    public static string? MissionName(int taskId) =>
+        Tasks.Value.TryGetValue(taskId, out TaskTable? row) && !string.IsNullOrWhiteSpace(row.Title) ? row.Title.Trim() : null;
+
+    /// <summary>A dorm room's default name from the tables, for history notes; null when the id is unknown.</summary>
+    public static string? RoomName(int roomId) =>
+        TableReaderV2.Parse<DormitoryTable>().FirstOrDefault(row => row.Id == roomId) is { InitName: { Length: > 0 } name } ? name.Trim() : null;
+
     private static string KindOf(TaskTable task) =>
         MissionKinds.FirstOrDefault(pair => pair.Value.Contains(task.Type)).Key ?? "other";
 

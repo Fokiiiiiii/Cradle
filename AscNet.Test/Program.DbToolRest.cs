@@ -113,6 +113,10 @@ namespace AscNet.Test
                 // ---- missions: listed as the game sends them; achieve and claim the game's way ----
                 JsonNode missions = (await Get($"/player/missions?uid={uid}&kind=daily"))["missions"]!;
                 JsonArray daily = missions["tasks"]!.AsArray();
+                // Reading again in the same period changes nothing, so it adds no history entry.
+                int historyBefore = (await Get("/history"))["items"]!.AsArray().Count;
+                await Get($"/player/missions?uid={uid}&kind=daily");
+                AssertEqual(historyBefore, (await Get("/history"))["items"]!.AsArray().Count, "reading missions again journals nothing");
                 AssertEqual(true, daily.Count > 0, "daily missions are listed");
                 AssertEqual(true, daily.All(x => x!["kind"]!.GetValue<string>() == "daily"), "only daily missions are listed");
                 await Refused("/player/missions/achieve", new JsonObject { ["id"] = 999_999_999 }, HttpStatusCode.BadRequest, "bad-task", "an unknown mission");

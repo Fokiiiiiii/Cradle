@@ -80,8 +80,12 @@ a bar at the bottom, where the thumb is.
 
 - A bottom bar switches between Players, History, Backups and Settings. Everything else is a stack of screens with a
   back arrow; Android's back button walks the same stack (`history.pushState`), and closes an open sheet first.
-- Players -> a player's hub (level, last login, then Items, Characters, Equipment, Mail, Looks, Stages, Profile and
-  currencies, All data, Delete account). Each opens a searchable list; tapping a row opens a bottom sheet with a
+- Players -> a player's hub (level, last login, then the sections 編集する (items, characters, equipment, mail),
+  進み具合・見た目 (looks, stages, profile and currencies, modes and events), 暮らしと記録 (missions, dorm, teams,
+  friends, research records, guild), そのほかの設定 (profile display, sign-ins, research pity, battle pass), 最近の変更
+  (the player's last three changes, one line per write) and 詳しい操作 (All data, Delete account)). `player.js` owns
+  that order: other screen files add rows to a slot with `App.hubAdd({ slot, order, title, rows })` and search entries
+  with `App.searchAdd`, so the hub reads the same whichever file loads first. Each opens a searchable list; tapping a row opens a bottom sheet with a
   stepper or choice chips and one save button. Bulk actions ("everything to the maximum", "unlock all") are in the
   screen's menu and ask first.
 - Adding items: search by name or id, tap a result, pick a count (10 / 100 / 1,000 / up to the limit), then add it now
@@ -238,7 +242,7 @@ Each history entry keeps its English note and, from now on, `note_kind` and `not
 `AscNet.Common/Database/Transfer/ToolText.cs`). `GET /dbtool/api/history` adds `text: {kind, args, names}`; older entries
 without the fields are classified from the note when read, and a note that matches nothing is shown as written. Refusals
 add `detail: {kind, args, names}` (`ToolText.Error`). `DbTool/notes.js` turns both into Japanese or English, with names
-looked up from the tables for character, item, outfit and equipment ids. The in-game commands' messages are unchanged.
+looked up from the tables for character, item, outfit and equipment ids, and for missions, dorm rooms and other players (friends, requests). Specific notes are matched before the generic ones ("remove friend 5" is not a cosmetic removal). Reading the missions screen runs the game's own daily and weekly reset; it is journaled (任務の日付更新) only when a new period actually changed something. The in-game commands' messages are unchanged.
 ### Profile display, sign-ins, research pity and battle pass
 
 The player hub's "More settings" section (`more.js`, `DbToolController.More.cs`, logic in

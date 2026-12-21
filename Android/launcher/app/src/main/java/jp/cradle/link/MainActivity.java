@@ -7351,7 +7351,7 @@ public final class MainActivity extends Activity {
 
     private boolean dbToolReady() {
         return !customServer() && runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null
-            && servicesReady() && !busy;
+            && servicesReady() && startDeadline == 0 && updatePhase == Phase.IDLE;
     }
 
     /**

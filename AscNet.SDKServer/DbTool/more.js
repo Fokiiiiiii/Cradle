@@ -108,6 +108,7 @@
     }
     return moreCache.get(uid);
   }
+  A.onForget(uid => { if (uid == null) moreCache.clear(); else moreCache.delete(uid); });
   /** Saves through the player page's writer, so the player's data and this screen reload together. */
   function save(uid, path, body, button, message) {
     moreCache.delete(uid);
@@ -149,7 +150,8 @@
     const charOpts = p.characters.map(c => ({ value: c.id, label: A.nameOf(c), meta: `Lv ${c.level} · ID ${c.id}` }));
     const scenes = look.backgrounds.map(o => ({ value: o.id, label: o.name }));
     const skins = look.skins.map(o => ({ value: o.id, label: o.name }));
-    const assistId = look.assistCharacterId || (p.characters[0] && p.characters[0].id) || 0;
+    // no support character set: nothing is marked as in use, so every character can be picked
+    const assistId = look.assistCharacterId || 0;
     const set = (field, title) => value => save(uid, '/player/look', { [field]: value }, null, done(t('lookSaved')));
     const pickRow = (lead, label, opts, current, field, searchable) => row({
       lead, title: label, meta: named(opts, current) || (current ? '#' + current : t('notSet')), chevron: true,
@@ -338,10 +340,12 @@
   A.hubAdd({ slot: 'recent', title: () => t('recent'), rows: (uid, p) => {
     if (!p.hasInventory || !p.hasCharacters) return null;
     const recent = el('div', {}, skeleton(2));
-    api('GET', '/history').then(r => {
-      // One write can journal several documents (the player, their stages, a friend's record) under the same note;
-      // the hub shows it once.
-      const mine = r.items.filter(h => h.note && h.note.startsWith(`player ${uid}:`))
+    Promise.all([api('GET', '/history'), api('GET', '/tree/documents?' + new URLSearchParams({ uid })).then(d => d.items).catch(() => [])]).then(([r, docs]) => {
+      // Edits from "All data" and the raw view carry no "player N:" note; they count when they touched one of the
+      // player's own documents. One write can journal several documents (the player, their stages, a friend's record)
+      // under the same note; the hub shows it once.
+      const own = new Set(docs.map(d => `${d.collection}\n${d.id}`));
+      const mine = r.items.filter(h => (h.note && h.note.startsWith(`player ${uid}:`)) || own.has(`${h.collection}\n${h.docId}`))
         .filter((h, i, all) => i === 0 || all[i - 1].note !== h.note || all[i - 1].action !== h.action).slice(0, 3);
       recent.fill(mine.length
         ? list(mine.map(h => row({ lead: 'history', title: A.noteText(h), meta: dateTime(h.at), chevron: true,

@@ -48,7 +48,11 @@ public static class CharacterEditor
 
     public sealed record GearView(uint Id, uint TemplateId, string Name, int Site, int Quality, int Level, int MaxLevel, int Breakthrough,
         int MaxBreakthrough, IReadOnlyList<int> Breakthroughs, int ResonanceSlots, IReadOnlyList<ResonanceView> Resonances,
-        OverrunView? Overrun, int CharacterId, string? Wearer);
+        OverrunView? Overrun, int CharacterId, string? Wearer)
+    {
+        /// <summary>The level cap at each of <see cref="Breakthroughs"/> (same order).</summary>
+        public IReadOnlyList<int> LevelCaps => Breakthroughs.Select(step => Character.ResolveEquipBreakThrough(TemplateId, step)?.LevelLimit ?? 1).ToList();
+    }
 
     public sealed record SlotView(int Site, GearView? Equip);
 
@@ -58,7 +62,11 @@ public static class CharacterEditor
 
     public sealed record PartnerView(int Id, int TemplateId, string Name, int Level, int LevelLimit, int Breakthrough,
         IReadOnlyList<int> Breakthroughs, int Quality, IReadOnlyList<int> Qualities, int CharacterId, string? Carrier,
-        IReadOnlyList<PartnerSkillView> Skills);
+        IReadOnlyList<PartnerSkillView> Skills)
+    {
+        /// <summary>The level cap at each of <see cref="Breakthroughs"/> (same order).</summary>
+        public IReadOnlyList<int> LevelCaps => Breakthroughs.Select(step => PartnerBuild.BreakThrough(TemplateId, step)?.LevelLimit ?? 1).ToList();
+    }
 
     public sealed record CharacterDetail(uint Id, string Name, string? Detail, int Level, int Quality, int Grade, int LiberateLv,
         IReadOnlyList<SkillGroupView> Skills, IReadOnlyList<AwakenGroupView> Awaken, IReadOnlyList<LiberationStepView> Liberation,

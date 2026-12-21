@@ -284,8 +284,11 @@
     const wearerRow = row({ lead: 'person', title: g('wearer'), meta: x.wearer || g('nobody'), chevron: true, onclick: () => wearerSheet(uid, d) });
     const lockInput = el('input', { type: 'checkbox', class: 'switch', checked: d.locked, 'aria-label': g('lock') });
     lockInput.addEventListener('change', async () => {
-      const ok = await change(uid, '/gear/lock', { ids: [x.id], locked: lockInput.checked });
-      if (ok === undefined) lockInput.checked = !lockInput.checked;
+      lockInput.disabled = true; // one change at a time
+      try {
+        const ok = await change(uid, '/gear/lock', { ids: [x.id], locked: lockInput.checked });
+        if (ok === undefined) lockInput.checked = !lockInput.checked;
+      } finally { lockInput.disabled = false; }
     });
     const sections = [
       el('div', { class: 'hero' }, el('h2', {}, x.name),
@@ -362,16 +365,19 @@
 
   function progressSheet(uid, x) {
     const steps = x.breakthroughs.length ? x.breakthroughs : [x.breakthrough];
-    const bt = A.chips(steps.map(v => ({ value: v, label: String(v) })), x.breakthrough, () => {}, c('breakthrough'));
     const st = A.stepper(x.level, { min: 1, max: x.maxLevel, label: c('level') });
+    const limitText = el('small', {}, t('limitIs', x.maxLevel));
+    const link = A.linkLevelCap(steps, x.levelCaps, st, limitText, x.level);
+    const bt = A.chips(steps.map(v => ({ value: v, label: String(v) })), x.breakthrough, link.onBreakthrough, c('breakthrough'));
     const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
     const sh = sheet({ title: c('progress'), sub: x.name, body: el('div', { class: 'form' },
       el('div', { class: 'field' }, el('span', {}, c('breakthrough')), bt.node),
-      el('label', { class: 'field' }, el('span', {}, c('level')), st.node, el('small', {}, t('limitIs', x.maxLevel)))), footer: [save] });
+      el('label', { class: 'field' }, el('span', {}, c('level')), st.node, limitText)), footer: [save] });
     save.addEventListener('click', async () => {
       const body = { equipId: x.id };
       if (bt.get() !== x.breakthrough) body.breakthrough = bt.get();
-      if (st.read() !== x.level || body.breakthrough !== undefined) body.level = st.read();
+      const level = link.levelToSend();
+      if (level !== undefined) body.level = level;
       if (Object.keys(body).length === 1) { sh.close(); return; }
       if (await change(uid, '/equip/progress', body, save) !== undefined) sh.close();
     });

@@ -179,6 +179,14 @@ public final class DbToolActivity extends Activity {
                 if (fromTool("import")) startImport();
             });
         }
+
+        /** After a backup was restored on the page itself: offer the same restart as after an import. */
+        @JavascriptInterface
+        public void offerRestart() {
+            runOnUiThread(() -> {
+                if (fromTool("restart")) DbToolActivity.this.offerRestart(R.string.dbtool_restart_message);
+            });
+        }
     }
 
     private boolean fromTool(String action) {

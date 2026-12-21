@@ -129,6 +129,7 @@
     }
     return cache.get(uid);
   }
+  A.onForget(uid => { if (uid == null) cache.clear(); else cache.delete(uid); });
   const result = r => (r && r.documents === 0 ? t('nothingChanged') : t('changed'));
   function save(uid, path, body, button) {
     cache.delete(uid);

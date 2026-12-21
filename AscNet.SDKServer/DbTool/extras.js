@@ -139,9 +139,14 @@
   const KINDS = ['medal', 'nameplate', 'emoji', 'title', 'chatboard', 'portrait', 'furniture', 'fashion'];
   const ownedCache = new Map();
   const owned = (uid, fresh) => {
-    if (fresh || !ownedCache.has(uid)) ownedCache.set(uid, api('GET', '/player/cosmetics?' + new URLSearchParams({ uid })).then(r => r.owned));
+    if (fresh || !ownedCache.has(uid)) {
+      const p = api('GET', '/player/cosmetics?' + new URLSearchParams({ uid })).then(r => r.owned);
+      ownedCache.set(uid, p);
+      p.catch(() => { if (ownedCache.get(uid) === p) ownedCache.delete(uid); }); // a failed load is tried again next time
+    }
     return ownedCache.get(uid);
   };
+  A.onForget(uid => { if (uid == null) ownedCache.clear(); else ownedCache.delete(uid); });
   async function cosWrite(uid, path, body, button, message) {
     ownedCache.delete(uid);
     const r = await write(uid, path, body, button, message);
@@ -352,6 +357,7 @@
         try {
           const r = (await api('POST', '/accounts/delete', { uid: Number(uid), confirm: input.value })).result;
           A.forgetPlayer(uid);
+          A.markGone(uid);
           toast(t('accountDeleted', r.backup), { long: true });
           A.go('/players', true);
         } catch (e) { fail(e); }

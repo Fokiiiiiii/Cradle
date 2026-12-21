@@ -77,16 +77,24 @@
     if (!await confirm({ title: t('importTitle', file.name), body: t('importText'), ok: t('importOk'), danger: true })) return;
     try {
       const r = await api('POST', '/import', file, true);
-      imported(r);
+      imported(r, true);
     } catch (e) { fail(e); }
   });
-  function imported(r) {
+  // After an import or a restore every copy the page holds is stale, and nothing can be edited until the server
+  // restarts. `ask`: offer the restart here (the launcher's own import already offers it).
+  function imported(r, ask) {
+    A.forgetAllPlayers();
     toast(t('imported', fmt(r.documents), r.backup || ''), { long: true });
     A.refreshStatus().catch(() => {});
     if (A.current.path === '/backups') A.render();
+    if (!ask) return;
+    if (host && host.offerRestart) { host.offerRestart(); return; }
+    const ok = el('button', { class: 'btn primary', type: 'button' }, t('ok'));
+    const s = sheet({ title: t('restartAfterTitle'), body: el('div', { class: 'form' }, el('p', {}, t('restartAfterText'))), footer: [ok] });
+    ok.addEventListener('click', () => s.close());
   }
   // The Android launcher streams the file itself and reports back here.
-  window.cradleImported = json => { try { imported(JSON.parse(json)); } catch (e) { /* the launcher shows its own message */ } };
+  window.cradleImported = json => { try { imported(JSON.parse(json), false); } catch (e) { /* the launcher shows its own message */ } };
   window.cradleFailed = message => toast(message, { bad: true });
 
   const reasonName = r => (A.T.reasons || {})[r] || r;
@@ -106,7 +114,7 @@
       restore.addEventListener('click', async () => {
         await s.close();
         if (!await confirm({ title: t('restoreTitle', dateTime(b.created)), body: t('restoreText'), ok: t('restore'), danger: true })) return;
-        try { imported(await api('POST', '/backups/restore?' + new URLSearchParams({ name: b.name }))); } catch (e) { fail(e); }
+        try { imported(await api('POST', '/backups/restore?' + new URLSearchParams({ name: b.name })), true); } catch (e) { fail(e); }
       });
       del.addEventListener('click', async () => {
         await s.close();
@@ -147,6 +155,8 @@
         return body;
       };
       const dirty = () => { save.disabled = !Object.keys(changes()).length; A.setBar(Object.keys(changes()).length ? save : null); };
+      // leaving with a changed setting asks first
+      A.guard(() => Object.keys(changes()).length > 0);
       guides.addEventListener('change', dirty); logs.addEventListener('change', dirty);
       save.addEventListener('click', () => busy(save, async () => {
         try { await api('POST', '/settings', changes()); toast(t('settingsSaved'), { long: true }); A.render(); } catch (e) { fail(e); }
@@ -188,12 +198,19 @@
   A.route('/settings/raw/:c/:filter', async ({ c, filter }, seq) => {
     A.screen(seq, { title: c, back: '/settings/raw', body: skeleton(8) });
     let skip = 0;
+    let loading = false;
     const limit = 50;
     const input = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', class: 'mono', placeholder: '{"uid": 10001}', value: filter === '{}' ? '' : filter,
       enterkeyhint: 'search', 'aria-label': t('rawFilter') });
     const holder = el('div');
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); A.go('/settings/raw/' + encodeURIComponent(c) + '/' + encodeURIComponent(input.value.trim() || '{}'), true); } });
     async function load() {
+      if (loading) return; // a second tap on the page buttons waits for the first page to arrive
+      loading = true;
+      holder.querySelectorAll('.segmented button').forEach(b => { b.disabled = true; });
+      try { await loadPage(); } finally { loading = false; }
+    }
+    async function loadPage() {
       const q = new URLSearchParams({ c, skip, limit });
       if (filter && filter !== '{}') q.set('filter', filter);
       let data;
@@ -220,9 +237,9 @@
 
   async function docSheet(c, id) {
     let json = '{\n  \n}';
-    let version = null; // the save must match the document as loaded, so a game played in between is not overwritten
+    let version = null; // what was loaded; the server refuses the save if the document changed since (e.g. the game played)
     if (id !== null) {
-      try { const d = await api('GET', '/doc?' + new URLSearchParams({ c, id })); json = d.json; version = d.version; } catch (e) { fail(e); return; }
+      try { const r = await api('GET', '/doc?' + new URLSearchParams({ c, id })); json = r.json; version = r.version || null; } catch (e) { fail(e); return; }
     }
     const text = el('textarea', { class: 'code', spellcheck: 'false' });
     text.value = json;
@@ -233,15 +250,21 @@
     save.addEventListener('click', () => busy(save, async () => {
       error.textContent = '';
       try {
-        const r = await api('POST', '/doc', { c, id, version, json: text.value });
-        id = r.id; version = r.version; text.value = r.json;
+        const r = await api('POST', '/doc', version ? { c, id, json: text.value, version } : { c, id, json: text.value });
+        id = r.id; text.value = r.json; version = r.version || null;
+        A.forgetAllPlayers();
         toast(t('saved'));
         await s.close(); A.render();
-      } catch (e) { error.textContent = e.message; }
+      } catch (e) {
+        if (e.code === 'changed-since') {
+          // the document changed after it was opened: saving would overwrite that (e.g. game progress); open it again
+          error.fill(t('rawChanged'), ' ', el('button', { class: 'btn text', type: 'button', onclick: async () => { await s.close(); docSheet(c, id); } }, t('tree.reload')));
+        } else error.textContent = e.message;
+      }
     }));
     if (del) del.addEventListener('click', async () => {
       if (!await confirm({ title: t('deleteDocTitle'), body: t('undoable'), ok: t('delete'), danger: true })) return;
-      try { await api('DELETE', '/doc?' + new URLSearchParams({ c, id })); toast(t('deleted')); await s.close(); A.render(); } catch (e) { error.textContent = e.message; }
+      try { await api('DELETE', '/doc?' + new URLSearchParams({ c, id })); A.forgetAllPlayers(); toast(t('deleted')); await s.close(); A.render(); } catch (e) { error.textContent = e.message; }
     });
   }
 })();

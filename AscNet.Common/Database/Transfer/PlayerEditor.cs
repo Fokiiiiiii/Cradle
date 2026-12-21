@@ -24,7 +24,11 @@ namespace AscNet.Common.Database.Transfer
         int Grade, IReadOnlyList<int> Grades, int LiberateLv);
 
     public sealed record EquipView(uint Id, uint TemplateId, string Name, int Type, int Site, int Quality, int Level, int MaxLevel,
-        int Breakthrough, IReadOnlyList<int> Breakthroughs, int CharacterId, string? Wearer, bool Locked);
+        int Breakthrough, IReadOnlyList<int> Breakthroughs, int CharacterId, string? Wearer, bool Locked)
+    {
+        /// <summary>The level cap at each of <see cref="Breakthroughs"/>, so the page can cap the level as the breakthrough changes.</summary>
+        public IReadOnlyList<int> LevelCaps => Breakthroughs.Select(step => Character.ResolveEquipBreakThrough(TemplateId, step)?.LevelLimit ?? 1).ToList();
+    }
 
     public sealed record PlayerView(ProfileView Profile, IReadOnlyList<ItemView> Currencies, IReadOnlyList<ItemView> Items,
         IReadOnlyList<CharacterView> Characters, IReadOnlyList<EquipView> Equips, bool HasInventory, bool HasCharacters,

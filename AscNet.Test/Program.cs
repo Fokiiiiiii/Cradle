@@ -1164,6 +1164,21 @@ namespace AscNet.Test
                     ValidateGmPanelSpec();
                     return;
                 }
+                if (args.Contains("--account-command-only"))
+                {
+                    ValidateAccountCommandCompatibility();
+                    return;
+                }
+                if (args.Contains("--honor-level-only"))
+                {
+                    ValidateHonorLevelCompatibility();
+                    return;
+                }
+                if (args.Contains("--p2p-bridge-only"))
+                {
+                    ValidateP2PBridgeCompatibility();
+                    return;
+                }
 
                 if (args.Contains("--warzone-command-only"))
                 {
@@ -1869,6 +1884,8 @@ namespace AscNet.Test
                 Step("ValidateCoatingGacha48Compatibility", () => ValidateCoatingGacha48Compatibility());
                 Step("ValidateWeaponCoatingIdSpace", () => ValidateWeaponCoatingIdSpace());
                 Step("ValidateCharacterCommandCompatibility", () => ValidateCharacterCommandCompatibility());
+                Step("ValidateAccountCommandCompatibility", () => ValidateAccountCommandCompatibility());
+                Step("ValidateHonorLevelCompatibility", () => ValidateHonorLevelCompatibility());
                 Step("ValidateBackgroundRewardGrants", () => ValidateBackgroundRewardGrants());
                 Step("ValidateGuildWarPopupActionCompatibility", () => ValidateGuildWarPopupActionCompatibility());
                 Step("ValidateVersion47ConcertStartCompatibility", () => ValidateVersion47ConcertStartCompatibility());
@@ -21424,6 +21441,21 @@ namespace AscNet.Test
                     $"PlayerTable: expected positive EXP thresholds for terminal progression coverage, got level {penultimatePlayerLevel.Level}: {penultimatePlayerLevel.MaxExp}, level {terminalPlayerLevel.Level}: {terminalPlayerLevel.MaxExp}.");
             }
 
+            List<AscNet.Table.V2.share.player.HonorLevelTable> orderedHonorLevels = TableReaderV2.Parse<AscNet.Table.V2.share.player.HonorLevelTable>()
+                .OrderBy(row => row.HonorLevel)
+                .ToList();
+            static (long HonorLevel, long Remainder) ExpectedHonorRollover(long startHonor, long exp, List<AscNet.Table.V2.share.player.HonorLevelTable> rows)
+            {
+                long honor = Math.Max(rows[0].HonorLevel, startHonor);
+                int idx = rows.FindIndex(r => r.HonorLevel == honor);
+                while (idx >= 0 && idx + 1 < rows.Count && rows[idx].MaxExp > 0 && exp >= rows[idx].MaxExp)
+                {
+                    exp -= rows[idx].MaxExp;
+                    honor = rows[++idx].HonorLevel;
+                }
+                return (honor, exp);
+            }
+
             const long commandantPlayerId = 92_001;
             AscNet.Common.Database.Inventory terminalInventory = CreateDrawCompatibilityInventory(
                 commandantPlayerId,
@@ -21431,6 +21463,7 @@ namespace AscNet.Test
             AscNet.Common.Database.Player terminalPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId);
             terminalPlayer.PlayerData.Level = terminalPlayerLevel.Level;
             terminalPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
+            (long termHonor, long termRem) = ExpectedHonorRollover(terminalPlayer.PlayerData.HonorLevel, terminalPlayerLevel.MaxExp, orderedHonorLevels);
             using (LoopbackSessionHarness terminalHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId),
                 terminalPlayer,
@@ -21439,7 +21472,8 @@ namespace AscNet.Test
             {
                 terminalHarness.Session.ExpSanityCheck();
                 AssertEqual(terminalPlayerLevel.Level, terminalPlayer.PlayerData.Level, "ExpSanityCheck terminal threshold level");
-                AssertEqual((long)terminalPlayerLevel.MaxExp, terminalInventory.Items.Single(item => item.Id == AscNet.Common.Database.Inventory.TeamExp).Count, "ExpSanityCheck terminal threshold retained EXP");
+                AssertEqual(termHonor, terminalPlayer.PlayerData.HonorLevel, "ExpSanityCheck terminal threshold HonorLevel");
+                AssertEqual(termRem, terminalInventory.Items.Single(item => item.Id == AscNet.Common.Database.Inventory.TeamExp).Count, "ExpSanityCheck terminal threshold post-honor EXP");
             }
 
             long crossingExp = (long)penultimatePlayerLevel.MaxExp + terminalPlayerLevel.MaxExp + 1;
@@ -21449,6 +21483,7 @@ namespace AscNet.Test
             AscNet.Common.Database.Player crossingPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId + 1);
             crossingPlayer.PlayerData.Level = penultimatePlayerLevel.Level;
             crossingPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
+            (long crossHonor, long crossRem) = ExpectedHonorRollover(crossingPlayer.PlayerData.HonorLevel, crossingExp - penultimatePlayerLevel.MaxExp, orderedHonorLevels);
             using (LoopbackSessionHarness crossingHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId + 1),
                 crossingPlayer,
@@ -21457,7 +21492,8 @@ namespace AscNet.Test
             {
                 crossingHarness.Session.ExpSanityCheck();
                 AssertEqual(terminalPlayerLevel.Level, crossingPlayer.PlayerData.Level, "ExpSanityCheck penultimate crossing bounded terminal level");
-                AssertEqual(crossingExp - penultimatePlayerLevel.MaxExp, crossingInventory.Items.Single(item => item.Id == AscNet.Common.Database.Inventory.TeamExp).Count, "ExpSanityCheck penultimate crossing retained terminal surplus");
+                AssertEqual(crossHonor, crossingPlayer.PlayerData.HonorLevel, "ExpSanityCheck penultimate crossing HonorLevel");
+                AssertEqual(crossRem, crossingInventory.Items.Single(item => item.Id == AscNet.Common.Database.Inventory.TeamExp).Count, "ExpSanityCheck penultimate crossing post-honor surplus");
             }
 
             AscNet.GameServer.Commands.CommandFactory.commands.Clear();
@@ -21469,6 +21505,7 @@ namespace AscNet.Test
             AscNet.Common.Database.Player commandPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId + 2);
             commandPlayer.PlayerData.Level = penultimatePlayerLevel.Level;
             commandPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
+            (long cmdHonor, long cmdRem) = ExpectedHonorRollover(commandPlayer.PlayerData.HonorLevel, commandExp, orderedHonorLevels);
             using (LoopbackSessionHarness commandHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId + 2),
                 commandPlayer,
@@ -21482,7 +21519,8 @@ namespace AscNet.Test
                     ?? throw new InvalidDataException("/level max: expected CommandFactory.CreateCommand to create command 'level'.");
                 command.Execute();
                 AssertEqual(terminalPlayerLevel.Level, commandPlayer.PlayerData.Level, "/level max post-set ExpSanityCheck terminal level");
-                AssertEqual(commandExp, commandInventory.Items.Single(item => item.Id == AscNet.Common.Database.Inventory.TeamExp).Count, "/level max post-set ExpSanityCheck retained EXP");
+                AssertEqual(cmdHonor, commandPlayer.PlayerData.HonorLevel, "/level max post-set ExpSanityCheck HonorLevel");
+                AssertEqual(cmdRem, commandInventory.Items.Single(item => item.Id == AscNet.Common.Database.Inventory.TeamExp).Count, "/level max post-set ExpSanityCheck post-honor EXP");
             }
 
             AscNet.Common.Database.Player aboveMaximumPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId + 3);

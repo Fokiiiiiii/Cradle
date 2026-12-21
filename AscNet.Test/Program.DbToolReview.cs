@@ -203,38 +203,23 @@ namespace AscNet.Test
             AscNet.Common.Database.Player player = CreateDrawCompatibilityPlayer(uid);
             AscNet.Common.Database.Character character = CreateDrawCompatibilityCharacter(uid);
             AscNet.Common.Database.Inventory inventory = CreateDrawCompatibilityInventory(uid, [new AscNet.Common.MsgPack.Item { Id = AscNet.Common.Database.Inventory.Coin, Count = 100 }]);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument
-            {
-                { "_id", accountId }, { "uid", uid }, { "username", "dbtool-review" }, { "password", "hash-not-shown" }, { "token", "token-not-shown" },
-            });
-            AscNet.Common.Database.Player.collection.InsertOne(player);
-            AscNet.Common.Database.Character.collection.InsertOne(character);
-            AscNet.Common.Database.Inventory.collection.InsertOne(inventory);
             string big = "dbtool_big_" + Guid.NewGuid().ToString("N")[..8];
-            FieldInfo restartFlag = typeof(DbMaintenance).GetField("restartRequired", BindingFlags.NonPublic | BindingFlags.Static)!;
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            try
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-review", player, character, inventory);
+            t.Client.Timeout = TimeSpan.FromMinutes(5);
+            db.GetCollection<BsonDocument>("accounts").UpdateOne(new BsonDocument("uid", uid),
+                new BsonDocument("$set", new BsonDocument { { "password", "hash-not-shown" }, { "token", "token-not-shown" } }));
+            ObjectId accountId = t.Raw("accounts")["_id"].AsObjectId;
+            t.OnDispose(() =>
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)), Timeout = TimeSpan.FromMinutes(5) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                async Task<(HttpStatusCode Status, JsonNode Body)> Send(HttpMethod method, string path, JsonObject? body = null)
-                {
-                    using HttpRequestMessage request = new(method, path);
-                    if (body is not null)
-                        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-                    HttpResponseMessage response = await client.SendAsync(request);
-                    string text = await response.Content.ReadAsStringAsync();
-                    return (response.StatusCode, text.Length == 0 ? new JsonObject() : JsonNode.Parse(text)!);
-                }
+                SetRestartRequired(false);
+                // The backups these imports took hold a copy of the large collection; the later HTTP test counts its own.
+                foreach (BackupInfo backup in DatabaseBackups.List(DatabaseBackups.DefaultDirectory).Where(b => b.Reason == "before-import"))
+                    File.Delete(backup.Path);
+                db.DropCollection(big);
+            });
+            {
+                HttpClient client = t.Client;
+                Task<(HttpStatusCode Status, JsonNode Body)> Send(HttpMethod method, string path, JsonObject? body = null) => t.Send(method, path, body, addUid: false);
                 void Expect(HttpStatusCode status, string code, (HttpStatusCode Status, JsonNode Body) answer, string name)
                 {
                     AssertEqual(status, answer.Status, name + ": " + answer.Body.ToJsonString());
@@ -286,17 +271,6 @@ namespace AscNet.Test
                 BsonArray stacks = db.GetCollection<BsonDocument>("inventory").Find(new BsonDocument("uid", uid)).First()["items"].AsBsonArray;
                 AssertEqual(ids.Length, ids.Count(id => stacks.Any(s => s["_id"].ToInt32() == id)), "no parallel write is lost");
 
-                // ---- the game stays closed while an export or backup reads (#15) ----
-                online = new LoopbackSessionHarness(AscNet.Common.Database.Character.collection.Find(x => x.Uid == uid).First(), player,
-                    AscNet.Common.Database.Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-review-" + uid, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                HttpResponseMessage busyExport = await client.GetAsync("/dbtool/api/export");
-                AssertEqual(HttpStatusCode.Conflict, busyExport.StatusCode, "no export while the game is connected");
-                Expect(HttpStatusCode.Conflict, "game-online", await Send(HttpMethod.Post, "/dbtool/api/backups"), "no backup while the game is connected");
-                Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                online.Dispose();
-                online = null;
-
                 // ---- a failed import that changed nothing leaves the server usable ----
                 IMongoDatabase dupDb = db.Client.GetDatabase(db.DatabaseNamespace.DatabaseName + "_review_dup");
                 string dupArchive = Path.Combine(scratch, "review-dup.ildb");
@@ -330,28 +304,9 @@ namespace AscNet.Test
                 // The history from before the import is not undone into the new data.
                 JsonArray history = (await Send(HttpMethod.Get, "/dbtool/api/history")).Body["items"]!.AsArray();
                 AssertEqual(true, history.Count > 0 && history.All(h => h!["foreign"]!.GetValue<bool>()), "history from before the import is marked");
-                restartFlag.SetValue(null, false);
+                SetRestartRequired(false);
                 Expect(HttpStatusCode.Conflict, "before-import", await Send(HttpMethod.Post, "/dbtool/api/history/undo",
                     new JsonObject { ["id"] = history[0]!["id"]!.GetValue<string>() }), "a change from before the import");
-            }
-            finally
-            {
-                restartFlag.SetValue(null, false);
-                // The backups these imports took hold a copy of the large collection; the later HTTP test counts its own.
-                foreach (BackupInfo backup in DatabaseBackups.List(DatabaseBackups.DefaultDirectory).Where(b => b.Reason == "before-import"))
-                    File.Delete(backup.Path);
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                DbToolAccess.Stop(db);
-                db.DropCollection(big);
-                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
-                AscNet.Common.Database.Player.collection.DeleteMany(x => x.PlayerData.Id == uid);
-                AscNet.Common.Database.Character.collection.DeleteMany(x => x.Uid == uid);
-                AscNet.Common.Database.Inventory.collection.DeleteMany(x => x.Uid == uid);
-                await app.StopAsync();
             }
         }
     }

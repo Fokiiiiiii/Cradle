@@ -25,6 +25,7 @@ namespace AscNet.Test
             try
             {
                 db.Client.DropDatabase(db.DatabaseNamespace.DatabaseName);
+                ValidateDbToolWriteGate().GetAwaiter().GetResult();
                 ValidateDbArchiveRoundTrip(db, scratch).GetAwaiter().GetResult();
                 ValidateDbArchiveRejectsDamage(db, scratch).GetAwaiter().GetResult();
                 ValidateDbDocumentEditor(db);
@@ -42,7 +43,6 @@ namespace AscNet.Test
                 ValidateDbToolModesB().GetAwaiter().GetResult();
                 ValidateDbToolReview(scratch).GetAwaiter().GetResult();
                 ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
-                ValidateDbToolTreeAfterRestartNeeded().GetAwaiter().GetResult();
                 Console.WriteLine("Database tool checks passed.");
             }
             finally
@@ -379,7 +379,6 @@ namespace AscNet.Test
 
                 HttpResponseMessage page = await anonymous.GetAsync("/dbtool/");
                 AssertEqual(HttpStatusCode.OK, page.StatusCode, "the page itself loads: " + await page.Content.ReadAsStringAsync());
-                AssertEqual(HttpStatusCode.OK, (await anonymous.GetAsync("/dbtool/app.js")).StatusCode, "the script loads");
                 // Every file the page names is served, under the page's content security policy.
                 string pageHtml = await page.Content.ReadAsStringAsync();
                 var named = System.Text.RegularExpressions.Regex.Matches(pageHtml, "(?:src|href)=\"([a-z0-9]+\\.(?:js|css))\"").Select(m => m.Groups[1].Value).ToList();
@@ -456,48 +455,13 @@ namespace AscNet.Test
             AscNet.Common.Database.Player player = CreateDrawCompatibilityPlayer(uid);
             AscNet.Common.Database.Character character = CreateDrawCompatibilityCharacter(uid);
             AscNet.Common.Database.Inventory inventory = CreateDrawCompatibilityInventory(uid, [new AscNet.Common.MsgPack.Item { Id = AscNet.Common.Database.Inventory.Coin, Count = 100 }]);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", "dbtool-player" } });
-            AscNet.Common.Database.Player.collection.InsertOne(player);
-            AscNet.Common.Database.Character.collection.InsertOne(character);
-            AscNet.Common.Database.Inventory.collection.InsertOne(inventory);
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            try
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-player", player, character, inventory);
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                async Task<JsonNode> Get(string path)
-                {
-                    HttpResponseMessage response = await client.GetAsync(path);
-                    string text = await response.Content.ReadAsStringAsync();
-                    AssertEqual(HttpStatusCode.OK, response.StatusCode, path + ": " + text);
-                    return JsonNode.Parse(text)!;
-                }
-                async Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body)
-                {
-                    body["uid"] ??= uid;
-                    HttpResponseMessage response = await client.PostAsync(path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
-                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
-                }
-                async Task Refused(string path, JsonObject body, string code, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(HttpStatusCode.BadRequest, status, name + ": " + answer.ToJsonString());
-                    AssertEqual(code, answer["error"]!.GetValue<string>(), name + " (code)");
-                }
-                async Task Ok(string path, JsonObject body, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(HttpStatusCode.OK, status, name + ": " + answer.ToJsonString());
-                }
+                HttpClient client = t.Client;
+                Task<JsonNode> Get(string path) => t.Get(path);
+                Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body) => t.Post(path, body);
+                Task Refused(string path, JsonObject body, string code, string name) => t.Refused(path, body, HttpStatusCode.BadRequest, code, name);
+                Task Ok(string path, JsonObject body, string name) => t.Ok(path, body, name);
                 BsonDocument Raw(string collection) => db.GetCollection<BsonDocument>(collection)
                     .Find(collection == "players" ? new BsonDocument("player_data._id", uid) : new BsonDocument("uid", uid)).First();
                 BsonArray Stacks() => Raw("inventory")["items"].AsBsonArray;
@@ -592,30 +556,6 @@ namespace AscNet.Test
                 AssertEqual(true, history[0]!["note"]!.GetValue<string>().Contains("removed"), "the history says what changed");
                 await Ok("/dbtool/api/history/undo", new JsonObject { ["id"] = history[0]!["id"]!.GetValue<string>() }, "the removal is undone");
                 AssertEqual(true, Raw("characters")["equips"].AsBsonArray.Any(x => x["_id"].ToInt64() == equipId), "the equipment is back");
-
-                // Nothing is written while someone plays.
-                online = new LoopbackSessionHarness(AscNet.Common.Database.Character.collection.Find(x => x.Uid == uid).First(), player,
-                    AscNet.Common.Database.Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-online-" + uid, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                (HttpStatusCode busyStatus, JsonNode busy) = await Post("/dbtool/api/player/item", new JsonObject { ["id"] = AscNet.Common.Database.Inventory.Coin, ["count"] = 77 });
-                AssertEqual(HttpStatusCode.Conflict, busyStatus, "a change while the game is connected is refused");
-                AssertEqual("game-online", busy["error"]!.GetValue<string>(), "and says the game is connected");
-                AssertEqual(10L, Stacks().First(x => x["_id"].ToInt32() == AscNet.Common.Database.Inventory.Coin)["Count"].ToInt64(), "the bag is unchanged");
-                AssertEqual(false, DbMaintenance.BlocksGame, "the refused change does not keep the game closed");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                DbToolAccess.Stop(db);
-                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
-                AscNet.Common.Database.Player.collection.DeleteMany(x => x.PlayerData.Id == uid);
-                AscNet.Common.Database.Character.collection.DeleteMany(x => x.Uid == uid);
-                AscNet.Common.Database.Inventory.collection.DeleteMany(x => x.Uid == uid);
-                await app.StopAsync();
             }
         }
 
@@ -626,24 +566,9 @@ namespace AscNet.Test
             AscNet.Common.Database.Player player = CreateDrawCompatibilityPlayer(uid);
             AscNet.Common.Database.Character character = CreateDrawCompatibilityCharacter(uid);
             AscNet.Common.Database.Inventory inventory = CreateDrawCompatibilityInventory(uid, [new AscNet.Common.MsgPack.Item { Id = AscNet.Common.Database.Inventory.Coin, Count = 100 }]);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", "dbtool-build" } });
-            AscNet.Common.Database.Player.collection.InsertOne(player);
-            AscNet.Common.Database.Character.collection.InsertOne(character);
-            AscNet.Common.Database.Inventory.collection.InsertOne(inventory);
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            try
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-build", player, character, inventory);
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                HttpClient client = t.Client;
                 async Task<JsonNode> Page()
                 {
                     HttpResponseMessage response = await client.GetAsync($"/dbtool/api/player?uid={uid}");
@@ -653,12 +578,7 @@ namespace AscNet.Test
                 }
                 async Task<JsonArray> Catalog(string kind) =>
                     JsonNode.Parse(await client.GetStringAsync("/dbtool/api/catalog?kind=" + kind))!["items"]!.AsArray();
-                async Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body)
-                {
-                    body["uid"] ??= uid;
-                    HttpResponseMessage response = await client.PostAsync("/dbtool/api/player" + path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
-                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
-                }
+                Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body) => t.Post("/player" + path, body);
                 async Task<(int Changed, int Documents)> Step(string path, JsonObject body, string name)
                 {
                     (HttpStatusCode status, JsonNode answer) = await Post(path, body);
@@ -751,34 +671,6 @@ namespace AscNet.Test
                     "the fashion unlock is undone");
                 AssertEqual(false, (await Page())["fashions"]!.AsArray().Any(x => x!.GetValue<long>() == fashionId), "the fashion is gone again");
                 AssertEqual(true, history.Any(x => x!["note"]!.GetValue<string>().Contains("max all characters")), "bulk steps are journaled with a note");
-
-                // Nothing is built while someone plays.
-                long before = Count(AscNet.Common.Database.Inventory.Coin);
-                online = new LoopbackSessionHarness(AscNet.Common.Database.Character.collection.Find(x => x.Uid == uid).First(), player,
-                    AscNet.Common.Database.Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-build-online-" + uid, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                foreach (string path in new[] { "/character/max", "/character/all", "/equip/max", "/equip/all", "/item/all" })
-                {
-                    (HttpStatusCode busyStatus, JsonNode busy) = await Post(path, new JsonObject());
-                    AssertEqual(HttpStatusCode.Conflict, busyStatus, path + " while the game is connected is refused");
-                    AssertEqual("game-online", busy["error"]!.GetValue<string>(), path + " says the game is connected");
-                }
-                AssertEqual(before, Count(AscNet.Common.Database.Inventory.Coin), "the bag is unchanged");
-                AssertEqual(false, DbMaintenance.BlocksGame, "the refused steps do not keep the game closed");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                DbToolAccess.Stop(db);
-                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
-                AscNet.Common.Database.Player.collection.DeleteMany(x => x.PlayerData.Id == uid);
-                AscNet.Common.Database.Character.collection.DeleteMany(x => x.Uid == uid);
-                AscNet.Common.Database.Inventory.collection.DeleteMany(x => x.Uid == uid);
-                await app.StopAsync();
             }
         }
 

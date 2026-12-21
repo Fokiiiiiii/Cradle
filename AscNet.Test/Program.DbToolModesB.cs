@@ -30,55 +30,15 @@ namespace AscNet.Test
             player.Explore = [];
             Character character = CreateDrawCompatibilityCharacter(uid);
             Inventory inventory = CreateDrawCompatibilityInventory(uid, [new Item { Id = Inventory.Coin, Count = 100 }]);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", "dbtool-modes" } });
-            Player.collection.InsertOne(player);
-            Character.collection.InsertOne(character);
-            Inventory.collection.InsertOne(inventory);
-            Stage.FromUid(uid);
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            FieldInfo restartFlag = typeof(DbMaintenance).GetField("restartRequired", BindingFlags.NonPublic | BindingFlags.Static)!;
-            try
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-modes", player, character, inventory, stage: true);
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                HttpClient client = t.Client;
+                Task<JsonNode> Get(string path) => t.Get(path);
+                async Task<JsonNode> Ok(string path, JsonObject body, string name) => (await t.Ok(path, body, name))["result"]!;
+                Task Refused(string path, JsonObject body, HttpStatusCode expected, string code, string name) => t.Refused(path, body, expected, code, name);
                 Player Saved() => Player.collection.Find(x => x.PlayerData.Id == uid).First();
-                BsonDocument Raw() => db.GetCollection<BsonDocument>("players").Find(new BsonDocument("player_data._id", uid)).First();
-                async Task<JsonNode> Get(string path)
-                {
-                    HttpResponseMessage response = await client.GetAsync(path);
-                    string text = await response.Content.ReadAsStringAsync();
-                    AssertEqual(HttpStatusCode.OK, response.StatusCode, path + ": " + text);
-                    return JsonNode.Parse(text)!;
-                }
                 async Task<JsonNode> Mode(string key) => (await Get($"/dbtool/api/player/mode?uid={uid}&mode={key}"))["mode"]!;
                 JsonNode Field(JsonNode mode, string key) => mode["fields"]!.AsArray().First(f => f!["key"]!.GetValue<string>() == key)!;
-                async Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body)
-                {
-                    body["uid"] ??= uid;
-                    HttpResponseMessage response = await client.PostAsync("/dbtool/api" + path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
-                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
-                }
-                async Task<JsonNode> Ok(string path, JsonObject body, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(HttpStatusCode.OK, status, name + ": " + answer.ToJsonString());
-                    return answer["result"]!;
-                }
-                async Task Refused(string path, JsonObject body, HttpStatusCode expected, string code, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(expected, status, name + ": " + answer.ToJsonString());
-                    AssertEqual(code, answer["error"]?.GetValue<string>(), name + " code: " + answer.ToJsonString());
-                }
                 long FirstChoice(JsonNode field, int index = 0) => field["choices"]!.AsArray()[index]!["id"]!.GetValue<long>();
 
                 // ---- every mode reads, every catalog has names, and the mode list points at the screens ----
@@ -180,42 +140,6 @@ namespace AscNet.Test
                 await Ok("/player/mode/reset", new JsonObject { ["mode"] = "hit_mouse" }, "a nullable mode starts over");
                 AssertEqual(true, Saved().HitMouse is null, "the nullable state is removed");
                 AssertEqual(false, (await Mode("hit_mouse"))["stored"]!.GetValue<bool>(), "the screen says there is no data");
-
-                // ---- nothing changes while someone plays, or before a restart ----
-                BsonDocument before = Raw();
-                online = new LoopbackSessionHarness(Character.collection.Find(x => x.Uid == uid).First(), Saved(),
-                    Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-modes-online-" + uid, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                await Refused("/player/mode/set", new JsonObject { ["mode"] = "theatre3", ["field"] = "bpExp", ["value"] = 1 }, HttpStatusCode.Conflict, "game-online", "a change while the game is connected");
-                await Refused("/player/mode/reset", new JsonObject { ["mode"] = "reform" }, HttpStatusCode.Conflict, "game-online", "a reset while the game is connected");
-                Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                restartFlag.SetValue(null, true);
-                try
-                {
-                    await Refused("/player/mode/entry", new JsonObject { ["mode"] = "theatre6", ["field"] = "passStages", ["id"] = t6Stage, ["remove"] = true },
-                        HttpStatusCode.Conflict, "restart-required", "a change before the restart");
-                }
-                finally
-                {
-                    restartFlag.SetValue(null, false);
-                }
-                AssertEqual(before, Raw(), "the refused changes change nothing");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                restartFlag.SetValue(null, false);
-                DbToolAccess.Stop(db);
-                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
-                Player.collection.DeleteMany(x => x.PlayerData.Id == uid);
-                Character.collection.DeleteMany(x => x.Uid == uid);
-                Inventory.collection.DeleteMany(x => x.Uid == uid);
-                Stage.collection.DeleteMany(x => x.Uid == uid);
-                await app.StopAsync();
             }
         }
     }

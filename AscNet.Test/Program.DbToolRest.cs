@@ -52,63 +52,28 @@ namespace AscNet.Test
             Inventory inventory = CreateDrawCompatibilityInventory(uid, [new Item { Id = Inventory.Coin, Count = 100 }]);
             Player friend = NewPlayer(friendUid);
             Player stranger = NewPlayer(strangerUid);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", "dbtool-rest" } });
-            Player.collection.InsertMany([player, friend, stranger]);
-            Character.collection.InsertMany([character, CreateDrawCompatibilityCharacter(friendUid), CreateDrawCompatibilityCharacter(strangerUid)]);
-            Inventory.collection.InsertMany([inventory, CreateDrawCompatibilityInventory(friendUid, []), CreateDrawCompatibilityInventory(strangerUid, [])]);
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            FieldInfo restartFlag = typeof(DbMaintenance).GetField("restartRequired", BindingFlags.NonPublic | BindingFlags.Static)!;
-            try
+            Player.collection.InsertMany([friend, stranger]);
+            Character.collection.InsertMany([CreateDrawCompatibilityCharacter(friendUid), CreateDrawCompatibilityCharacter(strangerUid)]);
+            Inventory.collection.InsertMany([CreateDrawCompatibilityInventory(friendUid, []), CreateDrawCompatibilityInventory(strangerUid, [])]);
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-rest", player, character, inventory);
+            t.OnDispose(() =>
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                async Task<(HttpStatusCode Status, JsonNode Body)> Send(HttpMethod method, string path, JsonObject? body = null)
+                foreach (long id in new[] { friendUid, strangerUid })
                 {
-                    if (body is not null)
-                        body["uid"] ??= uid;
-                    HttpRequestMessage request = new(method, "/dbtool/api" + path)
-                    {
-                        Content = body is null ? null : new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
-                    };
-                    HttpResponseMessage response = await client.SendAsync(request);
-                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
+                    Player.collection.DeleteMany(x => x.PlayerData.Id == id);
+                    Character.collection.DeleteMany(x => x.Uid == id);
+                    Inventory.collection.DeleteMany(x => x.Uid == id);
                 }
-                async Task<JsonNode> Get(string path)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Send(HttpMethod.Get, path);
-                    AssertEqual(HttpStatusCode.OK, status, path + ": " + answer.ToJsonString());
-                    return answer;
-                }
-                async Task<JsonNode> Ok(string path, JsonObject body, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Send(HttpMethod.Post, path, body);
-                    AssertEqual(HttpStatusCode.OK, status, name + ": " + answer.ToJsonString());
-                    return answer;
-                }
-                async Task Refused(string path, JsonObject body, HttpStatusCode expected, string code, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Send(HttpMethod.Post, path, body);
-                    AssertEqual(expected, status, name + ": " + answer.ToJsonString());
-                    AssertEqual(code, answer["error"]!.GetValue<string>(), name + " (code)");
-                }
+            });
+            {
+                HttpClient client = t.Client;
+                Task<(HttpStatusCode Status, JsonNode Body)> Send(HttpMethod method, string path, JsonObject? body = null) => t.Send(method, path, body);
+                Task<JsonNode> Get(string path) => t.Get(path);
+                Task<JsonNode> Ok(string path, JsonObject body, string name) => t.Ok(path, body, name);
+                Task Refused(string path, JsonObject body, HttpStatusCode expected, string code, string name) => t.Refused(path, body, expected, code, name);
                 Player Saved(long id = 0) => Player.collection.Find(x => x.PlayerData.Id == (id == 0 ? uid : id)).First();
                 Inventory SavedBag() => Inventory.collection.Find(x => x.Uid == uid).First();
-                async Task Undo(string noteContains, string name)
-                {
-                    JsonNode entry = (await Get("/history"))["items"]!.AsArray().First(x => x!["note"]!.GetValue<string>().Contains(noteContains))!;
-                    AssertEqual(HttpStatusCode.OK, (await Send(HttpMethod.Post, "/history/undo", new JsonObject { ["id"] = entry["id"]!.GetValue<string>() })).Status, name);
-                }
-
-                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/rest.js")).StatusCode, "the script loads");
+                async Task Undo(string noteContains, string name) => await t.Undo(await t.HistoryEntry(noteContains), name);
 
                 // ---- missions: listed as the game sends them; achieve and claim the game's way ----
                 JsonNode missions = (await Get($"/player/missions?uid={uid}&kind=daily"))["missions"]!;
@@ -225,47 +190,6 @@ namespace AscNet.Test
                 await Ok("/player/guild/cooldown", new JsonObject(), "the wait cleared");
                 AssertEqual(0L, Saved().GuildState.JoinCdEnd, "can join now");
                 await Refused("/player/guild/cooldown", new JsonObject(), HttpStatusCode.BadRequest, "no-cooldown", "clearing it twice");
-
-                // ---- nothing changes while someone plays, or before a restart ----
-                BsonDocument before = db.GetCollection<BsonDocument>("players").Find(new BsonDocument("player_data._id", uid)).First();
-                online = new LoopbackSessionHarness(Character.collection.Find(x => x.Uid == uid).First(), Saved(),
-                    Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-rest-online-" + uid, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                (HttpStatusCode onlineRead, JsonNode onlineAnswer) = await Send(HttpMethod.Get, $"/player/missions?uid={uid}&kind=daily");
-                AssertEqual(HttpStatusCode.Conflict, onlineRead, "missions wait for the game to close");
-                AssertEqual("game-online", onlineAnswer["error"]!.GetValue<string>(), "missions while the game is connected (code)");
-                await Refused("/player/dorm/character", new JsonObject { ["mood"] = 10 }, HttpStatusCode.Conflict, "game-online", "dorm while the game is connected");
-                await Refused("/player/team", new JsonObject { ["id"] = 1, ["members"] = new JsonArray(ownable[0], 0, 0), ["captainPos"] = 1, ["firstFightPos"] = 1 },
-                    HttpStatusCode.Conflict, "game-online", "a team while the game is connected");
-                Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                restartFlag.SetValue(null, true);
-                try
-                {
-                    await Refused("/player/missions/mark-claimed", new JsonObject { ["id"] = achievedId }, HttpStatusCode.Conflict, "restart-required", "a mission before the restart");
-                }
-                finally
-                {
-                    restartFlag.SetValue(null, false);
-                }
-                AssertEqual(before, db.GetCollection<BsonDocument>("players").Find(new BsonDocument("player_data._id", uid)).First(), "the refused changes change nothing");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                restartFlag.SetValue(null, false);
-                DbToolAccess.Stop(db);
-                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
-                foreach (long id in new[] { uid, friendUid, strangerUid })
-                {
-                    Player.collection.DeleteMany(x => x.PlayerData.Id == id);
-                    Character.collection.DeleteMany(x => x.Uid == id);
-                    Inventory.collection.DeleteMany(x => x.Uid == id);
-                }
-                await app.StopAsync();
             }
         }
     }

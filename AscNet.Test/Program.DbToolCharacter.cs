@@ -21,7 +21,7 @@ namespace AscNet.Test
         /// <summary>
         /// The character screen of the database tool: skill levels stay under the game's cap, the skill in use switches the way
         /// the game switches it, gear moves between characters as the game moves it, resonance takes only what the slot's pool
-        /// holds, CUBs follow their tables, nothing changes while someone plays or before a restart, and every step undoes.
+        /// holds, CUBs follow their tables, and every step undoes (the write gate is checked once for every route).
         /// </summary>
         private static async Task ValidateDbToolCharacter()
         {
@@ -30,49 +30,12 @@ namespace AscNet.Test
             Player player = CreateDrawCompatibilityPlayer(uid);
             Character character = CreateDrawCompatibilityCharacter(uid);
             Inventory inventory = CreateDrawCompatibilityInventory(uid, [new Item { Id = Inventory.Coin, Count = 100 }]);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", "dbtool-character" } });
-            Player.collection.InsertOne(player);
-            Character.collection.InsertOne(character);
-            Inventory.collection.InsertOne(inventory);
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            FieldInfo restartFlag = typeof(DbMaintenance).GetField("restartRequired", BindingFlags.NonPublic | BindingFlags.Static)!;
-            try
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-character", player, character, inventory);
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                async Task<JsonNode> Get(string path)
-                {
-                    HttpResponseMessage response = await client.GetAsync(path);
-                    string text = await response.Content.ReadAsStringAsync();
-                    AssertEqual(HttpStatusCode.OK, response.StatusCode, path + ": " + text);
-                    return JsonNode.Parse(text)!;
-                }
-                async Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body)
-                {
-                    body["uid"] ??= uid;
-                    HttpResponseMessage response = await client.PostAsync("/dbtool/api" + path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
-                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
-                }
-                async Task Ok(string path, JsonObject body, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(HttpStatusCode.OK, status, name + ": " + answer.ToJsonString());
-                }
-                async Task Refused(string path, JsonObject body, HttpStatusCode status, string code, string name)
-                {
-                    (HttpStatusCode actual, JsonNode answer) = await Post(path, body);
-                    AssertEqual(status, actual, name + " is refused: " + answer.ToJsonString());
-                    AssertEqual(code, answer["error"]!.GetValue<string>(), name + " says why");
-                }
+                HttpClient client = t.Client;
+                Task<JsonNode> Get(string path) => t.Get(path);
+                Task Ok(string path, JsonObject body, string name) => t.Ok(path, body, name);
+                Task Refused(string path, JsonObject body, HttpStatusCode expected, string code, string name) => t.Refused(path, body, expected, code, name);
                 async Task<JsonNode> Detail(uint id) => (await Get($"/dbtool/api/character?uid={uid}&id={id}"))["character"]!;
                 Character Saved() => Character.collection.Find(x => x.Uid == uid).First();
 
@@ -233,44 +196,6 @@ namespace AscNet.Test
                 AssertEqual((int)wearer, Saved().Partners.First(p => p.Id == cubB).CharacterId, "the second CUB is with the character");
                 AssertEqual(0, Saved().Partners.First(p => p.Id == cubA).CharacterId, "the first CUB went back");
                 AssertEqual(cubB, (await Detail(wearer))["partner"]!["id"]!.GetValue<int>(), "the character screen shows the CUB");
-
-                // Nothing changes while someone plays, or before a restart that an import asked for.
-                Character beforeRefusals = Saved();
-                online = new LoopbackSessionHarness(Saved(), player, Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-character-online-" + uid,
-                    startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                await Refused("/character/skill", new JsonObject { ["id"] = chooser.Id, ["skillId"] = plainSkill, ["level"] = 1 }, HttpStatusCode.Conflict, "game-online",
-                    "a skill change while the game is connected");
-                await Refused("/character/gear", new JsonObject { ["id"] = wearer, ["equipId"] = memoryA }, HttpStatusCode.Conflict, "game-online", "gear while the game is connected");
-                await Refused("/partner/max", new JsonObject { ["partnerId"] = cubB }, HttpStatusCode.Conflict, "game-online", "a CUB change while the game is connected");
-                Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                restartFlag.SetValue(null, true);
-                try
-                {
-                    await Refused("/character/skill/max", new JsonObject { ["id"] = chooser.Id }, HttpStatusCode.Conflict, "restart-required", "skills before the restart");
-                    await Refused("/equip/overrun", new JsonObject { ["equipId"] = weapon.Id, ["level"] = 1 }, HttpStatusCode.Conflict, "restart-required", "overrun before the restart");
-                }
-                finally
-                {
-                    restartFlag.SetValue(null, false);
-                }
-                AssertEqual(beforeRefusals.ToBsonDocument().ToJson(), Saved().ToBsonDocument().ToJson(), "the refused changes change nothing");
-                AssertEqual(false, DbMaintenance.BlocksGame, "the refusals do not keep the game closed");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                restartFlag.SetValue(null, false);
-                DbToolAccess.Stop(db);
-                db.GetCollection<BsonDocument>("accounts").DeleteOne(new BsonDocument("_id", accountId));
-                Player.collection.DeleteMany(x => x.PlayerData.Id == uid);
-                Character.collection.DeleteMany(x => x.Uid == uid);
-                Inventory.collection.DeleteMany(x => x.Uid == uid);
-                await app.StopAsync();
             }
         }
 

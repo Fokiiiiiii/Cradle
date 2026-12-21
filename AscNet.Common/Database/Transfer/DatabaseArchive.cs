@@ -60,7 +60,7 @@ namespace AscNet.Common.Database.Transfer
         /// <summary>Collections that belong to this machine's tooling, never to the save itself.</summary>
         public static readonly IReadOnlySet<string> LocalOnlyCollections = new HashSet<string>(StringComparer.Ordinal)
         {
-            "dbtool_access", "dbtool_history",
+            "dbtool_access", "dbtool_history", "dbtool_presets",
         };
 
         public const long MaxDocumentBytes = 16 * 1024 * 1024 + 16 * 1024;

@@ -20,7 +20,7 @@ namespace AscNet.SDKServer.Controllers
     {
         public const long MaxImportBytes = 4L * 1024 * 1024 * 1024;
         private const string Prefix = "/dbtool";
-        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "character.js", "gear.js", "notes.js", "extras.js", "more.js", "content.js", "events.js", "modes.js", "rest.js", "tree.js", "admin.js"];
+        private static readonly string[] PageScripts = ["i18n.js", "app.js", "player.js", "character.js", "gear.js", "notes.js", "extras.js", "more.js", "content.js", "events.js", "modes.js", "rest.js", "tree.js", "handy.js", "admin.js"];
         private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private static readonly SemaphoreSlim ArchiveGate = new(1, 1);
 
@@ -34,6 +34,7 @@ namespace AscNet.SDKServer.Controllers
                 int port = HttpPort(args);
                 DbToolAccess.Start(Common.Common.db, port);
                 SDKServer.log.Info($"Database tool: http://127.0.0.1:{port}{Prefix}/ (token in {Path.Combine(DatabaseBackups.ToolDirectory, DbToolAccess.TokenFileName)})");
+                StartAutoBackups();
             }
             catch (Exception ex)
             {
@@ -101,6 +102,7 @@ namespace AscNet.SDKServer.Controllers
             RegisterContentApi(app);
             RegisterModesApi(app);
             RegisterEventModesApi(app);
+            RegisterConvenienceApi(app);
         }
 
         private static void Api(WebApplication app, string method, string path, Func<HttpContext, Task> handler)
@@ -123,7 +125,7 @@ namespace AscNet.SDKServer.Controllers
                     ctx.Response.StatusCode = ex.Code switch
                     {
                         "not-found" => 404,
-                        "changed-since" or "duplicate-id" or "before-import" or "group-changed" => 409,
+                        "changed-since" or "duplicate-id" or "before-import" or "group-changed" or "username-taken" => 409,
                         "too-large" => 413,
                         _ => 400,
                     };
@@ -248,6 +250,7 @@ namespace AscNet.SDKServer.Controllers
                 }
                 // Everything this request journals is one change group: undoing it puts all its documents back together.
                 using IDisposable group = DocumentEditor.BeginGroup();
+                ReportGroup(ctx);
                 await work();
             }
             finally
@@ -436,11 +439,16 @@ namespace AscNet.SDKServer.Controllers
         private static async Task Undo(HttpContext ctx)
         {
             JsonObject body = await ReadBody(ctx);
-            if (!ObjectId.TryParse(body["id"]?.GetValue<string>(), out ObjectId entry))
+            // By entry (the history screen) or by change group (the toast right after a write).
+            ObjectId? group = ObjectId.TryParse(OptionalString(body, "group"), out ObjectId g) ? g : null;
+            ObjectId? entry = ObjectId.TryParse(OptionalString(body, "id"), out ObjectId e) ? e : null;
+            if (entry is null && group is null)
                 throw new EditRejected("missing", "'id' is required.");
             await Write(ctx, async () =>
             {
-                DocumentEditor.Undo(Common.Common.db, entry);
+                ObjectId target = entry ?? DocumentEditor.EntryOfGroup(Common.Common.db, group!.Value)
+                    ?? throw new EditRejected("not-found", "That change is no longer in the history.");
+                DocumentEditor.Undo(Common.Common.db, target);
                 await WriteJson(ctx, new { ok = true });
             });
         }

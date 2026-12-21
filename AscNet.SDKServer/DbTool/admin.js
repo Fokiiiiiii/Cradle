@@ -127,7 +127,8 @@
       body: [
         section(t('moveData'), el('p', { class: 'note' }, t('moveHelp')), el('div', { class: 'form' }, exp,
           el('button', { class: 'btn', type: 'button', onclick: importNow }, icon('upload'), t('import')))),
-        section(t('savedHere'), el('div', { class: 'form' }, now),
+        A.playerMoveSection ? A.playerMoveSection() : null,
+        section(t('savedHere'), el('div', { class: 'form' }, now), A.autoBackupRow ? list([A.autoBackupRow()]) : null,
           items.length ? list(items.map(b => row({ lead: 'archive', title: dateTime(b.created), meta: `${reasonName(b.reason)} · ${bytes(b.bytes)}`, chevron: true,
             onclick: () => backupSheet(b) }))) : el('p', { class: 'note' }, t('noBackups'))),
       ],
@@ -171,6 +172,7 @@
       title: t('nav.settings'), nav: 'settings',
       body: [
         section(t('serverSettings'), form),
+        A.autoBackupRow ? section(t('nav.backups'), list([A.autoBackupRow()])) : null,
         section(t('advanced'), list([
           row({ lead: 'database', title: t('rawDb'), meta: t('rawDbMeta'), chevron: true, onclick: () => A.go('/settings/raw') }),
         ])),

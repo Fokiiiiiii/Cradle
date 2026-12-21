@@ -203,12 +203,14 @@ namespace AscNet.Test
             long uid = 1_990_000_000 + Random.Shared.Next(1, 1_000_000);
             await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-gate", stage: true);
             // GET routes that write: the missions screen runs the game's daily/weekly reset, an export reads one consistent state.
-            HashSet<string> gatedReads = ["/dbtool/api/player/missions", "/dbtool/api/export"];
+            HashSet<string> gatedReads = ["/dbtool/api/player/missions", "/dbtool/api/export", "/dbtool/api/player/export"];
             // Read-only work that may run while a restart is pending (it changes nothing the restart would reload).
-            HashSet<string> allowedBeforeRestart = ["GET /dbtool/api/export", "POST /dbtool/api/backups"];
+            HashSet<string> allowedBeforeRestart = ["GET /dbtool/api/export", "GET /dbtool/api/player/export", "POST /dbtool/api/backups"];
             // Not database writes: the settings editor writes the server's config file (applied after a restart), and deleting
-            // a backup removes a file under the archive lock, not anything the game reads.
-            HashSet<string> notGated = ["POST /dbtool/api/settings", "DELETE /dbtool/api/backups"];
+            // a backup removes a file under the archive lock, not anything the game reads. Item sets and the automatic backup's
+            // settings are the tool's own data (a local-only collection and a file in the tool folder), not game data.
+            HashSet<string> notGated = ["POST /dbtool/api/settings", "DELETE /dbtool/api/backups", "POST /dbtool/api/presets/items",
+                "DELETE /dbtool/api/presets/items", "POST /dbtool/api/backups/auto"];
             List<(string Method, string Path)> routes = t.Routes
                 .Select(route => (Method: route.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.FirstOrDefault() ?? "GET",
                     Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/')))
@@ -227,6 +229,9 @@ namespace AscNet.Test
             HttpResponseMessage exported = await t.Client.GetAsync("/dbtool/api/export");
             AssertEqual(HttpStatusCode.OK, exported.StatusCode, "an archive to import");
             byte[] archive = await exported.Content.ReadAsByteArrayAsync();
+            HttpResponseMessage playerExported = await t.Client.GetAsync("/dbtool/api/player/export?uid=" + uid);
+            AssertEqual(HttpStatusCode.OK, playerExported.StatusCode, "a player file to load");
+            byte[] playerFile = await playerExported.Content.ReadAsByteArrayAsync();
             async Task<(HttpStatusCode, JsonNode)> Call((string Method, string Path) route)
             {
                 switch (route.Method + " " + route.Path)
@@ -244,6 +249,12 @@ namespace AscNet.Test
                         return await t.Send(HttpMethod.Post, route.Path, new JsonObject { ["c"] = "players", ["id"] = idJson,
                             ["version"] = loaded["version"]?.GetValue<string>(),
                             ["ops"] = new JsonArray(new JsonObject { ["op"] = "set", ["path"] = new JsonArray("x"), ["value"] = "1" }) }, addUid: false);
+                    case "POST /dbtool/api/player/import":
+                    {
+                        using ByteArrayContent content = new(playerFile);
+                        HttpResponseMessage response = await t.Client.PostAsync(route.Path + "?mode=new&username=gate-" + uid, content);
+                        return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
+                    }
                     case "POST /dbtool/api/import":
                     {
                         using ByteArrayContent content = new(archive);

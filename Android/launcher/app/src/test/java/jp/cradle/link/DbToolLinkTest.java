@@ -136,4 +136,35 @@ public class DbToolLinkTest {
         assertFalse(DbToolLink.pageHandled(null));
         assertFalse(DbToolLink.pageHandled("null"));
     }
+
+    @Test
+    public void onePlayersDataGoesOnlyToThisPhonesServer() {
+        assertEquals("http://127.0.0.1:8080/dbtool/api/player/export?uid=10001", DbToolLink.playerExportUrl("10001"));
+        for (String uid : new String[] {null, "", "0", "-1", "10001&uid=2", "1e5", "10001/../x", "1234567890123456789"}) {
+            assertNull(String.valueOf(uid), DbToolLink.playerExportUrl(uid));
+        }
+        assertEquals("cradle-player-10001-20261221-093000.ilplayer",
+            DbToolLink.playerExportName("10001", 1_797_813_000_000L, TimeZone.getTimeZone("Asia/Tokyo")));
+        assertEquals("cradle-player-data-20261221-093000.ilplayer",
+            DbToolLink.playerExportName("../x", 1_797_813_000_000L, TimeZone.getTimeZone("Asia/Tokyo")));
+    }
+
+    @Test
+    public void aPlayerFileIsSentAsANewPlayerOrOverOneExistingPlayer() {
+        assertEquals("http://127.0.0.1:8080/dbtool/api/player/import?mode=new", DbToolLink.playerImportUrl("new", null, ""));
+        assertEquals("http://127.0.0.1:8080/dbtool/api/player/import?mode=new&username=%E3%82%AA%E3%83%A9+%26x%3D1",
+            DbToolLink.playerImportUrl("new", null, "オラ &x=1"));
+        assertEquals("http://127.0.0.1:8080/dbtool/api/player/import?mode=replace&target=10002", DbToolLink.playerImportUrl("replace", "10002", null));
+        assertNull(DbToolLink.playerImportUrl("replace", "abc", null));
+        assertNull(DbToolLink.playerImportUrl("replace", null, null));
+        assertNull(DbToolLink.playerImportUrl("all", "1", null));
+        assertNull(DbToolLink.playerImportUrl("new", null, "a\nb"));
+        assertNull(DbToolLink.playerImportUrl("new", null, "123456789012345678901234567890123"));
+    }
+
+    @Test
+    public void thePlayerResultReachesThePageAsAString() {
+        assertEquals("(function(){var f=window.cradlePlayerResult;if(typeof f!=='function')return 0;f(\"{\\\"ok\\\":true}\");return 1;})()",
+            DbToolLink.playerResultScript("{\"ok\":true}"));
+    }
 }

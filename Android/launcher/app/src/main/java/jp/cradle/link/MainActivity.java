@@ -430,6 +430,10 @@ public final class MainActivity extends Activity {
     /** The user tried to turn the custom server on without a usable address: the hint shows even for an empty field. */
     private boolean addressInsist;
     private String notice;
+    /** A home-screen shortcut still to run ({@link LauncherShortcuts}), and how often it has waited for the server. */
+    private String shortcut;
+    private int shortcutTries;
+    private final Runnable shortcutRun = this::runShortcut;
     private ModSelection pendingModSelection;
     private boolean modBusy;
     /** Whether Shizuku's service answers rish: null until checked. */
@@ -742,6 +746,7 @@ public final class MainActivity extends Activity {
             + (expires > 0 ? seconds(expires - System.currentTimeMillis()) : "none") + " taskRoot=" + isTaskRoot() + heapNow());
         // A restored activity gets its original launch intent back: the alert was already handled the first time.
         if (savedInstanceState == null) openMainIfFromAlert(getIntent(), "onCreate");
+        if (savedInstanceState == null) shortcut = LauncherShortcuts.take(getIntent());
         // The state only: onStart, which always comes next, builds the screen, so it is not built twice before it shows.
         readAvailableUpdate();
         updateWizardState();
@@ -1199,8 +1204,7 @@ public final class MainActivity extends Activity {
             () -> go(Screen.ACCOUNT)));
         content.addView(w.divider());
         // The database tool needs this phone's server up and answering; until then the row says what to do.
-        boolean dbTool = !customServer() && runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null
-            && servicesReady() && !busy;
+        boolean dbTool = dbToolReady();
         LinearLayout data = w.row(getString(R.string.dbtool_title), dbTool ? null : getString(R.string.dbtool_needs_server), pal.sub,
             w.chevronBox(), !dbTool ? null : () -> DbToolAccess.open(this, runtimeState.databasePassword, DB_TOOL_REQUEST, () -> {
                 errorText = getString(R.string.dbtool_unavailable);
@@ -7304,6 +7308,50 @@ public final class MainActivity extends Activity {
         LauncherLog.event("life", "onNewIntent " + describeIntent(intent) + " screen=" + screen);
         setIntent(intent);
         if (openMainIfFromAlert(intent, "onNewIntent")) render();
+        shortcut = LauncherShortcuts.take(intent);
+        shortcutTries = 0;
+        runShortcut();
+    }
+
+    /**
+     * A home-screen shortcut (long-press on the app icon): the log export, or the database tool once this phone's server
+     * answers. It waits a few seconds for the service check after a cold start; if the server is still not up, the main
+     * screen says so, as its database row does.
+     */
+    private void runShortcut() {
+        ui.removeCallbacks(shortcutRun);
+        String kind = shortcut;
+        if (kind == null || !visible) return;
+        if (LauncherShortcuts.LOGS.equals(kind)) {
+            shortcut = null;
+            LauncherLog.event("nav", "home-screen shortcut: log export");
+            if (screen != Screen.EXPORT) go(Screen.EXPORT);
+            return;
+        }
+        if (dbToolReady()) {
+            shortcut = null;
+            LauncherLog.event("nav", "home-screen shortcut: database tool");
+            DbToolAccess.open(this, runtimeState.databasePassword, DB_TOOL_REQUEST, () -> {
+                errorText = getString(R.string.dbtool_unavailable);
+                render();
+            });
+            return;
+        }
+        if (++shortcutTries < LauncherShortcuts.WAIT_TRIES) {
+            ui.postDelayed(shortcutRun, LauncherShortcuts.WAIT_STEP_MS);
+            return;
+        }
+        shortcut = null;
+        LauncherLog.event("nav", "home-screen shortcut: database tool, but the server is not up; main screen");
+        backStack.clear();
+        screen = Screen.MAIN;
+        notice = getString(R.string.dbtool_needs_server);
+        render();
+    }
+
+    private boolean dbToolReady() {
+        return !customServer() && runtimeState.mode == RuntimeState.Mode.LOCAL && runtimeState.databasePassword != null
+            && servicesReady() && !busy;
     }
 
     /**
@@ -8589,6 +8637,8 @@ public final class MainActivity extends Activity {
             shizukuRecheck = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) checkShizuku();
         }
+        shortcutTries = 0;
+        runShortcut();
     }
 
     @Override

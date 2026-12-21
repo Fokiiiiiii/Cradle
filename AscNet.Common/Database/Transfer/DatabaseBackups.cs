@@ -97,6 +97,24 @@ namespace AscNet.Common.Database.Transfer
             return new BackupInfo(Path.GetFileName(path), path, created, match.Groups[2].Value, new FileInfo(path).Length);
         }
 
+        /// <summary>Keeps the newest <paramref name="keep"/> backups made for <paramref name="reason"/>; returns how many went.</summary>
+        public static int PruneReason(string directory, string reason, int keep)
+        {
+            int removed = 0;
+            foreach (BackupInfo old in List(directory).Where(b => b.Reason == reason).Skip(Math.Max(0, keep)))
+            {
+                try
+                {
+                    File.Delete(old.Path);
+                    removed++;
+                }
+                catch (IOException)
+                {
+                }
+            }
+            return removed;
+        }
+
         /// <summary>Keeps the newest automatic backups; ones the player made by hand stay until they delete them.</summary>
         private static void Prune(string directory)
         {

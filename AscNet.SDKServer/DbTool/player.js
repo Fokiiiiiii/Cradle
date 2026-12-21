@@ -128,7 +128,8 @@
     A.screen(seq, {
       title: pr.name || t('notInGame'), subtitle: `UID ${pr.uid}`, back: '/players',
       actions: A.hubActions ? A.hubActions(uid, p) : null,
-      menu: [{ icon: 'database', label: t('rawData'), run: () => A.go('/settings/raw/players/' + encodeURIComponent(JSON.stringify({ 'player_data._id': Number(uid) }))) }],
+      menu: [...(A.hubMenu ? A.hubMenu(uid, p) : []),
+        { icon: 'database', label: t('rawData'), run: () => A.go('/settings/raw/players/' + encodeURIComponent(JSON.stringify({ 'player_data._id': Number(uid) }))) }],
       body: [
         el('div', { class: 'hero' },
           el('div', { class: 'facts' },
@@ -248,6 +249,7 @@
     function draw() {
       if (!query) {
         holder.fill(el('p', { class: 'note' }, t('addHelp')),
+          A.itemSets ? A.itemSets.section(setsCtx) : null,
           section(t('quickPicks'), list(p.currencies.map(c => resultRow(cat.byId.get(c.id) || { id: c.id, name: c.name, max: c.max })))));
         return;
       }
@@ -257,6 +259,14 @@
           found.length > 60 ? el('p', { class: 'note' }, t('narrowDown')) : null]
         : empty(t('noMatch'), t('noItemMatch')));
     }
+    // Saved item sets (handy.js): added at once, or moved to the list to change their counts first.
+    const setsCtx = {
+      cat, give: (entries, button) => give(entries, button),
+      enqueue: entries => {
+        for (const e of entries) queue.set(e.entry.id, { entry: e.entry, count: e.entry.coating ? 1 : Math.max(1, Math.min(e.count, e.entry.max || e.count)) });
+        draw(); updateBar();
+      },
+    };
     function updateBar() {
       const n = queue.size;
       barInfo.fill(t('queueCount', n));
@@ -294,7 +304,10 @@
       const fill = () => body.fill(list([...queue.values()].map(q => row({ title: A.nameOf(q.entry), meta: `ID ${q.entry.id}`,
         end: el('span', { class: 'value' }, '×' + fmt(q.count)), onclick: async () => { await s.close(); pickSheet(q.entry); } }))));
       fill();
-      const s = sheet({ title: t('queueTitle'), sub: t('queueCount', queue.size), body, footer: [clear, give2] });
+      const keep = A.itemSets ? el('div', { class: 'form' }, el('div', { class: 'chips' }, el('button', { class: 'chip', type: 'button', onclick: async () => {
+        await s.close(); if (await A.itemSets.saveAsSet([...queue.values()])) draw();
+      } }, icon('save'), A.itemSets.saveLabel()))) : null;
+      const s = sheet({ title: t('queueTitle'), sub: t('queueCount', queue.size), body: [body, keep], footer: [clear, give2] });
       clear.addEventListener('click', async () => { queue.clear(); await s.close(); draw(); updateBar(); });
       give2.addEventListener('click', async () => { if (await give([...queue.values()], give2)) s.close(); });
     }

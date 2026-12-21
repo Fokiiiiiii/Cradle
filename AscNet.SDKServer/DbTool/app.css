@@ -345,6 +345,7 @@ body.with-nav.has-bar > #toasts { bottom: calc(var(--nav) + var(--safe-bottom) +
 h3.label { padding-top: 12px; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .form > .list { margin: 0 calc(var(--pad) * -1); }
+.form > .bleed { margin: 0 calc(var(--pad) * -1); }
 .form > .switches { display: grid; }
 /* rest.js: a mission's description above its progress, stacked actions in a sheet, a team position number. */
 .row .meta .desc { display: block; margin-bottom: 2px; }

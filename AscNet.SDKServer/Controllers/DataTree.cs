@@ -114,6 +114,10 @@ namespace AscNet.SDKServer.Controllers
 
         public static IReadOnlyList<string> Collections { get; } = PlayerCollections.Select(c => c.Name).ToArray();
 
+        /// <summary>Each of the player's collections with its server model and the filter that finds the player's documents.</summary>
+        public static IReadOnlyList<(string Name, Type Model, FilterDefinition<BsonDocument> Filter)> Owned(long uid) =>
+            PlayerCollections.Select(c => (c.Name, c.Model(), c.Filter(uid))).ToList();
+
         private static IMongoDatabase Db => Common.Common.db;
 
         // The story record class is private to the boss module; the tool still describes and checks it.

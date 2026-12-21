@@ -2,6 +2,7 @@ package jp.cradle.link;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -22,7 +23,11 @@ final class DbToolLink {
     /** The server refuses a larger archive; checked here first so a huge wrong file is never sent. */
     static final long MAX_IMPORT_BYTES = 4L << 30;
 
+    static final String PLAYER_EXPORT = PAGE + "api/player/export";
+    static final String PLAYER_IMPORT = PAGE + "api/player/import";
+
     private static final Pattern TOKEN = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern UID = Pattern.compile("[1-9][0-9]{0,17}");
     private static final Pattern ERROR = Pattern.compile("\"error\"\\s*:\\s*\"([A-Za-z0-9-]{1,40})\"");
     private static final Pattern OK = Pattern.compile("\"ok\"\\s*:\\s*true");
     private static final Pattern RESTART = Pattern.compile("\"restartRequired\"\\s*:\\s*true");
@@ -121,6 +126,46 @@ final class DbToolLink {
         return "cradle-android-" + format.format(new Date(millis)) + ".ildb";
     }
 
+    /** The name offered for one player's saved data: {@code cradle-player-<uid>-YYYYMMDD-HHmmss.ilplayer}. */
+    static String playerExportName(String uid, long millis, TimeZone zone) {
+        SimpleDateFormat format = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT);
+        format.setTimeZone(zone);
+        return "cradle-player-" + (validUid(uid) ? uid : "data") + "-" + format.format(new Date(millis)) + ".ilplayer";
+    }
+
+    static boolean validUid(String uid) {
+        return uid != null && UID.matcher(uid).matches();
+    }
+
+    /** Where one player's data is read from, or null when the page asked for something that is not a uid. */
+    static String playerExportUrl(String uid) {
+        return validUid(uid) ? PLAYER_EXPORT + "?uid=" + uid : null;
+    }
+
+    /**
+     * Where a player file is sent: as a new player ({@code new}, with an optional user name of at most 32 characters) or over
+     * an existing player ({@code replace}, with that player's uid). Null for anything else, so the page cannot make the
+     * screen send a file elsewhere.
+     */
+    static String playerImportUrl(String mode, String target, String username) {
+        StringBuilder url = new StringBuilder(PLAYER_IMPORT);
+        if ("new".equals(mode)) {
+            url.append("?mode=new");
+            if (username != null && !username.isEmpty()) {
+                if (username.length() > 32) return null;
+                for (int index = 0; index < username.length(); index++) if (Character.isISOControl(username.charAt(index))) return null;
+                try {
+                    url.append("&username=").append(URLEncoder.encode(username, "UTF-8"));
+                } catch (java.io.UnsupportedEncodingException error) {
+                    return null;
+                }
+            }
+            return url.toString();
+        }
+        if ("replace".equals(mode) && validUid(target)) return url.append("?mode=replace&target=").append(target).toString();
+        return null;
+    }
+
     static boolean tooLargeToImport(long size) {
         return size > MAX_IMPORT_BYTES;
     }
@@ -179,6 +224,11 @@ final class DbToolLink {
     /** Hands the server's import reply to the page; evaluates to {@code 1} when the page took it. */
     static String importedScript(String body) {
         return call("cradleImported", body);
+    }
+
+    /** Hands the server's reply about one player (saved, brought in, or refused) to the page; evaluates to {@code 1} when taken. */
+    static String playerResultScript(String body) {
+        return call("cradlePlayerResult", body);
     }
 
     /** Shows {@code message} on the page; evaluates to {@code 1} when the page took it, so the screen shows it otherwise. */

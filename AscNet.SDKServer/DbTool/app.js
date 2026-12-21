@@ -98,7 +98,12 @@
       throw new ApiError('network', t('errors.network'));
     }
     if (response.status === 403) { showLogin(); throw new ApiError('forbidden', t('errors.forbidden')); }
-    if (path.startsWith('/export') && response.ok) return response;
+    if ((path.startsWith('/export') || path.startsWith('/player/export')) && response.ok) return response;
+    // A write the server journaled names its change group; the toast that reports it can offer to undo it.
+    if (method !== 'GET') {
+      const group = response.ok && !path.startsWith('/history/undo') ? response.headers.get('X-DbTool-Group') : null;
+      lastWrite = group && /^[0-9a-f]{24}$/.test(group) ? { group, at: Date.now() } : null;
+    }
     const data = await response.json().catch(() => ({ ok: false, error: response.status >= 500 ? 'server' : 'network' }));
     if (!data.ok) {
       if (response.status >= 500 && (!data.error || data.error === 'network')) data.error = 'server';
@@ -114,6 +119,17 @@
   }
 
   // ---- feedback ----
+  // The change group of the write that just finished, for the undo button on its toast.
+  let lastWrite = null;
+  const UNDO_WINDOW_MS = 6000;
+  async function undoWrite(group) {
+    try {
+      await api('POST', '/history/undo', { group });
+      if (window.App.forgetAllPlayers) window.App.forgetAllPlayers();
+      toast(t('undone'));
+      render();
+    } catch (e) { fail(e); }
+  }
   // A modal sheet sits in the top layer, so the toast stack moves into the topmost open sheet.
   function placeToasts() {
     const box = $('#toasts');
@@ -123,6 +139,12 @@
   }
   function toast(message, opts = {}) {
     const box = placeToasts();
+    // A success toast right after a journaled write gets "Undo" for that write (once; the next toast does not).
+    if (!opts.bad && !opts.action && opts.undo !== false && lastWrite && Date.now() - lastWrite.at < UNDO_WINDOW_MS) {
+      const group = lastWrite.group;
+      opts = Object.assign({}, opts, { long: true, action: { label: t('undo'), run: () => undoWrite(group) } });
+    }
+    lastWrite = null;
     const node = el('div', { class: 'toast' + (opts.bad ? ' bad' : ''), role: opts.bad ? 'alert' : 'status' },
       el('span', { class: 'msg' }, message),
       opts.action ? el('button', { type: 'button', onclick: () => { node.remove(); opts.action.run(); } }, opts.action.label) : null,

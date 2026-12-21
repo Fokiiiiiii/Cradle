@@ -95,6 +95,8 @@ namespace AscNet.Common.Database.Transfer
             ("item.set", @"item (?<item>\d+) → (?<count>\d+)"),
             ("item.add", @"added item (?<item>\d+) ×(?<count>\d+)"),
             ("items.add", @"added (?<count>\d+) items"),
+            ("player.importNew", @"imported as a new player from UID (?<source>\d+)"),
+            ("player.importReplace", @"replaced by UID (?<source>\d+) from a file"),
             ("skill.level", @"character (?<character>\d+) skill (?<skill>\d+) level (?<level>\d+)"),
             ("skill.switch", @"character (?<character>\d+) uses skill (?<skill>\d+)"),
             ("skill.unlock", @"character (?<character>\d+) skills unlocked"),

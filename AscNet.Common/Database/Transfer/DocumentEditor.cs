@@ -184,6 +184,14 @@ namespace AscNet.Common.Database.Transfer
             return new GroupScope(previous);
         }
 
+        /// <summary>The change group the running write records under, if any.</summary>
+        public static ObjectId? CurrentGroupId => CurrentGroup.Value;
+
+        /// <summary>One history entry of <paramref name="group"/>, or null when the group journaled nothing.</summary>
+        public static ObjectId? EntryOfGroup(IMongoDatabase db, ObjectId group) =>
+            db.GetCollection<BsonDocument>(HistoryCollection).Find(new BsonDocument("group", group))
+                .Project(Builders<BsonDocument>.Projection.Include("_id")).FirstOrDefault()?["_id"].AsObjectId;
+
         private sealed class GroupScope(ObjectId? previous) : IDisposable
         {
             public void Dispose() => CurrentGroup.Value = previous;

@@ -11,7 +11,7 @@ A zip file:
   (`android`, `windows`, `macos`, `linux`), `reason`, and per collection its `count`, `bytes`, `sha256` and secondary
   index specifications (canonical Extended JSON).
 
-`system.*`, the staging prefix `__import_` and this machine's tooling collections (`dbtool_access`, `dbtool_history`)
+`system.*`, the staging prefix `__import_` and this machine's tooling collections (`dbtool_access`, `dbtool_history`, `dbtool_presets`)
 are never exported or replaced. Two exports of the same data have the same hashes.
 
 ## Import
@@ -438,6 +438,60 @@ These stay in "All data", because the editor cannot set them correctly here:
 - Free research tickets: they are bag items, edited under Items.
 - Guild documents: they are shared by every member, so the screen shows only the player's own part.
 - Event and activity progress: it has its own screens.
+
+### Conveniences: one player's file, item sets, automatic backup, undo from the toast
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/player/export?uid=` | one player's file (`.ilplayer`, below); gated like a whole export (the game must be closed), allowed while a restart is pending |
+| `POST /dbtool/api/player/import?mode=new&username=` | the raw file as the body: load it as a new player (new uid and account; `username` optional, the file's by default) |
+| `POST /dbtool/api/player/import?mode=replace&target=` | load it in place of player `target`, who keeps their uid, account and sign-in |
+| `GET`/`POST`/`DELETE /dbtool/api/presets/items` | saved item sets: list; `{id?, name, items:[{id,count}]}` creates or (with `id`) replaces one; `?id=` deletes one |
+| `GET`/`POST /dbtool/api/backups/auto` | the automatic backup: `{settings:{enabled,hours,keep}, last, next, autoCount}`; post any of `enabled`, `hours` (1-720), `keep` (1-50) |
+| `POST /dbtool/api/history/undo` | also takes `{group}`: undoes the change group a write's answer named |
+
+**One player's file.** `PlayerArchive` (`AscNet.SDKServer/Controllers/`): a zip with `manifest.json` (`format`
+`cradle-player-archive`, `version` 1, the source `uid`, `username`, name, level, platform, time, and per collection its
+count and SHA-256) and `collections/<name>.bson` for every collection that holds the player's documents (`DataTree.Owned`:
+the account, player, inventory, characters, stages, mode documents keyed by uid). Sign-in tokens are not written.
+Leaderboard rows are left out: they belong to the boards of the install they were earned on, and a replaced player's
+rows stay as they are. Loading checks the whole file first (names, counts, checksums, exactly one account, at most one
+player, every document belongs to the file's uid; a damaged or foreign file is `invalid-archive`), then, under the
+archive lock and the write gate (game closed, no restart pending), rewrites it to the uid it lands on: fresh `_id`s,
+`_id` = uid where the collection keys by it, `{uid}:...` story keys, and every `uid`/`player_id`/`owner_id`-style field
+equal to the old uid. Links to other players of the old install (friends, requests, remarks, blocks, gifts, dorm visits,
+a mentor) are cleared, because those uids mean other people here. Every document must load as the server's model
+(`not-loadable`). A whole-database backup is taken first (`before-player-import`); a replace removes the target's
+documents and writes the file's, keeping the target's account document; everything is journaled as one change group, so
+History (or the toast) undoes the whole load. A new player gets a new random token and keeps the file's password;
+`username-taken` (409) when the name is used here. On Android the page calls `CradleHost.exportPlayer(uid)` /
+`CradleHost.importPlayer(mode, target, username)`; `DbToolActivity` picks the file with the system picker and streams
+it (`DbToolLink.playerImportUrl` builds the address), then reports the server's answer to `cradlePlayerResult(json)`.
+
+**Item sets.** Named lists of items and counts (1-200 items, names 1-32 characters, at most 100 sets) in
+`dbtool_presets`, which belongs to this install and is not exported or replaced. Saving or deleting a set is the tool's
+own data, so it works while the game is connected. Adding a set to a player is the ordinary
+`POST /dbtool/api/player/items/add` (gated, journaled, undoable). On the add-items screen: the sets above the
+currencies, a set's sheet (add it now, move it to the picks to change counts, rename, delete), and "Save as a set" in the
+picks sheet.
+
+**Automatic backup.** On by default: when the newest backup of any kind is older than `hours` (24), the server takes one
+(reason `auto`) and deletes automatic backups beyond the newest `keep` (5); manual and before-load backups are never
+pruned by it. It checks five seconds after start and then every 15 minutes, and skips a check (it tries again at the
+next) while a game session is connected, a restart is pending, or another write or archive job runs. The settings are
+`auto-backup.json` in the tool folder, so they belong to the install. Lowering `keep` prunes at once. The settings sheet
+is on the Backups tab and the Settings tab.
+
+**Undo from the toast.** Every write that the history journaled answers with `X-DbTool-Group: <change group>`. The
+page's success toast that follows such a write within a few seconds gets an Undo button, which posts
+`/history/undo {group}` (the same check as History: refused when something in the group changed again since).
+
+**Home-screen shortcuts (Android).** Long-pressing the app icon offers Data tool and Export logs
+(`res/xml/shortcuts.xml`, labels from the existing strings in all five languages). `LauncherShortcuts` accepts only those
+two names from the launch intent. Export logs opens the export screen. Data tool opens the editor once this phone's
+server answers, waiting up to eight seconds for the service check after a cold start; if the server is not up the main
+screen says so, as its Data tool row does. Starting or stopping the server is not offered as a shortcut: starting goes
+through Termux and the setup checks on the main screen.
 
 ### All data
 

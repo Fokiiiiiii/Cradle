@@ -51,7 +51,10 @@ public final class DbToolActivity extends Activity {
     static final String EXTRA_RESTART = "jp.cradle.link.DBTOOL_RESTART";
     private static final int EXPORT_REQUEST = 1;
     private static final int IMPORT_REQUEST = 2;
+    private static final int PLAYER_EXPORT_REQUEST = 3;
+    private static final int PLAYER_IMPORT_REQUEST = 4;
     private static final String STATE_PENDING_IMPORT = "pendingImport";
+    private static final String STATE_PLAYER_URL = "playerUrl";
     private static final int CONNECT_TIMEOUT_MS = 5000;
     private static final int EXPORT_READ_TIMEOUT_MS = 120_000;
     /** An import replaces every collection after the upload; on a slow phone that takes minutes. */
@@ -73,6 +76,8 @@ public final class DbToolActivity extends Activity {
     private AlertDialog question;
     /** The file chosen to import, waiting for the player's answer; kept if the activity is recreated. */
     private Uri pendingImport;
+    /** The server address of the one player being saved or brought in while its file picker is open. */
+    private String playerUrl;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -130,6 +135,7 @@ public final class DbToolActivity extends Activity {
         setContentView(host);
         host.requestApplyInsets();
         String pending = saved == null ? null : saved.getString(STATE_PENDING_IMPORT);
+        playerUrl = saved == null ? null : saved.getString(STATE_PLAYER_URL);
         web.loadUrl(DbToolLink.pageUrl(token, pal.asc ? "asc" : pal.dark ? "dark" : "light"));
         if (pending != null) confirmImport(Uri.parse(pending));
     }
@@ -138,6 +144,7 @@ public final class DbToolActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         if (pendingImport != null) state.putString(STATE_PENDING_IMPORT, pendingImport.toString());
+        if (playerUrl != null) state.putString(STATE_PLAYER_URL, playerUrl);
     }
 
     @Override
@@ -180,6 +187,22 @@ public final class DbToolActivity extends Activity {
             });
         }
 
+        /** Saves one player's data to a file the player picks. */
+        @JavascriptInterface
+        public void exportPlayer(String uid) {
+            runOnUiThread(() -> {
+                if (fromTool("player export")) startPlayerExport(uid);
+            });
+        }
+
+        /** Brings in one player from a file: as a new player ({@code new}) or over player {@code target} ({@code replace}). */
+        @JavascriptInterface
+        public void importPlayer(String mode, String target, String username) {
+            runOnUiThread(() -> {
+                if (fromTool("player import")) startPlayerImport(mode, target, username);
+            });
+        }
+
         /** After a backup was restored on the page itself: offer the same restart as after an import. */
         @JavascriptInterface
         public void offerRestart() {
@@ -217,6 +240,43 @@ public final class DbToolActivity extends Activity {
         }
     }
 
+    private void startPlayerExport(String uid) {
+        String url = DbToolLink.playerExportUrl(uid);
+        if (url == null) {
+            LogDetail.event("dbtool", "player export refused: bad uid");
+            return;
+        }
+        if (!begin()) return;
+        playerUrl = url;
+        Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_TITLE, DbToolLink.playerExportName(uid, System.currentTimeMillis(), TimeZone.getDefault()));
+        pickFile(pick, PLAYER_EXPORT_REQUEST);
+    }
+
+    private void startPlayerImport(String mode, String target, String username) {
+        String url = DbToolLink.playerImportUrl(mode, target, username);
+        if (url == null) {
+            LogDetail.event("dbtool", "player import refused: bad request");
+            return;
+        }
+        if (!begin()) return;
+        playerUrl = url;
+        pickFile(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PLAYER_IMPORT_REQUEST);
+    }
+
+    private void pickFile(Intent pick, int request) {
+        try {
+            startActivityForResult(pick, request);
+        } catch (ActivityNotFoundException error) {
+            busy.set(false);
+            playerUrl = null;
+            LogDetail.event("dbtool", "no app to pick a file");
+            report(getString(R.string.dbtool_err_file));
+        }
+    }
+
     private void startImport() {
         if (!begin()) return;
         // The archive has no registered type, so any file can be picked; the server checks it before anything changes.
@@ -233,6 +293,19 @@ public final class DbToolActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PLAYER_EXPORT_REQUEST || requestCode == PLAYER_IMPORT_REQUEST) {
+            Uri file = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            String url = playerUrl;
+            playerUrl = null;
+            LogDetail.event("dbtool", "player file " + (file != null ? "chosen" : "not chosen"));
+            if (web == null) return;
+            if (file == null || url == null) {
+                busy.set(false);
+                return;
+            }
+            run(new Transfer(requestCode == PLAYER_IMPORT_REQUEST, file, url, true));
+            return;
+        }
         if (requestCode != EXPORT_REQUEST && requestCode != IMPORT_REQUEST) return;
         Uri file = resultCode == RESULT_OK && data != null ? data.getData() : null;
         LogDetail.event("dbtool", (requestCode == EXPORT_REQUEST ? "export" : "import") + " file " + (file != null ? "chosen" : "not chosen"));
@@ -300,6 +373,16 @@ public final class DbToolActivity extends Activity {
         }
         if (job.cancelled) {
             LogDetail.event("dbtool", "export cancelled");
+            return;
+        }
+        if (job.player && (job.upload || failure != null)) {
+            // The page says what came of it in its own words (a new player, a name already used, a wrong file).
+            DbToolLink.Failure shown = failure;
+            if (pageReady && body != null && !body.isEmpty()) {
+                web.evaluateJavascript(DbToolLink.playerResultScript(body), value -> {
+                    if (!DbToolLink.pageHandled(value) && shown != null) report(getString(message(shown)));
+                });
+            } else if (shown != null) report(getString(message(shown)));
             return;
         }
         if (failure == null && !job.upload) {
@@ -474,12 +557,23 @@ public final class DbToolActivity extends Activity {
     private final class Transfer implements Runnable {
         final boolean upload;
         final Uri file;
+        /** The server address: the whole database, or one player. */
+        final String url;
+        final boolean player;
         volatile boolean cancelled;
         private volatile HttpURLConnection connection;
+        /** An export refusal's reply, so the page can say why. */
+        private volatile String lastReply;
 
         Transfer(boolean upload, Uri file) {
+            this(upload, file, upload ? DbToolLink.IMPORT : DbToolLink.EXPORT, false);
+        }
+
+        Transfer(boolean upload, Uri file, String url, boolean player) {
             this.upload = upload;
             this.file = file;
+            this.url = url;
+            this.player = player;
         }
 
         void cancel() {
@@ -496,7 +590,7 @@ public final class DbToolActivity extends Activity {
             String[] reply = new String[1];
             try {
                 failure = upload ? upload(reply) : download();
-                body = reply[0];
+                body = reply[0] != null ? reply[0] : lastReply;
             } catch (RuntimeException error) {
                 LogDetail.event("dbtool", (upload ? "import" : "export") + " failed: " + LogDetail.brief(error));
                 failure = DbToolLink.Failure.FAILED;
@@ -530,7 +624,7 @@ public final class DbToolActivity extends Activity {
             HttpURLConnection http;
             int status;
             try {
-                http = open(DbToolLink.EXPORT, "GET", EXPORT_READ_TIMEOUT_MS);
+                http = open(url, "GET", EXPORT_READ_TIMEOUT_MS);
                 status = http.getResponseCode();
             } catch (IOException error) {
                 return network(error);
@@ -538,6 +632,7 @@ public final class DbToolActivity extends Activity {
             if (status != 200) {
                 String reply = readReply(http, true);
                 LogDetail.event("dbtool", "export answered HTTP " + status + " (" + DbToolLink.errorCode(reply) + ")");
+                lastReply = reply;
                 return DbToolLink.failure(status, reply);
             }
             long expected = http.getContentLengthLong();
@@ -608,7 +703,7 @@ public final class DbToolActivity extends Activity {
             boolean sendFailed = false;
             try (InputStream in = source) {
                 try {
-                    http = open(DbToolLink.IMPORT, "POST", IMPORT_READ_TIMEOUT_MS);
+                    http = open(url, "POST", IMPORT_READ_TIMEOUT_MS);
                     http.setDoOutput(true);
                     http.setRequestProperty("Content-Type", "application/octet-stream");
                     if (size >= 0) http.setFixedLengthStreamingMode(size);
@@ -651,6 +746,7 @@ public final class DbToolActivity extends Activity {
                 return network(error);
             }
             String text = readReply(http, status != 200);
+            reply[0] = text;
             if (DbToolLink.imported(status, text)) {
                 LogDetail.event("dbtool", "import accepted after sending " + sent + " bytes");
                 reply[0] = text;

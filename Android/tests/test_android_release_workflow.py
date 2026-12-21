@@ -24,9 +24,24 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         upload = next(step for step in steps if step.get("with", {}).get("name") == "android-release-candidate")
         self.assertIn("inputs.prepare_only", upload["if"])
         self.assertEqual(9, len(upload["with"]["path"].splitlines()))
+        publish = self.workflow["jobs"]["publish"]
+        self.assertIn("!inputs.prepare_only", publish["if"])
         for name in ("Create the release", "Verify the release is what the updater expects"):
-            step = next(step for step in steps if step.get("name") == name)
+            self.assertFalse(any(step.get("name") == name for step in steps), f"{name} belongs to the publish job")
+            step = next(step for step in publish["steps"] if step.get("name") == name)
             self.assertIn("!inputs.prepare_only", step["if"])
+
+    def test_publish_gets_exactly_the_signed_files(self):
+        steps = self.workflow["jobs"]["release"]["steps"]
+        keep = next(step for step in steps if step.get("with", {}).get("name") == "android-release-files")
+        candidate = next(step for step in steps if step.get("with", {}).get("name") == "android-release-candidate")
+        self.assertIn("!inputs.prepare_only", keep["if"])
+        self.assertEqual(candidate["with"]["path"], keep["with"]["path"])
+        publish = self.workflow["jobs"]["publish"]["steps"]
+        download = next(step for step in publish if "download-artifact" in step.get("uses", ""))
+        self.assertEqual({"name": "android-release-files", "path": "dist"}, download["with"])
+        names = [step.get("name") for step in publish]
+        self.assertLess(names.index("Check the files are the ones the release job signed"), names.index("Create the release"))
 
     def test_it_is_a_manual_dispatch_with_a_version_input(self):
         trigger = self.workflow.get("on", self.workflow.get(True))
@@ -71,11 +86,15 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
     def test_only_this_fork_marks_the_release_latest(self):
         self.assertIn("--notes \"$notes\" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' }}", self.text)
 
-    def test_only_the_release_job_can_write_and_it_runs_on_windows(self):
+    def test_only_the_publish_job_can_write_and_signing_runs_on_windows(self):
         self.assertEqual({"contents": "read"}, self.workflow["permissions"])
         job = self.workflow["jobs"]["release"]
-        self.assertEqual({"contents": "write"}, job["permissions"])
+        self.assertEqual({"contents": "read"}, job["permissions"])
         self.assertEqual("windows-latest", job["runs-on"])
+        self.assertEqual({"contents": "write"}, self.workflow["jobs"]["publish"]["permissions"])
+        writers = {name for name, job in self.workflow["jobs"].items() if "write" in str(job.get("permissions", {}))}
+        self.assertEqual({"publish"}, writers)
+        self.assertNotIn("secrets.", yaml.safe_dump(self.workflow["jobs"]["publish"]))
 
     def test_all_four_signing_secrets_are_required_and_the_keystore_is_deleted(self):
         for secret in ("ASCNET_KEYSTORE_BASE64", "ASCNET_KEYSTORE_PASSWORD", "ASCNET_KEY_PASSWORD"):
@@ -106,7 +125,10 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual("check", jobs["tests"]["needs"])
         self.assertEqual("check", jobs["arm-runtime"]["needs"])
         self.assertNotIn("if", jobs["tests"])
-        self.assertEqual({"check", "arm-runtime", "tests"}, set(jobs["release"]["needs"]))
+        # Signing runs beside the tests; publishing waits for the signed files and for the tests.
+        self.assertEqual({"check", "arm-runtime"}, set(jobs["release"]["needs"]))
+        self.assertEqual({"check", "release", "tests"}, set(jobs["publish"]["needs"]))
+        self.assertIn("needs.check.outputs.should_release == 'true'", jobs["publish"]["if"])
 
         ci = yaml.safe_load((WORKFLOW.parent / "android-ci.yml").read_text(encoding="utf-8"))
         ci_trigger = ci.get("on", ci.get(True))

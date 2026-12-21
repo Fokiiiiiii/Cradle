@@ -98,6 +98,8 @@ gradle -p Android/launcher :app:testDebugUnitTest :app:assembleDebug --no-daemon
 # Python runtime/distribution regression tests
 python -m pip install PyYAML==6.0.2 lz4==4.4.5
 python -m unittest discover -s Android/tests
+# or the same modules side by side, as Android CI runs them
+python Android/tests/run_parallel.py --jobs 4
 
 # Rust mod detector
 cargo test --locked --manifest-path Android/moddetect/Cargo.toml

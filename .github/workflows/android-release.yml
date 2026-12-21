@@ -225,13 +225,14 @@ jobs:
     needs: check
     uses: ./.github/workflows/android-ci.yml
 
+  # Builds and signs while the tests run; nothing is published until publish below, which waits for both.
   release:
-    needs: [check, arm-runtime, tests]
+    needs: [check, arm-runtime]
     if: needs.check.outputs.should_release == 'true'
     # pack.ps1 finds apksigner.bat, so it needs a Windows runner.
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
@@ -352,6 +353,50 @@ jobs:
             dist/Infinite-Loop-Runtime.id
             dist/Infinite-Loop-Server.parts
             dist/server-part-*.tar.gz
+
+      # The same files, for the publish job: it starts once both this build and the tests have passed.
+      - name: Keep the signed files for publishing
+        if: ${{ !inputs.prepare_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-files
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          path: |
+            dist/Infinite-Loop.apk
+            dist/SHA256SUMS
+            dist/Infinite-Loop-Android.zip
+            dist/Infinite-Loop-Server.zip
+            dist/Infinite-Loop-Setup.zip
+            dist/Infinite-Loop-Runtime.zip
+            dist/Infinite-Loop-Runtime.id
+            dist/Infinite-Loop-Server.parts
+            dist/server-part-*.tar.gz
+
+  # The only job that can write: it publishes the files the release job signed, after the shared Android tests passed.
+  publish:
+    needs: [check, release, tests]
+    if: needs.check.outputs.should_release == 'true' && !inputs.prepare_only
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-files
+          path: dist
+
+      - name: Check the files are the ones the release job signed
+        run: |
+          set -euo pipefail
+          tr -d '\r' < dist/SHA256SUMS > sums.txt
+          for f in Infinite-Loop.apk Infinite-Loop-Android.zip Infinite-Loop-Server.zip Infinite-Loop-Setup.zip Infinite-Loop-Runtime.zip Infinite-Loop-Runtime.id Infinite-Loop-Server.parts; do
+            grep -q "  $f\$" sums.txt || { echo "SHA256SUMS does not list $f"; exit 1; }
+          done
+          (cd dist && sha256sum --ignore-missing -c ../sums.txt)
 
       - name: Create the release
         if: ${{ !inputs.prepare_only }}

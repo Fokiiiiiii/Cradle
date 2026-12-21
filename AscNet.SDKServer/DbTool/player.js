@@ -310,7 +310,7 @@
       if (!chars.length) { holder.fill(query ? empty(t('noMatch'), t('noOwnedMatch')) : empty(t('noCharsTitle'), t('noCharsText'))); return; }
       holder.fill(el('h2', { class: 'label' }, t('ownedPeople', fmt(chars.length))), list(chars.map(c => row({
         title: A.nameOf(c), meta: t('charMeta', c.level, c.maxLevel, c.quality, c.grade),
-        end: c.level >= c.maxLevel ? el('span', { class: 'tag good' }, t('maxed')) : null, chevron: true, onclick: () => charSheet(uid, c),
+        end: c.level >= c.maxLevel ? el('span', { class: 'tag good' }, t('maxed')) : null, chevron: true, onclick: () => A.go(`/p/${uid}/c/${c.id}`),
       }))));
     }
     draw();
@@ -323,6 +323,7 @@
         { icon: 'bolt', label: t('charsMax'), meta: t('charsMaxMeta'), run: async () => {
           if (await confirm({ title: t('charsMax'), body: t('confirmCharsMax'), ok: t('charsMaxOk') })) write(uid, '/player/character/max', {}, null, outcome);
         } },
+        { icon: 'cub', label: t('ch.cubList'), meta: t('ch.cubListMeta'), run: () => A.go(`/p/${uid}/cubs`) },
       ] : null,
       body: [el('div', { class: 'searchbar' }, search.node), holder],
       bar: p.hasCharacters ? el('button', { class: 'btn primary', type: 'button', onclick: () => addFromCatalog(uid, 'character') }, icon('plus'), t('addCharacter')) : null,
@@ -489,5 +490,6 @@
   A.forgetPlayer = forget;
   A.forgetAllPlayers = () => { cache.clear(); extras.clear(); };
   A.writePlayer = write;
+  A.charSheet = charSheet;
   A.outcome = outcome;
 })();

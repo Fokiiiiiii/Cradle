@@ -179,6 +179,45 @@ internal static class PlayerBuild
         }
     }
 
+    /// <summary>One unlocked skill's base level, kept under the battle cap the current gear and Border Pact leave.</summary>
+    public static void SetSkillLevel(Session session, CharacterData character, int skillId, int level)
+    {
+        CharacterSkill skill = character.SkillList.Find(row => row.Id == (uint)skillId)
+            ?? throw new PlayerBuildException($"Character {character.Id} has no unlocked skill {skillId}. Skills: " +
+                string.Join(",", character.SkillList.Select(row => row.Id)));
+        int cap = SkillCap(session, character, skillId);
+        if (level < 1 || level > cap)
+            throw new PlayerBuildException($"Skill {skillId} level must be 1-{Math.Max(cap, 0)} (battle cap {Character.SkillEffectMaxLevel(skillId)} " +
+                $"minus resonance, overrun and Border Pact levels, upgrade terminal {Character.SkillUpgradeTerminalLevel(skillId)}).");
+        skill.Level = level;
+    }
+
+    /// <summary>
+    /// One awaken (enhance) group to <paramref name="level"/>: a group that is not unlocked yet is unlocked only when its
+    /// unlock condition is met, as CharacterUnlockEnhanceSkillRequest requires.
+    /// </summary>
+    public static void SetAwakenGroup(Session session, CharacterData character, int groupId, int level)
+    {
+        EnhanceSkillGroupTable group = EnhanceGroups(character).FirstOrDefault(row => row.Id == groupId)
+            ?? throw new PlayerBuildException($"Character {character.Id} has no awaken skill group {groupId}.");
+        CharacterSkill? current = character.EnhanceSkillList.Find(row => group.SkillId.Contains((int)row.Id));
+        int skillId = current is null ? group.SkillId.First(id => id > 0) : (int)current.Id;
+        if (current is null)
+        {
+            List<EnhanceSkillUpgradeTable> rows = Character.OrderedEnhanceSkillUpgrades(skillId);
+            if (rows.Count == 0 || !Character.MeetsCharacterSkillCondition(character, rows[0].ConditionId,
+                    session.player.GatherRewards, session.player.PlayerData.Level))
+                throw new PlayerBuildException($"Awaken skill group {groupId} is still locked for character {character.Id}.");
+        }
+        int max = Character.EnhanceSkillMaxLevel(skillId);
+        if (level < 1 || level > max)
+            throw new PlayerBuildException($"Awaken level must be 1-{max}.");
+        if (current is null)
+            character.EnhanceSkillList.Add(new CharacterSkill { Id = (uint)skillId, Level = level });
+        else
+            current.Level = level;
+    }
+
     /// <summary>Every unlocked skill to the highest level the client's battle cap allows with the current gear.</summary>
     public static void MaxSkills(Session session, CharacterData character)
     {

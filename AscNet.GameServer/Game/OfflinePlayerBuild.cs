@@ -120,16 +120,8 @@ public static class OfflinePlayerBuild
     {
         lock (Session.GetPlayerOperationLock(uid))
         {
-            Player player = Player.TryFromPlayerId(uid) ?? throw new EditRejected("no-player", $"There is no player {uid}.");
-            Character character = Character.collection.Find(Builders<Character>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault()
-                ?? throw new EditRejected("no-game-data", "This player has not entered the game yet, so there are no characters to change.");
-            Inventory inventory = Inventory.collection.Find(Builders<Inventory>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault()
-                ?? throw new EditRejected("no-game-data", "This player has not entered the game yet, so there is no bag to change.");
-            Stage stage = Stage.collection.Find(Builders<Stage>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault() ?? new Stage { Uid = uid };
-
-            using TcpClient unconnected = new();
-            Session session = new($"dbtool:{uid}", unconnected);
-            session.Authenticate(player, character, stage, inventory);
+            Session session = Load(uid, out Player player, out Character character, out Inventory inventory, out TcpClient unconnected);
+            using TcpClient socket = unconnected;
             int changed = 0;
             int documents = PlayerEditor.JournalDocuments(note,
                 [("players", player.Id), ("characters", character.Id), ("inventory", inventory.Id)], () =>
@@ -145,5 +137,31 @@ public static class OfflinePlayerBuild
                 });
             return new Outcome(changed, documents);
         }
+    }
+
+    /// <summary>Reads the player's saved data through a session that is never connected; nothing is saved.</summary>
+    internal static T Read<T>(long uid, Func<Session, T> read)
+    {
+        lock (Session.GetPlayerOperationLock(uid))
+        {
+            Session session = Load(uid, out _, out _, out _, out TcpClient unconnected);
+            using TcpClient socket = unconnected;
+            return read(session);
+        }
+    }
+
+    static Session Load(long uid, out Player player, out Character character, out Inventory inventory, out TcpClient unconnected)
+    {
+        player = Player.TryFromPlayerId(uid) ?? throw new EditRejected("no-player", $"There is no player {uid}.");
+        character = Character.collection.Find(Builders<Character>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault()
+            ?? throw new EditRejected("no-game-data", "This player has not entered the game yet, so there are no characters to change.");
+        inventory = Inventory.collection.Find(Builders<Inventory>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault()
+            ?? throw new EditRejected("no-game-data", "This player has not entered the game yet, so there is no bag to change.");
+        Stage stage = Stage.collection.Find(Builders<Stage>.Filter.Eq(x => x.Uid, uid)).FirstOrDefault() ?? new Stage { Uid = uid };
+
+        unconnected = new();
+        Session session = new($"dbtool:{uid}", unconnected);
+        session.Authenticate(player, character, stage, inventory);
+        return session;
     }
 }

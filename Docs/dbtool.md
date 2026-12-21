@@ -163,6 +163,48 @@ outfits) use these routes.
   placed or locked; furniture removes one stored copy.
 - All writes pass the same gate as the rest (no game connected, no restart pending) and are journaled with a note.
 
+### Character screen and CUBs
+
+Tapping a character on the player page opens its own screen (`#/p/<uid>/c/<id>`, `DbTool/character.js`): skills by
+slot, awakening, what each liberation step opens, the weapon and six memory slots, outfit and weapon coating, and the
+CUB the character takes. A gear slot opens a screen of its own (`#/p/<uid>/c/<id>/s/<site>`) for level, breakthrough,
+resonance and weapon overrun. `#/p/<uid>/cubs` lists the player's CUBs.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/character?uid=&id=` | the character screen: skill groups (options, skill in use, level, cap, locked or not), awakening, liberation steps, gear slots, outfits, CUB |
+| `GET /dbtool/api/character/gear/candidates?uid=&id=&site=` | equipment the character can wear in that slot, with who wears it now |
+| `GET /dbtool/api/equip/resonance?uid=&equipId=&slot=` | what that resonance slot can hold (stat pool, and skills of the bound character) |
+| `GET /dbtool/api/equip/suits` | memory sets a weapon overrun can pick |
+| `GET /dbtool/api/partners?uid=` / `GET /dbtool/api/partners/catalog` | the player's CUBs / every CUB that can be added |
+| `POST /dbtool/api/character/skill` | `{uid, id, skillId, level}`: 1 to the cap (see below) |
+| `POST /dbtool/api/character/skill/switch` | `{uid, id, skillId}`: the skill a group uses, through `CharacterSwitchSkillRequest`; the level stays |
+| `POST /dbtool/api/character/skill/unlock` / `.../skill/max` | `{uid, id}`: opens every skill group the rank, liberation and level allow / does that and puts every open skill at its cap |
+| `POST /dbtool/api/character/awaken` | `{uid, id, groupId, level}`: opens a group only when its condition is met; 1 to the group's maximum |
+| `POST /dbtool/api/character/awaken/switch` / `.../awaken/max` | `{uid, id, skillId}` through `CharacterSwitchEnhanceSkillRequest` / `{uid, id}` |
+| `POST /dbtool/api/character/gear` | `{uid, id, equipId}`: through `EquipPutOnRequest`; what was in that slot comes off, a weapon taken from another character gives them this one |
+| `POST /dbtool/api/character/gear/off` | `{uid, equipId}`: through `EquipTakeOffRequest`; a weapon is refused |
+| `POST /dbtool/api/character/fashion` / `.../weaponfashion` | `{uid, id, fashionId}` / `{uid, id, weaponFashionId}`: through the game's use requests; only what is unlocked and fits |
+| `POST /dbtool/api/equip/progress` | `{uid, equipId, breakthrough?, level?}`: within the breakthrough table |
+| `POST /dbtool/api/equip/resonance` | `{uid, equipId, slot, kind: attrib\|skill\|weaponskill\|clear, resonanceId?}` |
+| `POST /dbtool/api/equip/overrun` / `.../overrun/suit` | `{uid, equipId, level}` / `{uid, equipId, suitId}` (weapons only) |
+| `POST /dbtool/api/partner` | `{uid, templateId}`: adds a CUB as `/cub add` does |
+| `POST /dbtool/api/partner/set` / `.../partner/skill` / `.../partner/max` | `{uid, partnerId, level?, breakthrough?, quality?}` / `{uid, partnerId, skillId, level}` / `{uid, partnerId}` |
+| `POST /dbtool/api/partner/carry` | `{uid, partnerId, id}` (`id` 0 sends it back): through `PartnerCarryRequest`; the CUB the character had goes back |
+
+- The rules are the in-game commands' rules, now kept in shared code: skill levels in `PlayerBuild.SetSkillLevel`
+  (the in-game `/character ... skill`), equipment in `Game/EquipBuild.cs` (`/equip level`, `breakthrough`, `resonance`,
+  `overrun`), CUBs in `Game/PartnerBuild.cs` (`/cub`). The commands answer as before.
+- A skill's cap is the client's skill effect table maximum minus what resonance, overrun and Border Pact add, and never
+  above the upgrade table's last level, so no level is saved that the client has no data for. Breaking a rule is `400`
+  with `not-allowed` and the rule's message.
+- Swaps, take-off, outfit use and CUB carry run the game's own request handlers on the unconnected session
+  (`Game/OfflineRequests.cs` reads their response code); a refusal is `not-allowed` with the game's code.
+- Each change is journaled with a note, one entry per document it changed (usually the player and characters
+  documents), so the history page undoes it. Writes pass the same gate as the rest (`game-online`, `restart-required`).
+- The server's tables have no names for character or weapon skills, so the screen shows slot, place and skill id; CUB
+  skills use the client's `PartnerSkillInfo` names. Memory awakening slots and CUB skill wearing are not on this screen.
+
 ### Stages, account deletion and server settings
 
 The Stages and Delete account screens and Settings use these routes.

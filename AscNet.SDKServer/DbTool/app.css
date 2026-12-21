@@ -314,3 +314,7 @@ body.has-bar #toasts, dialog.sheet #toasts { bottom: calc(88px + var(--safe-bott
 #screen > .form:first-child { padding-top: 16px; }
 .inputrow { display: flex; gap: 8px; }
 .inputrow > input { flex: 1; min-width: 0; }
+
+/* more.js: how far a count has run toward its limit */
+.meter { display: block; height: 6px; margin-top: 8px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.meter .fill { display: block; height: 100%; border-radius: 3px; background: var(--brand); }

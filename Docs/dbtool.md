@@ -204,6 +204,25 @@ resonance and weapon overrun. `#/p/<uid>/cubs` lists the player's CUBs.
   documents), so the history page undoes it. Writes pass the same gate as the rest (`game-online`, `restart-required`).
 - The server's tables have no names for character or weapon skills, so the screen shows slot, place and skill id; CUB
   skills use the client's `PartnerSkillInfo` names. Memory awakening slots and CUB skill wearing are not on this screen.
+### Profile display, sign-ins, research pity and battle pass
+
+The player hub's "More settings" section (`more.js`, `DbToolController.More.cs`, logic in
+`AscNet.GameServer/Game/OfflinePlayerMore.cs`) edits game state that the game itself changes through one request handler,
+with that handler's own checks, on the player's saved data through `OfflinePlayerBuild.Run` (journaled, undoable):
+
+| Route | What it does | Same rule as |
+|---|---|---|
+| `GET /api/player/more?uid=` | Look (worn portrait/frame/medal/chat board, support character, birthday, gender, scene, interface coating, with the choices the player owns), sign-in states, pity rounds, battle pass | — |
+| `POST /api/player/look` | Any of `headPortraitId`, `headFrameId`, `medalId` (0 = none), `chatBoardId` (0 = none), `assistCharacterId`, `birthdayMonth`/`birthdayDay`, `gender` (1-3), `backgroundId`, `mainUiSkinId` | `SetHeadPortrait`/`SetHeadFrame` (owned, right type, not expired), `ChangeAssistCharId` (owned), `ChangePlayerGender` (1-3; `ChangeGenderTime` and the first-setup reward are left alone), `SwitchRandomBackground` (owned scene), `ChangeMainUiSkin` |
+| `POST /api/player/signin/reopen` `{id}` | Today's claim of a sign-in can be made again (`last_sign_in_time` = 0); claimed days and reward receipts stay, so the next claim is the next day | `SignInModule.HasSignedToday` |
+| `POST /api/player/pity` `{id, misses?, lowerMisses?, guaranteed?}` | A drawn pool's pity counts; the rolled limit stays; `guaranteed` only where the pool can miss its target | `DrawServerRule` (`PityGroupId`, `LowerPity`, `TargetPercent`) |
+| `POST /api/player/passport/level` `{level}` | Pass experience set to that level's `TotalExp` | `PassportModule.ResolveLevel` |
+| `POST /api/player/passport/tier` `{id}` | A paid tier opened without its cost; its reward goes through the purchase's own receipt (`passport-tier:{season}:{tier}`) | `PassportBuyPassportRequest` |
+| `POST /api/player/passport/reset` `{id}` | A tier's level rewards claimable again: `got_reward_list` and the `passport-reward:{season}:{tier}:*` receipts are cleared | `PassportRecvReward` |
+
+The battle pass needs an open season that is the player's current one (`no-season` otherwise). Rewards are never replayed
+by these edits. The hub also lists the player's last three changes from the history, and its search button
+(`/p/:uid/search`) finds screens, owned items, characters and equipment by name or id.
 
 ### Stages, account deletion and server settings
 

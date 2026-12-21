@@ -89,6 +89,7 @@
     const count = (n, unit) => n == null ? null : el('span', { class: 'value' }, t(unit, fmt(n)));
     A.screen(seq, {
       title: pr.name || t('notInGame'), subtitle: `UID ${pr.uid}`, back: '/players',
+      actions: A.hubActions ? A.hubActions(uid, p) : null,
       menu: [{ icon: 'database', label: t('rawData'), run: () => A.go('/settings/raw/players/' + encodeURIComponent(JSON.stringify({ 'player_data._id': Number(uid) }))) }],
       body: [
         el('div', { class: 'hero' },
@@ -109,6 +110,7 @@
           row({ lead: 'flag', title: t('stages'), end: cleared != null ? count(cleared, 'unitClears') : null, chevron: true, onclick: go('stages') }),
           row({ lead: 'id', title: t('profileAndMoney'), meta: t('profileMeta'), chevron: true, onclick: go('profile') }),
         ])),
+        A.hubMore ? A.hubMore(uid, p) : null,
         section(t('hubAdvanced'), list([
           row({ lead: 'braces', title: t('allData'), meta: t('allDataMeta'), chevron: true, onclick: go('data') }),
           row({ lead: 'trash', title: t('deleteAccount'), cls: 'danger', chevron: true, onclick: go('account') }),
@@ -486,6 +488,7 @@
     });
   });
 
+  A.playerSheets = { countSheet, charSheet, equipSheet };
   A.player = player;
   A.forgetPlayer = forget;
   A.forgetAllPlayers = () => { cache.clear(); extras.clear(); };

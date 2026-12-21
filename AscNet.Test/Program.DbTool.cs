@@ -34,6 +34,7 @@ namespace AscNet.Test
                 ValidateDbToolTree().GetAwaiter().GetResult();
                 ValidateDbToolGrants().GetAwaiter().GetResult();
                 ValidateDbToolCharacter().GetAwaiter().GetResult();
+                ValidateDbToolMore().GetAwaiter().GetResult();
                 ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
                 ValidateDbToolTreeAfterRestartNeeded().GetAwaiter().GetResult();
                 Console.WriteLine("Database tool checks passed.");

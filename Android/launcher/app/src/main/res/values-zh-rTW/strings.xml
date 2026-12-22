@@ -14,7 +14,6 @@
     <string name="update_server">更新至最新伺服器</string>
     <string name="gm_menu">GM 選單</string>
     <string name="lua_mods">Lua 模組</string>
-    <string name="gate_mod">遊戲伺服器連線</string>
     <string name="apply_mods">套用模組</string>
     <string name="building">建置中…</string>
     <string name="restoring">還原中…</string>
@@ -107,8 +106,8 @@
     <string name="err_termux_unsupported">無法使用此版本的 Termux。請點按「刪除舊版本」，然後從本應用程式安裝 Termux。</string>
     <string name="err_termux_blocked">無法啟動 Termux。請點按「開啟 Termux」，開啟後返回並重試。</string>
     <string name="err_mod_server">伺服器還從未啟動過。請點按「啟動伺服器」，等伺服器執行後再套用模組。</string>
-    <string name="err_mod_gate">套用模組後，遊戲或伺服器設定已變更。請重新套用模組，然後再開始遊戲。</string>
-    <string name="err_mod_gate_unfinished">上次的模組變更沒有完成。請重新套用或還原模組，然後再開始遊戲。</string>
+    <string name="err_mod_stale">遊戲的模組檔案已過時。請重新套用模組，然後再開始遊戲。</string>
+    <string name="err_mod_unfinished">上次的模組變更沒有完成。請重新套用或還原模組，然後再開始遊戲。</string>
     <string name="err_mod_interrupted">Termux 已關閉，模組變更中途停止了。請再試一次。</string>
     <string name="err_mod_client">未安裝遊戲。請點按「取得遊戲」。</string>
     <string name="err_update_failed">伺服器更新失敗。請檢查網路連線後再試一次，或匯出記錄並傳送檔案。</string>

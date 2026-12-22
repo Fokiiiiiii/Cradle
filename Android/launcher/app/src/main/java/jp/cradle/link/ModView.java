@@ -33,18 +33,16 @@ final class ModView {
     /** For APPLIED: the MODs the "on" line names, in the order of the switches. */
     final boolean gm;
     final boolean lua;
-    final boolean gate;
 
-    private ModView(Status status, StatusTone tone, boolean gm, boolean lua, boolean gate) {
+    private ModView(Status status, StatusTone tone, boolean gm, boolean lua) {
         this.status = status;
         this.tone = tone;
         this.gm = gm;
         this.lua = lua;
-        this.gate = gate;
     }
 
     private static ModView of(Status status, StatusTone tone) {
-        return new ModView(status, tone, false, false, false);
+        return new ModView(status, tone, false, false);
     }
 
     /**
@@ -52,7 +50,7 @@ final class ModView {
      * @param error an error is shown on the MOD screen
      * @param applied what the launcher's records say the game's files hold, against the switches (null: not known)
      */
-    static ModView of(boolean busy, boolean restoring, Need need, boolean error, boolean gmOn, boolean luaOn, boolean gateOn,
+    static ModView of(boolean busy, boolean restoring, Need need, boolean error, boolean gmOn, boolean luaOn,
                       ModSelection.Applied applied) {
         if (busy) return of(restoring ? Status.RESTORING : Status.APPLYING, StatusTone.WORKING);
         if (error) return of(Status.PROBLEM, StatusTone.BAD);
@@ -61,7 +59,7 @@ final class ModView {
         if (need == Need.SHIZUKU) return of(Status.NEEDS_SHIZUKU, StatusTone.ATTENTION);
         if (applied == null || applied.notApplied) return of(Status.NOT_APPLIED, StatusTone.ATTENTION);
         // Nothing differs: what is on is what is applied.
-        if (!gmOn && !luaOn && !gateOn) return of(Status.NOTHING_ON, StatusTone.NEUTRAL);
-        return new ModView(Status.APPLIED, StatusTone.GOOD, gmOn, luaOn, gateOn);
+        if (!gmOn && !luaOn) return of(Status.NOTHING_ON, StatusTone.NEUTRAL);
+        return new ModView(Status.APPLIED, StatusTone.GOOD, gmOn, luaOn);
     }
 }

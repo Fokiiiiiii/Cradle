@@ -45,47 +45,51 @@ public final class ModSelectionTest {
     }
 
     @Test
-    public void gateCanBeAppliedWithoutOtherMods() {
-        ModSelection local = new ModSelection(false, false, "local", "http://127.0.0.1:8080");
-        assertFalse(local.restoring());
-        assertArrayEquals(new String[] {SETUP, "mod-apply", PACKAGE, "0", "0", "local", "http://127.0.0.1:8080"}, local.setupArguments(SETUP, PACKAGE));
-        assertTrue(new ModSelection(false, false).restoring());
-        ModSelection remote = new ModSelection(false, true, "remote", "https://example.com:443");
-        assertArrayEquals(new String[] {SETUP, "mod-apply", PACKAGE, "0", "1", "remote", "https://example.com:443"}, remote.setupArguments(SETUP, PACKAGE));
+    public void everyApplyAndRestoreLeavesTheGamesLoginAsShipped() {
+        // Saved as the value older versions used for "no server connection MOD", so a downgrade reads it the same way.
+        assertEquals("off|", new ModSelection(true, true).appliedState());
+        assertEquals("off|", new ModSelection(false, false).appliedState());
+        assertTrue(ModSelection.leftoverConnection("local|http://127.0.0.1:8080"));
+        assertTrue(ModSelection.leftoverConnection("remote|https://example.com"));
+        assertFalse(ModSelection.leftoverConnection("off|"));
+        assertFalse(ModSelection.leftoverConnection(ModSelection.PENDING));
+        assertFalse(ModSelection.leftoverConnection(null));
     }
 
     @Test
-    public void launchRequiresTheAppliedModeAndOrigin() {
-        assertTrue(ModSelection.gateMatches("off|", false, false, null));
-        assertTrue(ModSelection.gateMatches("local|http://127.0.0.1:8080", true, false, null));
-        assertTrue(ModSelection.gateMatches("remote|https://example.com", true, true, "https://example.com"));
-        assertFalse(ModSelection.gateMatches("pending", false, false, null));
-        assertFalse(ModSelection.gateMatches("local|http://127.0.0.1:8080", false, false, null));
-        assertFalse(ModSelection.gateMatches("remote|https://example.com", true, true, "https://other.example"));
-        assertFalse(ModSelection.gateMatches("remote|https://example.com", true, true, "https://user@example.com"));
+    public void playIsReadyWithoutAnyServerConnectionMod() {
+        // Nothing applied, or MODs applied by this version: the relay serves the local or the custom server.
+        for (String state : new String[] {null, "off|"}) {
+            assertEquals(ModSelection.Play.READY, ModSelection.play(state, false, null, 491, 491, 1000, 1000));
+            assertEquals(ModSelection.Play.READY, ModSelection.play(state, true, "https://example.com", 491, 491, 1000, 1000));
+        }
+        // A game updated since its MODs were applied plays too: the update only took the MODs away.
+        assertEquals(ModSelection.Play.READY, ModSelection.play("off|", false, null, 491, 492, 1000, 1000));
     }
 
     @Test
-    public void launchRequiresTheInstalledVersionAndInstallInstance() {
-        String applied = "local|http://127.0.0.1:8080";
-        assertTrue(ModSelection.gateMatches(applied, true, false, null, 491, 491, 1000, 1000));
-        assertFalse(ModSelection.gateMatches(applied, true, false, null, 491, 492, 1000, 1000));
-        assertFalse(ModSelection.gateMatches(applied, true, false, null, 491, 491, 1000, 2000));
-        assertFalse(ModSelection.gateMatches(applied, true, false, null, -1, 491, -1, 1000));
-        assertFalse(ModSelection.gateMatches("pending", true, false, null, 491, 491, 1000, 1000));
-        assertTrue(ModSelection.gateMatches("off|", false, false, null, -1, 492, -1, 2000));
+    public void anUnfinishedModCommandStillStopsPlay() {
+        assertEquals(ModSelection.Play.UNFINISHED, ModSelection.play(ModSelection.PENDING, false, null, -1, 491, -1, 1000));
+        assertEquals(ModSelection.Play.UNFINISHED, ModSelection.play(ModSelection.PENDING, true, "https://example.com", 491, 491, 1000, 1000));
     }
 
     @Test
-    public void anUnfinishedModCommandIsToldApartFromAChangedGame() {
-        String applied = "local|http://127.0.0.1:8080";
-        assertEquals(ModSelection.Gate.READY, ModSelection.gate(applied, true, false, null, 491, 491, 1000, 1000));
-        assertEquals(ModSelection.Gate.READY, ModSelection.gate("off|", false, false, null, -1, 491, -1, 1000));
-        assertEquals(ModSelection.Gate.CHANGED, ModSelection.gate(applied, true, false, null, 491, 492, 1000, 1000));
-        assertEquals(ModSelection.Gate.CHANGED, ModSelection.gate(applied, false, false, null, 491, 491, 1000, 1000));
-        // A failed or unanswered apply leaves "pending": with the gate switch off too, it is not "the game changed".
-        assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModSelection.GATE_PENDING, false, false, null, -1, 491, -1, 1000));
-        assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModSelection.GATE_PENDING, true, true, "https://example.com", 491, 491, 1000, 1000));
+    public void anOlderServerConnectionModPlaysOnlyWhileItPointsAtTheServerPlayUses() {
+        String local = "local|http://127.0.0.1:8080";
+        String remote = "remote|https://example.com";
+        // Same server as the relay serves: nothing differs, the game opens (Apply on the MOD screen cleans it up).
+        assertEquals(ModSelection.Play.READY, ModSelection.play(local, false, null, 491, 491, 1000, 1000));
+        assertEquals(ModSelection.Play.READY, ModSelection.play(remote, true, "https://example.com", 491, 491, 1000, 1000));
+        // Another server: the game would sign in elsewhere, so it asks for the MODs to be applied again.
+        assertEquals(ModSelection.Play.OTHER_SERVER, ModSelection.play(local, true, "https://example.com", 491, 491, 1000, 1000));
+        assertEquals(ModSelection.Play.OTHER_SERVER, ModSelection.play(remote, false, null, 491, 491, 1000, 1000));
+        assertEquals(ModSelection.Play.OTHER_SERVER, ModSelection.play(remote, true, "https://other.example", 491, 491, 1000, 1000));
+        assertEquals(ModSelection.Play.OTHER_SERVER, ModSelection.play(remote, true, "https://user@example.com", 491, 491, 1000, 1000));
+        // No build in the record: it cannot prove the game replaced its files.
+        assertEquals(ModSelection.Play.OTHER_SERVER, ModSelection.play(remote, false, null, -1, 491, -1, 1000));
+        // The game was updated or installed again since: its files, and the old connection with them, were replaced.
+        assertEquals(ModSelection.Play.READY, ModSelection.play(remote, false, null, 491, 492, 1000, 1000));
+        assertEquals(ModSelection.Play.READY, ModSelection.play(remote, false, null, 491, 491, 1000, 2000));
     }
 
     @Test
@@ -101,45 +105,53 @@ public final class ModSelectionTest {
 
     @Test
     public void theSummaryNamesOnlyWhatWasApplied() {
-        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, false, false, false, "");
+        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, false);
         assertTrue(applied.gm);
         assertFalse(applied.lua);
         assertFalse(applied.notApplied);
-        ModSelection.Applied nothing = ModSelection.applied(null, null, false, false, false, false, false, "");
+        ModSelection.Applied nothing = ModSelection.applied(null, null, false, false, false);
         assertFalse(nothing.gm || nothing.lua || nothing.notApplied);
     }
 
     @Test
     public void aSwitchThatWasNotAppliedIsNotShownAsActive() {
         // Lua switched on after GM was applied: GM is still the only thing applied, and the screen says it is not applied yet.
-        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, true, false, false, "");
+        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, true);
         assertTrue(applied.gm);
         assertFalse(applied.lua);
         assertTrue(applied.notApplied);
         // Switched on, never applied.
-        assertTrue(ModSelection.applied(null, null, false, true, false, false, false, "").notApplied);
-        // The gate switch counts too.
-        assertTrue(ModSelection.applied("off|", "", false, false, false, true, false, "").notApplied);
-        assertFalse(ModSelection.applied("local|http://127.0.0.1:8080", "", false, false, false, true, false, "").notApplied);
+        assertTrue(ModSelection.applied(null, null, false, true, false).notApplied);
+    }
+
+    @Test
+    public void anOlderServerConnectionModInTheFilesIsNotAppliedUntilApplyCleansItUp() {
+        ModSelection.Applied leftover = ModSelection.applied("local|http://127.0.0.1:8080", "gm", false, true, false);
+        assertTrue(leftover.gm);
+        assertTrue(leftover.notApplied);
+        assertTrue(ModSelection.applied("remote|https://example.com", "", false, false, false).notApplied);
+        // Replaced by a game update or reinstall: nothing of it is left.
+        assertFalse(ModSelection.applied("remote|https://example.com", "", true, false, false).notApplied);
     }
 
     @Test
     public void anUnfinishedOrOutdatedApplyIsNotApplied() {
-        ModSelection.Applied pending = ModSelection.applied(ModSelection.GATE_PENDING, "gm,lua", false, true, true, false, false, "");
+        ModSelection.Applied pending = ModSelection.applied(ModSelection.PENDING, "gm,lua", false, true, true);
         assertFalse(pending.gm || pending.lua);
         assertTrue(pending.notApplied);
         // The game was installed again: its files were replaced, so nothing the launcher applied is left.
-        ModSelection.Applied replaced = ModSelection.applied("off|", "gm", true, true, false, false, false, "");
+        ModSelection.Applied replaced = ModSelection.applied("off|", "gm", true, true, false);
         assertFalse(replaced.gm);
         assertTrue(replaced.notApplied);
-        assertFalse(ModSelection.applied("off|", "gm", true, false, false, false, false, "").notApplied);
+        assertFalse(ModSelection.applied("off|", "gm", true, false, false).notApplied);
     }
 
     @Test
     public void aRecordWithoutModsIsUnknownNotNone() {
-        // Saved by an older version: the gate alone does not say which MODs went with it.
-        assertTrue(ModSelection.applied("off|", null, false, true, false, false, false, "").notApplied);
-        assertFalse(ModSelection.applied("off|", null, false, true, false, false, false, "").gm);
-        assertFalse(ModSelection.applied("off|", null, false, false, false, false, false, "").notApplied);
+        // Saved by an older version: the state alone does not say which MODs went with it.
+        assertTrue(ModSelection.applied("off|", null, false, true, false).notApplied);
+        assertFalse(ModSelection.applied("off|", null, false, true, false).gm);
+        assertFalse(ModSelection.applied("off|", null, false, false, false).notApplied);
+        assertFalse(ModSelection.applied("off|", null, false, false, false).known);
     }
 }

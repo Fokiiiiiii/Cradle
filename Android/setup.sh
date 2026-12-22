@@ -1892,43 +1892,12 @@ mod_finish() {
 }
 
 apply_mods() {
-    local package=$1 gm=$2 lua=$3 gate_mode=${4:-off} gate_origin=${5:-} bundle detect_output gate_region= in_package=()
+    local package=$1 gm=$2 lua=$3 bundle detect_output in_package=()
     local staging=${mod_staging:-/sdcard/Download/InfiniteLoop/mod-staging} source_kb build_code=0
-    gate_origin=${gate_origin%/}
-    case "$package" in
-        com.kurogame.haru.hero|com.kurogame.haru.kuro) gate_region=cn ;;
-        com.herogame.gplay.punishing.grayraven.tw|com.kurogame.punishing.grayraven.tw) gate_region=tw ;;
-        com.herogame.gplay.punishing.grayraven.kr|com.kurogame.punishing.grayraven.kr) gate_region=kr ;;
-        com.herogame.gplay.punishing.grayraven.jp|com.kurogame.punishing.grayraven.jp) gate_region=jp ;;
-        com.kurogame.gplay.punishing.grayraven.en|com.kurogame.punishing.grayraven.en) gate_region=en ;;
-    esac
     # Every argument is checked before anything changes: the game is not stopped for a request that cannot run.
     [[ $package =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || die 'Invalid game package name.'
-    [[ $gm =~ ^[01]$ && $lua =~ ^[01]$ && ( $gate_mode == off || $gate_mode == local || $gate_mode == remote ) ]] \
-        || die 'Invalid gate mode.'
-    if [[ $gate_mode != off ]]; then
-        [[ -n $gate_region ]] || die 'Unsupported client package.'
-        [[ $gate_mode == local && $gate_origin == http://127.0.0.1:8080 || $gate_mode == remote ]] || die 'Invalid gate mode.'
-        python3 - "$gate_origin" <<'GATE_URL_CHECK'
-import re
-import sys
-from urllib.parse import urlsplit
-from ipaddress import IPv6Address
-
-try:
-    target = sys.argv[1]
-    parsed = urlsplit(target)
-    assert parsed.scheme in ("http", "https") and parsed.netloc and not parsed.path
-    assert not parsed.query and not parsed.fragment and parsed.username is None
-    assert re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", target)
-    assert parsed.port is None or 1 <= parsed.port <= 65535
-    if ":" in parsed.hostname:
-        IPv6Address(parsed.hostname)
-except (AssertionError, ValueError):
-    raise SystemExit("Invalid gate address")
-GATE_URL_CHECK
-    fi
-    if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then mod_preflight restore; else mod_preflight apply; fi
+    [[ $gm =~ ^[01]$ && $lua =~ ^[01]$ ]] || die 'Invalid MOD selection.'
+    if [[ $gm == 0 && $lua == 0 ]]; then mod_preflight restore; else mod_preflight apply; fi
     # Scratch space for this run alone: what an interrupted run or an older game version left there is never built or installed.
     rm -rf -- "$staging/source" "$staging/bundles" || die 'Could not clear the MOD working folder.'
     mod_staging_cleared=1
@@ -1954,7 +1923,7 @@ GATE_URL_CHECK
     fi
     [[ $bundle =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die 'Could not identify the client Lua bundle.'
     (( ${#in_package[@]} == 0 )) || trace mod "Lua bundle $bundle is not in the game data folder: its original comes from the game app"
-    if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then
+    if [[ $gm == 0 && $lua == 0 ]]; then
         python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             remove --package "$package" --bundle "$bundle" "${in_package[@]}"
         return
@@ -1989,13 +1958,12 @@ GATE_URL_CHECK
         --bind "$active/builder:/mnt/mod-builder" \
         --bind "$termux_dir/Mods:/mnt/mods" "${managed[@]}" \
         --bind "$staging:/mnt/mod-staging" \
-        -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_BUNDLE="$bundle" ASCNET_GATE_REGION="$gate_region" ASCNET_GATE_MODE="$gate_mode" ASCNET_GATE_ORIGIN="$gate_origin" ASCNET_CLASSIC="$classic" /bin/bash -lc '
+        -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_BUNDLE="$bundle" ASCNET_CLASSIC="$classic" /bin/bash -lc '
             set -euo pipefail
             python=$INFINITE_LOOP_APP/.venv/bin/python
             [[ -x $python ]] || { echo "Start the server once before applying MODs." >&2; exit 1; }
             "$python" -c "import UnityPy, Crypto"
             options=()
-            [[ $ASCNET_GATE_MODE == off ]] || options+=(--gate-origin "$ASCNET_GATE_ORIGIN" --gate-region "$ASCNET_GATE_REGION")
             [[ $ASCNET_CLASSIC == 1 ]] || options+=(--exclude-classic-lobby)
             "$python" /mnt/mod-builder/pgr_gm_bundle.py \
                 "/mnt/mod-staging/source/$ASCNET_MOD_BUNDLE" \
@@ -2009,7 +1977,7 @@ GATE_URL_CHECK
         die "Building the selected MODs failed ($exit_text)."
     fi
     [[ -s $staging/bundles/$bundle ]] || die 'Building the selected MODs produced no bundle.'
-    trace mod "built $bundle: $(stat -c %s -- "$staging/bundles/$bundle" 2>/dev/null || echo unknown) bytes (gm=$gm lua=$lua gate=$gate_mode classic=$classic)"
+    trace mod "built $bundle: $(stat -c %s -- "$staging/bundles/$bundle" 2>/dev/null || echo unknown) bytes (gm=$gm lua=$lua classic=$classic)"
     phase 'Installing selected MODs' running
     local classic_install=()
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)
@@ -2270,13 +2238,16 @@ case ${1:-} in
             "$action" --package "$2" "${bundle_args[@]}"
         ;;
     mod-apply)
-        [[ ( $# == 4 || $# == 6 ) && $3 =~ ^[01]$ && $4 =~ ^[01]$ && ( $# == 4 || $5 == local || $5 == remote ) ]] \
+        # An older launcher also sent its game server connection MOD (local|remote <address>), which no longer exists:
+        # the relay serves the game. Refused before anything changes, so that launcher never records a MOD that is not there.
+        (( $# != 6 )) || die 'The game server connection MOD was removed. Update the launcher, then apply the MODs again.'
+        [[ $# == 4 && $3 =~ ^[01]$ && $4 =~ ^[01]$ ]] \
             || die 'Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>'
         trap mod_finish EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
         trap 'exit 129' HUP
-        apply_mods "$2" "$3" "$4" "${5:-off}" "${6:-}"
+        apply_mods "$2" "$3" "$4"
         ;;
     cdn-audit)
         [[ $# -ge 4 && $# -le 7 ]] || die 'Usage: setup.sh cdn-audit <package> <region> <version> [--missing-only | repair-plan [filename] [--close-game]]'

@@ -14,7 +14,6 @@
     <string name="update_server">최신 서버로 업데이트</string>
     <string name="gm_menu">GM 메뉴</string>
     <string name="lua_mods">Lua 모드</string>
-    <string name="gate_mod">게임 서버 연결</string>
     <string name="apply_mods">모드 적용</string>
     <string name="building">빌드 중…</string>
     <string name="restoring">복원 중…</string>
@@ -107,8 +106,8 @@
     <string name="err_termux_unsupported">이 버전의 Termux는 사용할 수 없습니다. 이전 버전 삭제를 탭한 뒤 이 앱에서 Termux를 설치하세요.</string>
     <string name="err_termux_blocked">Termux를 시작하지 못했습니다. Termux 열기를 탭하고, 열리면 돌아와 다시 시도하세요.</string>
     <string name="err_mod_server">서버를 아직 한 번도 시작하지 않았습니다. 서버 시작을 탭하고, 서버가 실행되면 모드를 적용하세요.</string>
-    <string name="err_mod_gate">모드를 적용한 뒤 게임 또는 서버 설정이 바뀌었습니다. 모드를 다시 적용한 다음 플레이하세요.</string>
-    <string name="err_mod_gate_unfinished">지난 모드 변경이 끝나지 않았습니다. 모드를 다시 적용하거나 되돌린 다음 플레이하세요.</string>
+    <string name="err_mod_stale">게임의 모드 파일이 오래되었습니다. 모드를 다시 적용한 다음 플레이하세요.</string>
+    <string name="err_mod_unfinished">지난 모드 변경이 끝나지 않았습니다. 모드를 다시 적용하거나 되돌린 다음 플레이하세요.</string>
     <string name="err_mod_interrupted">Termux가 닫혀 모드 변경이 중간에 멈췄습니다. 다시 시도하세요.</string>
     <string name="err_mod_client">게임이 설치되어 있지 않습니다. 게임 받기를 탭하세요.</string>
     <string name="err_update_failed">서버 업데이트에 실패했습니다. 연결을 확인하고 다시 시도하거나, 로그를 내보내 파일을 보내 주세요.</string>

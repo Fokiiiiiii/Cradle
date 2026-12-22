@@ -277,10 +277,8 @@ system_bind=()
     def test_invalid_requests_are_refused_before_the_game_is_stopped(self):
         en = "com.kurogame.gplay.punishing.grayraven.en"
         for arguments, reason in (
-            (["com.example.game", "0", "0", "remote", "https://example.org"], "Unsupported client package."),
-            ([en, "0", "1", "local", "http://example.org:8080"], "Invalid gate mode."),
-            ([en, "0", "1", "sideways", "https://example.org"], "Invalid gate mode."),
-            ([en, "2", "0"], "Invalid gate mode."),
+            ([en, "2", "0"], "Invalid MOD selection."),
+            ([en, "1", "yes"], "Invalid MOD selection."),
             (["bad package; reboot", "1", "0"], "Invalid game package name."),
         ):
             with self.subTest(arguments=arguments):
@@ -292,10 +290,10 @@ system_bind=()
         # A refused request leaves the last good bundle (shown in the MOD screen's folder) alone.
         (self.staging / "bundles").mkdir(parents=True)
         (self.staging / "bundles/e6b53fac297abd1a.uab").write_text("last good\n")
-        result, calls = self.run_apply([en, "0", "1", "remote", "https://user@example.org"])
+        result, calls = self.run_apply([en, "0", "2"])
         self.assertTrue((self.staging / "bundles/e6b53fac297abd1a.uab").exists())
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("Invalid gate address", result.stderr)
+        self.assertIn("Invalid MOD selection.", result.stderr)
         self.assertEqual("", calls)
 
     def test_a_missing_runtime_is_reported_before_the_game_is_stopped(self):
@@ -429,6 +427,18 @@ class ModCommandTests(unittest.TestCase):
             output = [line for line in (result.stdout + result.stderr).splitlines() if line.strip()]
             self.assertIn("Run install first.", output)
             self.assertRegex(output[-1], r"^phase=initializing status=failed exit=1 ")
+
+    def test_an_older_launchers_server_connection_mod_is_refused_before_anything_runs(self):
+        # The game server connection MOD was removed: an older launcher's request for it is refused with what to do,
+        # before any lock, log or game file, so that launcher never records a MOD that is not there.
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_setup(directory, "mod-apply", "com.kurogame.gplay.punishing.grayraven.en", "1", "0",
+                                    "local", "http://127.0.0.1:8080")
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            output = [line for line in (result.stdout + result.stderr).splitlines() if line.strip()]
+            self.assertIn("The game server connection MOD was removed. Update the launcher, then apply the MODs again.", output)
+            self.assertRegex(output[-1], r"^phase=initializing status=failed exit=1 ")
+            self.assertNotIn("Run install first.", result.stdout + result.stderr)
 
     def test_a_second_command_is_refused_while_one_runs(self):
         with tempfile.TemporaryDirectory() as directory:

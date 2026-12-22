@@ -243,7 +243,7 @@ public class ErrorHintsTest {
         String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
             "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
             "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
-            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_GATE", "PUBLIC_ADDRESS", "MOD_GATE_UNFINISHED", "MOD_INTERRUPTED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_STALE", "PUBLIC_ADDRESS", "MOD_UNFINISHED", "MOD_INTERRUPTED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
             "SERVER_INSTALL_FAILED"};
         for (String code : codes) {
             assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
@@ -253,16 +253,16 @@ public class ErrorHintsTest {
 
     @Test
     public void aGameThatNeedsItsModsAppliedAgainOffersTheModSettings() {
-        assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", "Applied MOD state does not match the installed game"));
-        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the applied MOD state"));
+        assertEquals(R.string.err_mod_stale, ErrorHints.messageFor("MOD_STALE", "The game was updated or installed again while the MODs were changed"));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_STALE", "Could not save the applied MOD state"));
         assertEquals(R.string.err_mod_client, ErrorHints.messageFor("MOD_CLIENT", "Game package not found: com.example"));
         assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
     }
 
     @Test
     public void anUnfinishedModCommandAsksToApplyOrRestoreFromTheModSettings() {
-        assertEquals(R.string.err_mod_gate_unfinished, ErrorHints.messageFor("MOD_GATE_UNFINISHED", "The last MOD apply or restore failed"));
-        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE_UNFINISHED", null));
+        assertEquals(R.string.err_mod_unfinished, ErrorHints.messageFor("MOD_UNFINISHED", "The last MOD apply or restore failed"));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_UNFINISHED", null));
     }
 
     @Test
@@ -352,11 +352,11 @@ public class ErrorHintsTest {
     }
 
     @Test
-    public void aStaleGameServerConnectionSaysToApplyTheModsAgainAndOpensThem() {
-        String detail = "The applied game server connection does not match this game or server setting";
-        assertEquals(R.string.err_mod_gate, ErrorHints.messageFor("MOD_GATE", detail));
-        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", detail));
-        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_GATE", "Could not save the MOD state"));
+    public void anOlderServerConnectionModPointingElsewhereSaysToApplyTheModsAgainAndOpensThem() {
+        String detail = "An older server connection MOD in the game's files points at another server";
+        assertEquals(R.string.err_mod_stale, ErrorHints.messageFor("MOD_STALE", detail));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_STALE", detail));
+        assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_STALE", "Could not save the MOD state"));
         assertEquals(ErrorHints.Fix.GET_GAME, ErrorHints.fixFor("MOD_CLIENT", "EN client not installed"));
         assertEquals(ErrorHints.Fix.GET_GAME, ErrorHints.fixFor("MOD_CLIENT", "Game package not found: com.example"));
     }
@@ -566,9 +566,6 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("MOD_APPLY", "Server runtime is incomplete." + trailer));
         // Termux's own packages out of step.
         assertEquals(ErrorHints.Fix.UPGRADE_TERMUX, ErrorHints.fixFor("MOD_APPLY", "CANNOT LINK EXECUTABLE \"python3\"" + trailer));
-        // The custom server address saved for the gate.
-        assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("MOD_APPLY", "Invalid gate address" + trailer));
-        assertEquals(ErrorHints.Fix.SERVER_ADDRESS, ErrorHints.fixFor("MOD_APPLY", "Invalid gate address" + trailer));
         // Shizuku that stopped answering under rish.
         assertEquals(R.string.err_mod_shizuku, ErrorHints.messageFor("MOD_APPLY", "rish timed out after 300s; stdout: ''" + trailer));
         assertEquals(R.string.err_mod_shizuku, ErrorHints.messageFor("MOD_APPLY",
@@ -587,7 +584,7 @@ public class ErrorHintsTest {
         assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Shizuku is not running; open Shizuku and start it", ErrorHints.Recovery.SHIZUKU_RUNNING));
         assertEquals(true, ErrorHints.clearedBy("MOD_APPLY", "Termux is not allowed in Shizuku; authorize Termux", ErrorHints.Recovery.SHIZUKU_RUNNING));
         assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Close PGR before changing MODs.", ErrorHints.Recovery.SHIZUKU_RUNNING));
-        assertEquals(false, ErrorHints.clearedBy("MOD_GATE_UNFINISHED", "x", ErrorHints.Recovery.SHIZUKU_RUNNING));
+        assertEquals(false, ErrorHints.clearedBy("MOD_UNFINISHED", "x", ErrorHints.Recovery.SHIZUKU_RUNNING));
         assertEquals(false, ErrorHints.clearedBy(null, "Shizuku", ErrorHints.Recovery.SHIZUKU_RUNNING));
         assertEquals(false, ErrorHints.clearedBy("MOD_APPLY", "Shizuku is not running", ErrorHints.Recovery.SERVICES_READY));
     }

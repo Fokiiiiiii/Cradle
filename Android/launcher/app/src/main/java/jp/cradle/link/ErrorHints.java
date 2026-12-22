@@ -24,8 +24,8 @@ final class ErrorHints {
             case "TERMUX_SERVICE": case "TERMUX_START_BLOCKED": return R.string.err_termux_blocked;
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
-            case "MOD_GATE": return R.string.err_mod_gate;
-            case "MOD_GATE_UNFINISHED": return R.string.err_mod_gate_unfinished;
+            case "MOD_STALE": return R.string.err_mod_stale;
+            case "MOD_UNFINISHED": return R.string.err_mod_unfinished;
             // Termux was closed under a MOD change (ModLiveness): "Try again" is the one action, no logs to send.
             case "MOD_INTERRUPTED": return R.string.err_mod_interrupted;
             case "TERMUX_NO_ANSWER": return R.string.err_termux_no_answer;
@@ -69,7 +69,7 @@ final class ErrorHints {
         // The database answers only while the server runs; a restart brings it back, and the list reloads by itself.
         if (hint == R.string.err_account || hint == R.string.err_account_add || hint == R.string.err_account_delete
             || hint == R.string.err_account_sync) return Fix.RESTART_SERVER;
-        if (hint == R.string.err_mod_gate || hint == R.string.err_mod_gate_unfinished) return Fix.MODS;
+        if (hint == R.string.err_mod_stale || hint == R.string.err_mod_unfinished) return Fix.MODS;
         if (hint == R.string.public_address_invalid) return Fix.SERVER_ADDRESS;
         if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
@@ -327,8 +327,6 @@ final class ErrorHints {
             || lower.contains("mod detector missing") || lower.contains("rish cannot run") || lower.contains("no module named")
             || lower.contains("modulenotfounderror")) return R.string.err_server_files;
         if (lower.contains("cannot link executable")) return R.string.err_termux_packages;
-        // The custom server address saved for the gate MOD is not one the game can use.
-        if (lower.contains("invalid gate address")) return R.string.public_address_invalid;
         if (detail.contains("Termux is not allowed in Shizuku")) return R.string.err_mod_shizuku_auth;
         // rish stops answering when Shizuku stops or hangs under it.
         if (detail.contains("Server is not running") || detail.contains("Shizuku") || lower.contains("rish timed out"))

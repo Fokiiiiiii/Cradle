@@ -8,8 +8,6 @@ import os
 import re
 import struct
 import tempfile
-import ipaddress
-from urllib.parse import urlsplit
 from pathlib import Path
 
 
@@ -285,38 +283,6 @@ def _write_verified(output: Path, data: bytes, verify) -> None:
             name.unlink(missing_ok=True)
 
 
-GATE_REGIONS = ("cn", "tw", "kr", "jp", "en")
-
-
-def gate_origin(value: str) -> str:
-    if not re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", value):
-        raise ValueError("Invalid gate address")
-    try:
-        parsed = urlsplit(value)
-        if not parsed.hostname or parsed.username is not None or parsed.path or parsed.query or parsed.fragment:
-            raise ValueError("Invalid gate address")
-        if parsed.port is not None and not 1 <= parsed.port <= 65535:
-            raise ValueError("Invalid gate port")
-        if ":" in parsed.hostname:
-            ipaddress.IPv6Address(parsed.hostname)
-    except ValueError as error:
-        raise ValueError("Invalid gate address") from error
-    return value
-
-
-def patch_gate_login(script: str, origin: str, region: str) -> str:
-    if region not in GATE_REGIONS:
-        raise ValueError("Invalid gate region")
-    address = gate_origin(origin) + "/api/Login/Login-" + region + "-android"
-    anchor = "XServerManager.GetLoginUrl()"
-    pattern = r"(?m)^([ \t]*local loginUrl = )XServerManager\.GetLoginUrl\(\)([ \t]*\.\.)"
-    matches = list(re.finditer(pattern, script))
-    if len(matches) != 1:
-        raise ValueError("Login gate target changed")
-    expression = '(CS.UnityEngine.Application.platform == CS.UnityEngine.RuntimePlatform.Android and ' + _lua_string(address) + ' or ' + anchor + ')'
-    return re.sub(pattern, lambda match: match.group(1) + expression + match.group(2), script, count=1)
-
-
 def object_fingerprints(objects) -> dict[int, tuple[str, str]]:
     result = {}
     for obj in objects:
@@ -334,18 +300,11 @@ def verify_object_integrity(before, after, changed) -> None:
             raise ValueError("Unexpected bundle object change")
 
 
-def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = False,
-          gate_origin_value: str | None = None, gate_region: str | None = None, *,
+def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = False, *,
           exclude_classic_lobby: bool = False) -> None:
     if source.resolve() == output.resolve() or (output.exists() and os.path.samefile(source, output)):
         raise ValueError("Output must not replace the source bundle")
     original = source.read_bytes()
-    if (gate_origin_value is None) != (gate_region is None):
-        raise ValueError("Gate address and region are required together")
-    if gate_origin_value is not None:
-        gate_origin(gate_origin_value)
-        if gate_region not in GATE_REGIONS:
-            raise ValueError("Invalid gate region")
     import UnityPy
 
     try:
@@ -373,8 +332,6 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         raise ValueError("Lua bundle is missing a required MOD asset")
 
     login = assets["XLoginManager.lua"].m_Script
-    if gate_origin_value is not None:
-        login = patch_gate_login(login, gate_origin_value, gate_region)
     boot = assets.get("XMain.lua")
     load_from_main = (
         lua and boot is not None and "XMain.Step2 = function()" in boot.m_Script
@@ -462,12 +419,9 @@ def main() -> None:
     parser.add_argument("--mods", type=Path, default=Path(__file__).parents[1] / "Mods")
     parser.add_argument("--gm", choices=("0", "1"), default="1")
     parser.add_argument("--lua", choices=("0", "1"), default="0")
-    parser.add_argument("--gate-origin")
-    parser.add_argument("--gate-region", choices=GATE_REGIONS)
     parser.add_argument("--exclude-classic-lobby", action="store_true")
     args = parser.parse_args()
     build(args.source, args.output, args.mods, gm=args.gm == "1", lua=args.lua == "1",
-          gate_origin_value=args.gate_origin, gate_region=args.gate_region,
           exclude_classic_lobby=args.exclude_classic_lobby)
     print(args.output)
 

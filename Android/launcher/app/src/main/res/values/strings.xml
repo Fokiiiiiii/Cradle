@@ -14,7 +14,6 @@
     <string name="update_server">Update to the latest server</string>
     <string name="gm_menu">GM Menu</string>
     <string name="lua_mods">Lua MODs</string>
-    <string name="gate_mod">Game server connection</string>
     <string name="apply_mods">Apply MODs</string>
     <string name="building">Building…</string>
     <string name="restoring">Restoring…</string>
@@ -119,8 +118,8 @@
     <string name="err_termux_unsupported">This Termux version can\'t be used. Tap Remove old version, then install Termux from this app.</string>
     <string name="err_termux_blocked">Termux could not be started. Tap Open Termux, wait until it opens, then come back and try again.</string>
     <string name="err_mod_server">The server has never been started. Tap Start Server, wait until it is running, then apply MODs.</string>
-    <string name="err_mod_gate">The game or its server setting changed after the MODs were applied. Apply the MODs again, then play.</string>
-    <string name="err_mod_gate_unfinished">The last MOD change did not finish. Apply the MODs again or restore them, then play.</string>
+    <string name="err_mod_stale">The game\'s MOD files are out of date. Apply the MODs again, then play.</string>
+    <string name="err_mod_unfinished">The last MOD change did not finish. Apply the MODs again or restore them, then play.</string>
     <string name="err_mod_interrupted">The MOD change was interrupted because Termux closed. Try it again.</string>
     <string name="err_mod_client">The game is not installed. Tap Get the game.</string>
     <string name="err_update_failed">The server update failed. Check your connection, then try again, or tap Export Logs and send the file.</string>

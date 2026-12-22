@@ -51,7 +51,6 @@ final class ModFlow {
     private static final String[] BEFORE_CHANGE = {
         // setup.sh: the MOD lock or the runtime files lock is held, or there is no server to build with.
         "mod operation lock is unavailable", "run install first", "start the server once before applying mods",
-        "invalid gate address", "unsupported client package", "invalid gate mode",
         // setup.sh checks made before the game is stopped: package name, other jobs, server files, room, writable folder.
         "invalid game package name", "another mod operation is active", "another runtime update is still active",
         "server runtime is incomplete", "needed to change mods", "cannot write to /sdcard/download/infiniteloop",
@@ -65,7 +64,7 @@ final class ModFlow {
         "checking the game files took longer", "the game is still downloading or updating"};
 
     /**
-     * Whether a failed MOD command's output proves that it stopped before it changed the game's files, so that the gate
+     * Whether a failed MOD command's output proves that it stopped before it changed the game's files, so that the MOD
      * state saved before it still describes them. Anything else keeps the state pending: the files may be half changed.
      *
      * <p>A restore removes the MODs inside the detecting step, so only an apply may count that whole step as untouched;
@@ -82,14 +81,14 @@ final class ModFlow {
     }
 
     /**
-     * The gate state to judge the game by. A pending state saved for an earlier install of the game (it was uninstalled
+     * The MOD state to judge the game by. A pending state saved for an earlier install of the game (it was uninstalled
      * and installed again since, which deletes its files) no longer applies: the game is back to its original files.
      *
      * @param pendingInstall the game's first-install time saved with the pending state, or -1 when none was saved
      */
-    static String effectiveGate(String applied, long pendingInstall, long currentInstall) {
-        if (!ModSelection.GATE_PENDING.equals(applied) || pendingInstall < 0 || pendingInstall == currentInstall) return applied;
-        LogDetail.changed("state", "gate-pending-reinstalled", pendingInstall + "|" + currentInstall,
+    static String effectiveState(String applied, long pendingInstall, long currentInstall) {
+        if (!ModSelection.PENDING.equals(applied) || pendingInstall < 0 || pendingInstall == currentInstall) return applied;
+        LogDetail.changed("state", "mods-pending-reinstalled", pendingInstall + "|" + currentInstall,
             "the unfinished MOD change was for an earlier install of the game (installed again since): its files are original");
         return null;
     }
@@ -133,10 +132,10 @@ final class ModFlow {
     /**
      * Every MOD switch is off and the records show nothing applied: "Apply" would only restore an original game, which ends
      * in "Applied" while nothing changed. The button waits for a switch instead. An unknown record (an older version saved
-     * only the gate) keeps the button, since a restore may still be needed.
+     * only the gate), or an older server connection MOD still in the game's files, keeps the button: a restore is needed.
      */
-    static boolean nothingToApply(boolean gm, boolean lua, boolean gate, ModSelection.Applied applied) {
-        return !gm && !lua && !gate && applied != null && applied.known && !applied.notApplied && !applied.gm && !applied.lua;
+    static boolean nothingToApply(boolean gm, boolean lua, ModSelection.Applied applied) {
+        return !gm && !lua && applied != null && applied.known && !applied.notApplied && !applied.gm && !applied.lua;
     }
 
     /** What a failed MOD command says about Shizuku, so the screen shows the Shizuku step instead of a stale "running". */

@@ -164,10 +164,15 @@ namespace AscNet.Common.Database.Transfer
             Journal(db, "delete", collection, before["_id"], before, null);
         }
 
+        /// <summary>
+        /// The newest history entries, without the document pictures they keep for undo (each can be a whole player's
+        /// characters, so reading them would move megabytes for a list that shows a line per entry).
+        /// </summary>
         public static List<BsonDocument> History(IMongoDatabase db, int limit = 100)
         {
             return db.GetCollection<BsonDocument>(HistoryCollection).Find(FilterDefinition<BsonDocument>.Empty)
-                .Sort(new BsonDocument("_id", -1)).Limit(Math.Clamp(limit, 1, HistoryLimit)).ToList();
+                .Sort(new BsonDocument("_id", -1)).Limit(Math.Clamp(limit, 1, HistoryLimit))
+                .Project(Builders<BsonDocument>.Projection.Exclude("before").Exclude("after")).ToList();
         }
 
         /// <summary>The change group the current write records under; set by <see cref="BeginGroup"/>.</summary>
@@ -302,7 +307,7 @@ namespace AscNet.Common.Database.Transfer
             }
             history.InsertOne(entry);
             BsonDocument? oldest = history.Find(FilterDefinition<BsonDocument>.Empty).Sort(new BsonDocument("_id", -1))
-                .Skip(HistoryLimit).Limit(1).FirstOrDefault();
+                .Skip(HistoryLimit).Limit(1).Project(Builders<BsonDocument>.Projection.Include("_id")).FirstOrDefault();
             if (oldest is not null)
                 history.DeleteMany(new BsonDocument("_id", new BsonDocument("$lte", oldest["_id"])));
         }

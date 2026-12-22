@@ -6,20 +6,30 @@
   const { t, el, icon, api, row, list, section, empty, skeleton, fmt, unixTime, busy, sheet, confirm, toast, fail } = A;
 
   // ---- one player's data, shared by every screen of that player ----
+  // Without the equipment list (most of the answer, and reloaded after every save); the search asks for it on its own.
   const cache = new Map(); // uid -> Promise<player>
   function player(uid, fresh) {
     if (fresh || !cache.has(uid)) {
-      const p = api('GET', '/player?' + new URLSearchParams({ uid })).then(r => r.player);
+      const p = api('GET', '/player?' + new URLSearchParams({ uid, equips: 0 })).then(r => r.player);
       cache.set(uid, p);
       p.catch(() => cache.delete(uid));
     }
     return cache.get(uid);
   }
+  const equipCache = new Map(); // uid -> Promise<equips>
+  function playerEquips(uid) {
+    if (!equipCache.has(uid)) {
+      const p = api('GET', '/player?' + new URLSearchParams({ uid })).then(r => r.player.equips);
+      equipCache.set(uid, p);
+      p.catch(() => equipCache.delete(uid));
+    }
+    return equipCache.get(uid);
+  }
   const extras = new Map(); // uid -> { mails, stages } promises, loaded for the hub's counts
   // Other screens keep their own copies (more, cosmetics, modes, All data); they drop them with the player's.
   const forgetHooks = [];
   A.onForget = fn => { forgetHooks.push(fn); };
-  function forget(uid) { cache.delete(uid); extras.delete(uid); forgetHooks.forEach(fn => fn(uid)); }
+  function forget(uid) { cache.delete(uid); equipCache.delete(uid); extras.delete(uid); forgetHooks.forEach(fn => fn(uid)); }
 
   /** Posts a change for the player, reloads their data and redraws the screen in place. */
   async function write(uid, path, body, button, message) {
@@ -116,7 +126,7 @@
     if (!extras.has(uid)) {
       extras.set(uid, {
         mails: api('GET', '/player/mails?' + new URLSearchParams({ uid })).then(r => r.mails).catch(() => null),
-        stages: api('GET', '/player/stages?' + new URLSearchParams({ uid })).then(r => r.stages).catch(() => null),
+        stages: api('GET', '/player/stages?' + new URLSearchParams({ uid, summary: 1 })).then(r => r.stages).catch(() => null),
       });
     }
     const ex = extras.get(uid);
@@ -142,7 +152,7 @@
           edit: [
             row({ lead: 'box', title: t('items'), end: count(p.items.length, 'unitKinds'), chevron: true, onclick: go('items') }),
             row({ lead: 'person', title: t('characters'), end: count(p.characters.length, 'unitPeople'), chevron: true, onclick: go('chars') }),
-            row({ lead: 'sword', title: t('equips'), end: count(p.equips.length, 'unitPieces'), chevron: true, onclick: go('equips') }),
+            row({ lead: 'sword', title: t('equips'), end: count(p.equipCount, 'unitPieces'), chevron: true, onclick: go('equips') }),
             row({ lead: 'mail', title: t('mail'), end: count(mails ? mails.length : null, 'unitLetters'), chevron: true, onclick: go('mail') }),
           ],
           progress: [
@@ -521,8 +531,9 @@
 
   A.playerSheets = { countSheet, charSheet, equipSheet };
   A.player = player;
+  A.playerEquips = playerEquips;
   A.forgetPlayer = forget;
-  A.forgetAllPlayers = () => { cache.clear(); extras.clear(); allPlayers = null; forgetHooks.forEach(fn => fn(null)); };
+  A.forgetAllPlayers = () => { cache.clear(); equipCache.clear(); extras.clear(); allPlayers = null; forgetHooks.forEach(fn => fn(null)); };
   A.writePlayer = write;
   A.charSheet = charSheet;
   A.outcome = outcome;

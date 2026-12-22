@@ -126,7 +126,8 @@ public final class DbToolActivity extends Activity {
         settings.setGeolocationEnabled(false);
         settings.setSupportMultipleWindows(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // The page revalidates itself and names its files by version, so the cache never shows an old page.
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new WebChromeClient()); // the page's alert() and confirm() show as dialogs
         web.setDownloadListener((url, agent, disposition, type, length) -> LogDetail.event("dbtool", "download link ignored"));

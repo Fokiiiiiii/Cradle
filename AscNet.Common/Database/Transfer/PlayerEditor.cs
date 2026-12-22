@@ -32,7 +32,7 @@ namespace AscNet.Common.Database.Transfer
 
     public sealed record PlayerView(ProfileView Profile, IReadOnlyList<ItemView> Currencies, IReadOnlyList<ItemView> Items,
         IReadOnlyList<CharacterView> Characters, IReadOnlyList<EquipView> Equips, bool HasInventory, bool HasCharacters,
-        IReadOnlyList<long> Fashions);
+        IReadOnlyList<long> Fashions, int EquipCount);
 
     /// <summary>
     /// The player page of the database tool. Reads go straight to the documents and change nothing; writes go through the
@@ -135,7 +135,11 @@ namespace AscNet.Common.Database.Transfer
 
         // ---- reading ----
 
-        public static PlayerView Read(long uid)
+        /// <summary>
+        /// The player as the tool's screens show them. <paramref name="withEquips"/> false leaves the equipment list out
+        /// (only <see cref="PlayerView.EquipCount"/> is filled): it is most of the answer and only the search needs it.
+        /// </summary>
+        public static PlayerView Read(long uid, bool withEquips = true)
         {
             BsonDocument player = PlayerDocument(uid);
             BsonDocument data = player["player_data"].AsBsonDocument;
@@ -171,7 +175,8 @@ namespace AscNet.Common.Database.Transfer
                         (int)Long(c, "Grade"), GradesByCharacter.Value.GetValueOrDefault(id) ?? [], (int)Long(c, "LiberateLv")));
                 }
             List<EquipView> equips = new();
-            if (characters?.GetValue("equips", BsonNull.Value) is BsonArray equipList)
+            int equipCount = characters?.GetValue("equips", BsonNull.Value) is BsonArray all ? all.OfType<BsonDocument>().Count() : 0;
+            if (withEquips && characters?.GetValue("equips", BsonNull.Value) is BsonArray equipList)
                 foreach (BsonDocument e in equipList.OfType<BsonDocument>())
                 {
                     uint template = (uint)Long(e, "TemplateId");
@@ -187,7 +192,7 @@ namespace AscNet.Common.Database.Transfer
                 ? fashionList.OfType<BsonDocument>().Select(IdOf).Where(id => id > 0).Distinct().Order().ToList()
                 : new();
             return new PlayerView(profile, currencies, items, owned.OrderBy(x => x.Id).ToList(), equips.OrderBy(x => x.Id).ToList(),
-                inventory is not null, characters is not null, fashions);
+                inventory is not null, characters is not null, fashions, equipCount);
         }
 
         /// <summary>The driver stores a nested class's <c>Id</c> property as <c>_id</c>; older or hand-made documents may say <c>Id</c>.</summary>

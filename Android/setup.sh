@@ -214,7 +214,8 @@ service_line() {
 }
 services_snapshot() {
     local entry name pid
-    for entry in "MongoDB:${db_pid:-}" "AscNet:${game_pid:-}" "Relay:${relay_pid:-}" "Outbound proxy:${outbound_pid:-}"; do
+    for entry in "MongoDB:${db_pid:-}" "AscNet:${game_pid:-}" "Relay:${relay_pid:-}" "Outbound proxy:${outbound_pid:-}" \
+        "Online play:${p2p_pid:-}"; do
         name=${entry%%:*} pid=${entry#*:}
         [[ -z $pid ]] || service_line "$1" "$name" "$pid"
     done
@@ -228,7 +229,7 @@ health_report() {
     local load1=? load5=? load15=? tasks=? pid stat state signature=
     health_due=$(( SECONDS + 600 ))
     cap_service_logs
-    for pid in "${db_pid:-}" "${game_pid:-}" "${relay_pid:-}" "${outbound_pid:-}"; do
+    for pid in "${db_pid:-}" "${game_pid:-}" "${relay_pid:-}" "${outbound_pid:-}" "${p2p_pid:-}"; do
         [[ -n $pid ]] || continue
         state=gone stat=
         { read -r stat < "/proc/$pid/stat"; } 2>/dev/null || true
@@ -269,7 +270,8 @@ declare -A log_capped_at=()
 cap_service_logs() {
     local entry pid file key value position
     [[ -n ${logs:-} ]] || return 0
-    for entry in "${db_pid:-}:mongodb.log" "${relay_pid:-}:relay.log" "${outbound_pid:-}:outbound-proxy.log"; do
+    for entry in "${db_pid:-}:mongodb.log" "${relay_pid:-}:relay.log" "${outbound_pid:-}:outbound-proxy.log" \
+        "${p2p_pid:-}:p2p.log"; do
         pid=${entry%%:*} file=$logs/${entry#*:}
         [[ -n $pid ]] || continue
         position=
@@ -288,7 +290,7 @@ cap_service_logs() {
 port_report() {
     local states
     states=$(timeout 3 bash -c 'for p; do if : 2>/dev/null </dev/tcp/127.0.0.1/$p; then printf "%s:open " "$p"; else printf "%s:closed " "$p"; fi; done' \
-        _ 27017 8080 2335 18084 18087 2>/dev/null) || true
+        _ 27017 8080 2335 18084 18087 2336 2>/dev/null) || true
     trace "$1" "ports on 127.0.0.1: ${states:-none answered within 3 s}"
 }
 # The end of each service log: 40 lines and 6 KiB at most from each, 16 KiB in all, with URL queries, URL passwords and
@@ -296,7 +298,7 @@ port_report() {
 log_tails() {
     local file line budget=16384 left
     [[ -n ${logs:-} ]] || return 0
-    for file in "$logs/relay.log" "$logs/mongodb.log" "$logs/outbound-proxy.log"; do
+    for file in "$logs/relay.log" "$logs/mongodb.log" "$logs/outbound-proxy.log" "$logs/p2p.log"; do
         [[ -s $file ]] && (( budget > 0 )) || continue
         left=6144
         trace tail "end of ${file##*/}:"
@@ -1078,6 +1080,62 @@ relay_start() {
     relay_wait
 }
 
+# Online play: AscNet.P2P carries chat, friends, rankings and the guild dorm to other players. It runs only while the launcher's
+# Online switch is on, and it is never needed to play: whatever goes wrong with it is logged and the game goes on offline.
+p2p_port=2336
+p2p_spawn() {
+    p2p_helper=${app%/*}/runtime/ascnet-p2p-aarch64
+    if [[ ! -x $p2p_helper ]]; then
+        printf 'Online play is not in this runtime: playing offline.\n' >&2
+        return 0
+    fi
+    if listening "$p2p_port"; then
+        port_owner "$p2p_port"
+        printf 'Online play is off: port %s is in use.\n' "$p2p_port" >&2
+        return 0
+    fi
+    # The identity friends know this player by lives beside the database, where updates leave it alone.
+    if ! (umask 077; mkdir -p "$base/p2p"); then
+        printf 'Online play is off: its folder could not be made.\n' >&2
+        return 0
+    fi
+    p2p_wanted=1
+    p2p_launch
+}
+
+p2p_launch() {
+    NO_COLOR=1 "$p2p_helper" --port "$p2p_port" --data-dir "$base/p2p" 3>&- 8>&- 9>&- >> "$logs/p2p.log" 2>&1 &
+    p2p_pid=$!
+    p2p_started_at=$SECONDS
+    trace svc "Online play started: pid $p2p_pid (127.0.0.1:$p2p_port, log ${logs##*/}/p2p.log)"
+}
+
+# Every supervisor tick. An ended process is started again, after 5 seconds the first three times and then every 10 minutes.
+p2p_check() {
+    [[ ${p2p_wanted:-0} == 1 ]] || return 0
+    if [[ -e $control/offline ]]; then
+        p2p_wanted=0
+        stop_child 'Online play' "$p2p_pid"
+        p2p_pid=
+        rm -f -- "$control/offline" || true
+        trace svc "Online play was switched off; the server goes on offline"
+        return 0
+    fi
+    if [[ -n $p2p_pid ]]; then
+        if kill -0 "$p2p_pid" 2>/dev/null && { (( $1 % 10 )) || process_alive "$p2p_pid"; }; then return 0; fi
+        local code=0
+        wait "$p2p_pid" 2>/dev/null || code=$?
+        (( SECONDS - p2p_started_at < 600 )) || p2p_failures=0
+        p2p_failures=$((p2p_failures + 1))
+        p2p_retry_at=$(( SECONDS + (p2p_failures > 3 ? 600 : 5) ))
+        describe_exit "$code"
+        trace svc "Online play (pid $p2p_pid) ended after $(( SECONDS - p2p_started_at ))s: $exit_text; failure $p2p_failures, next start in" \
+            "$(( p2p_retry_at - SECONDS ))s; the server goes on"
+        p2p_pid=
+    fi
+    (( SECONDS < p2p_retry_at )) || p2p_launch
+}
+
 # Stopping the services comes first: the lines on why and how come after it, so that nothing in them can keep a service
 # running. (SIGPIPE is ignored, see supervise_services, so a log line whose reader has gone fails quietly.)
 cleanup_services() {
@@ -1107,6 +1165,7 @@ cleanup_services() {
         else console+=' and shut down'; fi
     fi
     stop_child AscNet "$game_pid"
+    stop_child 'Online play' "${p2p_pid:-}"
     stop_child Relay "$relay_pid"
     stop_child 'Outbound proxy' "$outbound_pid"
     stop_child MongoDB "$db_pid"
@@ -1123,7 +1182,8 @@ cleanup_services() {
 }
 
 supervise_services() {
-    db_pid= game_pid= relay_pid= outbound_pid= fifo= relay_restarts=0 relay_restarted_at=0
+    db_pid= game_pid= relay_pid= outbound_pid= p2p_pid= fifo= relay_restarts=0 relay_restarted_at=0
+    p2p_wanted=0 p2p_failures=0 p2p_started_at=0 p2p_retry_at=0
     relay_args=()
     relay_restarts_total=0 stop_signal= health_due=$(( SECONDS + 600 ))
     trap cleanup_services EXIT
@@ -1154,6 +1214,7 @@ reclaim_orphans() {
             *$'\n--dbpath\n'"$base/db"$'\n'*) kind=MongoDB ;;
             *$'\n--listen-port\n18084\n'*relay.py*) kind=Relay ;;
             *outbound_proxy.py$'\n'*$'\n18087'*) kind='Outbound proxy' ;;
+            *ascnet-p2p-aarch64$'\n--port\n2336\n--data-dir\n'"$base/p2p"$'\n'*) kind='Online play' ;;
             *$'\n./AscNet.dll\n--urls\nhttp://127.0.0.1:8080'*)
                 environment=$(tr '\0' '\n' 2>/dev/null < "$entry/environ") || continue
                 [[ $'\n'$environment$'\n' == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue
@@ -1234,6 +1295,9 @@ guest_start() {
     fi
     phase 'Starting relay' running
     relay_wait
+    if [[ $online == 1 ]]; then p2p_spawn; fi
+    # The server looks for other players only while there is something to carry them.
+    export ASCNET_P2P_ENABLED=$p2p_wanted
     export ASCNET_GATE_FALLBACK_USERNAME='player' ASCNET_ANDROID_LOCAL_MODE=1 ASCNET_PUBLIC_HTTP_ORIGIN=http://127.0.0.1:8080
     enable_client_debug "$app/Configs/config.json"
     cd "$app"
@@ -1266,6 +1330,7 @@ guest_start() {
             [[ $silent_port != "$outbound_port" ]] || die 'Outbound proxy stopped listening.'
         fi
         [[ $silent_port != 2335 ]] || die 'AscNet port 2335 stopped listening.'
+        p2p_check "$tick"
         supervisor_tick
         tick=$((tick + 1))
         nap .5
@@ -1555,7 +1620,7 @@ if [[ ${1:-} == --guest ]]; then
             # dpkg modifies /usr, /etc and /var. Preserve the previous system view as a single generation.
             timed 'copy /usr /etc /var (system snapshot)' cp -a /usr /etc /var /mnt/infinite-loop-snapshot/
             ;;
-        start) outbound_proxy=${2:-}; guest_start ;;
+        start) outbound_proxy=${2:-}; online=${INFINITE_LOOP_ONLINE:-0}; guest_start ;;
         relay-only) outbound_proxy=${3:-}; guest_relay_only "${2:-}" ;;
         maintenance) guest_maintenance ;;
         *) die 'Unknown container command.' ;;
@@ -2072,6 +2137,9 @@ case ${1:-} in
         mkdir -p "$stage/runtime" "$stage/rish" "$stage/builder/wheels" "$stage/Mods"
         install -m 0700 "$0" "$stage/setup.sh"
         install -m 0700 "$script_dir/runtime/"{modctl.py,clientcdn.py,moddetect-aarch64,outbound_proxy.py} "$stage/runtime/"
+        # Online play. A package without it still installs: the game is played offline.
+        [[ ! -f $script_dir/runtime/ascnet-p2p-aarch64 ]] \
+            || install -m 0700 "$script_dir/runtime/ascnet-p2p-aarch64" "$stage/runtime/"
         install -m 0700 "$script_dir/runtime/rish/rish" "$stage/rish/"
         install -m 0400 "$script_dir/runtime/rish/"{rish_shizuku.dex,LICENSE} "$stage/rish/"
         install -m 0700 "$script_dir/pgr_gm_bundle.py" "$stage/builder/"
@@ -2191,19 +2259,29 @@ case ${1:-} in
         else
             rm -f -- "$probe"
         fi
-        rm -f -- "$control/stop"
+        rm -f -- "$control/stop" "$control/offline"
         # The services append to their logs across starts; each moves to NAME.1 here once over 5 MiB.
-        for service_log in mongodb.log relay.log outbound-proxy.log; do rotate_log "$log_dir/$service_log" || true; done
+        for service_log in mongodb.log relay.log outbound-proxy.log p2p.log; do rotate_log "$log_dir/$service_log" || true; done
+        # The launcher's Online switch, as a variable so that a setup.sh from before it simply starts offline.
+        online=0
+        [[ ${INFINITE_LOOP_ONLINE:-} != 1 ]] || online=1
+        trace runtime "online play: $online"
         trace runtime "service logs in ${log_dir/#"$HOME"/~}; entering the guest for $1"
         runtime_command=$1
         shift
         proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" --bind "$control:/mnt/infinite-loop-control" \
             --bind "$log_dir:/mnt/infinite-loop-logs" \
-            -- env INFINITE_LOOP_APP="$guest_app" /bin/bash -s -- --guest "$runtime_command" "$@" < "$0" 8>&-
+            -- env INFINITE_LOOP_APP="$guest_app" INFINITE_LOOP_ONLINE="$online" \
+            /bin/bash -s -- --guest "$runtime_command" "$@" < "$0" 8>&-
         ;;
     stop)
         [[ -d $control ]] || die 'Run install first.'
         : > "$control/stop"
+        ;;
+    offline)
+        # Ends online play in the running server, which goes on offline.
+        [[ -d $control ]] || die 'Run install first.'
+        : > "$control/offline"
         ;;
     account-recovered)
         [[ -f $control/runtime-state && $(head -n 1 "$control/runtime-state") == recovery ]] || exit 1
@@ -2346,5 +2424,5 @@ case ${1:-} in
             echo unknown
         fi
         ;;
-    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-list|mod-apply <package> mods <id,id,...|->|mod-alive|shizuku-status}' ;;
+    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|offline|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-list|mod-apply <package> mods <id,id,...|->|mod-alive|shizuku-status}' ;;
 esac

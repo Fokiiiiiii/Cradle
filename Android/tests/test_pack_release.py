@@ -103,7 +103,7 @@ class ReleasePackagingTest(unittest.TestCase):
             self.assertIn(text, workflow)
         tracked = subprocess.run(['git', 'ls-files', 'Android/runtime'], cwd=android.parent,
                                  capture_output=True, text=True, encoding='utf-8').stdout
-        for name in ('moddetect-aarch64', 'rish_shizuku.dex', '.whl', 'runtime/debs', 'requirements.lock'):
+        for name in ('moddetect-aarch64', 'ascnet-p2p-aarch64', 'rish_shizuku.dex', '.whl', 'runtime/debs', 'requirements.lock'):
             self.assertNotIn(name, tracked)
 
     def test_missing_signing_configuration_fails_before_build(self):

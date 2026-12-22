@@ -110,4 +110,5 @@ jobs:
             --inventory-equip-compat-only \
             --public-hosting-only \
             --p2p-only \
+            --p2p-bridge-only \
             --shop-compat-only

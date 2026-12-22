@@ -138,6 +138,19 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         for path in ("Android/moddetect/Cargo.toml", "Android/moddetect/Cargo.lock", ".github/workflows/android-release.yml"):
             self.assertIn(f"'{path}'", cache["with"]["key"])
 
+    def test_online_play_is_built_apart_from_the_runtime_phones_keep(self):
+        # Rebuilding the runtime changes its id, and then every phone downloads all of it again.
+        jobs = self.workflow["jobs"]
+        runtime = next(step for step in jobs["arm-runtime"]["steps"] if step.get("id") == "cache-arm-runtime")
+        self.assertNotIn("AscNet.P2P", runtime["with"]["key"])
+        cache = next(step for step in jobs["p2p-runtime"]["steps"] if step.get("id") == "cache-p2p")
+        for path in ("AscNet.P2P/Cargo.lock", "AscNet.P2P/src/**"):
+            self.assertIn(f"'{path}'", cache["with"]["key"])
+        pack = (ROOT / "Android/pack.ps1").read_text(encoding="utf-8")
+        parts = re.search(r"\$runtimeParts = @\((.*)\)", pack).group(1)
+        self.assertNotIn("p2p", parts)
+        self.assertIn("ascnet-p2p-aarch64", pack)
+
     def test_release_uses_shared_android_tests_in_parallel_with_runtime_build(self):
         jobs = self.workflow["jobs"]
         self.assertEqual("./.github/workflows/android-ci.yml", jobs["tests"]["uses"])
@@ -145,7 +158,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual("check", jobs["arm-runtime"]["needs"])
         self.assertNotIn("if", jobs["tests"])
         # Signing runs beside the tests; publishing waits for the signed files and for the tests.
-        self.assertEqual({"check", "arm-runtime"}, set(jobs["release"]["needs"]))
+        self.assertEqual({"check", "arm-runtime", "p2p-runtime"}, set(jobs["release"]["needs"]))
         self.assertEqual({"check", "release", "tests"}, set(jobs["publish"]["needs"]))
         self.assertIn("needs.check.outputs.should_release == 'true'", jobs["publish"]["if"])
 

@@ -945,7 +945,7 @@ internal partial class Program
 
         try
         {
-            while (harness.TryReadAvailablePacket("drain prior test pushes", out _)) { }
+            DrainPushes(harness, "drain prior test pushes");
             P2PBridge.ResetForTests();
             Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
             AscNet.Common.Database.Guild.collection = testDb.GetCollection<AscNet.Common.Database.Guild>("guilds");
@@ -993,7 +993,7 @@ internal partial class Program
                 MongoDB.Driver.IMongoCollectionExtensions.Find(AscNet.Common.Database.Guild.collection, g => g.Id == guild.Id));
             AssertEqual(0, storedGuild?.ChatHistory.Count ?? -1, "guild slash command not saved to Guild.ChatHistory");
             AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "guild slash command enqueues no P2P command");
-            while (harness.TryReadAvailablePacket("drain guild slash feedback", out _)) { }
+            DrainPushes(harness, "drain guild slash feedback");
 
             // 2. Slash command in Mentor chat stays local-only and never persists or publishes to P2P.
             InvokeRegisteredRequestHandler(nameof(SendChatRequest), harness.Session, 78_002,
@@ -1005,7 +1005,7 @@ internal partial class Program
             AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "mentor slash command enqueues no P2P command");
 
             // Drain trailing command feedback/world chat pushes before history checks.
-            while (harness.TryReadAvailablePacket("drain slash feedback", out _)) { }
+            DrainPushes(harness, "drain slash feedback");
 
             // 3. World chat history: GM tag, spoof stripping, slash skip, offline preservation, self-ID remap, dedup.
             P2PBridge.HandleEventLine($$"""
@@ -1119,7 +1119,7 @@ internal partial class Program
 
         try
         {
-            while (harness.TryReadAvailablePacket("drain prior test pushes", out _)) { }
+            DrainPushes(harness, "drain prior test pushes");
             P2PBridge.ResetForTests();
             Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
             AscNet.GameServer.PacketFactory.ReqHandlers.Clear();
@@ -1505,7 +1505,7 @@ internal partial class Program
 
         try
         {
-            while (harness.TryReadAvailablePacket("drain prior test pushes", out _)) { }
+            DrainPushes(harness, "drain prior test pushes");
             P2PBridge.ResetForTests();
             Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
             P2PBridge.HandleEventLine($$"""{"event":"ready","node_id":"{{new string('e', 64)}}","synthetic_uid":1200000700}""");
@@ -1818,7 +1818,7 @@ internal partial class Program
 
         try
         {
-            while (harness.TryReadAvailablePacket("drain prior test pushes", out _)) { }
+            DrainPushes(harness, "drain prior test pushes");
             P2PBridge.ResetForTests();
             Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
             AscNet.GameServer.PacketFactory.ReqHandlers.Clear();
@@ -1973,7 +1973,7 @@ internal partial class Program
                     } }
                     """);
             }
-            while (harness.TryReadAvailablePacket("drain 24 spawns", out _)) { }
+            DrainPushes(harness, "drain 24 spawns");
 
             // Farther friend (distance 500m) must evict the farthest stranger and spawn.
             P2PBridge.HandleEventLine($$"""
@@ -1988,7 +1988,7 @@ internal partial class Program
             AssertEqual("XNpc", friendRep[0]?.ToString(), "friend XNpc spawned");
 
             // 9. Idle timeout sweep & heartbeat via maintenance tick + bridge reconnect re-publish.
-            while (harness.TryReadAvailablePacket("drain before timeout sweep", out _)) { }
+            DrainPushes(harness, "drain before timeout sweep");
             P2PBridge.SetConnectedForTests(true);
             while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
             BigWorldP2PHub.TickForTests(Environment.TickCount64 + 20_000);
@@ -2028,6 +2028,19 @@ internal partial class Program
             Content = rawContent,
         };
         handler.Invoke(session, packet);
+    }
+
+    /// <summary>Reads until nothing has come for a moment: pushes are written by the session's sender, so one can still be on its way.</summary>
+    private static void DrainPushes(LoopbackSessionHarness harness, string name)
+    {
+        long quietSince = Environment.TickCount64;
+        while (Environment.TickCount64 - quietSince < 200)
+        {
+            if (harness.TryReadAvailablePacket(name, out _))
+                quietSince = Environment.TickCount64;
+            else
+                Thread.Sleep(5);
+        }
     }
 
     private static byte[] ReadRawPush(LoopbackSessionHarness harness, string expectedPushName, string name, int maxPacketsToRead = 1)

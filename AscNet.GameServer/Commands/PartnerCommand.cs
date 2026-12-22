@@ -193,6 +193,6 @@ namespace AscNet.GameServer.Commands
 
         static string SetSkill(PartnerData partner, int skillId, int level) => Shared(() => PartnerBuild.SetSkill(partner, skillId, level));
 
-        static string MaxOut(PartnerData partner) => Shared(() => PartnerBuild.MaxOut(partner));
+        internal static string MaxOut(PartnerData partner) => Shared(() => PartnerBuild.MaxOut(partner));
     }
 }

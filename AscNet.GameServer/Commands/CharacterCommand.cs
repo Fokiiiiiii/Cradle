@@ -111,6 +111,12 @@ namespace AscNet.GameServer.Commands
         static List<int> TrustLevels(CharacterData character) => PlayerBuild.TrustLevels(character);
         int SkillCap(CharacterData character, int skillId) => PlayerBuild.SkillCap(session, character, skillId);
 
+        internal static void MaxProgress(Session session, CharacterData character, List<int> newGatherIds) =>
+            PlayerBuild.MaxProgress(session, character, newGatherIds);
+
+        internal static void MaxSkills(Session session, CharacterData character) =>
+            PlayerBuild.MaxSkills(session, character);
+
         // ---- set ----
 
         void Set()

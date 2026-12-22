@@ -623,6 +623,11 @@ namespace AscNet.Test
                     ValidateHonorLevelCompatibility();
                     return;
                 }
+                if (args.Contains("--account-command-only"))
+                {
+                    ValidateAccountCommandCompatibility();
+                    return;
+                }
                 if (args.Contains("--fangkuai-only"))
                 {
                     RunFangKuaiCompatibility();
@@ -1792,6 +1797,7 @@ namespace AscNet.Test
                 Step("ValidateShopCompatibility", () => ValidateShopCompatibility());
                 Step("ValidateShopRefreshCompatibility", () => ValidateShopRefreshCompatibility());
                 Step("ValidateHonorLevelCompatibility", () => ValidateHonorLevelCompatibility());
+                Step("ValidateAccountCommandCompatibility", () => ValidateAccountCommandCompatibility());
                 Step("ValidatePurchasesCompatibility", () => ValidatePurchasesCompatibility());
                 Step("ValidateCnFirstPayCompatibility", () => ValidateCnFirstPayCompatibility());
                 Step("ValidateChatSocialCompatibility", () => ValidateChatSocialCompatibility());

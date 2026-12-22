@@ -179,7 +179,10 @@ internal static class PlayerBuild
         }
     }
 
-    /// <summary>One unlocked skill's base level, kept under the battle cap the current gear and Border Pact leave.</summary>
+    /// <summary>
+    /// One unlocked skill's base level, up to what the skill's ceiling (35, or the end of its CharacterSkillLevelEffect rows)
+    /// leaves after the current gear and Border Pact bonuses. Normal play's upgrade terminal (18) does not bound it.
+    /// </summary>
     public static void SetSkillLevel(Session session, CharacterData character, int skillId, int level)
     {
         CharacterSkill skill = character.SkillList.Find(row => row.Id == (uint)skillId)
@@ -187,8 +190,8 @@ internal static class PlayerBuild
                 string.Join(",", character.SkillList.Select(row => row.Id)));
         int cap = SkillCap(session, character, skillId);
         if (level < 1 || level > cap)
-            throw new PlayerBuildException($"Skill {skillId} level must be 1-{Math.Max(cap, 0)} (battle cap {Character.SkillEffectMaxLevel(skillId)} " +
-                $"minus resonance, overrun and Border Pact levels, upgrade terminal {Character.SkillUpgradeTerminalLevel(skillId)}).");
+            throw new PlayerBuildException($"Skill {skillId} level must be 1-{Math.Max(cap, 0)} (effective limit {Character.SkillLevelCeiling(skillId)} " +
+                "minus resonance, overrun and Border Pact levels).");
         skill.Level = level;
     }
 
@@ -218,7 +221,7 @@ internal static class PlayerBuild
             current.Level = level;
     }
 
-    /// <summary>Every unlocked skill to the highest level the client's battle cap allows with the current gear.</summary>
+    /// <summary>Every unlocked skill to the highest base level its ceiling allows with the current gear and Border Pact.</summary>
     public static void MaxSkills(Session session, CharacterData character)
     {
         foreach (CharacterSkill skill in character.SkillList)

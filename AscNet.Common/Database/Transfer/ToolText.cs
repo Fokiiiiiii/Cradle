@@ -149,6 +149,7 @@ namespace AscNet.Common.Database.Transfer
             ("err.noEquip", @"(?:The player|Player \d+) has no equipment #?(?<equip>\d+)\.?"),
             ("err.noItem", @"Player \d+ has no item (?<item>\d+)\.?"),
             ("err.noCub", @"The player has no CUB #(?<partner>\d+)\.?"),
+            ("err.skillLevel", @"Skill (?<skill>\d+) level must be 1-(?<cap>-?\d+) \(effective limit (?<ceiling>\d+) minus resonance, overrun and Border Pact levels\)\.?"),
             ("err.skillCap", @"Rejected: character (?<character>\d+) skill (?<skill>\d+) is level (?<level>\d+); with this change the client allows at most level (?<cap>\d+).*"),
             ("err.equipLevel", @"Rejected: #(?<equip>\d+) .* level must be 1\.\.(?<max>\d+) at breakthrough (?<breakthrough>\d+).*"),
             ("err.equipBreakthrough", @"Rejected: #(?<equip>\d+) .* breakthrough must be 0\.\.(?<max>\d+)\.?"),

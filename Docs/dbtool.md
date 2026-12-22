@@ -221,9 +221,21 @@ has overclock (breakthrough) first, then level, quality and skill levels, and op
 - The rules are the in-game commands' rules, now kept in shared code: skill levels in `PlayerBuild.SetSkillLevel`
   (the in-game `/character ... skill`), equipment in `Game/EquipBuild.cs` (`/equip level`, `breakthrough`, `resonance`,
   `overrun`), CUBs in `Game/PartnerBuild.cs` (`/cub`). The commands answer as before.
-- A skill's cap is the client's skill effect table maximum minus what resonance, overrun and Border Pact add, and never
-  above the upgrade table's last level, so no level is saved that the client has no data for. Breaking a rule is `400`
-  with `not-allowed` and the rule's message.
+- A skill's level in battle is its base level plus what memory resonance, weapon overrun (`UpSkillGroupLevel`) and
+  Border Pact (`CharacterSkillPlus`) add, as the client's `GetCharSkillLevelMap` counts it. The ceiling for that total
+  is `Character.SkillLevelCeiling`: 35 (`Character.SkillLevelLimit`), or the last row of `CharacterSkillLevelEffect`
+  when the skill's table ends sooner (1, 2 or 3 for some skills). The base level's cap is that ceiling minus the
+  bonuses (`Character.EffectiveSkillCap`, parts from `Character.SkillBonusParts`). It is no longer held to the
+  upgrade table's last level (18 for most skills), so the tool and the in-game `/character ... skill` and `max` can
+  go past 18; normal upgrades in game still stop at 18. Breaking a rule is `400` with `not-allowed` and the rule's
+  message (`err.skillLevel`).
+- The character screen gets, per skill group, `ceiling` and `bonusResonance`, `bonusOverrun`, `bonusBorderPact`; the
+  skill sheet shows the base level, each bonus, the total against the ceiling, and a stepper that stops at the cap.
+- A bonus raised later is checked where it is added: a resonance or overrun that would push a skill past its ceiling
+  is refused (`err.skillCap`). Border Pact comes from Uniframe data the tool does not own, so battle data is clamped
+  instead: `FightModule.BuildBattleSkillPlus` (through `Character.ClampSkillPlus`) lowers the Border Pact levels sent
+  to the client so base plus all bonuses stays at or under the ceiling, in pre-fight and the theatre and guild
+  battle paths. Login keeps levels up to the effect table's maximum, so a level past 18 loads as saved.
 - Swaps, take-off, outfit use and CUB carry run the game's own request handlers on the unconnected session
   (`Game/OfflineRequests.cs` reads their response code); a refusal is `not-allowed` with the game's code.
 - Each change is journaled with a note, one entry per document it changed (usually the player and characters

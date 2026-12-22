@@ -203,12 +203,8 @@
             items.slice(0, MAX_BATCH).forEach(x => v.picked.add(x.id)); draw();
           } } : { icon: 'select', label: g('select'), run: toggleSelect },
           v.selecting && v.picked.size ? { icon: 'close', label: g('clearSelection'), run: () => { v.picked.clear(); draw(); } } : null,
-          { icon: 'plus', label: t('equipsAdd'), meta: t('equipsAddMeta'), run: async () => {
-            if (await confirm({ title: t('equipsAdd'), body: t('confirmEquipsAdd'), ok: t('equipsAddOk') })) change(uid, '/player/equip/all', {}, null, A.outcome);
-          } },
-          { icon: 'bolt', label: t('equipsMax'), meta: t('equipsMaxMeta'), run: async () => {
-            if (await confirm({ title: t('equipsMax'), body: t('confirmEquipsMax'), ok: t('equipsMaxOk') })) change(uid, '/player/equip/max', {}, null, A.outcome);
-          } },
+          { icon: 'plus', label: t('equipsAdd'), meta: t('equipsAddMeta'), run: () => A.openBulk(uid, 'equipment.add', `/p/${uid}/equips`) },
+          { icon: 'bolt', label: t('equipsMax'), meta: t('equipsMaxMeta'), run: () => A.openBulk(uid, 'equipment.max', `/p/${uid}/equips`) },
         ].filter(Boolean) : null,
         body: [el('div', { class: 'searchbar' }, search.node), p.hasCharacters ? [el('div', { class: 'filterbar' }, kinds, filterBtn), filterRow] : null, holder],
       });

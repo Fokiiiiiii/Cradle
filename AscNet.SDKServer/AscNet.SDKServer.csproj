@@ -30,6 +30,7 @@
     <EmbeddedResource Include="DbTool\player.js" LogicalName="AscNet.SDKServer.DbTool.player.js" />
     <EmbeddedResource Include="DbTool\character.js" LogicalName="AscNet.SDKServer.DbTool.character.js" />
     <EmbeddedResource Include="DbTool\recommend.js" LogicalName="AscNet.SDKServer.DbTool.recommend.js" />
+    <EmbeddedResource Include="DbTool\bulk.js" LogicalName="AscNet.SDKServer.DbTool.bulk.js" />
     <EmbeddedResource Include="DbTool\gear.js" LogicalName="AscNet.SDKServer.DbTool.gear.js" />
     <EmbeddedResource Include="DbTool\notes.js" LogicalName="AscNet.SDKServer.DbTool.notes.js" />
     <EmbeddedResource Include="DbTool\extras.js" LogicalName="AscNet.SDKServer.DbTool.extras.js" />

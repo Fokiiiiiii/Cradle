@@ -108,7 +108,7 @@ a bar at the bottom, where the thumb is.
   that order: other screen files add rows to a slot with `App.hubAdd({ slot, order, title, rows })` and search entries
   with `App.searchAdd`, so the hub reads the same whichever file loads first. Each opens a searchable list; tapping a row opens a bottom sheet with a
   stepper or choice chips and one save button. Bulk actions ("everything to the maximum", "unlock all") are in the
-  screen's menu and ask first.
+  screen's menu and in the hub's "まとめて操作" list; each shows its preview first (see Bulk actions).
 - Adding items: search by name or id, tap a result, pick a count (10 / 100 / 1,000 / up to the limit), then add it now
   or collect several and add them together.
 - All data: the player's documents as a drill-down list (one level per screen, breadcrumbs, search). Changes collect
@@ -303,6 +303,48 @@ skill-level cap (see the skill section), the overclock set through `EquipBuild.C
 its message is shown in the page's language as `err.noRecommendation`), `bad-choice`, `bad-flag`, `bad-number`,
 `not-owned`, and the usual `409` game-online and restart-required.
 
+### Bulk actions (まとめて操作)
+
+The player hub's first section has "まとめて操作" (`#/p/<uid>/bulk`): every bulk step in one list, grouped (build
+everything, characters, equipment, CUBs, items, looks, progress), each with the number of changes it would make right now
+("済み" when nothing is left). Tapping one opens its preview (`#/p/<uid>/bulk/<action>`): what changes, how many, the
+first few names of each kind, and what is left out; "N 件を適用" applies it in one history group, so the toast's undo
+(or one undo in the history) takes all of it back. The same preview opens from each screen's own menu (items, characters,
+equipment, CUBs, looks and each look kind, stages, Border Pact), so there is one way to run a bulk step everywhere
+(`DbTool/bulk.js`, `AscNet.GameServer/Game/BulkActions.cs`).
+
+| Action | Does |
+| --- | --- |
+| `build.all` | every owned piece of equipment, CUB and character to the top, in that order, so skills reach the cap the maxed gear leaves |
+| `characters.add` | every ownable character not owned, granted as a reward grants one |
+| `characters.max` | level, breakthrough, grade, quality, trust and every skill (to its cap) of every owned character |
+| `equipment.add` | one of each weapon and memory not owned, at level 1 |
+| `equipment.max` | breakthrough, level, resonance and overrun of every owned piece; a skill a resonance would push past its cap has its base level lowered (listed) |
+| `cubs.add` | one of each CUB the partner tables can make and the player lacks |
+| `cubs.max` | level, overclock, quality and skills of every owned CUB; a CUB whose tables are incomplete is left (listed) |
+| `items.fill` | every item up to the bulk target; higher balances stay; coatings unlock |
+| `looks.<kind>` | `fashion`, `portrait`, `medal`, `nameplate`, `title`, `chatboard`, `emoji`: the `/unlock` rules (titles the server cannot award are left out and counted; nameplates go to the top tier of their group; outfits bring their portrait) |
+| `looks.coating` | every weapon coating's weapon fashion (a timed one becomes permanent) |
+| `looks.all` | every look kind above, plus coatings |
+| `stages.all` | every ordinary stage (10000000-20000000) a passed three-star clear: missing records are added and records below three stars are raised, keeping their history (unlike `stage all`, nothing is replaced); hidden stages that clearing unlocks open |
+| `awareness.clear` | every Border Pact chapter not cleared yet, as a finished challenge leaves it |
+
+The preview runs the very step that applying runs, on a session whose saves are switched off (`DryRun`), so the list,
+the preview and the change always agree. Each step only adds what is missing or raises what is below the top, so a
+second run changes nothing. Furniture is not in the list: it is counted and placed, and the dormitory has one storage
+limit, so it stays a per-piece add on the furniture screen. Mission rewards stay on the missions screen ("claim all" per
+kind), which replays the game's reward handler. There is no bulk reset or remove: removal is per entry with its own
+checks, and every bulk step is undone as one group.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/bulk?uid=` | every action with its group and the number of changes it would make (`blocked` names why one cannot run, e.g. `no-game-data`) |
+| `GET /dbtool/api/bulk/preview?uid=&action=` | the report, without writing: `changes`, `lines` (`kind`, `count`, first `samples`) and `notes` (what is left out) |
+| `POST /dbtool/api/bulk` | `{uid, action}`: applies it through the write gate, one history entry (`X-DbTool-Group`), note `player <uid>: bulk <action>` |
+
+Refusals: `bad-action`, `missing`, `no-game-data` (a player who never entered the game; for `stages.all`, no stage
+records yet), and the usual `409` game-online and restart-required.
+
 ### History notes and refusal text in the page's language
 
 Each history entry keeps its English note and, from now on, `note_kind` and `note_args` (`ToolText.Note` in
@@ -430,7 +472,7 @@ The Stages and Delete account screens and Settings use these routes.
 | `GET /dbtool/api/stages/search?q=` | stages by name or id |
 | `POST /dbtool/api/player/stage` | `{uid, id, cleared, stars?}`: `cleared: true` writes a clear (3 stars unless `stars` 0-3 is given, an existing record keeps its counts); `false` removes the record |
 | `POST /dbtool/api/player/stages/chapter` | `{uid, chapter}` (`main:<id>` / `extra:<id>`): every stage of the chapter cleared with 3 stars |
-| `POST /dbtool/api/player/stages/all` | `{uid}`: the in-game `stage all` |
+| `POST /dbtool/api/player/stages/all` | `{uid}`: the in-game `stage all` (replaces every record; the page uses the bulk `stages.all`, which keeps records) |
 | `POST /dbtool/api/accounts/delete` | `{uid, confirm}`: `confirm` must be the account's user name |
 | `GET`/`POST /dbtool/api/settings` | `VerboseLevel`, `SkipCommonGuides`, `SaveClientLogs` |
 

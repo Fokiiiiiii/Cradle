@@ -212,9 +212,7 @@
     draw();
     A.screen(seq, {
       title: t('items'), subtitle: p.profile.name, back: `/p/${uid}`,
-      menu: p.hasInventory ? [{ icon: 'bolt', label: t('itemsAll'), meta: t('itemsAllMeta'), run: async () => {
-        if (await confirm({ title: t('itemsAll'), body: t('confirmItemsAll'), ok: t('itemsAllOk') })) write(uid, '/player/item/all', {}, null, outcome);
-      } }] : null,
+      menu: p.hasInventory ? [{ icon: 'bolt', label: t('itemsAll'), meta: t('itemsAllMeta'), run: () => A.openBulk(uid, 'items.fill', `/p/${uid}/items`) }] : null,
       body: [el('div', { class: 'searchbar' }, search.node), holder],
       bar: p.hasInventory ? el('button', { class: 'btn primary', type: 'button', onclick: () => A.go(`/p/${uid}/items/add`) }, icon('plus'), t('addItems')) : null,
     });
@@ -374,12 +372,9 @@
     A.screen(seq, {
       title: t('characters'), subtitle: p.profile.name, back: `/p/${uid}`,
       menu: p.hasCharacters ? [
-        { icon: 'plus', label: t('charsAdd'), meta: t('charsAddMeta'), run: async () => {
-          if (await confirm({ title: t('charsAdd'), body: t('confirmCharsAdd'), ok: t('charsAddOk') })) write(uid, '/player/character/all', {}, null, outcome);
-        } },
-        { icon: 'bolt', label: t('charsMax'), meta: t('charsMaxMeta'), run: async () => {
-          if (await confirm({ title: t('charsMax'), body: t('confirmCharsMax'), ok: t('charsMaxOk') })) write(uid, '/player/character/max', {}, null, outcome);
-        } },
+        { icon: 'plus', label: t('charsAdd'), meta: t('charsAddMeta'), run: () => A.openBulk(uid, 'characters.add', `/p/${uid}/chars`) },
+        { icon: 'bolt', label: t('charsMax'), meta: t('charsMaxMeta'), run: () => A.openBulk(uid, 'characters.max', `/p/${uid}/chars`) },
+        { icon: 'bolt', label: t('bk.act')['build.all'][0], meta: t('bk.act')['build.all'][1], run: () => A.openBulk(uid, 'build.all', `/p/${uid}/chars`) },
         { icon: 'star', label: t('rc.applyAll'), meta: t('rc.applyAllMeta'), run: () => A.go(`/p/${uid}/recommend`) },
         { icon: 'cub', label: t('ch.cubList'), meta: t('ch.cubListMeta'), run: () => A.go(`/p/${uid}/cubs`) },
       ] : null,

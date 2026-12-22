@@ -72,6 +72,7 @@ namespace AscNet.Common.Database.Transfer
             ("forge.clear", @"Arena Forge personal bests cleared"),
             ("forge.remove", @"Arena Forge personal best removed"),
             ("recommend.all", @"recommended gear for all characters"),
+            ("bulk", @"bulk (?<action>[a-z]+\.[a-z]+)"),
             ("recommend.one", @"recommended gear for character (?<character>\d+)"),
             ("chars.maxAll", @"max all characters"),
             ("chars.max", @"max character (?<character>\d+)"),

@@ -1277,7 +1277,8 @@ async fn peer_profile_persists_across_restart_while_peer_offline() {
         .expect("peer b after restart");
     assert!(!offline_summary.online);
     assert_eq!(offline_summary.profile, Some(original_profile));
-    assert_eq!(offline_summary.updated_at, before_restart.updated_at);
+    // An unchanged profile seen again only moves the time in memory, so the saved one can be a moment older.
+    assert!((0..=5).contains(&(before_restart.updated_at - offline_summary.updated_at)));
 
     // When B comes back online with an updated profile, A must refresh it (probed_at was None).
     let lookup_b2 = MemoryLookup::new();

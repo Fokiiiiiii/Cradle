@@ -103,7 +103,7 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn(name, self.text.split("gh release create")[1].split("gh release create")[-1])
 
     def test_only_this_fork_marks_the_release_latest(self):
-        self.assertIn("--notes \"$notes\" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' }}", self.text)
+        self.assertIn("--notes \"$notes\" \"${extra[@]}\" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' && needs.check.outputs.prerelease != 'true' }}", self.text)
 
     def test_only_the_publish_job_can_write_and_signing_runs_on_windows(self):
         self.assertEqual({"contents": "read"}, self.workflow["permissions"])

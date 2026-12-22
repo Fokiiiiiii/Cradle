@@ -111,4 +111,7 @@ jobs:
             --public-hosting-only \
             --p2p-only \
             --p2p-bridge-only \
+            --region-tables-only \
+            --mentor-only \
+            --guild-dorm-compat-only \
             --shop-compat-only

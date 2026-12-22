@@ -46,6 +46,8 @@
     <string name="mod_arena_forge_desc">自己編排波次和首領戰，並用代碼分享。</string>
     <string name="mod_hidden_coatings">隱藏塗裝</string>
     <string name="mod_hidden_coatings_desc">顯示因地區限制而隱藏的塗裝、武器塗裝、頭像和聊天框。</string>
+    <string name="mod_babylonia_social">巴比倫尼亞社交</string>
+    <string name="mod_babylonia_social_desc">在巴比倫尼亞顯示聊天和玩家名字。</string>
     <string name="mod_classic_lobby">舊版大廳</string>
     <string name="mod_classic_lobby_desc">在大廳選項中加入舊版大廳。</string>
     <string name="mod_own_desc">你自己加入的模組</string>

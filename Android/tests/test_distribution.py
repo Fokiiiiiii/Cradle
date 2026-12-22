@@ -688,15 +688,14 @@ grep -q dpkg "$root/called"
         self.assertIn("termuxReadyForCommand()", mod_entry)
         self.assertIn("TERMUX_RUN_PERMISSION", mod_entry)
 
-    def test_gate_origin_validation_rejects_unintended_destinations(self):
+    def test_no_game_server_connection_mod_is_built(self):
+        # The relay points the game at the server; the MOD builder no longer rewrites the game's login address.
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
-        validator = setup.split("<<'GATE_URL_CHECK'\n", 1)[1].split("\nGATE_URL_CHECK", 1)[0]
-        for address in ("http://127.0.0.1:8080", "https://example.org:443", "http://[::1]:8080"):
-            with self.subTest(address=address):
-                self.assertEqual(0, subprocess.run(["python3", "-c", validator, address], capture_output=True).returncode)
-        for address in ("http://example.org/path", "https://user@example.org", "https://example.org?token=x", "https://example.org#x", "http://example.org:0", "http://example.org:99999", "http://example.org\n@evil.test"):
-            with self.subTest(address=address):
-                self.assertNotEqual(0, subprocess.run(["python3", "-c", validator, address], capture_output=True).returncode)
+        builder = (ANDROID.parent / "Scripts/pgr_gm_bundle.py").read_text(encoding="utf-8")
+        for text in (setup, builder):
+            self.assertNotIn("--gate-origin", text)
+            self.assertNotIn("GATE_URL_CHECK", text)
+        self.assertNotIn("GetLoginUrl", builder)
 
     def test_setup_installs_and_runs_modctl(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")

@@ -31,7 +31,8 @@ public class RuntimeStateTest {
         assertEquals("http://[::1]:8080", RuntimeState.origin("http://[::1]:8080/"));
         assertTrue(RuntimeState.read("remote\nhttps://example.org\n").matches(true, RuntimeState.origin("https://example.org/")));
         assertTrue(RuntimeState.read("remote\nhttps://example.org/\n").matches(true, RuntimeState.origin("https://example.org")));
-        assertTrue(ModSelection.gateMatches("remote|https://example.org", true, true, RuntimeState.origin("https://example.org/")));
+        // An older server connection MOD saved the normalized address: the same server with or without a trailing slash.
+        assertEquals(ModSelection.Play.READY, ModSelection.play("remote|https://example.org", true, "https://example.org/", 1, 1, 1, 1));
         for (String invalid : new String[] {"http://a:65536", "http://a:0", "http://a:", "http://a:443//", "http://a:443/path",
             "http://[2001:::1]", "http://[fe80::1%eth0]", "http://a?key=1", "http://user@a", "file://a",
             // What the address field holds part-way through typing: never saved, never turns the custom server on.

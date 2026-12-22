@@ -26,9 +26,9 @@ public final class UninstallStateTest {
 
     @Test
     public void anUnfinishedOrUnknownApplyCanStillBeRestored() {
-        assertEquals(Restore.AVAILABLE, UninstallState.restore(true, ModSelection.GATE_PENDING, "", true, true));
-        assertEquals(Restore.AVAILABLE, UninstallState.restore(true, ModSelection.GATE_PENDING, null, true, true));
-        // An older version saved the gate only: MODs may be applied.
+        assertEquals(Restore.AVAILABLE, UninstallState.restore(true, ModSelection.PENDING, "", true, true));
+        assertEquals(Restore.AVAILABLE, UninstallState.restore(true, ModSelection.PENDING, null, true, true));
+        // An older version saved the state only: MODs may be applied.
         assertEquals(Restore.AVAILABLE, UninstallState.restore(true, "off|", null, true, true));
     }
 

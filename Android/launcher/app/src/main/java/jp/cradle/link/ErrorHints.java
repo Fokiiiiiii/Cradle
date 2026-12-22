@@ -24,8 +24,10 @@ final class ErrorHints {
             case "TERMUX_SERVICE": case "TERMUX_START_BLOCKED": return R.string.err_termux_blocked;
             case "MOD_SERVER": return R.string.err_mod_server;
             case "MOD_CLIENT": return R.string.err_mod_client;
-            case "MOD_GATE": return R.string.err_mod_gate;
-            case "MOD_GATE_UNFINISHED": return R.string.err_mod_gate_unfinished;
+            case "MOD_STALE": return R.string.err_mod_stale;
+            case "MOD_UNFINISHED": return R.string.err_mod_unfinished;
+            // The MOD list could not be read: an older server does not know the command, anything else may pass.
+            case "MOD_LIST": return ModCatalog.olderRuntime(text) ? R.string.err_mod_needs_update : R.string.err_mod_list;
             // Termux was closed under a MOD change (ModLiveness): "Try again" is the one action, no logs to send.
             case "MOD_INTERRUPTED": return R.string.err_mod_interrupted;
             case "TERMUX_NO_ANSWER": return R.string.err_termux_no_answer;
@@ -69,7 +71,7 @@ final class ErrorHints {
         // The database answers only while the server runs; a restart brings it back, and the list reloads by itself.
         if (hint == R.string.err_account || hint == R.string.err_account_add || hint == R.string.err_account_delete
             || hint == R.string.err_account_sync) return Fix.RESTART_SERVER;
-        if (hint == R.string.err_mod_gate || hint == R.string.err_mod_gate_unfinished) return Fix.MODS;
+        if (hint == R.string.err_mod_stale || hint == R.string.err_mod_unfinished) return Fix.MODS;
         if (hint == R.string.public_address_invalid) return Fix.SERVER_ADDRESS;
         if (hint == R.string.err_server_dropped) return Fix.TERMUX_BATTERY;
         if (hint == R.string.err_termux_disabled) return Fix.TERMUX_SETTINGS;
@@ -84,7 +86,8 @@ final class ErrorHints {
         if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
         if (hint == R.string.err_mod_client) return Fix.GET_GAME;
         // Installing the server again puts the missing files (or the proxy helper of a newer server) back.
-        if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update) return Fix.UPDATE_SERVER;
+        if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update || hint == R.string.err_mod_needs_update)
+            return Fix.UPDATE_SERVER;
         if (hint == R.string.err_server_timeout || hint == R.string.err_termux_no_answer || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_mod_lua_in_package || hint == R.string.err_mod_index_unknown
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_install_failed
@@ -292,6 +295,10 @@ final class ErrorHints {
 
     private static int modApply(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        // A MOD deleted from Termux's Mods folder after the list was read: the list is read again, so applying again works.
+        if (detail.contains("A chosen MOD is no longer on the phone")) return R.string.err_mod_missing;
+        // An older server knows only the GM and Lua switches: updating it brings MODs chosen one by one.
+        if (detail.contains("Usage: bash setup.sh mod-apply")) return R.string.err_mod_needs_update;
         // The game data is in another copy of the game: another build of the region or an app clone in another Android user
         // (whose folder Shizuku's shell cannot see), or the game of another region.
         if (detail.contains("another copy of the game for this region has its game data")
@@ -327,8 +334,6 @@ final class ErrorHints {
             || lower.contains("mod detector missing") || lower.contains("rish cannot run") || lower.contains("no module named")
             || lower.contains("modulenotfounderror")) return R.string.err_server_files;
         if (lower.contains("cannot link executable")) return R.string.err_termux_packages;
-        // The custom server address saved for the gate MOD is not one the game can use.
-        if (lower.contains("invalid gate address")) return R.string.public_address_invalid;
         if (detail.contains("Termux is not allowed in Shizuku")) return R.string.err_mod_shizuku_auth;
         // rish stops answering when Shizuku stops or hangs under it.
         if (detail.contains("Server is not running") || detail.contains("Shizuku") || lower.contains("rish timed out"))

@@ -254,7 +254,7 @@ distro=infinite-loop
 release_bind=()
 system_bind=()
 '''
-        script = (PRELUDE + functions("mod_free_space", "mod_preflight", "mod_finish", "apply_mods") + stubs + setup + before
+        script = (PRELUDE + functions("mod_free_space", "mod_preflight", "mod_finish", "mod_folder", "apply_mods") + stubs + setup + before
                   + "trap mod_finish EXIT\ntrap 'exit 143' TERM\n"
                   + "apply_mods " + " ".join(shlex.quote(argument) for argument in arguments) + "\n")
         (self.root / "termux/current").parent.mkdir(parents=True, exist_ok=True)
@@ -277,10 +277,8 @@ system_bind=()
     def test_invalid_requests_are_refused_before_the_game_is_stopped(self):
         en = "com.kurogame.gplay.punishing.grayraven.en"
         for arguments, reason in (
-            (["com.example.game", "0", "0", "remote", "https://example.org"], "Unsupported client package."),
-            ([en, "0", "1", "local", "http://example.org:8080"], "Invalid gate mode."),
-            ([en, "0", "1", "sideways", "https://example.org"], "Invalid gate mode."),
-            ([en, "2", "0"], "Invalid gate mode."),
+            ([en, "2", "0"], "Invalid MOD selection."),
+            ([en, "1", "yes"], "Invalid MOD selection."),
             (["bad package; reboot", "1", "0"], "Invalid game package name."),
         ):
             with self.subTest(arguments=arguments):
@@ -292,10 +290,10 @@ system_bind=()
         # A refused request leaves the last good bundle (shown in the MOD screen's folder) alone.
         (self.staging / "bundles").mkdir(parents=True)
         (self.staging / "bundles/e6b53fac297abd1a.uab").write_text("last good\n")
-        result, calls = self.run_apply([en, "0", "1", "remote", "https://user@example.org"])
+        result, calls = self.run_apply([en, "0", "2"])
         self.assertTrue((self.staging / "bundles/e6b53fac297abd1a.uab").exists())
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("Invalid gate address", result.stderr)
+        self.assertIn("Invalid MOD selection.", result.stderr)
         self.assertEqual("", calls)
 
     def test_a_missing_runtime_is_reported_before_the_game_is_stopped(self):
@@ -396,6 +394,64 @@ system_bind=()
         self.assertFailedWith(result, "Building the selected MODs produced no bundle.")
         self.assertNotIn(" install ", calls)
 
+    RECORDING_PROOT = ('proot-distro() { printf "proot %s\\n" "$*" >> "$TRACE"; '
+                       'printf "built\\n" > "$mod_staging/bundles/e6b53fac297abd1a.uab"; }\n')
+
+    def mods(self, base, *names):
+        for name in names:
+            (base / name).mkdir(parents=True, exist_ok=True)
+            (base / name / "mod.json").write_text('{"name": "x"}\n')
+
+    def test_mods_chosen_one_by_one_are_passed_to_the_builder(self):
+        self.mods(self.release / "Mods", "core", "gm-menu", "arena-forge")
+        self.mods(self.root / "termux/Mods", "my-mod")
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "mods", "gm-menu,my-mod"],
+                                       before=self.RECORDING_PROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        proot = next(line for line in calls.splitlines() if line.startswith("proot "))
+        self.assertIn("ASCNET_MOD_SELECTION=chosen ASCNET_MOD_SELECT=gm-menu,my-mod", proot)
+        self.assertIn('options+=(--select "$ASCNET_MOD_SELECT")', calls)
+        self.assertIn("installed built", calls)
+
+    def test_an_older_launchers_two_switches_still_build(self):
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "1", "1"], before=self.RECORDING_PROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        proot = next(line for line in calls.splitlines() if line.startswith("proot "))
+        self.assertIn("ASCNET_MOD_GM=1 ASCNET_MOD_LUA=1 ASCNET_MOD_SELECTION=legacy", proot)
+
+    def test_no_mod_chosen_restores_the_original_game(self):
+        (self.release / "builder/pgr_gm_bundle.py").unlink()
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "mods", "-"])
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["stop", "discover", "remove"],
+                         [re.search(r" (stop|discover|remove) ", line).group(1) for line in calls.splitlines()])
+
+    def test_a_bad_or_missing_choice_is_refused_before_the_game_is_stopped(self):
+        en = "com.kurogame.gplay.punishing.grayraven.en"
+        self.mods(self.release / "Mods", "core", "gm-menu")
+        for selection, reason in (
+            ("gone-mod", "A chosen MOD is no longer on the phone: gone-mod."),
+            ("gm-menu,gone-mod", "A chosen MOD is no longer on the phone: gone-mod."),
+            ("core", "Invalid MOD selection."), ("gm-menu,gm-menu", "Invalid MOD selection."),
+            ("gm-menu,,x", "Invalid MOD selection."), ("*", "Invalid MOD selection."), ("../x", "Invalid MOD selection."),
+            ("_hidden", "Invalid MOD selection."), ("", "Invalid MOD selection."), ("a b", "Invalid MOD selection."),
+        ):
+            with self.subTest(selection=selection):
+                self.trace.unlink(missing_ok=True)
+                result, calls = self.run_apply([en, "mods", selection])
+                self.assertFailedWith(result, reason)
+                self.assertEqual("", calls)
+
+    def test_the_classic_lobby_is_left_out_of_another_game(self):
+        self.mods(self.release / "Mods", "core", "classic-lobby", "arena-forge")
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "mods", "arena-forge,classic-lobby"],
+                                       before=self.RECORDING_PROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("classic-lobby --package", calls)
+        proot = next(line for line in calls.splitlines() if line.startswith("proot "))
+        self.assertIn("ASCNET_CLASSIC=0", proot)
+        self.assertIn("[[ $ASCNET_CLASSIC == 1 ]] || options+=(--exclude-classic-lobby)", calls)
+
     def test_restoring_needs_no_builder_and_stops_the_game_only_after_the_checks(self):
         (self.release / "builder/pgr_gm_bundle.py").unlink()
         result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "0", "0"])
@@ -429,6 +485,37 @@ class ModCommandTests(unittest.TestCase):
             output = [line for line in (result.stdout + result.stderr).splitlines() if line.strip()]
             self.assertIn("Run install first.", output)
             self.assertRegex(output[-1], r"^phase=initializing status=failed exit=1 ")
+
+    def test_an_older_launchers_server_connection_mod_is_refused_before_anything_runs(self):
+        # The game server connection MOD was removed: an older launcher's request for it is refused with what to do,
+        # before any lock, log or game file, so that launcher never records a MOD that is not there.
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_setup(directory, "mod-apply", "com.kurogame.gplay.punishing.grayraven.en", "1", "0",
+                                    "local", "http://127.0.0.1:8080")
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            output = [line for line in (result.stdout + result.stderr).splitlines() if line.strip()]
+            self.assertIn("The game server connection MOD was removed. Update the launcher, then apply the MODs again.", output)
+            self.assertRegex(output[-1], r"^phase=initializing status=failed exit=1 ")
+            self.assertNotIn("Run install first.", result.stdout + result.stderr)
+
+    def test_the_mod_list_reads_the_release_and_the_players_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / ".local/share/infinite-loop"
+            release = root / "releases/runtime.1"
+            (release / "server").mkdir(parents=True)
+            (release / "runtime").mkdir()
+            shutil.copy(ANDROID / "runtime/modctl.py", release / "runtime/modctl.py")
+            (root / "current").symlink_to(release)
+            for base, name in ((release / "Mods", "gm-menu"), (release / "Mods", "core"), (root / "Mods", "my-mod")):
+                (base / name).mkdir(parents=True)
+                (base / name / "mod.json").write_text('{"name": "%s", "core": %s}' % (name, "true" if name == "core" else "false"))
+            result = self.run_setup(home, "mod-list")
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual(["cradle-mod-list 1", "mod\tgm-menu\tbundled\tgm-menu\t", "mod\tmy-mod\town\tmy-mod\t"],
+                             result.stdout.splitlines())
+            # An older runtime does not know the command: the launcher reads its usage line as "update the server".
+            self.assertNotEqual(0, self.run_setup(home, "mod-list", "extra").returncode)
 
     def test_a_second_command_is_refused_while_one_runs(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1725,7 +1725,7 @@ esac
 
 # MOD commands may run alongside the server. Hold their release files in place while they use them.
 case ${1:-} in
-    install|mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply|client-log|shizuku-status|status|account-create)
+    install|mod-list|mod-probe|mod-install|mod-remove|mod-apply|cdn-audit|cdn-apply|client-log|shizuku-status|status|account-create)
         if command -v flock >/dev/null; then
             component_lock="$HOME/.cache/infinite-loop-components.lock"
             mkdir -p "${component_lock%/*}"
@@ -1891,44 +1891,45 @@ mod_finish() {
     exit "$code"
 }
 
+# The MOD folders a selection may name: the bundled ones of the installed release, then the player's own in Termux's Mods
+# folder (a bundled MOD of the same name is bound over the player's in the build). A MOD id is also a folder name and
+# travels in the launcher's Termux arguments, so it is one closed pattern without commas or a leading "_" or "." (see
+# apply_mods; the same in modctl.py MOD_ID and the launcher's ModCatalog).
+mod_folder() {
+    if [[ $active != "$termux_dir" && -d $active/Mods/$1 && -f $active/Mods/$1/mod.json ]]; then printf '%s\n' "$active/Mods/$1"
+    elif [[ -d $termux_dir/Mods/$1 && -f $termux_dir/Mods/$1/mod.json ]]; then printf '%s\n' "$termux_dir/Mods/$1"
+    else return 1; fi
+}
+
+# apply_mods <package> mods <id,id,...|->: the MODs chosen one by one ("-" restores the original game).
+# apply_mods <package> <gm:0|1> <lua:0|1>: an older launcher's two switches (Lua meant every MOD but the GM menu).
 apply_mods() {
-    local package=$1 gm=$2 lua=$3 gate_mode=${4:-off} gate_origin=${5:-} bundle detect_output gate_region= in_package=()
+    local package=$1 gm=0 lua=0 selected= selection=legacy mod_id bundle detect_output in_package=()
     local staging=${mod_staging:-/sdcard/Download/InfiniteLoop/mod-staging} source_kb build_code=0
-    gate_origin=${gate_origin%/}
-    case "$package" in
-        com.kurogame.haru.hero|com.kurogame.haru.kuro) gate_region=cn ;;
-        com.herogame.gplay.punishing.grayraven.tw|com.kurogame.punishing.grayraven.tw) gate_region=tw ;;
-        com.herogame.gplay.punishing.grayraven.kr|com.kurogame.punishing.grayraven.kr) gate_region=kr ;;
-        com.herogame.gplay.punishing.grayraven.jp|com.kurogame.punishing.grayraven.jp) gate_region=jp ;;
-        com.kurogame.gplay.punishing.grayraven.en|com.kurogame.punishing.grayraven.en) gate_region=en ;;
-    esac
     # Every argument is checked before anything changes: the game is not stopped for a request that cannot run.
     [[ $package =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || die 'Invalid game package name.'
-    [[ $gm =~ ^[01]$ && $lua =~ ^[01]$ && ( $gate_mode == off || $gate_mode == local || $gate_mode == remote ) ]] \
-        || die 'Invalid gate mode.'
-    if [[ $gate_mode != off ]]; then
-        [[ -n $gate_region ]] || die 'Unsupported client package.'
-        [[ $gate_mode == local && $gate_origin == http://127.0.0.1:8080 || $gate_mode == remote ]] || die 'Invalid gate mode.'
-        python3 - "$gate_origin" <<'GATE_URL_CHECK'
-import re
-import sys
-from urllib.parse import urlsplit
-from ipaddress import IPv6Address
-
-try:
-    target = sys.argv[1]
-    parsed = urlsplit(target)
-    assert parsed.scheme in ("http", "https") and parsed.netloc and not parsed.path
-    assert not parsed.query and not parsed.fragment and parsed.username is None
-    assert re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", target)
-    assert parsed.port is None or 1 <= parsed.port <= 65535
-    if ":" in parsed.hostname:
-        IPv6Address(parsed.hostname)
-except (AssertionError, ValueError):
-    raise SystemExit("Invalid gate address")
-GATE_URL_CHECK
+    if [[ ${2:-} == mods ]]; then
+        selection=chosen
+        [[ ${3:-} == - ]] || selected=${3:-}
+        if [[ -n $selected ]]; then
+            local ids=() id_list=,
+            [[ $selected =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(,[A-Za-z0-9][A-Za-z0-9._-]{0,63})*$ ]] || die 'Invalid MOD selection.'
+            IFS=, read -r -a ids <<< "$selected"
+            for mod_id in "${ids[@]}"; do
+                [[ $mod_id != core && $id_list != *,"$mod_id",* ]] || die 'Invalid MOD selection.'
+                id_list+=$mod_id,
+                # Deleted from the phone since the launcher read the MOD list: nothing is stopped or changed for it.
+                mod_folder "$mod_id" >/dev/null || die "A chosen MOD is no longer on the phone: $mod_id."
+                if [[ $mod_id == gm-menu ]]; then gm=1; else lua=1; fi
+            done
+        elif [[ ${3:-} != - ]]; then
+            die 'Invalid MOD selection.'
+        fi
+    else
+        gm=${2:-} lua=${3:-}
+        [[ $gm =~ ^[01]$ && $lua =~ ^[01]$ ]] || die 'Invalid MOD selection.'
     fi
-    if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then mod_preflight restore; else mod_preflight apply; fi
+    if [[ $gm == 0 && $lua == 0 ]]; then mod_preflight restore; else mod_preflight apply; fi
     # Scratch space for this run alone: what an interrupted run or an older game version left there is never built or installed.
     rm -rf -- "$staging/source" "$staging/bundles" || die 'Could not clear the MOD working folder.'
     mod_staging_cleared=1
@@ -1954,19 +1955,22 @@ GATE_URL_CHECK
     fi
     [[ $bundle =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die 'Could not identify the client Lua bundle.'
     (( ${#in_package[@]} == 0 )) || trace mod "Lua bundle $bundle is not in the game data folder: its original comes from the game app"
-    if [[ $gm == 0 && $lua == 0 && $gate_mode == off ]]; then
+    if [[ $gm == 0 && $lua == 0 ]]; then
         python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             remove --package "$package" --bundle "$bundle" "${in_package[@]}"
         return
     fi
     phase 'Staging original Lua bundle' running
-    local classic=0 classic_result
-    if [[ $lua == 1 && $package == com.herogame.gplay.punishing.grayraven.jp ]]; then
+    local classic=0 classic_result wants_classic=0
+    # The classic lobby is built only for the JP game whose files it was made for; otherwise it is left out of the build.
+    if [[ $selection == legacy && $lua == 1 || ,$selected, == *,classic-lobby,* ]]; then wants_classic=1; fi
+    if [[ $wants_classic == 1 && $package == com.herogame.gplay.punishing.grayraven.jp ]]; then
         if classic_result=$(CRADLE_CLIENT_SETUP="$active/setup.sh" python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             classic-lobby --package "$package") && python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("available") is True else 1)' <<< "$classic_result"; then
             classic=1
         fi
     fi
+    [[ $wants_classic == 0 || $classic == 1 ]] || trace mod "the classic lobby MOD is left out: it is not available for this game"
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         stage --package "$package" --bundle "$bundle" "${in_package[@]}"
     [[ -s $staging/source/$bundle ]] || die 'The original Lua bundle was not staged.'
@@ -1989,18 +1993,22 @@ GATE_URL_CHECK
         --bind "$active/builder:/mnt/mod-builder" \
         --bind "$termux_dir/Mods:/mnt/mods" "${managed[@]}" \
         --bind "$staging:/mnt/mod-staging" \
-        -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_BUNDLE="$bundle" ASCNET_GATE_REGION="$gate_region" ASCNET_GATE_MODE="$gate_mode" ASCNET_GATE_ORIGIN="$gate_origin" ASCNET_CLASSIC="$classic" /bin/bash -lc '
+        -- env INFINITE_LOOP_APP="$guest_app" ASCNET_MOD_GM="$gm" ASCNET_MOD_LUA="$lua" ASCNET_MOD_SELECTION="$selection" ASCNET_MOD_SELECT="$selected" ASCNET_MOD_BUNDLE="$bundle" ASCNET_CLASSIC="$classic" /bin/bash -lc '
             set -euo pipefail
             python=$INFINITE_LOOP_APP/.venv/bin/python
             [[ -x $python ]] || { echo "Start the server once before applying MODs." >&2; exit 1; }
             "$python" -c "import UnityPy, Crypto"
             options=()
-            [[ $ASCNET_GATE_MODE == off ]] || options+=(--gate-origin "$ASCNET_GATE_ORIGIN" --gate-region "$ASCNET_GATE_REGION")
             [[ $ASCNET_CLASSIC == 1 ]] || options+=(--exclude-classic-lobby)
+            if [[ $ASCNET_MOD_SELECTION == chosen ]]; then
+                options+=(--select "$ASCNET_MOD_SELECT")
+            else
+                options+=(--gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA")
+            fi
             "$python" /mnt/mod-builder/pgr_gm_bundle.py \
                 "/mnt/mod-staging/source/$ASCNET_MOD_BUNDLE" \
                 "/mnt/mod-staging/bundles/$ASCNET_MOD_BUNDLE" \
-                --mods /mnt/mods --gm "$ASCNET_MOD_GM" --lua "$ASCNET_MOD_LUA" "${options[@]}"
+                --mods /mnt/mods "${options[@]}"
         ' || build_code=$?
     if (( build_code != 0 )); then
         # A build that failed or was killed half-way leaves a partial bundle: it goes, and nothing is installed.
@@ -2009,7 +2017,7 @@ GATE_URL_CHECK
         die "Building the selected MODs failed ($exit_text)."
     fi
     [[ -s $staging/bundles/$bundle ]] || die 'Building the selected MODs produced no bundle.'
-    trace mod "built $bundle: $(stat -c %s -- "$staging/bundles/$bundle" 2>/dev/null || echo unknown) bytes (gm=$gm lua=$lua gate=$gate_mode classic=$classic)"
+    trace mod "built $bundle: $(stat -c %s -- "$staging/bundles/$bundle" 2>/dev/null || echo unknown) bytes (${selection} ${selected:-gm=$gm lua=$lua} classic=$classic)"
     phase 'Installing selected MODs' running
     local classic_install=()
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)
@@ -2246,6 +2254,14 @@ case ${1:-} in
         done
         exit "$failed"
         ;;
+    mod-list)
+        # The MODs the launcher offers one by one: bundled with this release, and the player's own in Termux's Mods folder.
+        # Read only: no MOD lock, no game file, no log of its own.
+        [[ $# == 1 ]] || die 'Usage: bash setup.sh mod-list'
+        list_args=(--own "$termux_dir/Mods")
+        [[ $active == "$termux_dir" ]] || list_args+=(--bundled "$active/Mods")
+        python3 "$active/runtime/modctl.py" mod-list "${list_args[@]}"
+        ;;
     mod-probe)
         [[ $# == 2 ]] || die 'Usage: bash setup.sh mod-probe <package>'
         mkdir -p /sdcard/Download/InfiniteLoop
@@ -2270,13 +2286,16 @@ case ${1:-} in
             "$action" --package "$2" "${bundle_args[@]}"
         ;;
     mod-apply)
-        [[ ( $# == 4 || $# == 6 ) && $3 =~ ^[01]$ && $4 =~ ^[01]$ && ( $# == 4 || $5 == local || $5 == remote ) ]] \
-            || die 'Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>'
+        # An older launcher also sent its game server connection MOD (local|remote <address>), which no longer exists:
+        # the relay serves the game. Refused before anything changes, so that launcher never records a MOD that is not there.
+        (( $# != 6 )) || die 'The game server connection MOD was removed. Update the launcher, then apply the MODs again.'
+        [[ $# == 4 && ( $3 == mods || $3 =~ ^[01]$ && $4 =~ ^[01]$ ) ]] \
+            || die 'Usage: bash setup.sh mod-apply <package> mods <id,id,...|->'
         trap mod_finish EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
         trap 'exit 129' HUP
-        apply_mods "$2" "$3" "$4" "${5:-off}" "${6:-}"
+        apply_mods "$2" "$3" "$4"
         ;;
     cdn-audit)
         [[ $# -ge 4 && $# -le 7 ]] || die 'Usage: setup.sh cdn-audit <package> <region> <version> [--missing-only | repair-plan [filename] [--close-game]]'
@@ -2327,5 +2346,5 @@ case ${1:-} in
             echo unknown
         fi
         ;;
-    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-apply <package> <gm:0|1> <lua:0|1>|mod-alive|shizuku-status}' ;;
+    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-list|mod-apply <package> mods <id,id,...|->|mod-alive|shizuku-status}' ;;
 esac

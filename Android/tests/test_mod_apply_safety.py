@@ -413,6 +413,35 @@ system_bind=()
         self.assertIn('options+=(--select "$ASCNET_MOD_SELECT")', calls)
         self.assertIn("installed built", calls)
 
+    def test_an_update_the_launcher_starts_by_itself_never_closes_the_game(self):
+        # After a server update the launcher re-applies the MODs on its own ("keep-game"): the stop step only checks that
+        # the game is closed (modctl stop --keep-running refuses while it runs), it never closes it.
+        self.mods(self.release / "Mods", "core", "gm-menu")
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "mods", "gm-menu", "keep-game"],
+                                       before=self.RECORDING_PROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        stop = next(line for line in calls.splitlines() if " stop " in line)
+        self.assertTrue(stop.endswith("stop --package com.kurogame.gplay.punishing.grayraven.en --keep-running"), stop)
+        self.assertIn("installed built", calls)
+        # A tap on Apply still closes the game first, as before.
+        self.trace.unlink()
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "mods", "gm-menu"], before=self.RECORDING_PROOT)
+        self.assertEqual(0, result.returncode, result.stderr)
+        stop = next(line for line in calls.splitlines() if " stop " in line)
+        self.assertNotIn("--keep-running", stop)
+
+    def test_a_running_game_stops_the_launchers_own_update_before_any_file_changes(self):
+        self.mods(self.release / "Mods", "core", "gm-menu")
+        refusing = ('python3() { if [[ $1 == - || $1 == -c ]]; then command python3 "$@"; return; fi\n'
+                    '    printf "modctl %s\\n" "$*" >> "$TRACE"\n'
+                    '    case " $* " in *" stop "*"--keep-running"*) echo "Close PGR before changing MODs." >&2; return 1 ;; esac; }\n')
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "mods", "gm-menu", "keep-game"],
+                                       before=refusing)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Close PGR before changing MODs.", result.stderr)
+        self.assertEqual(1, len(calls.splitlines()), calls)
+        self.assertFalse((self.staging / "bundles/e6b53fac297abd1a.uab").exists())
+
     def test_an_older_launchers_two_switches_still_build(self):
         result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "1", "1"], before=self.RECORDING_PROOT)
         self.assertEqual(0, result.returncode, result.stderr)
@@ -510,10 +539,17 @@ class ModCommandTests(unittest.TestCase):
             for base, name in ((release / "Mods", "gm-menu"), (release / "Mods", "core"), (root / "Mods", "my-mod")):
                 (base / name).mkdir(parents=True)
                 (base / name / "mod.json").write_text('{"name": "%s", "core": %s}' % (name, "true" if name == "core" else "false"))
+            (release / "builder").mkdir()
+            for name in ("pgr_gm_bundle.py", "pgr_bundles.py"):
+                (release / "builder" / name).write_text("# builder\n")
             result = self.run_setup(home, "mod-list")
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            lines = result.stdout.splitlines()
             self.assertEqual(["cradle-mod-list 1", "mod\tgm-menu\tbundled\tgm-menu\t", "mod\tmy-mod\town\tmy-mod\t"],
-                             result.stdout.splitlines())
+                             [line for line in lines if not line.startswith("fp")])
+            # What each MOD, the core and the installed builder hold, so the launcher sees MODs older than these files.
+            self.assertEqual(["fp\tgm-menu", "fp\tmy-mod", "fp-core", "fp-builder"],
+                             [line.rsplit("\t", 1)[0] for line in lines if line.startswith("fp")])
             # An older runtime does not know the command: the launcher reads its usage line as "update the server".
             self.assertNotEqual(0, self.run_setup(home, "mod-list", "extra").returncode)
 

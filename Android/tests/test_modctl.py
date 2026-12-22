@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,9 +72,52 @@ class ModControlTests(unittest.TestCase):
                 "mod\tmy-mod\town\tMy MOD\tLine one line two",
                 "skip\tbad name\tname",
                 "skip\tbroken\tmod.json",
-            ], listing[1:])
+            ], [line for line in listing[1:] if not line.startswith("fp")])
+            # Content fingerprints follow the MODs (the bundled gm-menu wins over the player's copy, as in the build).
+            fingerprints = dict(line.split("\t")[-2:] for line in listing if line.startswith("fp"))
+            self.assertEqual({"gm-menu", "my-mod", "fp-core"}, set(fingerprints))
+            self.assertEqual(modctl.folder_fingerprint(bundled / "gm-menu"), fingerprints["gm-menu"])
+            self.assertEqual(modctl.folder_fingerprint(bundled / "core"), fingerprints["fp-core"])
             # Nothing installed yet: an empty list, not a failure.
             self.assertEqual("cradle-mod-list 1\n", modctl.mod_list(None, root / "missing"))
+
+    def test_a_mod_fingerprint_follows_every_file_it_holds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mod = root / "Mods/my-mod"
+            (mod / "Lua").mkdir(parents=True)
+            (mod / "mod.json").write_text('{"name": "Mine"}')
+            (mod / "Lua/main.lua").write_text("return 1\n")
+            first = modctl.folder_fingerprint(mod)
+            self.assertRegex(first, r"^[0-9a-f]{24}$")
+            self.assertEqual(first, modctl.folder_fingerprint(mod))
+            # The same content elsewhere has the same fingerprint: nothing about where it lies or when it was written.
+            shutil.copytree(mod, root / "copy")
+            self.assertEqual(first, modctl.folder_fingerprint(root / "copy"))
+            (mod / "Lua/main.lua").write_text("return 2\n")
+            changed = modctl.folder_fingerprint(mod)
+            self.assertNotEqual(first, changed)
+            (mod / "Lua/extra.lua").write_text("")
+            self.assertNotEqual(changed, modctl.folder_fingerprint(mod))
+            (mod / "Lua/extra.lua").unlink()
+            (mod / "Lua/main.lua").rename(mod / "Lua/renamed.lua")
+            self.assertNotEqual(changed, modctl.folder_fingerprint(mod))
+
+    def test_the_builder_fingerprint_covers_the_scripts_that_shape_a_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            builder = Path(directory)
+            self.assertIsNone(modctl.builder_fingerprint(builder))
+            for name in modctl.BUILDER_FILES:
+                (builder / name).write_text(f"# {name}\n")
+            (builder / "pgr_prerelease.py").write_text("# not part of a MOD build\n")
+            first = modctl.builder_fingerprint(builder)
+            self.assertRegex(first, r"^[0-9a-f]{24}$")
+            (builder / "pgr_prerelease.py").write_text("# changed\n")
+            self.assertEqual(first, modctl.builder_fingerprint(builder))
+            (builder / "pgr_bundles.py").write_text("# changed\n")
+            self.assertNotEqual(first, modctl.builder_fingerprint(builder))
+            listing = modctl.mod_list(None, None, builder).splitlines()
+            self.assertEqual(["cradle-mod-list 1", "fp-builder\t" + modctl.builder_fingerprint(builder)], listing)
 
     def test_every_layer_accepts_the_same_mod_ids(self):
         # A MOD id goes from this list through the launcher (ModCatalog), setup.sh and the builder: one pattern for all.

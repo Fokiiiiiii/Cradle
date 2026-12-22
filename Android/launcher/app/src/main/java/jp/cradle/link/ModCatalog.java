@@ -46,14 +46,31 @@ final class ModCatalog {
         }
     }
 
+    /** A content fingerprint as modctl.py prints it (folder_fingerprint, builder_fingerprint). */
+    private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-f]{16,64}");
+
     /** In the order the MOD screen shows them. */
     final List<Entry> entries;
     /** Folders the runtime could not offer, with why ("name" or "mod.json"), for the log. */
     final Map<String, String> skipped;
+    /** What each listed MOD's folder holds now ("fp" lines); a MOD without one is unknown (an older runtime). */
+    private final Map<String, String> fingerprints;
+    /** The always-built core folder and the builder scripts ("fp-core", "fp-builder"); null when not printed. */
+    final String coreFingerprint;
+    final String builderFingerprint;
 
-    private ModCatalog(List<Entry> entries, Map<String, String> skipped) {
+    private ModCatalog(List<Entry> entries, Map<String, String> skipped, Map<String, String> fingerprints, String core,
+                       String builder) {
         this.entries = Collections.unmodifiableList(entries);
         this.skipped = Collections.unmodifiableMap(skipped);
+        this.fingerprints = Collections.unmodifiableMap(fingerprints);
+        this.coreFingerprint = core;
+        this.builderFingerprint = builder;
+    }
+
+    /** What the MOD's files hold now, or null when the runtime did not say (or the MOD is not listed). */
+    String fingerprint(String id) {
+        return find(id) == null ? null : fingerprints.get(id);
     }
 
     /** What the runtime printed, or null when it is not a MOD list (an older runtime, a failure, a cut-off answer). */
@@ -62,6 +79,9 @@ final class ModCatalog {
         boolean header = false;
         Map<String, Entry> found = new LinkedHashMap<>();
         Map<String, String> skipped = new LinkedHashMap<>();
+        Map<String, String> fingerprints = new LinkedHashMap<>();
+        String core = null;
+        String builder = null;
         for (String line : output.split("\n")) {
             line = line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
             if (!header) {
@@ -75,6 +95,13 @@ final class ModCatalog {
                 found.put(fields[1], new Entry(fields[1], fields[2].equals("bundled"), name, fields[4].trim()));
             } else if (fields.length == 3 && fields[0].equals("skip")) {
                 skipped.put(fields[1], fields[2]);
+            } else if (fields.length == 3 && fields[0].equals("fp") && ID.matcher(fields[1]).matches()
+                    && FINGERPRINT.matcher(fields[2]).matches()) {
+                fingerprints.put(fields[1], fields[2]);
+            } else if (fields.length == 2 && fields[0].equals("fp-core") && FINGERPRINT.matcher(fields[1]).matches()) {
+                core = fields[1];
+            } else if (fields.length == 2 && fields[0].equals("fp-builder") && FINGERPRINT.matcher(fields[1]).matches()) {
+                builder = fields[1];
             }
         }
         if (!header) return null;
@@ -90,7 +117,7 @@ final class ModCatalog {
             int byName = a.name.toLowerCase(Locale.ROOT).compareTo(b.name.toLowerCase(Locale.ROOT));
             return byName != 0 ? byName : a.id.compareTo(b.id);
         });
-        return new ModCatalog(entries, skipped);
+        return new ModCatalog(entries, skipped, fingerprints, core, builder);
     }
 
     private static int rank(String id) {
@@ -141,6 +168,10 @@ final class ModCatalog {
         for (Entry entry : entries) text.append(text.length() == 0 ? "" : ", ").append(entry.id).append(entry.bundled ? "" : "*");
         if (text.length() == 0) text.append("none");
         if (!skipped.isEmpty()) text.append("; skipped ").append(skipped);
+        if (!fingerprints.isEmpty() || coreFingerprint != null || builderFingerprint != null) {
+            text.append("; content of ").append(fingerprints.size()).append(" MOD").append(fingerprints.size() == 1 ? "" : "s")
+                .append(coreFingerprint == null ? "" : " + core").append(builderFingerprint == null ? "" : " + builder");
+        }
         return text.toString();
     }
 }

@@ -18,6 +18,10 @@
     <string name="restoring">復元中…</string>
     <string name="applied_restart">適用しました · ゲームを再起動してください</string>
     <string name="mods_not_applied">まだ適用されていません</string>
+    <string name="mods_update">MODを更新</string>
+    <string name="mods_outdated">更新があります</string>
+    <string name="mods_updating">MODを更新中…</string>
+    <string name="mods_updated">MODを更新しました</string>
     <string name="mod_turn_one_on">下のMODを1つ以上オンにしてから「MODを適用」をタップしてください。</string>
     <string name="mod_wait_server_update">サーバーを更新中です。終わるとMODを適用できます。</string>
     <string name="mod_wait_uninstall">ファイルを削除中です。終わるとMODを適用できます。</string>

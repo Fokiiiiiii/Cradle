@@ -18,6 +18,10 @@
     <string name="restoring">還原中…</string>
     <string name="applied_restart">已套用 · 請重新啟動遊戲</string>
     <string name="mods_not_applied">尚未套用</string>
+    <string name="mods_update">更新模組</string>
+    <string name="mods_outdated">有更新</string>
+    <string name="mods_updating">正在更新模組…</string>
+    <string name="mods_updated">模組已更新</string>
     <string name="mod_turn_one_on">請先在下方開啟至少一個模組，再點按「套用模組」。</string>
     <string name="mod_wait_server_update">正在更新伺服器。完成後即可套用模組。</string>
     <string name="mod_wait_uninstall">正在刪除檔案。完成後即可套用模組。</string>

@@ -456,6 +456,13 @@ public final class MainActivity extends Activity {
     private long modListOperation;
     private long modListAskedAt;
     private boolean modBusy;
+    /** The running MOD command is the MOD update the launcher started by itself after a server update (ModRefresh). */
+    private boolean modAuto;
+    /** A PLAY that ended in a server update waits for the MOD update before the game opens (ModRefresh.playAfter). */
+    private boolean playAfterMods;
+    private long playAfterModsAt;
+    /** Shizuku was asked about for the MOD update a server update left due (ModRefresh.State.shizukuAsked). */
+    private boolean modRefreshShizukuAsked;
     /** Whether Shizuku's service answers rish: null until checked. */
     private Boolean shizukuRunning;
     private boolean shizukuUnauthorized;
@@ -708,7 +715,10 @@ public final class MainActivity extends Activity {
             playSawStart = savedInstanceState.getBoolean("playSawStart");
             modBusy = savedInstanceState.getBoolean("modBusy");
             modRestoring = savedInstanceState.getBoolean("modRestoring");
-            if (modBusy) modLabelRes = modRestoring ? R.string.restoring : R.string.building;
+            modAuto = modBusy && savedInstanceState.getBoolean("modAuto");
+            if (modBusy) modLabelRes = modRestoring ? R.string.restoring : modAuto ? R.string.mods_updating : R.string.building;
+            playAfterMods = savedInstanceState.getBoolean("playAfterMods");
+            playAfterModsAt = savedInstanceState.getLong("playAfterModsAt");
             if (savedInstanceState.getBoolean("pendingMod")) {
                 ArrayList<String> pendingIds = savedInstanceState.getStringArrayList("pendingModIds");
                 if (pendingIds != null) pendingModSelection = new ModSelection(pendingIds);
@@ -1033,7 +1043,7 @@ public final class MainActivity extends Activity {
         return new ScreenRefresh.Signature()
             .add(screen).add(backStack.size()).add(fullScreenWizard).add(wizardStep).add(wizardBase).add(headlineRes())
             .add(updatePhase).add(updateStage).add(updateDetail).add(updateStepLabel)
-            .add(playStep).add(startDeadline != 0).add(stopping).add(lastTimedOut).add(playAfterRestart)
+            .add(playStep).add(startDeadline != 0).add(stopping).add(lastTimedOut).add(playAfterRestart).add(playAfterMods).add(modAuto)
             .add(onlineServices).add(serviceUp).add(runningSince == 0 ? -1 : (now - runningSince) / 60_000)
             .add(errorText).add(System.identityHashCode(errorText)).add(errorText != null && errorText == errorFixText)
             .add(errorFix).add(lastErrorCode).add(dependencyManualUrl).add(notice)
@@ -1196,6 +1206,8 @@ public final class MainActivity extends Activity {
         int detailColor = pal.sub;
         if (updatePhase == Phase.INSTALLING) detail = updateDetail;
         else if (updatePhase != Phase.IDLE) detail = getString(R.string.checking_server);
+        // The server update's last step: the MODs that are on are built again from its new files.
+        else if (modBusy && modAuto) detail = getString(R.string.mods_updating);
         else if (errorText != null) {
             detail = errorText;
             detailColor = pal.bad;
@@ -1599,9 +1611,11 @@ public final class MainActivity extends Activity {
         ModSelection.Applied applied = appliedMods();
         List<String> enabled = new ArrayList<>();
         for (String id : applied.mods) enabled.add(modName(id));
-        String modSummary = modBusy ? getString(modRestoring ? R.string.restoring : R.string.building)
-            : applied.notApplied ? getString(R.string.mods_not_applied) : enabled.isEmpty() ? null : String.join(" · ", enabled);
-        content.addView(settingShortcut(HomeSetting.MODS, modSummary, toneText(SummaryTone.mods(modBusy, applied.notApplied))));
+        boolean modsOlder = !modBusy && modsOutdated(applied);
+        String modSummary = modBusy ? getString(modRestoring ? R.string.restoring : modAuto ? R.string.mods_updating : R.string.building)
+            : applied.notApplied ? getString(R.string.mods_not_applied) : modsOlder ? getString(R.string.mods_outdated)
+            : enabled.isEmpty() ? null : String.join(" · ", enabled);
+        content.addView(settingShortcut(HomeSetting.MODS, modSummary, toneText(SummaryTone.mods(modBusy, applied.notApplied || modsOlder))));
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.settings_connection_group)));
@@ -1644,6 +1658,7 @@ public final class MainActivity extends Activity {
         if (InstallResultReceiver.pending(this)) return getString(R.string.progress_install);
         if (updatePhase == Phase.INSTALLING) return updateDetail;
         if (runtimeMetadataChecking || updatePhase != Phase.IDLE) return getString(R.string.checking_server);
+        if (modBusy && modAuto) return getString(R.string.mods_updating);
         if (updateChecking) return getString(R.string.progress_check);
         if (availableTag != null) return getString(R.string.update_available, UpdateChecker.versionOfTag(availableTag), currentVersion());
         if (runtimeOutdated()) return getString(R.string.update_server);
@@ -1680,6 +1695,29 @@ public final class MainActivity extends Activity {
         }
         if (appUpdating) content.addView(thinBar("app", appFraction));
         if (runtimeOutdated() && updatePhase == Phase.IDLE) content.addView(serverUpdateRow());
+        // MODs in the game older than the server's MOD files, not updated by themselves (the game ran, Shizuku was off...).
+        if (!modBusy && updatePhase == Phase.IDLE && modsOutdated(appliedMods())) {
+            Button action = w.small(getString(R.string.update_action), this::updateModsByUser);
+            action.setEnabled(modWait() == ModFlow.Wait.NONE && playStep == 0 && !playAfterMods);
+            content.addView(w.row(getString(R.string.mods_update), getString(R.string.mods_outdated), toneText(StatusTone.ATTENTION),
+                action, null));
+        }
+    }
+
+    /** "Update MODs" from home: the MODs that are on, applied again (as Apply on the MOD screen, which asks what it needs). */
+    private void updateModsByUser() {
+        List<String> on = modsOn(clientPackage(selectedRegion()));
+        LauncherLog.event("mod", "Update MODs tapped on " + screen + ": " + (on == null ? "MOD list not read" : on));
+        if (on == null || on.isEmpty()) {
+            go(Screen.MOD);
+            return;
+        }
+        // Shizuku not ready: the MOD screen's one button is that step.
+        if (!Boolean.TRUE.equals(shizukuRunning)) {
+            go(Screen.MOD);
+            return;
+        }
+        runTermuxMods(new ModSelection(on));
     }
 
     /** The server update as a row: what it updates to, the published revision, and its own small button. */
@@ -1747,6 +1785,7 @@ public final class MainActivity extends Activity {
             updatesProgress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             lines.addView(updatesProgress, w.params(Widgets.MATCH, w.dp(6), 12, 0));
         }
+        if (updatePhase == Phase.IDLE && modBusy && modAuto) w.statusDetail(lines, getString(R.string.mods_updating), pal.sub);
         long lastSuccess = getSharedPreferences("app-update", MODE_PRIVATE).getLong("lastSuccess", 0);
         if (lastSuccess > 0) w.statusDetail(lines, getString(R.string.update_last_success,
             java.text.DateFormat.getDateTimeInstance().format(new Date(lastSuccess))), pal.sub);
@@ -3451,6 +3490,8 @@ public final class MainActivity extends Activity {
         // The MODs switched on, in screen order; null while the MOD list has not been read yet.
         List<String> selectedNow = modsOn(modGame);
         ModSelection.Applied appliedNow = appliedMods();
+        // The MOD files are newer than what was built into the game: the card says so and the button reads "Update MODs".
+        boolean outdatedNow = !modBusy && selectedNow != null && modsOutdated(appliedNow);
         // The list is read whenever the screen asks for it (opened, back from Termux, after a MOD change) and can be read.
         if (termuxReady && modListState == ModListState.IDLE) ui.post(this::readModList);
 
@@ -3560,8 +3601,8 @@ public final class MainActivity extends Activity {
                 primaryAction = () -> { };
                 if (waitLine == 0) waitLine = R.string.mod_turn_one_on;
             } else {
-                modStep = "apply (" + (wait == ModFlow.Wait.NONE ? "ready" : "waiting for " + wait) + ")";
-                primaryLabel = getString(modLabelRes);
+                modStep = (outdatedNow ? "update" : "apply") + " (" + (wait == ModFlow.Wait.NONE ? "ready" : "waiting for " + wait) + ")";
+                primaryLabel = getString(outdatedNow ? R.string.mods_update : modLabelRes);
                 // What is on when the button is pressed: a switch may have changed since this screen was built.
                 primaryAction = () -> {
                     List<String> chosen = modsOn(modGame);
@@ -3574,7 +3615,7 @@ public final class MainActivity extends Activity {
         // A list that could not be read is not "reading": the card then says nothing is applied yet, under the error.
         List<String> viewSelected = selectedNow != null || modListState != ModListState.FAILED ? selectedNow : new ArrayList<>();
         ModView view = ModView.of(modBusy, modRestoring, need, errorText != null, viewSelected,
-            selectedNow == null && modListState == ModListState.FAILED ? null : appliedNow);
+            selectedNow == null && modListState == ModListState.FAILED ? null : appliedNow, outdatedNow);
         LogDetail.changed("mod", "mod-step", modStep + "|" + primaryEnabled + "|" + view.status, "MOD screen step: " + modStep
             + (primaryEnabled ? "" : " (button disabled)") + ", card " + view.status + "; Shizuku " + shizukuState + " (checked "
             + (shizukuCheckedAt == 0 ? "never" : (SystemClock.elapsedRealtime() - shizukuCheckedAt) / 1000 + " s ago") + ")");
@@ -3646,6 +3687,7 @@ public final class MainActivity extends Activity {
                 title = getString(R.string.mod_status_applied, String.join(" · ", on));
                 break;
             }
+            case OUTDATED: title = getString(R.string.mods_outdated); break;
             default: title = getString(R.string.mod_status_none);
         }
         TextView status = w.addStatusLine(card, toneColor(view.tone), title, toneTitle(view.tone), 18);
@@ -3853,6 +3895,7 @@ public final class MainActivity extends Activity {
         // Said on the MOD screen only: elsewhere nothing waits for the list, and opening that screen reads it again.
         if (screen == Screen.MOD && (modCatalog() == null || older)) reportError("MOD_LIST", detail);
         else if (screen == Screen.MOD) render();
+        maybeRefreshMods();
     }
 
     /** What the launcher's own records say is applied to the selected game, against the MOD switches. */
@@ -4541,7 +4584,7 @@ public final class MainActivity extends Activity {
     private HomeAction homeAction() {
         HomeAction.State state = new HomeAction.State();
         state.playing = playStep != 0;
-        state.playAfterRestart = playAfterRestart && startDeadline != 0;
+        state.playAfterRestart = playAfterRestart && startDeadline != 0 || playAfterMods;
         state.updating = updatePhase != Phase.IDLE;
         state.starting = startDeadline != 0;
         state.stopping = stopping;
@@ -4559,13 +4602,16 @@ public final class MainActivity extends Activity {
         HomeAction home = homeAction();
         switch (home.action) {
             case CANCEL_PLAY:
-                if (playStep == 0 && playAfterRestart) {
-                    // The restart itself goes on; only the game it would have opened is called off.
+                if (playStep == 0 && (playAfterRestart || playAfterMods)) {
+                    // The restart (or the MOD update) itself goes on; only the game it would have opened is called off.
+                    LauncherLog.event("play", "Play after " + (playAfterMods ? "the MOD update" : "restart") + " cancelled by the user"
+                        + busyFlags());
                     playAfterRestart = false;
-                    LauncherLog.event("play", "Play after restart cancelled by the user" + busyFlags());
+                    playAfterMods = false;
                     render();
                 } else {
                     playAfterRestart = false;
+                    playAfterMods = false;
                     togglePlay();
                 }
                 break;
@@ -4796,6 +4842,9 @@ public final class MainActivity extends Activity {
         } finally {
             periodicRefresh = false;
         }
+        // A server update that PLAY asked for may have left a MOD update due: the game opens once the MODs are in place.
+        if (playNow && playStep == 0 && holdPlayForMods()) playNow = false;
+        maybeRefreshMods();
         if (preloadWaitingForProbe) startPreparedPreloadPlay();
         else if ((playAsked || playNow) && playStep == 0) beginPlay();
         else advancePlay();
@@ -5062,7 +5111,8 @@ public final class MainActivity extends Activity {
                 && (modState == BusyDeadline.State.WAITING || modState == BusyDeadline.State.EXPIRED)) {
             modBusy = true;
             modRestoring = deadlines.getBoolean(BUSY_MOD + ".restoring", false);
-            modLabelRes = modRestoring ? R.string.restoring : R.string.building;
+            modAuto = deadlines.getBoolean(BUSY_MOD + ".auto", false);
+            modLabelRes = modRestoring ? R.string.restoring : modAuto ? R.string.mods_updating : R.string.building;
             LauncherLog.event("mod", "MOD " + (modRestoring ? "restore" : "apply") + " still awaited from an earlier screen: "
                 + (modState == BusyDeadline.State.EXPIRED ? "overdue" : seconds(mod - now) + " left"));
         }
@@ -5132,6 +5182,8 @@ public final class MainActivity extends Activity {
         LauncherLog.event("timer", "MOD " + (restoring ? "restore" : "apply") + " got no answer from Termux before its deadline; "
             + "the button is free again (the MOD state stays pending)");
         modBusy = false;
+        modAuto = false;
+        dropPlayAfterMods("the MOD command got no answer");
         clearBusyDeadline(BUSY_MOD);
         TermuxResultReceiver.clear(this, MOD_RESULT_ACTION);
         TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
@@ -5266,6 +5318,8 @@ public final class MainActivity extends Activity {
         LauncherLog.event("mod", "MOD " + (restoring ? "restore" : "apply") + " was interrupted: Termux says the run is over ("
             + why + ") and no answer came; the button offers to try again (the MOD state stays pending; a late answer still counts)");
         modBusy = false;
+        modAuto = false;
+        dropPlayAfterMods("the MOD command was interrupted");
         clearBusyDeadline(BUSY_MOD);
         TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
         ui.removeCallbacks(modLivenessCheck);
@@ -6656,8 +6710,16 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(updateProgressPoll);
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         if (success) {
+            // Counted, so that MODs applied before it without a content record are updated once (ModRefresh.outdated).
             setup.edit().putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime()).putBoolean("runtimeInstalled", true)
-                .putString("runtimeVersion", currentVersion()).putString("serverRevision", installedRevision).remove("serverDataDeleted").apply();
+                .putString("runtimeVersion", currentVersion()).putString("serverRevision", installedRevision).remove("serverDataDeleted")
+                .putInt(RUNTIME_UPDATES, setup.getInt(RUNTIME_UPDATES, 0) + 1).apply();
+            // The new server brings its own MODs, core and builder: the MODs in the game are updated once it is up. A list
+            // asked for before the update ended may describe the old files: its answer is dropped and the list read again.
+            modRefreshShizukuAsked = false;
+            modListState = ModListState.IDLE;
+            modListOperation = 0;
+            setModRefreshDue(true, "the server was updated");
             termuxStatusReady = runtimeStatusInstalled = true;
             setupFailed = false;
             setupFinished = wasWizard;
@@ -6686,37 +6748,54 @@ public final class MainActivity extends Activity {
             playAfterRestartAt = SystemClock.elapsedRealtime();
             render();
         }
+        // The new MOD list is read now, while the server starts; the MOD update itself waits for the start to end.
+        if (success) maybeRefreshMods();
     }
 
     private void runTermuxMods(ModSelection selection) {
-        if (modBusy) return;
+        runTermuxMods(selection, false);
+    }
+
+    /**
+     * Applies or restores MODs. {@code auto}: the MOD update the launcher starts by itself after a server update
+     * (ModRefresh): it asks nothing, never closes the game (setup.sh "keep-game") and reports nothing on screen when it
+     * cannot start; the MOD screen and home then offer "Update MODs". True when the command reached Termux.
+     */
+    private boolean runTermuxMods(ModSelection selection, boolean auto) {
+        if (modBusy) return false;
         boolean restoring = selection.restoring();
         // The button is disabled meanwhile; this also stops a tap that came in before it re-rendered, and a permission
         // answer that arrives while another job started.
         ModFlow.Wait wait = modWait();
         if (wait != ModFlow.Wait.NONE) {
-            LauncherLog.event("mod", "MOD " + (restoring ? "restore" : "apply") + " not started: waiting for " + wait + busyFlags());
+            LauncherLog.event("mod", "MOD " + (auto ? "update" : restoring ? "restore" : "apply") + " not started: waiting for " + wait
+                + busyFlags());
             render();
-            return;
+            return false;
         }
         RegionProfile region = selectedRegion();
         String gamePackage = clientPackage(region);
         if (!installed(gamePackage)) {
-            reportError("MOD_CLIENT", region.name + " client not installed");
-            return;
+            modNotSent(auto, "MOD_CLIENT", region.name + " client not installed");
+            return false;
         }
-        if (!termuxReadyForCommand()) return;
+        if (auto ? packageDisabled(TERMUX_PACKAGE) || !installed(TERMUX_PACKAGE) : !termuxReadyForCommand()) return false;
         if (checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            if (auto) return false;
             pendingModSelection = selection;
             requestPermissions(new String[] {TERMUX_RUN_PERMISSION}, TERMUX_MOD_PERMISSION_REQUEST);
-            return;
+            return false;
         }
-        // Applying or restoring MODs stops the game (setup.sh: modctl stop).
-        if (askBeforeClosingGame(GameGuard.Action.MODS, () -> runTermuxMods(selection))) return;
+        // Applying or restoring MODs stops the game (setup.sh: modctl stop); the launcher's own update never does.
+        if (auto && GameProxyVpnService.isConnected()) {
+            LauncherLog.event("mod", "MOD update not started: the game is connected");
+            return false;
+        }
+        if (!auto && askBeforeClosingGame(GameGuard.Action.MODS, () -> runTermuxMods(selection))) return false;
         Intent command = new Intent("com.termux.RUN_COMMAND");
         command.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService");
         command.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
-        command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", selection.setupArguments(SETUP_PATH, gamePackage));
+        command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", selection.setupArguments(SETUP_PATH, gamePackage, auto));
         command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
         command.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Infinite Loop MODs");
         command.putExtra("com.termux.RUN_COMMAND_COMMAND_DESCRIPTION", "Builds and applies the selected client MODs.");
@@ -6732,12 +6811,17 @@ public final class MainActivity extends Activity {
                 .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring)
                 .putExtra("modCommandMods", selection.legacyModsState()).putExtra("modCommandModIds", selection.modsState())
                 // Put back when the command fails before it touched the game's files (ModFlow.failedBeforeChange).
-                .putExtra("modPreviousGate", previousState);
+                .putExtra("modPreviousGate", previousState).putExtra("modAuto", auto)
+                // What the build is made of (ModRefresh.fingerprint), from a list read since the last change only: an older
+                // list may name files that were replaced since. None recorded is "unknown", never "outdated" by itself.
+                .putExtra("modCommandFingerprint", modListState == ModListState.READ
+                    ? ModRefresh.fingerprint(modCatalog(), selection.mods) : null)
+                .putExtra("modCommandUpdates", getSharedPreferences("setup", MODE_PRIVATE).getInt(RUNTIME_UPDATES, 0));
             // The install it is pending for: a game installed again since has its original files (ModFlow.effectiveState).
             if (!modState.edit().putString(gamePackage, ModSelection.PENDING)
                     .putLong(gamePackage + ".pendingInstalled", info.firstInstallTime).commit()) {
-                reportError("MOD_STALE", "Could not save the pending MOD state");
-                return;
+                modNotSent(auto, "MOD_STALE", "Could not save the pending MOD state");
+                return false;
             }
             markedPending = true;
             command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
@@ -6745,12 +6829,13 @@ public final class MainActivity extends Activity {
             if (startForegroundService(command) == null) {
                 logDispatch("jp.cradle.link.MOD_RESULT", modArguments, false, "startForegroundService returned null");
                 restoreModState(gamePackage, previousState, "MOD command not sent");
-                reportError("TERMUX_SERVICE", "Termux service not found");
-                return;
+                modNotSent(auto, "TERMUX_SERVICE", "Termux service not found");
+                return false;
             }
             logDispatch("jp.cradle.link.MOD_RESULT", modArguments, true, null);
             // What the command was sent for, so an exported log shows which game, build and helpers a failure met.
-            LauncherLog.event("mod", "MOD " + (restoring ? "restore" : "apply") + " sent for " + gamePackage + " (region " + region.name
+            LauncherLog.event("mod", "MOD " + (auto ? "update (after a server update)" : restoring ? "restore" : "apply") + " sent for "
+                + gamePackage + " (region " + region.name
                 + ", version " + info.versionName + " / code " + info.getLongVersionCode() + ", installed at " + info.firstInstallTime
                 + ", updated at " + info.lastUpdateTime + "); Shizuku " + ShizukuState.of(true, shizukuChecking, shizukuRunning,
                     shizukuUnauthorized) + " checked " + (SystemClock.elapsedRealtime() - shizukuCheckedAt) / 1000 + " s ago; Termux "
@@ -6759,28 +6844,181 @@ public final class MainActivity extends Activity {
                     : ModSelection.leftoverConnection(previousState) ? "applied, with an older server connection MOD" : "applied"));
             modBusy = true;
             modRestoring = restoring;
+            modAuto = auto;
             // A new command starts its checks afresh: what an earlier one counted, or asked, is not about it.
             getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putBoolean(BUSY_MOD + ".restoring", restoring)
-                .remove(BUSY_MOD + BUSY_LIVENESS).apply();
+                .putBoolean(BUSY_MOD + ".auto", auto).remove(BUSY_MOD + BUSY_LIVENESS).apply();
             TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
             armBusyDeadline(BUSY_MOD, BusyDeadline.MOD_MS);
-            errorText = null;
-            modLabelRes = restoring ? R.string.restoring : R.string.building;
-            record("Client MOD command requested");
+            // The launcher's own update leaves whatever the screen says alone; its progress shows as its own line.
+            if (!auto) errorText = null;
+            modLabelRes = restoring ? R.string.restoring : auto ? R.string.mods_updating : R.string.building;
+            record(auto ? "Client MOD update requested" : "Client MOD command requested");
             render();
+            return true;
         } catch (SecurityException exception) {
             logThrowable("termux", "MOD command not sent", exception);
             if (markedPending) restoreModState(gamePackage, previousState, "MOD command not sent");
-            reportError("TERMUX_PERMISSION", ErrorHints.describe(exception));
+            modNotSent(auto, "TERMUX_PERMISSION", ErrorHints.describe(exception));
         } catch (IllegalStateException exception) {
             logThrowable("termux", "MOD command not sent", exception);
             if (markedPending) restoreModState(gamePackage, previousState, "MOD command not sent");
-            reportError("TERMUX_START_BLOCKED", ErrorHints.describe(exception));
+            modNotSent(auto, "TERMUX_START_BLOCKED", ErrorHints.describe(exception));
         } catch (PackageManager.NameNotFoundException exception) {
             logThrowable("termux", "MOD command not sent", exception);
             if (markedPending) restoreModState(gamePackage, previousState, "MOD command not sent");
-            reportError("MOD_CLIENT", exception.getClass().getSimpleName());
+            modNotSent(auto, "MOD_CLIENT", exception.getClass().getSimpleName());
         }
+        return false;
+    }
+
+    /** A MOD command that could not be sent: said on screen, except for the launcher's own update (logged; "Update MODs" stays). */
+    private void modNotSent(boolean auto, String code, String detail) {
+        if (auto) LauncherLog.event("mod", "MOD update not sent (" + code + "): " + detail + "; the MOD screen offers it");
+        else reportError(code, detail);
+    }
+
+    /**
+     * A MOD command that ended without success. The launcher's own update after a server update says nothing on screen:
+     * the server update did succeed, the MOD screen and home offer "Update MODs", and a game left half changed is stopped
+     * by PLAY's own MOD check (MOD_UNFINISHED) with its fix.
+     */
+    private void modFailed(boolean auto, String code, String detail) {
+        if (!auto) {
+            reportError(code, detail);
+            return;
+        }
+        LauncherLog.event("mod", "MOD update after the server update failed (" + code + "): " + clip(detail, 600)
+            + "; the MOD screen offers it again");
+        render();
+    }
+
+    /** Server updates finished with this launcher, counted in "setup" (ModRefresh.outdated). */
+    private static final String RUNTIME_UPDATES = "runtimeUpdates";
+    /** In "client-mods": a server update finished and its MOD update was not decided yet (kept across restarts). */
+    private static final String MOD_REFRESH_DUE = "refreshDue";
+
+    private boolean modRefreshDue() {
+        return getSharedPreferences("client-mods", MODE_PRIVATE).getBoolean(MOD_REFRESH_DUE, false);
+    }
+
+    private void setModRefreshDue(boolean due, String why) {
+        SharedPreferences prefs = getSharedPreferences("client-mods", MODE_PRIVATE);
+        if (prefs.getBoolean(MOD_REFRESH_DUE, false) == due) return;
+        prefs.edit().putBoolean(MOD_REFRESH_DUE, due).apply();
+        LauncherLog.event("mod", "MOD update after the server update " + (due ? "due" : "settled") + ": " + why);
+    }
+
+    /** Whether the selected game's applied MODs are older than the MOD files the server has now (ModRefresh). */
+    private boolean modsOutdated(ModSelection.Applied applied) {
+        if (applied == null || applied.mods.isEmpty()) return false;
+        String gamePackage = clientPackage(selectedRegion());
+        SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
+        String recorded = state.getString(gamePackage + ".modFingerprint", null);
+        int recordedUpdates = state.getInt(gamePackage + ".modUpdates", -1);
+        int updatesNow = getSharedPreferences("setup", MODE_PRIVATE).getInt(RUNTIME_UPDATES, 0);
+        String current = ModRefresh.fingerprint(modCatalog(), applied.mods);
+        boolean outdated = ModRefresh.showUpdate(applied, ModRefresh.outdated(recorded, current, recordedUpdates, updatesNow));
+        LogDetail.changed("mod", "mods-outdated", outdated + "|" + recorded + "|" + current + "|" + recordedUpdates + "|" + updatesNow,
+            "MODs in the game " + (outdated ? "are OLDER than the MOD files now" : "match the MOD files (or it cannot be told)")
+                + ": applied content " + (recorded == null ? "unknown (recorded after " + recordedUpdates + " server updates)" : recorded)
+                + ", now " + (current == null ? "unknown" : current) + ", server updates " + updatesNow);
+        return outdated;
+    }
+
+    /** What the MOD update a server update left due should do now. */
+    private ModRefresh.Decision modRefreshDecision() {
+        ModRefresh.State state = new ModRefresh.State();
+        state.due = modRefreshDue();
+        state.visible = visible;
+        state.gameInstalled = installed(clientPackage(selectedRegion()));
+        state.listRead = modListState == ModListState.READ;
+        state.listFailed = modListState == ModListState.FAILED;
+        state.needsUpdate = state.due && state.listRead && modsOutdated(appliedMods());
+        state.otherWork = modWait() != ModFlow.Wait.NONE || startDeadline != 0 || playStep != 0 || updatePhase != Phase.IDLE
+            || unBusy != 0;
+        state.gameRunning = GameProxyVpnService.isConnected();
+        state.shizuku = ShizukuState.of(installed(Dependencies.Kind.SHIZUKU.packageName), shizukuChecking, shizukuRunning,
+            shizukuUnauthorized);
+        state.shizukuAsked = modRefreshShizukuAsked;
+        ModRefresh.Decision decision = ModRefresh.decide(state);
+        if (state.due) {
+            LogDetail.changed("mod", "mod-refresh", decision + "|" + state.listRead + "|" + state.needsUpdate + "|" + state.otherWork
+                    + "|" + state.gameRunning + "|" + state.shizuku + "|" + state.visible,
+                "MOD update after the server update: " + decision + " (list " + modListState + ", older " + state.needsUpdate
+                    + ", other work " + state.otherWork + busyFlags() + ", game connected " + state.gameRunning + ", Shizuku "
+                    + state.shizuku + (state.shizukuAsked ? " (asked)" : "") + ", in front " + state.visible + ")");
+        }
+        return decision;
+    }
+
+    /**
+     * After a server update: applies the MODs that are on again by itself when their content changed, the game is closed
+     * and Shizuku runs; otherwise leaves "Update MODs" on the MOD screen and home. Called on the update's end, on each
+     * service check and on the MOD list's and Shizuku's answers; nothing happens while nothing is due.
+     */
+    private void maybeRefreshMods() {
+        if (destroyed) return;
+        if (playAfterMods && !modBusy && SystemClock.elapsedRealtime() - playAfterModsAt > ModRefresh.PLAY_WINDOW_MS) {
+            resumePlayAfterMods("waited too long for the MOD update");
+        }
+        if (!modRefreshDue()) {
+            if (playAfterMods && !modBusy) resumePlayAfterMods("no MOD update is due");
+            return;
+        }
+        ModRefresh.Decision decision = modRefreshDecision();
+        switch (decision) {
+            case WAIT:
+                if (modListState == ModListState.IDLE) readModList();
+                return;
+            case CHECK_SHIZUKU:
+                modRefreshShizukuAsked = true;
+                checkShizuku();
+                return;
+            case APPLY: {
+                setModRefreshDue(false, "applying the MODs again");
+                List<String> on = modsOn(clientPackage(selectedRegion()));
+                boolean sent = on != null && !on.isEmpty() && runTermuxMods(new ModSelection(on), true);
+                if (!sent && playAfterMods) resumePlayAfterMods("the MOD update could not start");
+                if (!sent) render();
+                return;
+            }
+            default:
+                setModRefreshDue(false, decision == ModRefresh.Decision.OFFER ? "\"Update MODs\" is offered" : "nothing to update");
+                if (playAfterMods) resumePlayAfterMods("no MOD update runs");
+                else if (decision == ModRefresh.Decision.OFFER) render();
+        }
+    }
+
+    /** A PLAY whose server update just ended: true when the game waits for the MOD update (ModRefresh.holdsPlay). */
+    private boolean holdPlayForMods() {
+        if (!modRefreshDue()) return false;
+        ModRefresh.Decision decision = modRefreshDecision();
+        if (!ModRefresh.holdsPlay(decision)) return false;
+        playAfterMods = true;
+        playAfterModsAt = SystemClock.elapsedRealtime();
+        LauncherLog.event("play", "Server is up after the update PLAY asked for; the game opens once the MODs are updated ("
+            + decision + ")");
+        render();
+        return true;
+    }
+
+    /** The MOD update a PLAY waited for ended (or none runs): the game opens if the player is still here (ModRefresh.playAfter). */
+    private void resumePlayAfterMods(String why) {
+        if (!playAfterMods || destroyed) return;
+        boolean play = ModRefresh.playAfter(true, visible, playStep != 0, playAfterModsAt, SystemClock.elapsedRealtime());
+        playAfterMods = false;
+        LauncherLog.event("play", "PLAY waited for the MOD update (" + why + "): " + (play ? "opening the game"
+            : "the game is not opened (visible=" + visible + ", play step " + playStep + ")"));
+        if (play) togglePlay();
+        else render();
+    }
+
+    /** The MOD command a PLAY waited for ended with no answer: its error says what to do, and the game does not open. */
+    private void dropPlayAfterMods(String why) {
+        if (!playAfterMods) return;
+        playAfterMods = false;
+        LauncherLog.event("play", "PLAY waited for the MOD update, but " + why + ": the game is not opened");
     }
 
     /**
@@ -7482,7 +7720,8 @@ public final class MainActivity extends Activity {
             LauncherLog.event("mod", "MOD list read in " + (SystemClock.elapsedRealtime() - modListAskedAt) + " ms: " + read.describe()
                 + (saved ? "" : " (SAVE FAILED)"));
             if ("MOD_LIST".equals(lastErrorCode) && errorText != null) errorText = null;
-            if (screen == Screen.MOD || screen == Screen.SETTINGS) render();
+            if (screen == Screen.MOD || screen == Screen.SETTINGS || screen == Screen.MAIN) render();
+            maybeRefreshMods();
             return;
         }
         if (SHIZUKU_ACTION.equals(intent.getAction())) {
@@ -7521,6 +7760,7 @@ public final class MainActivity extends Activity {
             shizukuPrompt = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) render();
             if (ask && screen == Screen.MOD && visible) showShizukuDialog();
+            maybeRefreshMods();
             return;
         }
         if (UNINSTALL_ACTION.equals(intent.getAction())) {
@@ -7630,23 +7870,29 @@ public final class MainActivity extends Activity {
                 + "screen); it is used as usual");
         }
         modBusy = false;
+        modAuto = false;
         clearBusyDeadline(BUSY_MOD);
         TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
         ui.removeCallbacks(modLivenessCheck);
         // A chosen MOD may have gone from the phone (the command says so): the list is read again for the next try.
         wantModList();
+        // The MOD update the launcher started by itself after a server update: a failure is not shown as an error (the
+        // server update did succeed); the MOD screen and home offer "Update MODs" instead.
+        boolean auto = intent.getBooleanExtra("modAuto", false);
+        // A PLAY that waited for it carries on once this answer is handled, whatever it was (PLAY checks the MOD state).
+        if (playAfterMods) ui.post(() -> resumePlayAfterMods("the MOD update ended"));
         boolean restoringResult = intent.getBooleanExtra("modRestoring", false);
         String modCommandPackage = intent.getStringExtra("modCommandPackage");
         // "Applied" on the MOD screen only for the game it shows (the region cannot change while a command runs).
         boolean forShownGame = modCommandPackage == null || modCommandPackage.equals(clientPackage(selectedRegion()));
         // After a failure the button retries the same change; a restore is retried from the uninstall screen.
-        int retryLabel = restoringResult ? R.string.apply_mods : R.string.ex_retry;
+        int retryLabel = auto ? R.string.mods_update : restoringResult ? R.string.apply_mods : R.string.ex_retry;
         Bundle result = intent.getBundleExtra("result");
         intent.removeExtra("result");
         if (result == null) {
             // Termux answered without saying how the command ended: the MOD state stays pending, as for no answer.
             modLabelRes = retryLabel;
-            reportError("TERMUX_NO_ANSWER", "MOD " + (restoringResult ? "restore" : "apply") + " answer had no result");
+            modFailed(auto, "TERMUX_NO_ANSWER", "MOD " + (restoringResult ? "restore" : "apply") + " answer had no result");
             return;
         }
         int exitCode = result.getInt("exitCode", -1);
@@ -7659,6 +7905,8 @@ public final class MainActivity extends Activity {
             long modCommandInstallTime = intent.getLongExtra("modCommandInstallTime", -1);
             String modCommandMods = intent.getStringExtra("modCommandMods");
             String modCommandModIds = intent.getStringExtra("modCommandModIds");
+            String modCommandFingerprint = intent.getStringExtra("modCommandFingerprint");
+            int modCommandUpdates = intent.getIntExtra("modCommandUpdates", -1);
             android.content.pm.PackageInfo info = null;
             if (modCommandPackage != null) {
                 try {
@@ -7672,14 +7920,14 @@ public final class MainActivity extends Activity {
             if (outcome == ModFlow.Result.GAME_REMOVED) {
                 LauncherLog.event("mod", "Game " + modCommandPackage + " was removed while MODs applied");
                 modLabelRes = R.string.apply_mods;
-                reportError("MOD_CLIENT", "The game was uninstalled while the MODs were changed");
+                modFailed(auto, "MOD_CLIENT", "The game was uninstalled while the MODs were changed");
                 return;
             }
             if (outcome == ModFlow.Result.GAME_CHANGED) {
                 LauncherLog.event("mod", "Game changed while MODs applied: version " + modCommandVersion + " -> "
                     + info.getLongVersionCode() + ", install time " + modCommandInstallTime + " -> " + info.firstInstallTime);
                 modLabelRes = R.string.apply_mods;
-                reportError("MOD_STALE", "The game was updated or installed again while the MODs were changed");
+                modFailed(auto, "MOD_STALE", "The game was updated or installed again while the MODs were changed");
                 return;
             }
             boolean committed = false;
@@ -7694,20 +7942,33 @@ public final class MainActivity extends Activity {
                 else applied.remove(modCommandPackage + ".modIds");
                 if (modCommandMods != null) applied.putString(modCommandPackage + ".mods", modCommandMods);
                 else applied.remove(modCommandPackage + ".mods");
+                // What the build was made of (ModRefresh): none is "unknown", taken as current until the next server update.
+                if (modCommandFingerprint != null) applied.putString(modCommandPackage + ".modFingerprint", modCommandFingerprint);
+                else applied.remove(modCommandPackage + ".modFingerprint");
+                if (modCommandUpdates >= 0) applied.putInt(modCommandPackage + ".modUpdates", modCommandUpdates);
+                else applied.remove(modCommandPackage + ".modUpdates");
                 committed = applied.commit();
                 String recorded = modCommandModIds != null ? modCommandModIds : modCommandMods == null ? null : "earlier switches " + modCommandMods;
                 LauncherLog.event("mod", "applied MODs recorded: " + (recorded == null ? "unknown" : recorded.isEmpty() ? "none" : recorded)
+                    + ", content " + (modCommandFingerprint == null ? "unknown" : modCommandFingerprint) + (auto ? " (MOD update)" : "")
                     + (committed ? "" : " (SAVE FAILED)"));
             }
             if (!committed) {
                 modLabelRes = R.string.apply_mods;
-                reportError("MOD_STALE", outcome == ModFlow.Result.RECORD ? "Could not save the applied MOD state"
+                modFailed(auto, "MOD_STALE", outcome == ModFlow.Result.RECORD ? "Could not save the applied MOD state"
                     : "The MOD answer does not name its game");
                 return;
             }
-            errorText = null;
-            modLabelRes = forShownGame ? R.string.applied_restart : R.string.apply_mods;
-            record("Client MOD command completed");
+            if (auto) {
+                // The game was closed for it (keep-game), so no restart is asked for: home just says the MODs are new.
+                if (errorText != null && lastErrorCode != null && lastErrorCode.startsWith("MOD_")) errorText = null;
+                notice = getString(R.string.mods_updated);
+                modLabelRes = R.string.apply_mods;
+            } else {
+                errorText = null;
+                modLabelRes = forShownGame ? R.string.applied_restart : R.string.apply_mods;
+            }
+            record(auto ? "Client MOD update completed" : "Client MOD command completed");
             render();
         } else {
             String detail = !stderr.isEmpty() ? stderr : (!errorMessage.isEmpty() ? errorMessage : "exit " + exitCode);
@@ -7727,7 +7988,7 @@ public final class MainActivity extends Activity {
             }
             modLabelRes = retryLabel;
             // The whole tail, not the last line: that is always the "phase=... failed" trailer, and the reason is above it.
-            reportError("MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
+            modFailed(auto, "MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
         }
     }
 
@@ -8395,6 +8656,7 @@ public final class MainActivity extends Activity {
         track(changes, "stoppingRemote", stoppingRemote, null);
         track(changes, "restartAfterStop", restartStackAfterStop, null);
         track(changes, "playAfterRestart", playAfterRestart, null);
+        track(changes, "playAfterMods", playAfterMods, null);
         track(changes, "lastTimedOut", lastTimedOut, null);
         track(changes, "maintenance", maintenanceRequested, null);
         track(changes, "maintenanceDeadline", maintenanceDeadline, deadline(maintenanceDeadline, now));
@@ -8433,6 +8695,7 @@ public final class MainActivity extends Activity {
         track(changes, "dependencyFailures", dependencyFailures, null);
         track(changes, "modBusy", modBusy, null);
         track(changes, "modRestoring", modRestoring, null);
+        track(changes, "modAuto", modAuto, null);
         track(changes, "uninstallBusy", unBusy, null);
         track(changes, "uninstallDone", (screen == Screen.UNINSTALL && shownRestore == UninstallState.Restore.DONE ? "mod " : "") + (serverDataGone() ? "data " : "") + (unFilesDone ? "files" : ""), null);
         track(changes, "clientCdnApplying", clientCdnApplying == null ? null : clientCdnApplying + "/" + clientCdnOperation, null);
@@ -9078,6 +9341,7 @@ public final class MainActivity extends Activity {
         }
         if (modBusy && !getSharedPreferences("termux-operations", MODE_PRIVATE).contains("jp.cradle.link.MOD_RESULT")) {
             modBusy = false;
+            modAuto = false;
             modLabelRes = R.string.apply_mods;
         }
         restoreBusyOperations();
@@ -9214,6 +9478,9 @@ public final class MainActivity extends Activity {
         outState.putBoolean("playSawStart", playSawStart);
         outState.putBoolean("modBusy", modBusy);
         outState.putBoolean("modRestoring", modRestoring);
+        outState.putBoolean("modAuto", modAuto);
+        outState.putBoolean("playAfterMods", playAfterMods);
+        outState.putLong("playAfterModsAt", playAfterModsAt);
         if (pendingModSelection != null) {
             outState.putBoolean("pendingMod", true);
             outState.putStringArrayList("pendingModIds", new ArrayList<>(pendingModSelection.mods));

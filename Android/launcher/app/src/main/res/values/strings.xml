@@ -18,6 +18,10 @@
     <string name="restoring">Restoring…</string>
     <string name="applied_restart">Applied · restart the game</string>
     <string name="mods_not_applied">Not applied yet</string>
+    <string name="mods_update">Update MODs</string>
+    <string name="mods_outdated">Update available</string>
+    <string name="mods_updating">Updating MODs…</string>
+    <string name="mods_updated">MODs updated</string>
     <string name="mod_turn_one_on">Turn on at least one MOD below, then tap Apply MODs.</string>
     <string name="mod_wait_server_update">The server is being updated. You can apply MODs when it finishes.</string>
     <string name="mod_wait_uninstall">Files are being deleted. You can apply MODs when that finishes.</string>

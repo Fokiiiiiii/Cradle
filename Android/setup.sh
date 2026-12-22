@@ -1968,8 +1968,10 @@ mod_folder() {
 
 # apply_mods <package> mods <id,id,...|->: the MODs chosen one by one ("-" restores the original game).
 # apply_mods <package> <gm:0|1> <lua:0|1>: an older launcher's two switches (Lua meant every MOD but the GM menu).
+# A fourth argument "keep-game" refuses, before any file changes, while the game runs, instead of closing it.
 apply_mods() {
-    local package=$1 gm=0 lua=0 selected= selection=legacy mod_id bundle detect_output in_package=()
+    local package=$1 gm=0 lua=0 selected= selection=legacy mod_id bundle detect_output in_package=() stop_args=()
+    [[ ${4:-} != keep-game ]] || stop_args=(--keep-running)
     local staging=${mod_staging:-/sdcard/Download/InfiniteLoop/mod-staging} source_kb build_code=0
     # Every argument is checked before anything changes: the game is not stopped for a request that cannot run.
     [[ $package =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || die 'Invalid game package name.'
@@ -2002,7 +2004,7 @@ apply_mods() {
     phase 'Detecting client Lua bundle' running
     local stop_output
     if ! stop_output=$(python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" \
-        stop --package "$package"); then
+        stop --package "$package" "${stop_args[@]}"); then
         printf '%s\n' "$stop_output" >&2
         return 1
     fi
@@ -2338,6 +2340,8 @@ case ${1:-} in
         [[ $# == 1 ]] || die 'Usage: bash setup.sh mod-list'
         list_args=(--own "$termux_dir/Mods")
         [[ $active == "$termux_dir" ]] || list_args+=(--bundled "$active/Mods")
+        # With what each MOD, the core and the builder hold now, so the launcher sees MODs in the game that are older.
+        [[ ! -d $active/builder ]] || list_args+=(--builder "$active/builder")
         python3 "$active/runtime/modctl.py" mod-list "${list_args[@]}"
         ;;
     mod-probe)
@@ -2367,13 +2371,14 @@ case ${1:-} in
         # An older launcher also sent its game server connection MOD (local|remote <address>), which no longer exists:
         # the relay serves the game. Refused before anything changes, so that launcher never records a MOD that is not there.
         (( $# != 6 )) || die 'The game server connection MOD was removed. Update the launcher, then apply the MODs again.'
-        [[ $# == 4 && ( $3 == mods || $3 =~ ^[01]$ && $4 =~ ^[01]$ ) ]] \
-            || die 'Usage: bash setup.sh mod-apply <package> mods <id,id,...|->'
+        # "keep-game": the launcher updates the MODs by itself after a server update; a running game is never closed for it.
+        [[ ( $# == 4 || $# == 5 && $5 == keep-game ) && ( $3 == mods || $3 =~ ^[01]$ && $4 =~ ^[01]$ ) ]] \
+            || die 'Usage: bash setup.sh mod-apply <package> mods <id,id,...|-> [keep-game]'
         trap mod_finish EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
         trap 'exit 129' HUP
-        apply_mods "$2" "$3" "$4"
+        apply_mods "$2" "$3" "$4" "${5:-}"
         ;;
     cdn-audit)
         [[ $# -ge 4 && $# -le 7 ]] || die 'Usage: setup.sh cdn-audit <package> <region> <version> [--missing-only | repair-plan [filename] [--close-game]]'
@@ -2424,5 +2429,5 @@ case ${1:-} in
             echo unknown
         fi
         ;;
-    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|offline|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-list|mod-apply <package> mods <id,id,...|->|mod-alive|shizuku-status}' ;;
+    *) die 'Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop|offline|status|mod-probe <package>|mod-install|mod-remove <package> [bundle-name]|mod-list|mod-apply <package> mods <id,id,...|-> [keep-game]|mod-alive|shizuku-status}' ;;
 esac

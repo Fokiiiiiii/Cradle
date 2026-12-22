@@ -154,4 +154,12 @@ public final class ModSelectionTest {
         assertFalse(ModSelection.applied("off|", null, false, NONE).notApplied);
         assertFalse(ModSelection.applied("off|", null, false, NONE).known);
     }
+
+    @Test
+    public void theLaunchersOwnUpdateAsksSetupNeverToCloseTheGame() {
+        ModSelection chosen = new ModSelection(Arrays.asList("my-mod", "gm-menu"));
+        assertArrayEquals(new String[] {SETUP, "mod-apply", PACKAGE, "mods", "gm-menu,my-mod", "keep-game"},
+            chosen.setupArguments(SETUP, PACKAGE, true));
+        assertArrayEquals(chosen.setupArguments(SETUP, PACKAGE), chosen.setupArguments(SETUP, PACKAGE, false));
+    }
 }

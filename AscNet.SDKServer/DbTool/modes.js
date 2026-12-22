@@ -188,9 +188,7 @@
     const garrisoned = a.chapters.filter(c => c.garrison).length;
     A.screen(seq, {
       title: t('bp'), subtitle: p.profile.name, back: back(uid),
-      menu: [{ icon: 'flag', label: t('bpClearAll'), meta: t('bpClearAllBody'), run: async () => {
-        if (await confirm({ title: t('bpClearAll'), body: t('bpClearAllBody'), ok: t('bpClearAllOk') })) save(uid, '/player/awareness/clear', { all: true });
-      } }],
+      menu: [{ icon: 'flag', label: t('bpClearAll'), meta: t('bpClearAllBody'), run: () => A.openBulk(uid, 'awareness.clear', `/p/${uid}/content/awareness`) }],
       body: [
         hero(t('bpCleared', fmt(cleared), fmt(a.chapters.length)), t('bpGarrisoned', fmt(garrisoned))),
         el('p', { class: 'note' }, t('bpNote')),

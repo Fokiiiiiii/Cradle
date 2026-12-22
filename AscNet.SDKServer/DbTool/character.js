@@ -378,6 +378,10 @@
     const items = r.items;
     A.screen(seq, {
       title: c('cubs'), subtitle: p.profile.name, back: `/p/${uid}/chars`,
+      menu: [
+        { icon: 'plus', label: t('bk.act')['cubs.add'][0], meta: t('bk.act')['cubs.add'][1], run: () => A.openBulk(uid, 'cubs.add', `/p/${uid}/cubs`) },
+        { icon: 'bolt', label: t('bk.act')['cubs.max'][0], meta: t('bk.act')['cubs.max'][1], run: () => A.openBulk(uid, 'cubs.max', `/p/${uid}/cubs`) },
+      ],
       body: items.length ? [el('h2', { class: 'label' }, c('ownedCubs', fmt(items.length))), list(items.map(x => row({
         lead: 'cub', title: x.name, meta: [c('cubMeta', x.level, x.levelLimit, x.breakthrough, x.quality), c('carrier', x.carrier)].join(' · '),
         end: x.carrier ? el('span', { class: 'tag' }, c('wearing')) : null, chevron: true, onclick: () => cubSheet(uid, x, p),

@@ -36,6 +36,7 @@ namespace AscNet.Test
                 ValidateDbToolGrants().GetAwaiter().GetResult();
                 ValidateDbToolCharacter().GetAwaiter().GetResult();
                 ValidateDbToolRecommend().GetAwaiter().GetResult();
+                ValidateDbToolBulk().GetAwaiter().GetResult();
                 ValidateDbToolMore().GetAwaiter().GetResult();
                 ValidateDbToolGear().GetAwaiter().GetResult();
                 ValidateDbToolRest().GetAwaiter().GetResult();

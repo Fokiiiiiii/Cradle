@@ -165,6 +165,7 @@
     const mine = await owned(uid);
     A.screen(seq, {
       title: t('looks'), subtitle: p.profile.name, back: `/p/${uid}`,
+      menu: [{ icon: 'bolt', label: t('bk.act')['looks.all'][0], meta: t('bk.act')['looks.all'][1], run: () => A.openBulk(uid, 'looks.all', `/p/${uid}/looks`) }],
       body: [el('p', { class: 'note' }, t('looksHelp')), section(null, list(KINDS.map(k => row({
         title: t('kinds.' + k), end: el('span', { class: 'value' }, fmt((mine[k] || []).length)), chevron: true,
         onclick: () => A.go(`/p/${uid}/looks/${k}`),
@@ -250,9 +251,7 @@
     draw();
     A.screen(seq, {
       title: t('kinds.' + kind), subtitle: p.profile.name, back: `/p/${uid}/looks`,
-      menu: kind === 'furniture' ? null : [{ icon: 'bolt', label: t('unlockAll'), meta: t('unlockAllMeta'), run: async () => {
-        if (await confirm({ title: t('unlockAllTitle', t('kinds.' + kind)), body: t('undoable'), ok: t('unlockAll') })) cosWrite(uid, '/player/cosmetic', { kind, all: true }, null, unlocked);
-      } }],
+      menu: kind === 'furniture' ? null : [{ icon: 'bolt', label: t('unlockAll'), meta: t('unlockAllMeta'), run: () => A.openBulk(uid, 'looks.' + kind, `/p/${uid}/looks/${kind}`) }],
       body: [el('div', { class: 'searchbar' }, search.node), holder],
       bar: el('button', { class: 'btn primary', type: 'button', onclick: unlockPicker }, icon('plus'), t('unlockKind', t('kinds.' + kind))),
     });
@@ -272,9 +271,7 @@
       title: t('stages'), subtitle: p.profile.name, back: `/p/${uid}`,
       menu: [
         { icon: 'search', label: t('addStage'), run: () => stageSearch(uid) },
-        { icon: 'bolt', label: t('clearAll'), meta: t('clearAllMeta'), danger: true, run: async () => {
-          if (await confirm({ title: t('clearAll'), body: t('confirmClearAll'), ok: t('clearAllOk'), danger: true })) write(uid, '/player/stages/all', {}, null, r => t('clearedRecords', fmt(r.records)));
-        } },
+        { icon: 'bolt', label: t('clearAll'), meta: t('clearAllMeta'), run: () => A.openBulk(uid, 'stages.all', `/p/${uid}/stages`) },
       ],
       body: [el('p', { class: 'note' }, t('stagesHelp')),
         section(t('chapters'), list(chapters.map(c => row({

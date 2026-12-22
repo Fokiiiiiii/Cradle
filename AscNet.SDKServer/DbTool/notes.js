@@ -10,6 +10,7 @@
 
   // `v` holds the values, `n(key, fallback)` a name from the tables when the server found one.
   const ja = {
+    'bulk': v => `まとめて操作：${A.bulkLabel ? A.bulkLabel(v.action) : v.action}`,
     'recommend.all': () => '全キャラに推奨装備を適用', 'recommend.one': (v, n) => `${n('character', 'キャラ ' + v.character)} に推奨装備を適用`,
     'chars.maxAll': () => '全キャラを最大まで強化', 'chars.max': (v, n) => `${n('character', 'キャラ ' + v.character)} を最大まで強化`,
     'chars.addAll': () => '全キャラを追加', 'equips.addAll': () => '持っていない装備をすべて追加', 'equips.maxAll': () => '全装備を最大まで強化',
@@ -108,6 +109,7 @@
     'err.cubSkillUnknown': () => 'この CUB にはそのスキルがありません。',
   };
   const en = {
+    'bulk': v => `Bulk: ${A.bulkLabel ? A.bulkLabel(v.action) : v.action}`,
     'recommend.all': () => 'Recommended gear on every character', 'recommend.one': (v, n) => `Recommended gear on ${n('character', 'character ' + v.character)}`,
     'chars.maxAll': () => 'Maxed every character', 'chars.max': (v, n) => `Maxed ${n('character', 'character ' + v.character)}`,
     'chars.addAll': () => 'Added every character', 'equips.addAll': () => 'Added every missing piece of equipment', 'equips.maxAll': () => 'Maxed all equipment',

@@ -27,9 +27,15 @@ final class LogRedaction {
     static final String LAUNCHER_LOG_MARKER = "\n=== launcher log (newest last) ===\n";
     private static final Pattern MONGO_RECORD = Pattern.compile("^\\s*\\{\\s*\"t\"\\s*:\\s*\\{\\s*\"\\$date\"\\s*:\\s*\"[^\"\\r\\n]+\"\\s*\\}\\s*,\\s*\"s\"\\s*:\\s*\"[A-Z]\"\\s*,.*\\}\\s*$");
     private static final Pattern SETUP_RECORD = Pattern.compile("^(?:phase=(?:Checking network|Installing Ubuntu|Installing system packages|System packages already installed|Reusing Python runtime|Installing Python packages|Dependencies installed|Runtime verified|Starting MongoDB|MongoDB online|Relay online|Starting relay|Starting AscNet|AscNet online|Detecting client Lua bundle|Staging original Lua bundle|Building selected MODs|Installing selected MODs|Runtime rolled back|Preparing Termux|Setup complete) status=(?:running|ok)|Repairing Termux packages|Checking release|Downloading [0-9]+(?:%| MB)|Verifying|Unpacking|Installing)\\s*$");
+    private static final Pattern ONLINE_RECORD = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d+Z\\s+(?:TRACE|DEBUG|INFO|WARN|ERROR) ");
     private static final Pattern EMAIL = Pattern.compile("\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b");
     private static final Pattern DISPLAY_UID = Pattern.compile("(?i)(\\bUID[ \\t]+)\\d+\\b");
     private static final Pattern PROC_NET_SOCKET = Pattern.compile("\\b(tcp6?) ([0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}):([0-9A-Fa-f]{4})\\b");
+    // The online play log is about other people too: who they are and where they connect from stay on this phone.
+    private static final Pattern PLAYER_CODE = Pattern.compile("\\b([0-9a-z]{6})[0-9a-z]{45,58}\\b");
+    private static final Pattern PLAYER_NAME = Pattern.compile("(\\bname=)\"(?:[^\"\\\\]|\\\\.)*\"");
+    private static final Pattern IPV4 = Pattern.compile("(?<![0-9.])(?!127\\.0\\.0\\.1(?![0-9.]))[0-9]{1,3}(?:\\.[0-9]{1,3}){3}(?![0-9.]*[0-9])");
+    private static final Pattern IPV6 = Pattern.compile("(?i)(?<![\\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}(?::[0-9a-f]{1,4}){1,7}|(?:[0-9a-f]{1,4}:){1,7}:)(?![\\w:])");
     private static final Pattern ACCOUNT_EVENT = Pattern.compile("(?im)(\\bAccount(?: added| deleted)?:[ \\t]*)[^\\r\\n]+");
 
     private LogRedaction() { }
@@ -41,7 +47,12 @@ final class LogRedaction {
     static boolean isRecordBoundary(String line, String source) {
         return LOG_BOUNDARY.matcher(line).find() || TRACE_RECORD.matcher(line).find()
             || (source.equals("mongodb.log") && MONGO_RECORD.matcher(line).matches())
+            || (isOnlinePlay(source) && ONLINE_RECORD.matcher(line).find())
             || (isSetupSource(source) && SETUP_RECORD.matcher(line).matches());
+    }
+
+    private static boolean isOnlinePlay(String source) {
+        return source.startsWith("p2p.log");
     }
 
     private static boolean isSetupSource(String source) {
@@ -60,7 +71,16 @@ final class LogRedaction {
         return text(input, "");
     }
 
+    /** Everything the online program says about players: code, name and address. Its timestamps are not addresses. */
+    private static String players(String text) {
+        String output = PLAYER_NAME.matcher(text).replaceAll("$1" + REDACTED);
+        output = PLAYER_CODE.matcher(output).replaceAll("$1…");
+        output = IPV4.matcher(output).replaceAll("[address]");
+        return IPV6.matcher(output).replaceAll("[address]");
+    }
+
     static String text(String input, String source) {
+        if (isOnlinePlay(source)) input = players(input);
         StringBuilder safe = new StringBuilder();
         boolean redactNext = false;
         String sensitiveHeader = null;

@@ -105,13 +105,14 @@ if ($appConfig -notmatch '(?m)^\s*versionName = "([0-9.]+)"') { throw 'Cannot de
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $package
 Copy-Runtime (Join-Path $PSScriptRoot 'runtime') (Join-Path $package 'runtime')
 
-# These three are not in the repository. The Android release workflow builds the first two on an ARM64 runner and puts them
-# in Android/runtime before this script runs; the third comes from the pinned Shizuku release, checked by hash.
+# These four are not in the repository. The Android release workflow builds the first three on an ARM64 runner and puts them
+# in Android/runtime before this script runs; the fourth comes from the pinned Shizuku release, checked by hash.
 $packageRuntime = Join-Path $package 'runtime'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'outbound_proxy.py') -Destination $packageRuntime
 $detector = Join-Path $packageRuntime 'moddetect-aarch64'
 $wheel = Join-Path $packageRuntime 'wheels/unitypy-1.25.2-cp312-cp312-linux_aarch64.whl'
-foreach ($built in $detector, $wheel) {
+$onlinePlay = Join-Path $packageRuntime 'ascnet-p2p-aarch64'
+foreach ($built in $detector, $wheel, $onlinePlay) {
     if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "Missing $(Split-Path $built -Leaf): build it first (see .github/workflows/android-release.yml)." }
 }
 $shizukuApk = 'shizuku-v13.6.0.r1086.2650830c-release.apk'

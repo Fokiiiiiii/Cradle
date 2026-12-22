@@ -24,6 +24,7 @@ final class LogExport {
         {"Server log", "start-cradle.log", "start-cradle.log.tmp"},
         {"Relay log", "relay.log"},
         {"Outbound proxy log", "outbound-proxy.log"},
+        {"Online play log", "p2p.log"},
         {"MongoDB log", "mongodb.log"},
         {"Client log (logcat)", "client.log"},
         {"Client log command output", "client-log.log"},
@@ -210,7 +211,7 @@ final class LogExport {
             if (section.body == null) {
                 write(out, "Unavailable.\n");
             } else {
-                byte[] body = LogRedaction.bytes(section.body);
+                byte[] body = LogRedaction.bytes(section.body, section.name != null && section.name.startsWith("p2p.log") ? section.name : "");
                 out.write(body, 0, body.length);
                 if (section.body.length == 0 || section.body[section.body.length - 1] != '\n') write(out, "\n");
             }

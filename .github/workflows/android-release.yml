@@ -29,6 +29,7 @@ on:
       - "Scripts/pgr_*.py"
       - "Mods/**"
       - "AscNet.Launcher/src/bundle.rs"
+      - "AscNet.P2P/**"
       - ".github/workflows/android-ci.yml"
       - ".github/workflows/android-release.yml"
       - ".github/workflows/android-server.yml"
@@ -221,13 +222,66 @@ jobs:
           path: runtime
           if-no-files-found: error
 
+  # Online play (AscNet.P2P) as a static ARM64 Linux program. A job and a cache of its own: a change here must not rebuild the
+  # runtime above, which every phone would then download again.
+  p2p-runtime:
+    needs: check
+    if: needs.check.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04-arm
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: s
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CC_aarch64_unknown_linux_musl: musl-gcc
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache the built program
+        id: cache-p2p
+        uses: actions/cache@v4
+        with:
+          path: p2p
+          key: arm-p2p-${{ hashFiles('.github/workflows/android-release.yml', 'AscNet.P2P/Cargo.toml', 'AscNet.P2P/Cargo.lock', 'AscNet.P2P/src/**', 'AscNet.P2P/tests/**') }}
+
+      - name: Cache Cargo dependencies
+        if: steps.cache-p2p.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            AscNet.P2P/target
+          key: arm-p2p-cargo-${{ hashFiles('AscNet.P2P/Cargo.lock') }}
+          restore-keys: arm-p2p-cargo-
+
+      - name: Test and build
+        if: steps.cache-p2p.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add aarch64-unknown-linux-musl
+          cargo test --locked --manifest-path AscNet.P2P/Cargo.toml
+          cargo build --release --locked --manifest-path AscNet.P2P/Cargo.toml --target aarch64-unknown-linux-musl
+          mkdir -p p2p
+          cp AscNet.P2P/target/aarch64-unknown-linux-musl/release/ascnet-p2p p2p/ascnet-p2p-aarch64
+          # Static: no dynamic loader, so it does not depend on the guest's libraries.
+          ! readelf -l p2p/ascnet-p2p-aarch64 | grep -q INTERP
+          ls -l p2p
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-p2p
+          path: p2p
+          if-no-files-found: error
+
   tests:
     needs: check
     uses: ./.github/workflows/android-ci.yml
 
   # Builds and signs while the tests run; nothing is published until publish below, which waits for both.
   release:
-    needs: [check, arm-runtime]
+    needs: [check, arm-runtime, p2p-runtime]
     if: needs.check.outputs.should_release == 'true'
     # pack.ps1 finds apksigner.bat, so it needs a Windows runner.
     runs-on: windows-latest
@@ -241,6 +295,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: android-runtime
+          path: Android/runtime
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-p2p
           path: Android/runtime
 
       - uses: actions/setup-java@v5
@@ -437,6 +496,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Android/ci
+
       - uses: actions/download-artifact@v4
         with:
           name: android-release-candidate
@@ -449,8 +512,9 @@ jobs:
           unzip -q dist/Infinite-Loop-Server.zip -d pkg
           unzip -q -o dist/Infinite-Loop-Runtime.zip -d pkg
           chmod -R a+rX pkg
-          docker run --rm --network none --privileged -v "$PWD/pkg:/pkg:ro" termux/termux-docker:aarch64 bash -ec '
+          docker run --rm --network none --privileged -v "$PWD/pkg:/pkg:ro" -v "$PWD/Android/ci:/ci:ro" termux/termux-docker:aarch64 bash -ec '
             cp -a /pkg "$HOME/pkg"
+            mkdir -p "$HOME/p2p"; cp /ci/p2p_smoke.py "$HOME/p2p/"
             read -r version < "$HOME/pkg/runtime-version.txt"
             logs=$HOME/.cache/infinite-loop-logs
             show_logs() {
@@ -550,6 +614,31 @@ jobs:
             echo "account-create seconds: $((SECONDS - begin))"
             tail -n 3 "$HOME/account.log"
             stop_server first
+            # Online play is off unless the launcher asks for it.
+            python3 "$HOME/p2p/p2p_smoke.py" absent
+            export INFINITE_LOOP_ONLINE=1
+            start_server "with online play"
+            identity=$(python3 "$HOME/p2p/p2p_smoke.py" identity)
+            echo "online play answers with no network: ${identity:0:8}"
+            # The program ends: it comes back by itself, with the same identity, and the server goes on.
+            program="ascnet-p2p-aarch64"" --port 2336"
+            for entry in /proc/[0-9]*; do
+              command=$(tr "\0" " " < "$entry/cmdline" 2>/dev/null) || continue
+              [[ $command != *"$program"* ]] || kill -KILL "${entry#/proc/}" 2>/dev/null || true
+            done
+            sleep 2
+            [[ $(python3 "$HOME/p2p/p2p_smoke.py" identity) == "$identity" ]] || { echo "online play did not come back as the same player"; exit 1; }
+            # Switched off while the server runs.
+            bash "$il" offline
+            sleep 3
+            python3 "$HOME/p2p/p2p_smoke.py" absent
+            kill -0 "$runner" 2>/dev/null || { echo "the server stopped with online play"; exit 1; }
+            bash "$il" status
+            stop_server "with online play"
+            start_server "with online play again"
+            [[ $(python3 "$HOME/p2p/p2p_smoke.py" identity) == "$identity" ]] || { echo "the online identity changed with a restart"; exit 1; }
+            stop_server "with online play again"
+            unset INFINITE_LOOP_ONLINE
             start_server again
             stop_server again
             # Android can kill the Termux session while the server runs; the next start must clear what was left behind.
@@ -575,6 +664,55 @@ jobs:
             bash "$il" status --json | grep -q "\"installed\":true"
             du -sm "$PREFIX" "$HOME" | sed "s/^/storage MB: /"
           '
+
+  # Two players over the real network: one in Ubuntu inside Termux, as on a phone, one on this machine. They find each other by
+  # id through iroh's public discovery and exchange a profile and a message. The meeting server is not used, so no test player
+  # shows up among real ones. The network can fail for its own reasons, so this one only warns.
+  online-play-smoke:
+    needs: release
+    if: inputs.prepare_only
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Android/ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-p2p
+          path: p2p
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-runtime
+          path: runtime
+      - name: Two players find each other
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          chmod +x p2p/ascnet-p2p-aarch64
+          cp Android/ci/p2p_smoke.py p2p/
+          chmod -R a+rX p2p runtime
+          ./p2p/ascnet-p2p-aarch64 --port 2338 --data-dir "$RUNNER_TEMP/pc" --bootstrap-url none > pc.log 2>&1 &
+          docker run -d --name phone --network host --privileged -v "$PWD/p2p:/p2p:ro" -v "$PWD/runtime:/runtime:ro" \
+            termux/termux-docker:aarch64 bash -ec '
+              state=$(mktemp -d); mkdir -p "$state/lists/partial"
+              printf "%s\n" "deb [trusted=yes] file:/runtime/termux ./" >"$state/sources.list"
+              apt=(-o Dir::Etc::sourcelist="$state/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$state/lists" -o Acquire::Languages=none)
+              apt-get "${apt[@]}" update
+              read -r -a roots </runtime/termux/install-roots.txt
+              DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends "${roots[@]}"
+              proot-distro install /runtime/termux/rootfs/ubuntu-24.04.oci.tar.gz --name phone
+              cp /p2p/ascnet-p2p-aarch64 "$HOME/"; mkdir -p "$HOME/data"
+              proot-distro login phone --bind "$HOME:/mnt/p2p" -- /bin/bash -c "
+                echo resolv.conf:; cat /etc/resolv.conf; ls /etc/ssl/certs 2>/dev/null | wc -l
+                NO_COLOR=1 exec /mnt/p2p/ascnet-p2p-aarch64 --port 2337 --data-dir /mnt/p2p/data --bootstrap-url none"
+            '
+          code=0
+          python3 p2p/p2p_smoke.py pair 2337 2338 || code=$?
+          echo "::group::phone"; docker logs phone 2>&1 | tail -n 60; echo "::endgroup::"
+          echo "::group::computer"; tail -n 60 pc.log; echo "::endgroup::"
+          (( code == 0 )) || echo "::warning::Online play did not connect two players over the network."
+          exit "$code"
 
   termux-upgrade-smoke:
     needs: release

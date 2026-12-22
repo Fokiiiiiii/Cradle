@@ -79,6 +79,16 @@ bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods gm-menu,aren
 bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods -    # restore the original game
 ```
 
+## Online play
+
+**Settings › Online play** connects the server on the phone to other players' servers (`AscNet.P2P`, see [Docs/p2p-federated-multiplayer.md](../Docs/p2p-federated-multiplayer.md)). It is off until you switch it on; a running server joins at the next **PLAY**, and switching it off disconnects at once. It carries chat, friends, rankings and guild dorm visits. Battles together are not implemented. It is separate from sharing a save between your own devices ([Docs/p2p-sharing.md](../Docs/p2p-sharing.md)).
+
+While it is on, other players, including ones you do not know, can see your name, level, icon, signature, guild name, ranking scores and world chat. The players you are connected to, the relay servers of the [iroh](https://www.iroh.computer/) network and the server that introduces players to each other learn your IP address. It does not use the outbound proxy.
+
+To add a friend, send them your friend code from the same screen, or add theirs there, then send the request in the game. The code stays the same after updates; it lives in `/root/.local/share/infinite-loop/p2p` in the Ubuntu guest, and `node.key` in that folder must not be shared.
+
+The game server never waits for it: without a network, or when the program stops, the game goes on alone and the program is started again. By hand, start with `INFINITE_LOOP_ONLINE=1 bash ~/.local/share/infinite-loop/setup.sh start`, and `setup.sh offline` disconnects.
+
 ## Accounts
 
 **Settings → Account** lists the accounts in the server database. Tap one to play as it, **Add account** creates one from a name alone, and sliding a row to the left (or long-pressing it) deletes the account with its game data and its entries in other players' lists and in guilds. The account in use cannot be deleted. The launcher edits the database directly, so only MongoDB has to be running.
@@ -103,6 +113,7 @@ For local C++ iterations, push a built `libred_tide_shield.so` to `/sdcard/Andro
 
 - the server log (`start-cradle.log`), kept after a normal stop too
 - the relay log (`relay.log`) and the MongoDB log (`mongodb.log`)
+- the online play log (`p2p.log`), without other players' names, codes and addresses
 - the server update log (`update-runtime.log`): every download with its HTTP status, size, time and retries, each checksum, unpack and install step, and the free space before and after
 - the game's logcat (`client.log`), collected through Shizuku when you tap Export Logs. Export right after the problem, because Android keeps only recent lines.
 

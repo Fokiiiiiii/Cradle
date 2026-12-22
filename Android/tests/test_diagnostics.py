@@ -78,7 +78,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertIn("relay.log had grown to 2 KiB: moved to relay.log.1", result.stderr)
         # The services' logs are rotated at 5 MiB before every start, on the Termux side, and in the guest when it keeps them.
         self.assertIn("limit=${2:-5242880}", function("rotate_log"))
-        self.assertIn('for service_log in mongodb.log relay.log outbound-proxy.log; do rotate_log "$log_dir/$service_log"', SETUP)
+        self.assertIn('for service_log in mongodb.log relay.log outbound-proxy.log p2p.log; do rotate_log "$log_dir/$service_log"', SETUP)
 
     def test_a_service_log_that_grows_past_its_cap_while_running_starts_again(self):
         with tempfile.TemporaryDirectory() as directory:

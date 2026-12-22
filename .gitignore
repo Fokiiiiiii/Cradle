@@ -384,6 +384,7 @@ AscNet.Patch/VersionShim/bin/
 AscNet.Patch/VersionShim/obj/
 Android/moddetect/target/
 Android/runtime/moddetect-aarch64
+Android/runtime/ascnet-p2p-aarch64
 Android/runtime/wheels/*.whl
 Android/runtime/debs/
 Android/runtime/requirements.lock

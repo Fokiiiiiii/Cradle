@@ -152,7 +152,7 @@ public final class ModRefreshTest {
     public void aRunningGameIsNeverClosedForIt() {
         ModRefresh.State state = ready();
         state.gameRunning = true;
-        assertEquals(ModRefresh.Decision.OFFER, ModRefresh.decide(state));
+        assertEquals(ModRefresh.Decision.SKIP, ModRefresh.decide(state));
     }
 
     @Test
@@ -163,13 +163,29 @@ public final class ModRefreshTest {
         for (ShizukuState shizuku : new ShizukuState[] {ShizukuState.STOPPED, ShizukuState.UNAUTHORIZED, ShizukuState.UNKNOWN}) {
             state = ready();
             state.shizuku = shizuku;
-            assertEquals(shizuku.toString(), ModRefresh.Decision.OFFER, ModRefresh.decide(state));
+            assertEquals(shizuku.toString(), ModRefresh.Decision.WARN, ModRefresh.decide(state));
         }
-        // Not installed: nothing to ask, the MOD screen's step installs it.
+        // Not installed: nothing to ask; warned at once, even while the game runs.
         state = ready();
         state.shizukuAsked = false;
         state.shizuku = ShizukuState.MISSING;
-        assertEquals(ModRefresh.Decision.OFFER, ModRefresh.decide(state));
+        assertEquals(ModRefresh.Decision.WARN, ModRefresh.decide(state));
+        state.gameRunning = true;
+        assertEquals(ModRefresh.Decision.WARN, ModRefresh.decide(state));
+    }
+
+    @Test
+    public void shizukuNotRunningIsOnlyAWarningThatHoldsNoPlay() {
+        ModRefresh.State state = ready();
+        state.shizuku = ShizukuState.STOPPED;
+        ModRefresh.Decision decision = ModRefresh.decide(state);
+        assertEquals(ModRefresh.Decision.WARN, decision);
+        // No waiting: a PLAY that ended in the server update opens the game right away.
+        assertFalse(ModRefresh.holdsPlay(decision));
+        // Once warned, the due mark is gone: nothing is decided again (no retry, no later apply).
+        state.due = false;
+        state.shizuku = ShizukuState.RUNNING;
+        assertEquals(ModRefresh.Decision.NONE, ModRefresh.decide(state));
     }
 
     @Test
@@ -178,7 +194,8 @@ public final class ModRefreshTest {
         assertTrue(ModRefresh.holdsPlay(ModRefresh.Decision.WAIT));
         assertTrue(ModRefresh.holdsPlay(ModRefresh.Decision.CHECK_SHIZUKU));
         assertFalse(ModRefresh.holdsPlay(ModRefresh.Decision.NONE));
-        assertFalse(ModRefresh.holdsPlay(ModRefresh.Decision.OFFER));
+        assertFalse(ModRefresh.holdsPlay(ModRefresh.Decision.WARN));
+        assertFalse(ModRefresh.holdsPlay(ModRefresh.Decision.SKIP));
     }
 
     @Test

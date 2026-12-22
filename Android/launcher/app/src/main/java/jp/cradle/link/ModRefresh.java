@@ -11,7 +11,8 @@ import java.util.TreeSet;
  * and a new builder, and the player can edit their own MODs; the game keeps what was built at the last apply until the
  * MODs are applied again. Each apply records a content fingerprint of what it was built from ({@link #fingerprint}); a
  * different fingerprint now means the MODs in the game are older ({@link #outdated}). After a server update the launcher
- * applies them again by itself when it safely can ({@link #decide}), and otherwise offers a one-tap "Update MODs".
+ * applies them again by itself when it safely can ({@link #decide}); when Shizuku is not running it says so once and
+ * leaves it to the MOD screen's own "Update MODs".
  * Free of Android types.
  */
 final class ModRefresh {
@@ -68,7 +69,7 @@ final class ModRefresh {
     }
 
     /**
-     * The MOD screen says "Update" (and home offers it) only for MODs that are applied as switched on: a switch changed
+     * The MOD screen says "Update" only for MODs that are applied as switched on: a switch changed
      * since, or an unfinished change, already reads "Not applied yet", and with no MOD on there is nothing to update.
      */
     static boolean showUpdate(ModSelection.Applied applied, boolean outdated) {
@@ -85,8 +86,10 @@ final class ModRefresh {
         CHECK_SHIZUKU,
         /** Apply the MODs that are on again now, without closing the game. */
         APPLY,
-        /** It cannot run by itself now (the game runs, or Shizuku is not ready): "Update MODs" waits for a tap. */
-        OFFER
+        /** Shizuku is not running (not installed, stopped, refusing or not answering): one short warning, then nothing more. */
+        WARN,
+        /** The game is connected and is never closed for this: nothing more; the MOD screen's "Update MODs" stays. */
+        SKIP
     }
 
     static final class State {
@@ -115,10 +118,11 @@ final class ModRefresh {
         if (!state.listRead) return Decision.WAIT;
         if (!state.needsUpdate) return Decision.NONE;
         if (!state.visible || state.otherWork) return Decision.WAIT;
-        if (state.gameRunning || state.shizuku == ShizukuState.MISSING) return Decision.OFFER;
+        if (state.shizuku == ShizukuState.MISSING) return Decision.WARN;
+        if (state.gameRunning) return Decision.SKIP;
         if (state.shizuku == ShizukuState.CHECKING) return Decision.WAIT;
         if (!state.shizukuAsked) return Decision.CHECK_SHIZUKU;
-        return state.shizuku == ShizukuState.RUNNING ? Decision.APPLY : Decision.OFFER;
+        return state.shizuku == ShizukuState.RUNNING ? Decision.APPLY : Decision.WARN;
     }
 
     /** Whether a PLAY that ended in a server update waits for this decision before the game opens. */

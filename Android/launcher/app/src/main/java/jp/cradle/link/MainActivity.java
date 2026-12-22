@@ -1695,29 +1695,6 @@ public final class MainActivity extends Activity {
         }
         if (appUpdating) content.addView(thinBar("app", appFraction));
         if (runtimeOutdated() && updatePhase == Phase.IDLE) content.addView(serverUpdateRow());
-        // MODs in the game older than the server's MOD files, not updated by themselves (the game ran, Shizuku was off...).
-        if (!modBusy && updatePhase == Phase.IDLE && modsOutdated(appliedMods())) {
-            Button action = w.small(getString(R.string.update_action), this::updateModsByUser);
-            action.setEnabled(modWait() == ModFlow.Wait.NONE && playStep == 0 && !playAfterMods);
-            content.addView(w.row(getString(R.string.mods_update), getString(R.string.mods_outdated), toneText(StatusTone.ATTENTION),
-                action, null));
-        }
-    }
-
-    /** "Update MODs" from home: the MODs that are on, applied again (as Apply on the MOD screen, which asks what it needs). */
-    private void updateModsByUser() {
-        List<String> on = modsOn(clientPackage(selectedRegion()));
-        LauncherLog.event("mod", "Update MODs tapped on " + screen + ": " + (on == null ? "MOD list not read" : on));
-        if (on == null || on.isEmpty()) {
-            go(Screen.MOD);
-            return;
-        }
-        // Shizuku not ready: the MOD screen's one button is that step.
-        if (!Boolean.TRUE.equals(shizukuRunning)) {
-            go(Screen.MOD);
-            return;
-        }
-        runTermuxMods(new ModSelection(on));
     }
 
     /** The server update as a row: what it updates to, the published revision, and its own small button. */
@@ -6759,7 +6736,7 @@ public final class MainActivity extends Activity {
     /**
      * Applies or restores MODs. {@code auto}: the MOD update the launcher starts by itself after a server update
      * (ModRefresh): it asks nothing, never closes the game (setup.sh "keep-game") and reports nothing on screen when it
-     * cannot start; the MOD screen and home then offer "Update MODs". True when the command reached Termux.
+     * cannot start; the MOD screen then offers "Update MODs". True when the command reached Termux.
      */
     private boolean runTermuxMods(ModSelection selection, boolean auto) {
         if (modBusy) return false;
@@ -6880,7 +6857,7 @@ public final class MainActivity extends Activity {
 
     /**
      * A MOD command that ended without success. The launcher's own update after a server update says nothing on screen:
-     * the server update did succeed, the MOD screen and home offer "Update MODs", and a game left half changed is stopped
+     * the server update did succeed, the MOD screen offers "Update MODs", and a game left half changed is stopped
      * by PLAY's own MOD check (MOD_UNFINISHED) with its fix.
      */
     private void modFailed(boolean auto, String code, String detail) {
@@ -6954,8 +6931,9 @@ public final class MainActivity extends Activity {
 
     /**
      * After a server update: applies the MODs that are on again by itself when their content changed, the game is closed
-     * and Shizuku runs; otherwise leaves "Update MODs" on the MOD screen and home. Called on the update's end, on each
-     * service check and on the MOD list's and Shizuku's answers; nothing happens while nothing is due.
+     * and Shizuku runs. Shizuku not running: one short warning, and nothing more (no wait, no later retry); the MOD screen
+     * keeps "Update MODs". Called on the update's end, on each service check and on the MOD list's and Shizuku's answers;
+     * nothing happens while nothing is due.
      */
     private void maybeRefreshMods() {
         if (destroyed) return;
@@ -6983,10 +6961,18 @@ public final class MainActivity extends Activity {
                 if (!sent) render();
                 return;
             }
+            case WARN:
+                setModRefreshDue(false, "Shizuku is not running; warned once, the MOD screen keeps \"Update MODs\"");
+                // A toast, not a screen line: it is seen even when a waiting PLAY opens the game right after.
+                Toast.makeText(this, R.string.mods_not_updated_shizuku, Toast.LENGTH_LONG).show();
+                if (playAfterMods) resumePlayAfterMods("no MOD update runs (Shizuku is not running)");
+                else render();
+                return;
             default:
-                setModRefreshDue(false, decision == ModRefresh.Decision.OFFER ? "\"Update MODs\" is offered" : "nothing to update");
+                setModRefreshDue(false, decision == ModRefresh.Decision.SKIP ? "the game is connected; the MOD screen keeps "
+                    + "\"Update MODs\"" : "nothing to update");
                 if (playAfterMods) resumePlayAfterMods("no MOD update runs");
-                else if (decision == ModRefresh.Decision.OFFER) render();
+                else if (decision == ModRefresh.Decision.SKIP) render();
         }
     }
 
@@ -7877,7 +7863,7 @@ public final class MainActivity extends Activity {
         // A chosen MOD may have gone from the phone (the command says so): the list is read again for the next try.
         wantModList();
         // The MOD update the launcher started by itself after a server update: a failure is not shown as an error (the
-        // server update did succeed); the MOD screen and home offer "Update MODs" instead.
+        // server update did succeed); the MOD screen offers "Update MODs" instead.
         boolean auto = intent.getBooleanExtra("modAuto", false);
         // A PLAY that waited for it carries on once this answer is handled, whatever it was (PLAY checks the MOD state).
         if (playAfterMods) ui.post(() -> resumePlayAfterMods("the MOD update ended"));

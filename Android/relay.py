@@ -66,17 +66,25 @@ SDK_PATHS = {
 }
 
 
+def https_enabled() -> bool:
+    """Allow TLS interception for HTTPS config/SDK endpoints (requires root + system CA)."""
+    return os.environ.get("CRADLE_RELAY_HTTPS", "") == "1"
+
+
 def request(flow: http.HTTPFlow) -> None:
     req = flow.request
     if os.environ.get("CRADLE_RELAY_MODE") != "local" or os.environ.get("CRADLE_PUBLIC_SERVER", ""):
         return
-    if req.scheme.lower() != "http" or req.host.lower() not in SDK_HOSTS:
+    scheme = req.scheme.lower()
+    allowed_schemes = ("http", "https") if https_enabled() else ("http",)
+    if scheme not in allowed_schemes or req.host.lower() not in SDK_HOSTS:
         return
     path, _, query = req.path.partition("?")
     if path not in SDK_PATHS:
         return
     try:
-        if req.port != 80 or req.method.upper() not in ("GET", "POST"):
+        expected_port = 443 if scheme == "https" else 80
+        if req.port != expected_port or req.method.upper() not in ("GET", "POST"):
             raise ValueError()
         if path != "/sdkcom/v2/sys/conf.lg" and req.method.upper() != "POST":
             raise ValueError()
@@ -107,13 +115,15 @@ def request(flow: http.HTTPFlow) -> None:
             raise ValueError()
     except (ValueError, UnicodeError):
         return
+    req.scheme = "http"
     req.host = "127.0.0.1"
     req.port = 8080
     req.headers["host"] = "127.0.0.1:8080"
 
 
 def _config_request(request: http.Request) -> re.Match[str] | None:
-    if request.scheme.lower() != "http" or request.method.upper() != "GET":
+    allowed_schemes = ("http", "https") if https_enabled() else ("http",)
+    if request.scheme.lower() not in allowed_schemes or request.method.upper() != "GET":
         return None
     host = request.host.rstrip(".").lower()
     if not any(host == domain or host.endswith("." + domain) for domain in DOMAINS):

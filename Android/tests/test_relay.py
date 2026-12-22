@@ -334,5 +334,48 @@ class JpPreloadTests(unittest.TestCase):
         self.assertNotIn("240", last["VersionPath"])
 
 
+class HttpsRelayTests(unittest.TestCase):
+    def make_sdk_flow(self, scheme="https", port=443, host="sdkapi.kurogame.com", package="com.kurogame.haru.hero"):
+        req = SimpleNamespace(
+            scheme=scheme, method="POST", host=host, port=port, path="/sdkcom/v2/sys/conf.lg",
+            raw_content=f"pkg={package}&os=AND".encode(),
+            headers={"content-type": "application/x-www-form-urlencoded", "kr-projectid": "G148"},
+        )
+        return SimpleNamespace(request=req, response=None)
+
+    def test_cn_https_config_is_rewritten_only_when_opted_in(self):
+        for host in ("prod-zspns-txcdn.kurogame.com", "prod-zspns-volccdn.kurogame.com"):
+            with self.subTest(host=host):
+                case = request("com.kurogame.haru.kuro", host=host, version="7.0.0", cdn_key="5gzSUOFaooIZ6Qmd", scheme="https")
+                self.assertIsNone(relay.region(case))
+                body = b"ServerListStr\tstring\thttps://haru-gf-login.kurogame.com/api/Login/Login;http://39.108.0.187/api/Login/Login\n"
+                response = SimpleNamespace(status_code=200, content=body, get_content=lambda strict=True: body)
+                with unittest.mock.patch.dict(os.environ, {"CRADLE_RELAY_HTTPS": "1"}):
+                    self.assertEqual("cn", relay.region(case))
+                    relay.response(SimpleNamespace(request=case, response=response))
+                self.assertIn("http://127.0.0.1:8080/api/Login/Login-cn-android", response.content.decode("utf-8"))
+
+    def test_cn_https_sdk_is_forwarded_as_http_loopback_when_opted_in(self):
+        flow = self.make_sdk_flow()
+        with unittest.mock.patch.dict(os.environ, {"CRADLE_RELAY_MODE": "local", "CRADLE_PUBLIC_SERVER": ""}, clear=False):
+            os.environ.pop("CRADLE_RELAY_HTTPS", None)
+            relay.request(flow)
+            self.assertEqual("sdkapi.kurogame.com", flow.request.host)
+        with unittest.mock.patch.dict(os.environ, {"CRADLE_RELAY_MODE": "local", "CRADLE_PUBLIC_SERVER": "", "CRADLE_RELAY_HTTPS": "1"}):
+            relay.request(flow)
+        self.assertEqual("http", flow.request.scheme)
+        self.assertEqual("127.0.0.1", flow.request.host)
+        self.assertEqual(8080, flow.request.port)
+        self.assertEqual("127.0.0.1:8080", flow.request.headers["host"])
+
+    def test_mismatched_scheme_and_port_are_not_forwarded(self):
+        for scheme, port in (("https", 80), ("http", 443)):
+            with self.subTest(scheme=scheme, port=port):
+                flow = self.make_sdk_flow(scheme=scheme, port=port)
+                with unittest.mock.patch.dict(os.environ, {"CRADLE_RELAY_MODE": "local", "CRADLE_PUBLIC_SERVER": "", "CRADLE_RELAY_HTTPS": "1"}):
+                    relay.request(flow)
+                self.assertEqual("sdkapi.kurogame.com", flow.request.host)
+
+
 if __name__ == "__main__":
     unittest.main()

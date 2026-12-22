@@ -1029,11 +1029,18 @@ relay_spawn() {
 }
 
 relay_launch() {
-    CRADLE_PUBLIC_SERVER=${relay_args[0]} CRADLE_RELAY_MODE=${relay_args[1]} "$app/.venv/bin/mitmdump" --quiet \
-        --mode "${relay_args[2]}" --listen-host 127.0.0.1 --listen-port 18084 --ignore-hosts '.*' --scripts "$app/relay.py" \
+    local -a tls_args=(--ignore-hosts '.*')
+    local relay_https=${CRADLE_RELAY_HTTPS:-0}
+    if [[ $relay_https == 1 ]]; then
+        # Requires a rooted Android device with the mitmproxy CA installed in the system trust store.
+        tls_args=(--allow-hosts '^(prod-zspns-txcdn\.kurogame\.com|prod-zspns-volccdn\.kurogame\.com|prod-zspnsalicdn\.kurogame\.com|sdkapi\.kurogame\.com|sdkapi\.kurogame\.xyz)(:443)?$')
+    fi
+    CRADLE_PUBLIC_SERVER=${relay_args[0]} CRADLE_RELAY_MODE=${relay_args[1]} CRADLE_RELAY_HTTPS=$relay_https \
+        "$app/.venv/bin/mitmdump" --quiet \
+        --mode "${relay_args[2]}" --listen-host 127.0.0.1 --listen-port 18084 "${tls_args[@]}" --scripts "$app/relay.py" \
         3>&- 8>&- 9>&- >> "$logs/relay.log" 2>&1 &
     relay_pid=$!
-    trace svc "Relay started: pid $relay_pid (mitmdump on 127.0.0.1:18084, ${relay_args[1]} mode, ${relay_args[2]})"
+    trace svc "Relay started: pid $relay_pid (mitmdump on 127.0.0.1:18084, ${relay_args[1]} mode, ${relay_args[2]}, https=$relay_https)"
 }
 
 # The relay is only a forwarder with no state, so when it exits or stops listening it is started again (three times at most,

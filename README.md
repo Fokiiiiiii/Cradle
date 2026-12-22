@@ -96,14 +96,16 @@ Running step 4 again updates the server. It keeps the database and your own mods
 
 ## Client mods
 
-Stop the game, keep the server and the relay running, switch **GM Menu** and/or **Lua Mods** on or off, and tap **Apply Mods**. Turning both off restores the original game files. Restart the game afterwards.
+Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. Turning every MOD off restores the original game files. Restart the game afterwards. Put your own MODs in Termux's `~/.local/share/infinite-loop/Mods` folder, one folder with a `mod.json` per MOD.
 
 Mods need Shizuku to be installed and running. The app shows **Install Shizuku** when it is missing. The server also sends the game its debug setting every time it starts; without it the game ignores the mods.
 
 By hand, with the server and the relay running (use the package name of your region's client):
 
 ```sh
-bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> <gm:0|1> <lua:0|1>
+bash ~/.local/share/infinite-loop/setup.sh mod-list                      # the MODs you can choose
+bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods gm-menu,arena-forge
+bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods -    # restore the original game
 ```
 
 ## Updates

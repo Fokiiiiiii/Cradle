@@ -1,198 +1,272 @@
 'use strict';
-// Stage records and account deletion on the player page, and the server settings tab. Builds on window.DbTool (app.js).
+// The other bottom tabs: change history (undo), backups and moving data, and settings (server settings, the raw
+// database view and connection details).
 (() => {
-  const D = window.DbTool;
-  if (!D) return;
-  const { T, api, el, busy, fail, notice } = D;
-  const S = document.documentElement.lang === 'ja' ? {
-    stages: 'ステージ', stagesHelp: 'クリア記録だけを変えます。報酬・宝箱・イベントの進み具合は付きません。',
-    main: n => n === 0 ? 'プロローグ' : `第${n}章`, extra: n => `外伝 ${n}`, diff: { 1: 'ノーマル', 2: 'ハード', 3: 'ヴァリアント' },
-    clearChapter: 'この章を全部クリア', clearAll: 'すべてクリア（stage all）', others: '章に入っていない記録',
-    cleared: 'クリア', notCleared: '未クリア', stars: '星', removeRecord: '記録を消す', addStage: 'ステージを追加',
-    searchStage: 'ステージ名・ID で探す', noStages: 'このプレイヤーはまだゲームに入っていないため、ステージの記録はありません。',
-    records: n => `記録 ${n} 件`, progress: (a, b) => `${a} / ${b}`,
-    confirmAll: 'すべてのクリア記録を、通常ステージの星3クリアに置き換えますか？今の記録は消えます。「変更履歴」から元に戻せます。',
-    confirmChapter: n => `${n} のステージを全部、星3でクリア済みにしますか？「変更履歴」から元に戻せます。`,
-    confirmRemoveStage: n => `「${n}」の記録を消しますか？「変更履歴」から元に戻せます。`,
-    dangerZone: 'アカウントの削除', deleteHelp: 'このアカウントとプレイヤーのデータを全部消します。消す前にデータベース全体を自動でバックアップします。元に戻すには、そのバックアップを「バックアップ」から戻してください。',
-    typeName: n => `確認のため、アカウント名「${n}」を入力してください`, deleteAccount: 'アカウントを削除',
-    confirmDeleteAccount: (u, n) => `UID ${u}（${n}）を削除します。よろしいですか？`,
-    deletedAccount: r => `削除しました。バックアップ: ${r.backup}`,
-    tabSettings: '設定', serverSettings: 'サーバーの設定', settingsHelp: '変更はサーバーを再起動したあとに反映されます。',
-    verboseLevel: '記録の詳しさ', skipGuides: '共通のチュートリアルを飛ばす', clientLogs: 'ゲームの記録をサーバーに保存する', save: '保存',
-    settingsSaved: '保存しました。サーバーを再起動すると反映されます。', settingsFiles: f => `保存先: ${f.join('、')}`,
-    deleteAccountAction: 'アカウント削除', noUndo: 'バックアップから戻す',
-    errors: {
-      'bad-stage': 'そのステージはありません。', 'bad-stars': '星は 0〜3 です。', 'bad-chapter': 'その章はありません。',
-      'no-account': 'そのアカウントはありません。', 'confirm-mismatch': 'アカウント名が一致しません。',
-      'selected-account': 'スマホで遊ぶアカウントに選ばれています。起動ツールで別のアカウントに切り替えてから削除してください。',
-      'in-guild': 'このプレイヤーは指揮局に入っているか申請中です。ゲーム内で抜けてから削除してください。',
-      'use-backup': 'アカウントの削除は、削除前のバックアップを戻すことで元に戻します。',
-      'setting-not-editable': 'その設定はここでは変えられません。', 'bad-setting': '設定の値が正しくありません。',
-      'no-config': 'サーバーの設定ファイルが見つかりません。', 'bad-config': 'サーバーの設定ファイルが壊れています。手で直してください。',
-      missing: '変更がありません。',
-    },
-  } : {
-    stages: 'Stages', stagesHelp: 'Only clear records change. Rewards, treasures and event progress are not granted.',
-    main: n => n === 0 ? 'Prologue' : `Chapter ${n}`, extra: n => `Side story ${n}`, diff: { 1: 'Normal', 2: 'Hard', 3: 'Variation' },
-    clearChapter: 'Clear the whole chapter', clearAll: 'Clear everything (stage all)', others: 'Records outside the chapters',
-    cleared: 'Cleared', notCleared: 'Not cleared', stars: 'Stars', removeRecord: 'Remove record', addStage: 'Add a stage',
-    searchStage: 'Search stages by name or ID', noStages: 'This player has not entered the game yet, so there are no stage records.',
-    records: n => `${n} records`, progress: (a, b) => `${a} / ${b}`,
-    confirmAll: 'Replace every clear record with a 3-star clear of each ordinary stage? Current records are removed. You can undo it from History.',
-    confirmChapter: n => `Mark every stage of ${n} cleared with 3 stars? You can undo it from History.`,
-    confirmRemoveStage: n => `Remove the record of "${n}"? You can undo it from History.`,
-    dangerZone: 'Delete the account', deleteHelp: 'Removes this account and all of its player data. The whole database is backed up first; to undo, restore that backup from Backups.',
-    typeName: n => `To confirm, type the account name "${n}"`, deleteAccount: 'Delete account',
-    confirmDeleteAccount: (u, n) => `Delete UID ${u} (${n})?`,
-    deletedAccount: r => `Deleted. Backup: ${r.backup}`,
-    tabSettings: 'Settings', serverSettings: 'Server settings', settingsHelp: 'Changes apply after the server restarts.',
-    verboseLevel: 'Log detail', skipGuides: 'Skip the common tutorial', clientLogs: 'Save game logs on the server', save: 'Save',
-    settingsSaved: 'Saved. Restart the server to apply it.', settingsFiles: f => `Saved to: ${f.join(', ')}`,
-    deleteAccountAction: 'Account deleted', noUndo: 'Restore the backup',
-    errors: {
-      'bad-stage': 'There is no such stage.', 'bad-stars': 'Stars are 0 to 3.', 'bad-chapter': 'There is no such chapter.',
-      'no-account': 'There is no such account.', 'confirm-mismatch': 'The account name does not match.',
-      'selected-account': 'The phone plays with this account. Switch to another account in the launcher first.',
-      'in-guild': 'This player is in a guild or has a request open. Leave it in the game first.',
-      'use-backup': 'An account deletion is undone by restoring the backup taken before it.',
-      'setting-not-editable': 'That setting cannot be changed here.', 'bad-setting': 'That value is not valid.',
-      'no-config': 'The server settings file was not found.', 'bad-config': 'The server settings file is broken; fix it by hand.',
-      missing: 'Nothing changed.',
-    },
-  };
-  Object.assign(T.errors, S.errors);
-  T.actions['delete-account'] = S.deleteAccountAction;
-  T.noUndo = Object.assign(T.noUndo || {}, { 'delete-account': S.noUndo });
-  document.querySelectorAll('#settings [data-t], #tabs [data-t="tabSettings"]').forEach(n => { if (typeof S[n.dataset.t] === 'string') n.textContent = S[n.dataset.t]; });
+  const A = window.App;
+  const { t, el, icon, api, row, list, section, empty, skeleton, fmt, bytes, dateTime, busy, sheet, confirm, toast, fail } = A;
+  const host = window.CradleHost;
 
-  const $ = s => document.querySelector(s);
-  const view = $('#playerView');
-
-  // ---- stages ----
-  const stageCard = el('div', { class: 'card', id: 'stageCard' });
-  const accountCard = el('div', { class: 'card danger-zone', id: 'accountCard' });
-  view.append(stageCard, accountCard);
-
-  const chapterName = c => (c.kind === 'main' ? S.main(c.number) : S.extra(c.number)) + ' · ' + (S.diff[c.difficulty] || c.difficulty);
-
-  async function write(path, body, button) {
-    notice('');
-    const run = async () => {
+  // ---- history ----
+  const actionName = a => (A.T.actions || {})[a] || a;
+  A.route('/history', async (_, seq) => {
+    A.screen(seq, { title: t('nav.history'), nav: 'history', body: skeleton(8) });
+    const items = (await api('GET', '/history')).items;
+    const undoable = h => !h.undone && h.action !== 'undo' && h.action !== 'delete-account';
+    async function undo(h) {
+      if (!await confirm({ title: t('undoTitle'), body: A.noteText(h), ok: t('undo') })) return;
       try {
-        await api('POST', path, Object.assign({ uid: D.viewing() }, body));
-        await D.openPlayer(D.viewing(), true);
-        notice(T.savedChange);
-      } catch (e) { notice(e.message, true); }
-    };
-    return button ? busy(button, run) : run();
-  }
-
-  function stageRow(s) {
-    const stars = el('select', { 'aria-label': S.stars },
-      ...[3, 2, 1, 0].map(n => el('option', { value: n, selected: s.cleared && s.stars === n }, '★'.repeat(n) || '☆0')));
-    if (!s.cleared) stars.value = '3';
-    return el('tr', {},
-      el('td', { class: 'name' }, s.name, el('small', {}, s.id)),
-      el('td', {}, s.cleared ? S.cleared : el('span', { class: 'muted' }, S.notCleared)),
-      el('td', { class: 'actions' },
-        el('form', { onsubmit: e => { e.preventDefault(); write('/player/stage', { id: s.id, cleared: true, stars: Number(stars.value) }, e.submitter); } },
-          stars, el('button', {}, s.cleared ? T.set : S.cleared)),
-        s.cleared ? el('button', { class: 'danger', onclick: e => { if (confirm(S.confirmRemoveStage(s.name))) write('/player/stage', { id: s.id, cleared: false }, e.target); } }, S.removeRecord) : ''));
-  }
-
-  function renderStages(data) {
-    const open = new Set([...stageCard.querySelectorAll('details[open]')].map(d => d.dataset.key));
-    const head = el('div', { class: 'row' }, el('h2', { class: 'grow' }, S.stages), el('span', { class: 'muted' }, S.records(data.records)));
-    if (!data.hasStages) { stageCard.replaceChildren(head, el('p', { class: 'muted' }, S.noStages)); return; }
-    const all = el('button', { class: 'danger', onclick: e => { if (confirm(S.confirmAll)) write('/player/stages/all', {}, e.target); } }, S.clearAll);
-    const groups = data.chapters.filter(c => c.total > 0).map(c => {
-      const d = el('details', { 'data-key': c.key, open: open.has(c.key) },
-        el('summary', {}, el('span', { class: 'grow' }, chapterName(c)), el('span', { class: c.cleared === c.total ? 'muted' : '' }, S.progress(c.cleared, c.total))));
-      d.addEventListener('toggle', () => {
-        if (!d.open || d.querySelector('table')) return;
-        d.append(el('div', { class: 'row' }, c.cleared < c.total
-            ? el('button', { onclick: e => { if (confirm(S.confirmChapter(chapterName(c)))) write('/player/stages/chapter', { chapter: c.key }, e.target); } }, S.clearChapter) : ''),
-          el('table', { class: 'list' }, el('tbody', {}, ...c.stages.map(stageRow))));
-      });
-      if (open.has(c.key)) d.dispatchEvent(new Event('toggle'));
-      return d;
+        await api('POST', '/history/undo', { id: h.id });
+        A.forgetAllPlayers();
+        toast(t('undone'));
+        A.render();
+      } catch (e) { fail(e); }
+    }
+    function entrySheet(h) {
+      const btn = undoable(h) ? el('button', { class: 'btn primary', type: 'button' }, icon('undo'), t('undo')) : null;
+      const s = sheet({ title: actionName(h.action), sub: dateTime(h.at),
+        body: el('div', { class: 'form' }, el('div', {}, A.noteText(h)),
+          el('div', { class: 'meta mono' }, `${h.collection} · ${h.docId}`),
+          h.undone ? el('div', { class: 'meta' }, t('alreadyUndone')) : null,
+          h.action === 'delete-account' ? el('div', { class: 'meta' }, t('errors.use-backup')) : null),
+        footer: btn ? [btn] : null });
+      if (btn) btn.addEventListener('click', async () => { await s.close(); undo(h); });
+    }
+    // Group by day: the list reads like a phone's notification history.
+    const groups = new Map();
+    for (const h of items) {
+      const day = new Date(h.at).toLocaleDateString(A.T.locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
+      if (!groups.has(day)) groups.set(day, []);
+      groups.get(day).push(h);
+    }
+    A.screen(seq, {
+      title: t('nav.history'), nav: 'history',
+      body: items.length ? [el('p', { class: 'note' }, t('historyHelp')), [...groups].map(([day, hs]) => section(day, list(hs.map(h => row({
+        lead: h.undone ? 'check' : h.action === 'delete' || h.action === 'delete-account' ? 'trash' : h.action === 'undo' ? 'undo' : 'save',
+        title: A.noteText(h), cls: h.undone ? 'dim' : '',
+        meta: `${actionName(h.action)} · ${new Date(h.at).toLocaleTimeString(A.T.locale, { hour: '2-digit', minute: '2-digit' })}`,
+        end: h.undone ? el('span', { class: 'tag' }, t('undoneTag')) : null, chevron: !h.undone && undoable(h),
+        onclick: () => entrySheet(h),
+      })))))] : empty(t('noHistoryTitle'), t('noHistoryText')),
     });
-    const others = data.others.length ? el('details', { 'data-key': 'others', open: open.has('others') },
-      el('summary', {}, el('span', { class: 'grow' }, S.others), el('span', {}, data.others.length)),
-      el('table', { class: 'list' }, el('tbody', {}, ...data.others.map(stageRow)))) : '';
-    const search = el('input', { type: 'search', placeholder: S.searchStage, autocomplete: 'off' });
-    const results = el('div', { class: 'results' });
-    let seq = 0;
-    search.addEventListener('input', async () => {
-      const q = search.value.trim(); const mine = ++seq;
-      if (!q) { results.replaceChildren(); return; }
-      try {
-        const found = (await api('GET', '/stages/search?' + new URLSearchParams({ q }))).items;
-        if (mine !== seq) return;
-        results.replaceChildren(...found.map(s => el('div', { class: 'hit' }, el('span', {}, s.name, el('small', {}, s.id)),
-          el('button', { onclick: e => write('/player/stage', { id: s.id, cleared: true, stars: 3 }, e.target) }, T.add))));
-      } catch (e) { if (mine === seq) results.replaceChildren(el('div', { class: 'error' }, e.message)); }
-    });
-    stageCard.replaceChildren(head, el('p', { class: 'muted' }, S.stagesHelp), el('div', { class: 'row' }, all),
-      el('div', { class: 'chapters' }, ...groups), others,
-      el('div', { class: 'picker' }, el('h3', {}, S.addStage), search, results));
-  }
-
-  // ---- account deletion ----
-  async function renderAccount(uid) {
-    const account = (await api('GET', '/players')).items.find(p => p.uid === uid);
-    if (!account || !account.username) { accountCard.replaceChildren(); accountCard.hidden = true; return; }
-    accountCard.hidden = false;
-    const input = el('input', { autocomplete: 'off', spellcheck: 'false', 'aria-label': S.typeName(account.username) });
-    const button = el('button', { class: 'danger', disabled: true }, S.deleteAccount);
-    input.addEventListener('input', () => { button.disabled = input.value !== account.username; });
-    button.addEventListener('click', () => {
-      if (!confirm(S.confirmDeleteAccount(uid, account.username))) return;
-      busy(button, async () => {
-        try {
-          const r = (await api('POST', '/accounts/delete', { uid, confirm: input.value })).result;
-          alert(S.deletedAccount(r));
-          document.querySelector('#playerBack').click();
-        } catch (e) { notice(e.message, true); }
-      });
-    });
-    accountCard.replaceChildren(el('h2', {}, S.dangerZone), el('p', { class: 'muted' }, S.deleteHelp),
-      el('label', { class: 'stack' }, el('span', { class: 'muted' }, S.typeName(account.username)), input), el('div', { class: 'row' }, button));
-  }
-
-  document.addEventListener('dbtool:player', e => {
-    const { uid, fresh } = e.detail;
-    if (fresh) stageCard.replaceChildren(el('h2', {}, S.stages));
-    api('GET', '/player/stages?' + new URLSearchParams({ uid })).then(r => { if (D.viewing() === uid) renderStages(r.stages); })
-      .catch(err => stageCard.replaceChildren(el('h2', {}, S.stages), el('div', { class: 'error' }, err.message)));
-    if (fresh) renderAccount(uid).catch(fail);
   });
 
-  // ---- server settings ----
-  let settings = null;
-  async function loadSettings() {
-    settings = (await api('GET', '/settings')).settings;
-    $('#stVerbose').value = settings.verboseLevel;
-    $('#stSkipGuides').checked = settings.skipCommonGuides;
-    $('#stClientLogs').checked = settings.saveClientLogs;
-    $('#settingsNote').textContent = '';
-    $('#settingsFiles').textContent = S.settingsFiles(settings.files);
-  }
-  D.loaders.settings = loadSettings;
-  $('#settingsForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const body = {};
-    if ($('#stVerbose').value !== settings.verboseLevel) body.VerboseLevel = $('#stVerbose').value;
-    if ($('#stSkipGuides').checked !== settings.skipCommonGuides) body.SkipCommonGuides = $('#stSkipGuides').checked;
-    if ($('#stClientLogs').checked !== settings.saveClientLogs) body.SaveClientLogs = $('#stClientLogs').checked;
-    if (!Object.keys(body).length) { $('#settingsNote').textContent = S.errors.missing; return; }
-    busy(e.submitter || $('#settingsForm button'), async () => {
+  // ---- backups and moving data ----
+  async function exportNow(button) {
+    if (host && host.exportDb) { host.exportDb(); return; }
+    await busy(button, async () => {
       try {
-        await api('POST', '/settings', body);
-        await loadSettings();
-        $('#settingsNote').textContent = S.settingsSaved;
-      } catch (err) { $('#settingsNote').textContent = err.message; }
+        const response = await api('GET', '/export');
+        const blob = await response.blob();
+        const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'cradle.ildb';
+        const url = URL.createObjectURL(blob);
+        el('a', { href: url, download: name }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        toast(t('exported', name));
+      } catch (e) { fail(e); }
+    });
+  }
+  function importNow() {
+    if (host && host.importDb) { host.importDb(); return; }
+    const file = A.$('#importFile');
+    file.value = '';
+    file.click();
+  }
+  A.$('#importFile').addEventListener('change', async () => {
+    const file = A.$('#importFile').files[0];
+    if (!file) return;
+    if (!await confirm({ title: t('importTitle', file.name), body: t('importText'), ok: t('importOk'), danger: true })) return;
+    try {
+      const r = await api('POST', '/import', file, true);
+      imported(r, true);
+    } catch (e) { fail(e); }
+  });
+  // After an import or a restore every copy the page holds is stale, and nothing can be edited until the server
+  // restarts. `ask`: offer the restart here (the launcher's own import already offers it).
+  function imported(r, ask) {
+    A.forgetAllPlayers();
+    toast(t('imported', fmt(r.documents), r.backup || ''), { long: true });
+    A.refreshStatus().catch(() => {});
+    if (A.current.path === '/backups') A.render();
+    if (!ask) return;
+    if (host && host.offerRestart) { host.offerRestart(); return; }
+    const ok = el('button', { class: 'btn primary', type: 'button' }, t('ok'));
+    const s = sheet({ title: t('restartAfterTitle'), body: el('div', { class: 'form' }, el('p', {}, t('restartAfterText'))), footer: [ok] });
+    ok.addEventListener('click', () => s.close());
+  }
+  // The Android launcher streams the file itself and reports back here.
+  window.cradleImported = json => { try { imported(JSON.parse(json), false); } catch (e) { /* the launcher shows its own message */ } };
+  window.cradleFailed = message => toast(message, { bad: true });
+
+  const reasonName = r => (A.T.reasons || {})[r] || r;
+  A.route('/backups', async (_, seq) => {
+    A.screen(seq, { title: t('nav.backups'), nav: 'backups', body: skeleton(6) });
+    const items = (await api('GET', '/backups')).items;
+    const exp = el('button', { class: 'btn primary', type: 'button' }, icon('download'), t('export'));
+    exp.addEventListener('click', () => exportNow(exp));
+    const now = el('button', { class: 'btn', type: 'button' }, icon('save'), t('backupNow'));
+    now.addEventListener('click', () => busy(now, async () => {
+      try { await api('POST', '/backups'); toast(t('backedUp')); A.render(); } catch (e) { fail(e); }
+    }));
+    function backupSheet(b) {
+      const restore = el('button', { class: 'btn primary', type: 'button' }, icon('undo'), t('restore'));
+      const del = el('button', { class: 'btn danger', type: 'button' }, icon('trash'), t('delete'));
+      const s = sheet({ title: dateTime(b.created), sub: `${reasonName(b.reason)} · ${bytes(b.bytes)}`, body: el('p', {}, t('restoreHelp')), footer: [del, restore] });
+      restore.addEventListener('click', async () => {
+        await s.close();
+        if (!await confirm({ title: t('restoreTitle', dateTime(b.created)), body: t('restoreText'), ok: t('restore'), danger: true })) return;
+        try { imported(await api('POST', '/backups/restore?' + new URLSearchParams({ name: b.name })), true); } catch (e) { fail(e); }
+      });
+      del.addEventListener('click', async () => {
+        await s.close();
+        if (!await confirm({ title: t('deleteBackupTitle', dateTime(b.created)), body: t('deleteBackupText'), ok: t('delete'), danger: true })) return;
+        try { await api('DELETE', '/backups?' + new URLSearchParams({ name: b.name })); toast(t('backupDeleted')); A.render(); } catch (e) { fail(e); }
+      });
+    }
+    A.screen(seq, {
+      title: t('nav.backups'), nav: 'backups',
+      body: [
+        section(t('moveData'), el('p', { class: 'note' }, t('moveHelp')), el('div', { class: 'form' }, exp,
+          el('button', { class: 'btn', type: 'button', onclick: importNow }, icon('upload'), t('import')))),
+        A.playerMoveSection ? A.playerMoveSection() : null,
+        section(t('savedHere'), el('div', { class: 'form' }, now), A.autoBackupRow ? list([A.autoBackupRow()]) : null,
+          items.length ? list(items.map(b => row({ lead: 'archive', title: dateTime(b.created), meta: `${reasonName(b.reason)} · ${bytes(b.bytes)}`, chevron: true,
+            onclick: () => backupSheet(b) }))) : el('p', { class: 'note' }, t('noBackups'))),
+      ],
     });
   });
+
+  // ---- settings ----
+  A.route('/settings', async (_, seq) => {
+    A.screen(seq, { title: t('nav.settings'), nav: 'settings', body: skeleton(5) });
+    const [settings, status] = await Promise.all([api('GET', '/settings').then(r => r.settings).catch(e => ({ error: e })), A.refreshStatus()]);
+    let form = null;
+    if (settings.error) form = el('p', { class: 'note' }, settings.error.message);
+    else {
+      let verbose = settings.verboseLevel;
+      const levels = ['Silent', 'Normal', 'Debug', 'SuperDebug'];
+      const pick = A.chips(levels.map(v => ({ value: v, label: t('verbose.' + v) })), verbose, v => { verbose = v; dirty(); }, t('verboseLevel'));
+      const guides = el('input', { type: 'checkbox', class: 'switch', checked: settings.skipCommonGuides });
+      const logs = el('input', { type: 'checkbox', class: 'switch', checked: settings.saveClientLogs });
+      const save = el('button', { class: 'btn primary', type: 'button', disabled: true }, t('saveSettings'));
+      const changes = () => {
+        const body = {};
+        if (verbose !== settings.verboseLevel) body.VerboseLevel = verbose;
+        if (guides.checked !== settings.skipCommonGuides) body.SkipCommonGuides = guides.checked;
+        if (logs.checked !== settings.saveClientLogs) body.SaveClientLogs = logs.checked;
+        return body;
+      };
+      const dirty = () => { save.disabled = !Object.keys(changes()).length; A.setBar(Object.keys(changes()).length ? save : null); };
+      // leaving with a changed setting asks first
+      A.guard(() => Object.keys(changes()).length > 0);
+      guides.addEventListener('change', dirty); logs.addEventListener('change', dirty);
+      save.addEventListener('click', () => busy(save, async () => {
+        try { await api('POST', '/settings', changes()); toast(t('settingsSaved'), { long: true }); A.render(); } catch (e) { fail(e); }
+      }));
+      form = [el('p', { class: 'note' }, t('settingsHelp')), el('div', { class: 'form' },
+        el('div', { class: 'field' }, el('span', {}, t('verboseLevel')), pick.node),
+        el('label', { class: 'switchrow' }, el('span', { class: 'main' }, t('skipGuides')), guides),
+        el('label', { class: 'switchrow' }, el('span', { class: 'main' }, t('clientLogs')), logs),
+        el('small', { class: 'meta' }, t('settingsFiles', settings.files.join(t('listSep')))))];
+    }
+    A.screen(seq, {
+      title: t('nav.settings'), nav: 'settings',
+      body: [
+        section(t('serverSettings'), form),
+        A.autoBackupRow ? section(t('nav.backups'), list([A.autoBackupRow()])) : null,
+        section(t('advanced'), list([
+          row({ lead: 'database', title: t('rawDb'), meta: t('rawDbMeta'), chevron: true, onclick: () => A.go('/settings/raw') }),
+        ])),
+        section(t('about'), list([
+          row({ lead: 'info', title: t('database'), end: el('span', { class: 'value' }, status.database) }),
+          row({ lead: 'info', title: t('platform'), end: el('span', { class: 'value' }, status.platform) }),
+          row({ lead: 'info', title: t('playing'), end: el('span', { class: 'value' }, fmt(status.sessions)) }),
+        ])),
+      ],
+    });
+  });
+
+  // ---- the raw database ----
+  A.route('/settings/raw', async (_, seq) => {
+    A.screen(seq, { title: t('rawDb'), back: '/settings', body: skeleton(8) });
+    const status = await A.refreshStatus();
+    A.screen(seq, {
+      title: t('rawDb'), subtitle: status.database, back: '/settings',
+      body: [el('p', { class: 'note' }, t('rawHelp')), section(null, list(status.collections.map(c => row({
+        title: el('span', { class: 'key' }, c.name), end: el('span', { class: 'value' }, fmt(c.count)), chevron: true,
+        onclick: () => A.go('/settings/raw/' + encodeURIComponent(c.name) + '/' + encodeURIComponent('{}')),
+      }))))],
+    });
+  });
+  A.route('/settings/raw/:c/:filter', async ({ c, filter }, seq) => {
+    A.screen(seq, { title: c, back: '/settings/raw', body: skeleton(8) });
+    let skip = 0;
+    let loading = false;
+    const limit = 50;
+    const input = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', class: 'mono', placeholder: '{"uid": 10001}', value: filter === '{}' ? '' : filter,
+      enterkeyhint: 'search', 'aria-label': t('rawFilter') });
+    const holder = el('div');
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); A.go('/settings/raw/' + encodeURIComponent(c) + '/' + encodeURIComponent(input.value.trim() || '{}'), true); } });
+    async function load() {
+      if (loading) return; // a second tap on the page buttons waits for the first page to arrive
+      loading = true;
+      holder.querySelectorAll('.segmented button').forEach(b => { b.disabled = true; });
+      try { await loadPage(); } finally { loading = false; }
+    }
+    async function loadPage() {
+      const q = new URLSearchParams({ c, skip, limit });
+      if (filter && filter !== '{}') q.set('filter', filter);
+      let data;
+      try { data = await api('GET', '/docs?' + q); } catch (e) { holder.fill(empty(t('errorTitle'), e.message)); return; }
+      holder.fill(
+        el('h2', { class: 'label' }, data.total ? t('rawRange', fmt(data.skip + 1), fmt(Math.min(data.total, data.skip + data.limit)), fmt(data.total)) : t('noMatch')),
+        data.items.length ? list(data.items.map(d => row({ title: d.summary || el('span', { class: 'mono' }, shortId(d.id)),
+          meta: [d.summary ? shortId(d.id) : null, bytes(d.bytes)].filter(Boolean).join(' · '), chevron: true,
+          onclick: () => docSheet(c, d.id) }))) : null,
+        data.total > limit ? el('div', { class: 'form' }, el('div', { class: 'segmented' },
+          el('button', { type: 'button', disabled: skip === 0, onclick: () => { skip = Math.max(0, skip - limit); load(); } }, t('prevPage')),
+          el('button', { type: 'button', disabled: skip + limit >= data.total, onclick: () => { skip += limit; load(); } }, t('nextPage')))) : null);
+    }
+    A.screen(seq, {
+      title: c, subtitle: t('rawDb'), back: '/settings/raw',
+      body: [el('div', { class: 'form' }, el('label', { class: 'field' }, el('span', {}, t('rawFilter')), input)), holder],
+      bar: el('button', { class: 'btn', type: 'button', onclick: () => docSheet(c, null) }, icon('plus'), t('newDoc')),
+    });
+    await load();
+  });
+
+  // {"$oid": "…"} reads as the bare hex; anything else as it is
+  const shortId = id => { const m = /^\{\s*"\$oid"\s*:\s*"([0-9a-f]{24})"\s*\}$/.exec(String(id)); return m ? m[1] : String(id); };
+
+  async function docSheet(c, id) {
+    let json = '{\n  \n}';
+    let version = null; // what was loaded; the server refuses the save if the document changed since (e.g. the game played)
+    if (id !== null) {
+      try { const r = await api('GET', '/doc?' + new URLSearchParams({ c, id })); json = r.json; version = r.version || null; } catch (e) { fail(e); return; }
+    }
+    const text = el('textarea', { class: 'code', spellcheck: 'false' });
+    text.value = json;
+    const error = el('div', { class: 'error-text', role: 'alert' });
+    const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
+    const del = id !== null ? el('button', { class: 'btn danger', type: 'button' }, icon('trash'), t('delete')) : null;
+    const s = sheet({ title: id !== null ? shortId(id) : t('newDocIn', c), sub: c, full: true, body: el('div', { class: 'form' }, text, error), footer: [del, save] });
+    save.addEventListener('click', () => busy(save, async () => {
+      error.textContent = '';
+      try {
+        const r = await api('POST', '/doc', version ? { c, id, json: text.value, version } : { c, id, json: text.value });
+        id = r.id; text.value = r.json; version = r.version || null;
+        A.forgetAllPlayers();
+        toast(t('saved'));
+        await s.close(); A.render();
+      } catch (e) {
+        if (e.code === 'changed-since') {
+          // the document changed after it was opened: saving would overwrite that (e.g. game progress); open it again
+          error.fill(t('rawChanged'), ' ', el('button', { class: 'btn text', type: 'button', onclick: async () => { await s.close(); docSheet(c, id); } }, t('tree.reload')));
+        } else error.textContent = e.message;
+      }
+    }));
+    if (del) del.addEventListener('click', async () => {
+      if (!await confirm({ title: t('deleteDocTitle'), body: t('undoable'), ok: t('delete'), danger: true })) return;
+      try { await api('DELETE', '/doc?' + new URLSearchParams({ c, id })); A.forgetAllPlayers(); toast(t('deleted')); await s.close(); A.render(); } catch (e) { error.textContent = e.message; }
+    });
+  }
 })();

@@ -42,7 +42,8 @@ namespace AscNet.Common.Database.Transfer
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // The Android launcher reads the record instead; the tool still works with the token from the log.
+                // The Android launcher reads the record instead. The PC launcher needs the file, so it cannot open the tool
+                // until the folder is writable; the token itself is never written to the log.
             }
             return token;
         }

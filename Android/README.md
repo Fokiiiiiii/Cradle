@@ -14,6 +14,8 @@ Install `Infinite-Loop.apk` and open it. The big button at the top always shows 
 4. Coming back to the app, it checks that the command ran and installs the server by itself; **I pasted it — continue** (later **Install server**) is the fallback. It downloads the server from this app's release, checks it and installs it. This takes a few minutes.
 5. **PLAY** starts the server and the relay and opens the game, in one tap. The relay redirects the game's traffic through Android's VPN service, so Android asks you once to allow a VPN connection. Tap it again while it is working to cancel. Without the game installed, the button is **Get the game** (on the setup screen **Download the game**) and opens the official download page for your region.
 
+   To play without opening the app first, long-press its icon and pick **PLAY**, or add the **PLAY** tile to Quick Settings.
+
 When something fails, the message under the button says what happened and, when you can fix it yourself, shows one button that does it (Allow, Open Termux settings, Fix in Termux, Open Shizuku, VPN settings, Free up space, Set up, Restart Server, Open MOD settings, Get the game); otherwise it offers Export Logs. The message shows no error codes: long-press it to copy the code and details for a support request, and Export Logs includes them too. On Android 13 and later the app asks once to show notifications, so a pending install and a running relay stay visible.
 
 The region is chosen from the game build installed on the phone, and follows a game of another region installed later if the chosen region has none. The list below the big button changes it.
@@ -65,14 +67,25 @@ Running step 4 again updates the server. It keeps the database and your own mods
 
 ## Client mods
 
-Stop the game, keep the server and the relay running, switch **GM Menu** and/or **Lua Mods** on or off, and tap **Apply Mods**. Turning both off restores the original game files. Restart the game afterwards.
+Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. Turning every MOD off restores the original game files. Restart the game afterwards. Put your own MODs in Termux's `~/.local/share/infinite-loop/Mods` folder, one folder with a `mod.json` per MOD.
 
 Mods need Shizuku to be installed and running. The app shows **Install Shizuku** when it is missing. The server also sends the game its debug setting every time it starts; without it the game ignores the mods.
 
 By hand, with the server and the relay running (use the package name of your region's client):
 
 ```sh
-bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> <gm:0|1> <lua:0|1>
+bash ~/.local/share/infinite-loop/setup.sh mod-list                      # the MODs you can choose
+bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods gm-menu,arena-forge
+bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods -    # restore the original game
+```
+
+## Online play
+
+Turn it on in **Settings › Online play**, then tap **PLAY**. To add a friend, exchange friend codes on the same screen.
+
+```sh
+INFINITE_LOOP_ONLINE=1 bash ~/.local/share/infinite-loop/setup.sh start   # start with online play
+bash ~/.local/share/infinite-loop/setup.sh offline                        # disconnect, the server keeps running
 ```
 
 ## Accounts

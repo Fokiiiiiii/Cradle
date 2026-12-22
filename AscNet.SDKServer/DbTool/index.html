@@ -2,161 +2,35 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cradle DB</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Cradle</title>
 <link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="tree.css">
 </head>
-<body>
-<header>
-  <h1 data-t="title">データ管理</h1>
-  <div id="status" class="muted"></div>
-</header>
-<div id="banner" class="banner" hidden></div>
-
-<section id="login" hidden>
-  <p data-t="needToken">このページを開くには、起動ツールの「データ管理」ボタンを使ってください。</p>
-  <p class="muted" data-t="tokenHelp">手動で開く場合は、サーバーの記録に表示されたフォルダの dbtool-token ファイルの1行目を貼り付けてください。</p>
-  <form id="tokenForm"><input id="tokenInput" autocomplete="off" spellcheck="false"><button data-t="open">開く</button></form>
-</section>
-
-<nav id="tabs" hidden>
-  <button data-tab="players" data-t="tabPlayers">プレイヤー</button>
-  <button data-tab="data" data-t="tabData">データ</button>
-  <button data-tab="backups" data-t="tabBackups">バックアップ</button>
-  <button data-tab="history" data-t="tabHistory">変更履歴</button>
-  <button data-tab="settings" data-t="tabSettings">設定</button>
-</nav>
-
-<main>
-  <section id="players" class="tab" hidden>
-    <div id="playerList">
-      <div class="row"><input id="playerFilter" type="search" data-tp="findPlayer" placeholder="UID・名前で絞り込み" autocomplete="off"></div>
-      <table class="list"><thead><tr><th>UID</th><th data-t="account">アカウント</th><th data-t="name">名前</th><th>Lv</th><th></th></tr></thead><tbody></tbody></table>
-    </div>
-    <div id="playerView" hidden>
-      <div class="row"><button type="button" id="playerBack" data-t="back">‹ 一覧</button><h2 id="playerTitle" class="grow"></h2>
-        <button type="button" id="playerRaw" data-t="rawData">生データ</button></div>
-      <div id="playerNotice" class="notice" hidden></div>
-
-      <div class="card">
-        <h2 data-t="profile">プロフィール</h2>
-        <form id="profileForm" class="fields">
-          <label><span data-t="name">名前</span><input id="pfName" maxlength="32" autocomplete="off"></label>
-          <label><span data-t="sign">ひとこと</span><input id="pfSign" maxlength="200" autocomplete="off"></label>
-          <label><span data-t="level">レベル</span><input id="pfLevel" type="number" inputmode="numeric" min="1"><small id="pfLevelMax" class="muted"></small></label>
-          <label><span data-t="honorLevel">栄誉レベル</span><input id="pfHonor" type="number" inputmode="numeric" min="1"><small id="pfHonorMax" class="muted"></small></label>
-          <div class="row"><button class="primary" data-t="save">保存</button><span id="pfDates" class="muted"></span></div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h2 data-t="currencies">通貨</h2>
-        <div id="currencyList" class="grid"></div>
-      </div>
-
-      <div class="card">
-        <div class="row"><h2 data-t="items" class="grow">所持品</h2><span id="itemCount" class="muted"></span></div>
-        <div class="row bulk"><button type="button" id="itemsAll" data-t="itemsAll">全アイテムを上限まで</button></div>
-        <div class="row"><input id="itemFilter" type="search" data-tp="filterOwned" placeholder="名前・ID で絞り込み" autocomplete="off"></div>
-        <table class="list"><tbody id="itemList"></tbody></table>
-        <div id="itemMore" class="muted"></div>
-      </div>
-
-      <div class="card">
-        <div class="row"><h2 data-t="characters" class="grow">キャラ</h2><span id="charCount" class="muted"></span></div>
-        <div class="row bulk"><button type="button" id="charsAdd" data-t="charsAdd">全キャラを追加</button>
-          <button type="button" id="charsMax" data-t="charsMax">所持キャラを全員最大まで強化</button></div>
-        <table class="list"><thead><tr><th data-t="name">名前</th><th data-t="level">レベル</th><th data-t="quality">ランク</th><th data-t="grade">階級</th><th></th></tr></thead><tbody id="charList"></tbody></table>
-        <div class="picker" data-kind="character">
-          <h3 data-t="addCharacter">キャラを追加</h3>
-          <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
-          <div class="results"></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="row"><h2 data-t="equips" class="grow">装備</h2><span id="equipCount" class="muted"></span></div>
-        <div class="row bulk"><button type="button" id="equipsAdd" data-t="equipsAdd">全装備を追加</button>
-          <button type="button" id="equipsMax" data-t="equipsMax">所持装備を全部最大まで強化</button></div>
-        <div class="row"><input id="equipFilter" type="search" data-tp="filterOwned" placeholder="名前・ID で絞り込み" autocomplete="off"></div>
-        <table class="list"><thead><tr><th data-t="name">名前</th><th data-t="wearer">装備中</th><th data-t="level">レベル</th><th data-t="breakthrough">突破</th><th></th></tr></thead><tbody id="equipList"></tbody></table>
-        <div id="equipMore" class="muted"></div>
-        <div class="picker" data-kind="equip">
-          <h3 data-t="addEquip">装備を追加</h3>
-          <input type="search" data-tp="searchCatalog" placeholder="名前・ID で探す" autocomplete="off">
-          <div class="results"></div>
-        </div>
-      </div>
-
-    </div>
-  </section>
-
-  <section id="data" class="tab" hidden>
-    <div class="split">
-      <ul id="collections" class="side"></ul>
-      <div class="pane">
-        <form id="filterForm" class="row">
-          <input id="filter" placeholder='{"uid": 1000001}' spellcheck="false">
-          <button data-t="search">検索</button>
-          <button type="button" id="newDoc" data-t="new">新規</button>
-        </form>
-        <div id="docs"></div>
-        <div class="row pager"><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="backups" class="tab" hidden>
-    <div class="card">
-      <h2 data-t="moveData">データの移動</h2>
-      <p class="muted" data-t="moveHelp">書き出したファイルは PC 版と Android 版のどちらでも読み込めます。読み込む前に今のデータは自動でバックアップされます。</p>
-      <div class="row">
-        <button id="exportBtn" data-t="export">ファイルに書き出す</button>
-        <button id="importBtn" data-t="import">ファイルから読み込む</button>
-        <input id="importFile" type="file" accept=".ildb" hidden>
-      </div>
-    </div>
-    <div class="card">
-      <div class="row"><h2 data-t="saved">この端末のバックアップ</h2><button id="backupNow" data-t="backupNow">今すぐバックアップ</button></div>
-      <table class="list"><thead><tr><th data-t="when">日時</th><th data-t="kind">種類</th><th data-t="size">サイズ</th><th></th></tr></thead><tbody></tbody></table>
-    </div>
-  </section>
-
-  <section id="settings" class="tab" hidden>
-    <div class="card">
-      <h2 data-t="serverSettings">サーバーの設定</h2>
-      <p class="muted" data-t="settingsHelp">変更はサーバーを再起動したあとに反映されます。</p>
-      <form id="settingsForm" class="fields">
-        <label><span data-t="verboseLevel">記録の詳しさ</span><select id="stVerbose"><option value="Silent">Silent</option><option value="Normal">Normal</option><option value="Debug">Debug</option><option value="SuperDebug">SuperDebug</option></select></label>
-        <label class="check"><input id="stSkipGuides" type="checkbox"><span data-t="skipGuides">共通のチュートリアルを飛ばす</span></label>
-        <label class="check"><input id="stClientLogs" type="checkbox"><span data-t="clientLogs">ゲームの記録をサーバーに保存する</span></label>
-        <div class="row"><button class="primary" data-t="save">保存</button><span id="settingsNote" class="muted"></span></div>
-      </form>
-      <p id="settingsFiles" class="muted small"></p>
-    </div>
-  </section>
-
-  <section id="history" class="tab" hidden>
-    <table class="list"><thead><tr><th data-t="when">日時</th><th data-t="change">変更</th><th data-t="target">対象</th><th></th></tr></thead><tbody></tbody></table>
-  </section>
-</main>
-
-<dialog id="editor">
-  <form method="dialog" class="editor">
-    <div class="row"><strong id="editorTitle"></strong><span class="grow"></span><button value="close" data-t="close">閉じる</button></div>
-    <textarea id="editorText" spellcheck="false"></textarea>
-    <div id="editorError" class="error"></div>
-    <div class="row">
-      <button type="button" id="saveDoc" class="primary" data-t="save">保存</button>
-      <button type="button" id="deleteDoc" class="danger" data-t="delete">削除</button>
-    </div>
-  </form>
-</dialog>
-
+<body class="no-nav">
+<header class="appbar" id="appbar"></header>
+<div id="banner" class="banner" role="status" hidden></div>
+<main id="screen" tabindex="-1"></main>
+<div id="actionbar" class="actionbar" hidden></div>
+<nav id="nav" class="bottomnav" hidden></nav>
+<div id="toasts" aria-live="polite"></div>
+<input id="importFile" type="file" accept=".ildb" hidden>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
-<script src="admin.js"></script>
+<script src="player.js"></script>
+<script src="character.js"></script>
+<script src="recommend.js"></script>
+<script src="bulk.js"></script>
+<script src="gear.js"></script>
+<script src="notes.js"></script>
+<script src="extras.js"></script>
+<script src="more.js"></script>
+<script src="rest.js"></script>
+<script src="content.js"></script>
+<script src="modes.js"></script>
+<script src="events.js"></script>
 <script src="tree.js"></script>
-<script src="grants.js"></script>
+<script src="handy.js"></script>
+<script src="admin.js"></script>
 </body>
 </html>

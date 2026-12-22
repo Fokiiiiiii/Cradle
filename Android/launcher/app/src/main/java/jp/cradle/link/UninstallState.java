@@ -23,16 +23,18 @@ final class UninstallState {
     }
 
     /**
-     * @param appliedGate the saved gate state for the game ("mode|origin", {@link ModSelection#GATE_PENDING}, or null)
+     * @param appliedState the saved MOD state for the game ({@link ModSelection#CLEAN}, an older version's server
+     *                     connection, {@link ModSelection#PENDING}, or null)
      * @param appliedMods the saved {@link ModSelection#modsState()}, or null when unknown (no record, or an older version)
      */
-    static Restore restore(boolean gameInstalled, String appliedGate, String appliedMods, boolean serverInstalled,
+    static Restore restore(boolean gameInstalled, String appliedState, String appliedMods, boolean serverInstalled,
                            boolean shizukuRunning) {
         if (!gameInstalled) return Restore.NO_GAME;
-        if (!ModSelection.GATE_PENDING.equals(appliedGate)) {
-            if (appliedGate == null && appliedMods == null) return Restore.NOTHING_APPLIED;
-            // Only a record that names the MODs can say none are left: an older version saved the gate alone.
-            if ("".equals(appliedMods) && (appliedGate == null || "off|".equals(appliedGate))) return Restore.DONE;
+        if (!ModSelection.PENDING.equals(appliedState)) {
+            if (appliedState == null && appliedMods == null) return Restore.NOTHING_APPLIED;
+            // Only a record that names the MODs can say none are left: an older version saved the state alone. An older
+            // server connection MOD left in the game's files is restored too.
+            if ("".equals(appliedMods) && (appliedState == null || ModSelection.CLEAN.equals(appliedState))) return Restore.DONE;
         }
         if (!serverInstalled) return Restore.NO_SERVER;
         return shizukuRunning ? Restore.AVAILABLE : Restore.NEEDS_SHIZUKU;

@@ -78,8 +78,8 @@ android {
         applicationId = "jp.cradle.link"
         minSdk = 29
         targetSdk = 35
-        versionCode = 67
-        versionName = "1.7.0"
+        versionCode = 71
+        versionName = "1.8.2"
         // GitHub repository whose Releases the launcher updates from. Set in gradle.properties; override with -PupdateRepository=owner/name.
         resValue("string", "update_repository", project.property("updateRepository") as String)
     }

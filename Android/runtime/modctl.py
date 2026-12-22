@@ -937,6 +937,56 @@ class RishClient:
         return "\n".join(part for part in (safe(stdout).strip(), stderr.strip()) if part)
 
 
+# A MOD id is its folder name and travels in the launcher's Termux arguments (comma-separated): one closed pattern.
+# Keep it identical to setup.sh's mod_id_pattern and the launcher's ModCatalog.
+MOD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+MOD_LIST_HEADER = "cradle-mod-list 1"
+
+
+def _mod_text(value: object, limit: int) -> str:
+    text = value if isinstance(value, str) else ""
+    text = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return text[:limit]
+
+
+def mod_list(bundled: Path | None, own: Path | None) -> str:
+    """The MODs a player can choose, one per line: `mod<TAB>id<TAB>bundled|own<TAB>name<TAB>description`.
+
+    Core MODs (`"core": true`) are always installed and not listed; folders starting with "_" are not MODs. A folder whose
+    name or mod.json cannot be used is listed as `skip<TAB>name<TAB>reason`, so the launcher's log says why it is missing.
+    A bundled MOD wins over a player's folder of the same name, as in the build (it is bound over it).
+    """
+    found: dict[str, tuple[str, str, str]] = {}
+    skipped: dict[str, str] = {}
+    for source, root in (("own", own), ("bundled", bundled)):
+        if root is None or not root.is_dir():
+            continue
+        for path in sorted(root.iterdir()):
+            name = path.name
+            if name.startswith("_") or not path.is_dir() or not (path / "mod.json").is_file():
+                continue
+            if not MOD_ID.fullmatch(name):
+                skipped[name] = "name"
+                continue
+            try:
+                metadata = json.loads((path / "mod.json").read_text(encoding="utf-8"))
+                if not isinstance(metadata, dict):
+                    raise ValueError("mod.json is not an object")
+            except (OSError, ValueError, UnicodeError):
+                skipped[name] = "mod.json"
+                found.pop(name, None)
+                continue
+            skipped.pop(name, None)
+            if metadata.get("core") is True:
+                found.pop(name, None)
+                continue
+            found[name] = (source, _mod_text(metadata.get("name"), 80) or name, _mod_text(metadata.get("description"), 240))
+    lines = [MOD_LIST_HEADER]
+    lines.extend("\t".join(("mod", mod_id, *found[mod_id])) for mod_id in sorted(found))
+    lines.extend("\t".join(("skip", _mod_text(name, 80), reason)) for name, reason in sorted(skipped.items()))
+    return "\n".join(lines) + "\n"
+
+
 def connected_client(executable: str, verified: bool = False) -> RishClient:
     """The check costs a rish start (over a second): a caller that has just run one passes verified=True to skip it."""
     client = RishClient(executable)
@@ -988,14 +1038,21 @@ def main() -> int:
     audit.add_argument("--missing-only", action="store_true")
     audit.add_argument("--close-game", action="store_true")
     subcommands.add_parser("ping")
-    discover = subcommands.add_parser("discover")
-    discover.add_argument("--package", required=True)
-    discover.add_argument("--plain", action="store_true")
+    listing = subcommands.add_parser("mod-list")
+    listing.add_argument("--bundled", type=Path)
+    listing.add_argument("--own", type=Path)
+    discover_parser = subcommands.add_parser("discover")
+    discover_parser.add_argument("--package", required=True)
+    discover_parser.add_argument("--plain", action="store_true")
     # The caller can copy an original that is only inside the game app out of it: such a bundle is then printed as
     # `in-package <name>` (--plain) or with "inPackage": true, instead of failing.
-    discover.add_argument("--allow-in-package", action="store_true")
+    discover_parser.add_argument("--allow-in-package", action="store_true")
     args = parser.parse_args()
 
+    if args.command == "mod-list":
+        # Reads folders only: no Shizuku, and nothing it prints is a failure of the game's files.
+        sys.stdout.write(mod_list(args.bundled, args.own))
+        return 0
     try:
         if args.command == "ping":
             connected_client(args.rish)

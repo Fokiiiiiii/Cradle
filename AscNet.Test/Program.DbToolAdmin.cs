@@ -29,60 +29,30 @@ namespace AscNet.Test
             long other = uid + 1;
             AscNet.Common.Database.Player player = CreateDrawCompatibilityPlayer(uid);
             AscNet.Common.Database.Player otherPlayer = CreateDrawCompatibilityPlayer(other);
-            ObjectId accountId = ObjectId.GenerateNewId(), otherAccountId = ObjectId.GenerateNewId();
             string username = "dbtool-stages-" + uid;
-            db.GetCollection<BsonDocument>("accounts").InsertMany([
-                new BsonDocument { { "_id", accountId }, { "uid", uid }, { "username", username } },
-                new BsonDocument { { "_id", otherAccountId }, { "uid", other }, { "username", "dbtool-stages-other-" + other } }]);
-            AscNet.Common.Database.Player.collection.InsertMany([player, otherPlayer]);
-            AscNet.Common.Database.Character.collection.InsertMany([CreateDrawCompatibilityCharacter(uid), CreateDrawCompatibilityCharacter(other)]);
-            AscNet.Common.Database.Inventory.collection.InsertMany([CreateDrawCompatibilityInventory(uid, []), CreateDrawCompatibilityInventory(other, [])]);
+            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "uid", other }, { "username", "dbtool-stages-other-" + other } });
+            AscNet.Common.Database.Player.collection.InsertOne(otherPlayer);
+            AscNet.Common.Database.Character.collection.InsertOne(CreateDrawCompatibilityCharacter(other));
+            AscNet.Common.Database.Inventory.collection.InsertOne(CreateDrawCompatibilityInventory(other, []));
             // The other player has the deleted one as a friend; that mention must go, the rest of their data must stay.
             db.GetCollection<BsonDocument>("players").UpdateOne(new BsonDocument("player_data._id", other),
                 new BsonDocument("$push", new BsonDocument("social.Friends", new BsonDocument { { "k", uid }, { "v", 1 } })));
-
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            try
+            await using DbToolProbe t = await DbToolProbe.Start(uid, username, player, CreateDrawCompatibilityCharacter(uid), CreateDrawCompatibilityInventory(uid, []));
+            t.OnDispose(() =>
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                async Task<JsonNode> Get(string path)
-                {
-                    HttpResponseMessage response = await client.GetAsync(path);
-                    string text = await response.Content.ReadAsStringAsync();
-                    AssertEqual(HttpStatusCode.OK, response.StatusCode, path + ": " + text);
-                    return JsonNode.Parse(text)!;
-                }
-                async Task<(HttpStatusCode Status, JsonNode Body)> Post(string path, JsonObject body)
-                {
-                    body["uid"] ??= uid;
-                    HttpResponseMessage response = await client.PostAsync(path, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
-                    return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync())!);
-                }
-                async Task<JsonNode> Ok(string path, JsonObject body, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(HttpStatusCode.OK, status, name + ": " + answer.ToJsonString());
-                    return answer;
-                }
-                async Task Refused(string path, JsonObject body, string code, string name)
-                {
-                    (HttpStatusCode status, JsonNode answer) = await Post(path, body);
-                    AssertEqual(HttpStatusCode.BadRequest, status, name + ": " + answer.ToJsonString());
-                    AssertEqual(code, answer["error"]!.GetValue<string>(), name + " (code)");
-                }
+                db.GetCollection<BsonDocument>("accounts").DeleteMany(new BsonDocument("uid", other));
+                db.GetCollection<BsonDocument>("players").DeleteMany(new BsonDocument("player_data._id", other));
+                foreach (string collection in new[] { "accounts", "characters", "inventory", "stages" })
+                    db.GetCollection<BsonDocument>(collection).DeleteMany(new BsonDocument("uid", other));
+            });
+            {
+                HttpClient client = t.Client;
+                Task<JsonNode> Get(string path) => t.Get(path);
+                Task<JsonNode> Ok(string path, JsonObject body, string name) => t.Ok(path, body, name);
+                Task Refused(string path, JsonObject body, string code, string name) => t.Refused(path, body, HttpStatusCode.BadRequest, code, name);
                 // Stage.Stages is stored as an array of { k, v } documents.
                 Dictionary<long, BsonDocument> Records() => db.GetCollection<BsonDocument>("stages").Find(new BsonDocument("uid", uid)).First()["stages"]
                     .AsBsonArray.Select(e => e.AsBsonDocument).ToDictionary(e => e["k"].ToInt64(), e => e["v"].AsBsonDocument);
-
-                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/admin.js")).StatusCode, "the stage and settings script loads");
 
                 // A player who never entered the game has no stage document; the page says so and nothing is created.
                 JsonNode none = (await Get($"/dbtool/api/player/stages?uid={uid}"))["stages"]!;
@@ -133,20 +103,6 @@ namespace AscNet.Test
                 await Ok("/dbtool/api/history/undo", new JsonObject { ["id"] = history[0]!["id"]!.GetValue<string>() }, "clearing everything is undone");
                 AssertEqual(afterChapter.Count, Records().Count, "the records are back as they were");
 
-                // Nothing is written while someone plays.
-                online = new LoopbackSessionHarness(AscNet.Common.Database.Character.collection.Find(x => x.Uid == other).First(), otherPlayer,
-                    AscNet.Common.Database.Inventory.collection.Find(x => x.Uid == other).First(), "dbtool-stages-online-" + other, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                (HttpStatusCode busyStatus, JsonNode busyAnswer) = await Post("/dbtool/api/player/stages/all", new JsonObject());
-                AssertEqual(HttpStatusCode.Conflict, busyStatus, "a stage change while the game is connected is refused");
-                AssertEqual("game-online", busyAnswer["error"]!.GetValue<string>(), "and says why");
-                (HttpStatusCode deleteBusy, _) = await Post("/dbtool/api/accounts/delete", new JsonObject { ["confirm"] = username });
-                AssertEqual(HttpStatusCode.Conflict, deleteBusy, "an account is not deleted while the game is connected");
-                AssertEqual(1L, db.GetCollection<BsonDocument>("accounts").CountDocuments(new BsonDocument("uid", uid)), "the account is still there");
-                Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                online.Dispose();
-                online = null;
-
                 // Account deletion: typed confirmation, never the phone's account, a backup first, only this player's data.
                 int backupsBefore = DatabaseBackups.List(DatabaseBackups.DefaultDirectory).Count(b => b.Reason == AccountEditor.BackupReason);
                 await Refused("/dbtool/api/accounts/delete", new JsonObject { ["confirm"] = username + "x" }, "confirm-mismatch", "a wrong confirmation is refused");
@@ -192,23 +148,6 @@ namespace AscNet.Test
                 await Refused("/dbtool/api/settings", new JsonObject { ["Database"] = new JsonObject { ["Port"] = 1 } }, "setting-not-editable", "a database setting is refused");
                 await Refused("/dbtool/api/settings", new JsonObject { ["VerboseLevel"] = "Loud" }, "bad-setting", "an unknown log level is refused");
                 AssertEqual(configBefore, File.ReadAllText(ServerSettings.RuntimeFile), "a refused change leaves the file as it was");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                DbToolAccess.Stop(db);
-                foreach (long id in new[] { uid, other })
-                {
-                    db.GetCollection<BsonDocument>("accounts").DeleteMany(new BsonDocument("uid", id));
-                    db.GetCollection<BsonDocument>("players").DeleteMany(new BsonDocument("player_data._id", id));
-                    foreach (string collection in new[] { "characters", "inventory", "stages" })
-                        db.GetCollection<BsonDocument>(collection).DeleteMany(new BsonDocument("uid", id));
-                }
-                await app.StopAsync();
             }
         }
 

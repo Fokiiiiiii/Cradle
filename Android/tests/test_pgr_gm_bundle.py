@@ -37,6 +37,47 @@ class GmBundleTests(unittest.TestCase):
         runtime = build_preload_runtime(MODS, gm=True, lua=True, exclude_classic_lobby=True)
         self.assertNotIn("XAscNetLegacyLobbyBoot", runtime)
 
+    def test_mods_chosen_one_by_one_build_only_those_and_core(self):
+        self.assertEqual(["core", "gm-menu"], selected_mod_ids(MODS, gm=False, lua=False, select=["gm-menu"]))
+        self.assertEqual(["arena-forge", "core"], selected_mod_ids(MODS, gm=True, lua=True, select=["arena-forge"]))
+        self.assertEqual([], selected_mod_ids(MODS, gm=True, lua=True, select=[]))
+        # The classic lobby is left out when it is not available for this game; nothing else is then built in.
+        self.assertEqual([], selected_mod_ids(MODS, gm=False, lua=False, select=["classic-lobby"], exclude_classic_lobby=True))
+        runtime = build_preload_runtime(MODS, gm=False, lua=True, select=["ascnet-menu"])
+        self.assertIn('"ascnet-menu"', runtime)
+        self.assertNotIn('"arena-forge"', runtime)
+        self.assertNotIn('"gm-menu"', runtime)
+        self.assertIn("XAscNetModList", runtime)
+        self.assertNotIn("XAscNetHiddenCoatingsBoot", runtime)
+        # Hidden Coatings boots from core's MOD list, so it is built in (with the Lua loader) only when chosen.
+        coatings = build_preload_runtime(MODS, gm=False, lua=True, select=["hidden-coatings"])
+        self.assertEqual(["core", "hidden-coatings"], selected_mod_ids(MODS, gm=False, lua=False, select=["hidden-coatings"]))
+        self.assertIn('__ascnetPreload["XAscNet/XAscNetHiddenCoatingsBoot"]', coatings)
+        self.assertIn('__ascnetPreload["XAscNet/XAscNetSubMenu"]', coatings)
+        self.assertNotIn('__ascnetPreload["XAscNet/XAscNetMenuBoot"]', coatings)
+        self.assertIn('pcall(require, "XAscNet/XAscNetModList")', coatings)
+
+    def test_an_invalid_or_missing_choice_is_refused(self):
+        for select in (["core"], ["../etc"], ["a,b"], ["gm-menu", "gm-menu"], [""], ["_hidden"]):
+            with self.subTest(select=select), self.assertRaisesRegex(ValueError, "Invalid MOD selection"):
+                selected_mod_ids(MODS, gm=False, lua=False, select=select)
+        with self.assertRaisesRegex(ValueError, "A chosen MOD is no longer on the phone: gone-mod."):
+            selected_mod_ids(MODS, gm=False, lua=False, select=["gone-mod"])
+
+    def test_the_builder_takes_the_choice_from_its_command_line(self):
+        calls = []
+        with patch("Scripts.pgr_gm_bundle.build", side_effect=lambda *args, **kwargs: calls.append(kwargs)), \
+             patch.object(sys, "argv", ["pgr_gm_bundle.py", "in.uab", "out.uab", "--select", "gm-menu,arena-forge"]), \
+             patch("builtins.print"):
+            from Scripts import pgr_gm_bundle
+            pgr_gm_bundle.main()
+        self.assertEqual(["gm-menu", "arena-forge"], calls[0]["select"])
+        with patch("Scripts.pgr_gm_bundle.build", side_effect=lambda *args, **kwargs: calls.append(kwargs)), \
+             patch.object(sys, "argv", ["pgr_gm_bundle.py", "in.uab", "out.uab", "--gm", "1", "--lua", "1"]), \
+             patch("builtins.print"):
+            pgr_gm_bundle.main()
+        self.assertIsNone(calls[1]["select"])
+
     def test_bundle_integrity_rejects_unexpected_changes(self):
         before = {1: ("TextAsset", "a"), 2: ("TextAsset", "b")}
         verify_object_integrity(before, {1: ("TextAsset", "changed"), 2: ("TextAsset", "b")}, {1})
@@ -75,7 +116,7 @@ class GmBundleTests(unittest.TestCase):
             with patch.dict(sys.modules, {"UnityPy": types.SimpleNamespace(load=lambda data: data)}), \
                  patch("Scripts.pgr_bundles.payload", side_effect=decode):
                 with self.assertRaisesRegex(RuntimeError, "snapshot checked"):
-                    build(source, Path(directory) / "output.uab", MODS, gate_origin_value="http://127.0.0.1:8080", gate_region="cn")
+                    build(source, Path(directory) / "output.uab", MODS)
 
     @unittest.skipUnless(os.environ.get("PGR_TEST_BUNDLE"), "requires original PGR bundle")
     def test_repacked_input_with_different_hash_preserves_compatible_structure(self):
@@ -87,7 +128,7 @@ class GmBundleTests(unittest.TestCase):
             alternate = Path(directory) / "alternate.uab"
             output = Path(directory) / "output.uab"
             alternate.write_bytes(repacked)
-            build(alternate, output, MODS, gm=False, lua=False, gate_origin_value="http://127.0.0.1:8080", gate_region="cn")
+            build(alternate, output, MODS, gm=False, lua=False)
             self.assertEqual(repacked, alternate.read_bytes())
             self.assertEqual(original, source.read_bytes())
             self.assertTrue(output.is_file())
@@ -166,8 +207,8 @@ class GmBundleTests(unittest.TestCase):
     def test_four_mod_selections_are_independent(self):
         self.assertEqual([], selected_mod_ids(MODS, gm=False, lua=False))
         self.assertEqual(["core", "gm-menu"], selected_mod_ids(MODS, gm=True, lua=False))
-        self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "core"], selected_mod_ids(MODS, gm=False, lua=True))
-        self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "core", "gm-menu"], selected_mod_ids(MODS, gm=True, lua=True))
+        self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "core", "hidden-coatings"], selected_mod_ids(MODS, gm=False, lua=True))
+        self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "core", "gm-menu", "hidden-coatings"], selected_mod_ids(MODS, gm=True, lua=True))
 
     def test_preload_runtime_contains_only_selected_modules(self):
         gm = build_preload_runtime(MODS, gm=True, lua=False)
@@ -177,6 +218,8 @@ class GmBundleTests(unittest.TestCase):
         self.assertNotIn('__ascnetPreload["XAscNet/XAscNetMenuBoot"]', gm)
         self.assertNotIn('pcall(require, "XAscNet/XAscNetGmMenuBoot")', gm)
         self.assertIn('__ascnetPreload["XAscNet/XAscNetMenuBoot"]', lua)
+        self.assertIn('__ascnetPreload["XAscNet/XAscNetHiddenCoatingsBoot"]', lua)
+        self.assertNotIn('__ascnetPreload["XAscNet/XAscNetHiddenCoatingsBoot"]', gm)
         self.assertNotIn('__ascnetPreload["XAscNet/XAscNetGmPanel"]', lua)
         self.assertIn('pcall(require, "XAscNet/XAscNetModList")', lua)
         self.assertIn('XLog.Debug("AscNet Lua MODs loaded")', lua)

@@ -114,6 +114,10 @@ namespace AscNet.SDKServer.Controllers
 
         public static IReadOnlyList<string> Collections { get; } = PlayerCollections.Select(c => c.Name).ToArray();
 
+        /// <summary>Each of the player's collections with its server model and the filter that finds the player's documents.</summary>
+        public static IReadOnlyList<(string Name, Type Model, FilterDefinition<BsonDocument> Filter)> Owned(long uid) =>
+            PlayerCollections.Select(c => (c.Name, c.Model(), c.Filter(uid))).ToList();
+
         private static IMongoDatabase Db => Common.Common.db;
 
         // The story record class is private to the boss module; the tool still describes and checks it.
@@ -126,6 +130,26 @@ namespace AscNet.SDKServer.Controllers
             ?? throw new EditRejected("bad-collection", $"'{collection}' is not one of a player's collections.");
 
         public static Type ModelOf(string collection) => Find(collection).Model();
+
+        /// <summary>
+        /// The server model a document of <paramref name="collection"/> must load into, for the player's collections and the
+        /// shared ones the server reads with a model; null for collections it only reads as raw documents.
+        /// </summary>
+        public static Type? KnownModel(string collection)
+        {
+            if (PlayerCollections.FirstOrDefault(c => c.Name == collection) is { } own)
+                return own.Model();
+            return collection switch
+            {
+                "guilds" => typeof(Guild),
+                "vote_records" => typeof(VoteRecord),
+                "dlc_relink_final_ranking_entries" => typeof(DlcRelinkFinalRankingEntry),
+                _ => null,
+            };
+        }
+
+        /// <summary>True for an account's password and sign-in token, which this tool never shows or changes.</summary>
+        public static bool IsSecretField(string collection, string field) => collection == "accounts" && SecretAccountFields.Contains(field);
 
         // ---- reading ----
 
@@ -169,7 +193,7 @@ namespace AscNet.SDKServer.Controllers
                 ?? throw new EditRejected("not-found", "The document no longer exists.");
         }
 
-        private static (BsonDocument Shown, List<string> Hidden) Redact(string collection, BsonDocument doc)
+        public static (BsonDocument Shown, List<string> Hidden) Redact(string collection, BsonDocument doc)
         {
             List<string> hidden = new();
             if (collection != "accounts")
@@ -525,6 +549,7 @@ namespace AscNet.SDKServer.Controllers
             Type model = ModelOf(collection);
             SchemaView schema = Schema(collection);
             BsonDocument before = Load(collection, id);
+            // The check and the replace run under the tool's single write lock with the game closed, so nothing can save in between.
             if (version is not null && version != Version(before))
                 throw new EditRejected("changed-since", "The document changed after the page loaded it; open it again.");
             BsonDocument after = before.DeepClone().AsBsonDocument;
@@ -551,10 +576,10 @@ namespace AscNet.SDKServer.Controllers
         }
 
         /// <summary>A save may not leave a document the server cannot read; a document that was already unreadable may be fixed.</summary>
-        private static void CheckLoads(Type model, BsonDocument before, BsonDocument after)
+        public static void CheckLoads(Type model, BsonDocument? before, BsonDocument after)
         {
             string? problem = LoadProblem(model, after);
-            if (problem is not null && LoadProblem(model, before) is null)
+            if (problem is not null && (before is null || LoadProblem(model, before) is null))
                 throw new EditRejected("not-loadable", "The server could not read the document after this change: " + problem);
         }
 

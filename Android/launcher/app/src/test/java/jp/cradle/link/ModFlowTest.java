@@ -5,6 +5,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 
 public class ModFlowTest {
@@ -53,7 +55,6 @@ public class ModFlowTest {
         assertEquals(true, ModFlow.failedBeforeChange("MODs can only be changed when Termux runs in the phone's main user "
             + "(not a work profile, second space or dual app).\nphase=initializing status=failed exit=1 line=1808 command=die", false));
         assertEquals(true, ModFlow.failedBeforeChange("Start the server once before applying MODs." + BUILD, false));
-        assertEquals(true, ModFlow.failedBeforeChange("Invalid gate address" + DETECT, false));
     }
 
     @Test
@@ -76,26 +77,25 @@ public class ModFlowTest {
     @Test
     public void aPendingStateOfAnEarlierInstallNoLongerApplies() {
         // Installed again since (a new first-install time): the game's files are its original ones.
-        assertNull(ModFlow.effectiveGate(ModSelection.GATE_PENDING, 1000, 2000));
+        assertNull(ModFlow.effectiveState(ModSelection.PENDING, 1000, 2000));
         // The same install, or a pending state saved by a version that did not record the install: still pending.
-        assertEquals(ModSelection.GATE_PENDING, ModFlow.effectiveGate(ModSelection.GATE_PENDING, 1000, 1000));
-        assertEquals(ModSelection.GATE_PENDING, ModFlow.effectiveGate(ModSelection.GATE_PENDING, -1, 2000));
-        // Only a pending state is judged this way: an applied one is checked against the build by ModSelection.gate.
-        assertEquals("local|http://127.0.0.1:8080", ModFlow.effectiveGate("local|http://127.0.0.1:8080", 1000, 2000));
-        assertNull(ModFlow.effectiveGate(null, 1000, 2000));
+        assertEquals(ModSelection.PENDING, ModFlow.effectiveState(ModSelection.PENDING, 1000, 1000));
+        assertEquals(ModSelection.PENDING, ModFlow.effectiveState(ModSelection.PENDING, -1, 2000));
+        // Only a pending state is judged this way: an applied one is checked against the build by ModSelection.play.
+        assertEquals("local|http://127.0.0.1:8080", ModFlow.effectiveState("local|http://127.0.0.1:8080", 1000, 2000));
+        assertNull(ModFlow.effectiveState(null, 1000, 2000));
     }
 
     @Test
-    public void aReinstalledGameAfterAFailedChangePlaysOrAsksForTheGateAgain() {
-        String effective = ModFlow.effectiveGate(ModSelection.GATE_PENDING, 1000, 2000);
-        String applied = effective == null ? "off|" : effective;
-        // Gate switch off: the original game opens.
-        assertEquals(ModSelection.Gate.READY, ModSelection.gate(applied, false, false, "", -1, 50, -1, 2000));
-        // Gate switch on: it has to be applied to the new install first.
-        assertEquals(ModSelection.Gate.CHANGED, ModSelection.gate(applied, true, false, "", -1, 50, -1, 2000));
+    public void aReinstalledGameAfterAFailedChangePlays() {
+        String effective = ModFlow.effectiveState(ModSelection.PENDING, 1000, 2000);
+        String applied = effective == null ? ModSelection.CLEAN : effective;
+        // The new install has its original files: the game opens, locally or with the custom server.
+        assertEquals(ModSelection.Play.READY, ModSelection.play(applied, false, "", -1, 50, -1, 2000));
+        assertEquals(ModSelection.Play.READY, ModSelection.play(applied, true, "https://example.com", -1, 50, -1, 2000));
         // Not reinstalled: the half-done change still asks for an apply or a restore.
-        assertEquals(ModSelection.Gate.UNFINISHED, ModSelection.gate(ModFlow.effectiveGate(ModSelection.GATE_PENDING, 2000, 2000),
-            false, false, "", -1, 50, -1, 2000));
+        assertEquals(ModSelection.Play.UNFINISHED, ModSelection.play(ModFlow.effectiveState(ModSelection.PENDING, 2000, 2000),
+            false, "", -1, 50, -1, 2000));
     }
 
     @Test
@@ -128,7 +128,7 @@ public class ModFlowTest {
         String[] failures = {
             "{\"ok\": false, \"unavailable\": true, \"error\": \"Shizuku is not running; open Shizuku and start it\"}",
             "Termux is not allowed in Shizuku", "No space left on device", "Server runtime is incomplete.",
-            "Start the server once before applying MODs.", "Invalid gate address", "Run install first.",
+            "Start the server once before applying MODs.", "Run install first.",
             "CANNOT LINK EXECUTABLE \"python3\"", "Close PGR before changing MODs.", "Another MOD operation is active.",
             "game resource index is missing"};
         for (String detail : failures) {
@@ -150,22 +150,34 @@ public class ModFlowTest {
 
     @Test
     public void applyWithEverySwitchOffAndNothingAppliedWaitsForASwitch() {
+        List<String> none = Collections.emptyList();
+        List<String> gm = Collections.singletonList("gm-menu");
         // Fresh game, no record: Apply would only "restore" an original game and say "Applied".
-        assertTrue(ModFlow.nothingToApply(false, false, false, ModSelection.applied(null, null, false, false, false, false, false, "")));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied(null, null, false, none)));
         // Recorded as none applied, or the game was updated since (its files are original again).
-        assertTrue(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", "", false, false, false, false, false, "")));
-        assertTrue(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", "gm", true, false, false, false, false, "")));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied("off|", none, false, none)));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied("off|", gm, true, none)));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied("local|http://127.0.0.1:8080", gm, true, none)));
         // A switch is on: there is something to apply.
-        assertFalse(ModFlow.nothingToApply(true, false, false, ModSelection.applied(null, null, false, true, false, false, false, "")));
-        assertFalse(ModFlow.nothingToApply(false, false, true, ModSelection.applied(null, null, false, false, false, true, false, "")));
-        // Every switch off over applied MODs or an applied gate: Apply restores the original game, which is wanted.
-        assertFalse(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", "gm", false, false, false, false, false, "")));
-        assertFalse(ModFlow.nothingToApply(false, false, false,
-            ModSelection.applied("local|http://127.0.0.1:8080", "", false, false, false, false, false, "")));
+        assertFalse(ModFlow.nothingToApply(gm, ModSelection.applied(null, null, false, gm)));
+        // Every switch off over applied MODs or an older server connection MOD: Apply restores the original game.
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("off|", gm, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("local|http://127.0.0.1:8080", none, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("remote|https://example.com", none, false, none)));
         // An unfinished change, or a record that does not say which MODs were applied: a restore may be needed.
-        assertFalse(ModFlow.nothingToApply(false, false, false,
-            ModSelection.applied(ModSelection.GATE_PENDING, "", false, false, false, false, false, "")));
-        assertFalse(ModFlow.nothingToApply(false, false, false, ModSelection.applied("off|", null, false, false, false, false, false, "")));
-        assertFalse(ModFlow.nothingToApply(false, false, false, null));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied(ModSelection.PENDING, none, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("off|", null, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, null));
+        // The MOD list is not read yet: nothing can be said about the switches.
+        assertFalse(ModFlow.nothingToApply(null, ModSelection.applied(null, null, false, none)));
+    }
+
+    @Test
+    public void aMissingModOrAnOlderServerStopsBeforeTheGameIsTouched() {
+        assertEquals(true, ModFlow.failedBeforeChange("A chosen MOD is no longer on the phone: my-mod.\n"
+            + "phase=initializing status=failed exit=1 line=1 command=die", false));
+        assertEquals(true, ModFlow.failedBeforeChange("Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>\n"
+            + "phase=initializing status=failed exit=1 line=1 command=die", false));
+        assertEquals(true, ModFlow.failedBeforeChange("Invalid MOD selection.\nphase=initializing status=failed", false));
     }
 }

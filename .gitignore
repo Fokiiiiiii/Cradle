@@ -378,11 +378,13 @@ Android/launcher/app/src/main/assets/red-tide/
 # Local runtime/test artifacts
 .runtime/
 AscNet.Launcher/target/
+AscNet.P2P/target/
 AscNet.Patch/target/
 AscNet.Patch/VersionShim/bin/
 AscNet.Patch/VersionShim/obj/
 Android/moddetect/target/
 Android/runtime/moddetect-aarch64
+Android/runtime/ascnet-p2p-aarch64
 Android/runtime/wheels/*.whl
 Android/runtime/debs/
 Android/runtime/requirements.lock
@@ -409,3 +411,8 @@ Resources/table.pre-4.7.7/
 # direnv cache and local editor state
 .direnv/
 .vscode/
+
+# Serena local project state (generated per checkout)
+.serena/
+# cbm
+.codebase-memory/

@@ -46,7 +46,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+        <!-- One-tap PLAY: the PLAY shortcut and the Quick Settings tile open this (only this app can), and it brings the
+             launcher to the front with PLAY instead of clearing its task. No window of its own. -->
+        <activity
+            android:name=".QuickPlayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
         <activity
             android:name=".DiagnosticSignerActivity"
             android:exported="true"
@@ -84,6 +96,17 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Routes only the selected game through the local Cradle relay." />
+        </service>
+        <!-- The Quick Settings PLAY tile: idle, a tap opens the launcher and runs PLAY; running, it opens the home screen. -->
+        <service
+            android:name=".PlayTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notify_link"
+            android:label="@string/quick_play_short"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
     </application>
 </manifest>

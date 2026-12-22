@@ -111,6 +111,12 @@ namespace AscNet.GameServer.Commands
         static List<int> TrustLevels(CharacterData character) => PlayerBuild.TrustLevels(character);
         int SkillCap(CharacterData character, int skillId) => PlayerBuild.SkillCap(session, character, skillId);
 
+        internal static void MaxProgress(Session session, CharacterData character, List<int> newGatherIds) =>
+            PlayerBuild.MaxProgress(session, character, newGatherIds);
+
+        internal static void MaxSkills(Session session, CharacterData character) =>
+            PlayerBuild.MaxSkills(session, character);
+
         // ---- set ----
 
         void Set()
@@ -176,17 +182,7 @@ namespace AscNet.GameServer.Commands
             SaveAndPush([character], [], [], false);
         }
 
-        void SetSkill(CharacterData character, int skillId, int level)
-        {
-            CharacterSkill skill = character.SkillList.Find(row => row.Id == (uint)skillId)
-                ?? throw Fail($"Character {character.Id} has no unlocked skill {skillId}. Skills: " +
-                    string.Join(",", character.SkillList.Select(row => row.Id)));
-            int cap = SkillCap(character, skillId);
-            if (level < 1 || level > cap)
-                throw Fail($"Skill {skillId} level must be 1-{Math.Max(cap, 0)} (battle cap {Character.SkillEffectMaxLevel(skillId)} " +
-                    $"minus resonance, overrun and Border Pact levels, upgrade terminal {Character.SkillUpgradeTerminalLevel(skillId)}).");
-            skill.Level = level;
-        }
+        void SetSkill(CharacterData character, int skillId, int level) => PlayerBuild.SetSkillLevel(session, character, skillId, level);
 
         void SetAwaken(CharacterData character, int? requested) => PlayerBuild.SetAwaken(session, character, requested);
 

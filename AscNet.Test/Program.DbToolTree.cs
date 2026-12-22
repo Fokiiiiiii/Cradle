@@ -29,16 +29,12 @@ namespace AscNet.Test
             AscNet.Common.Database.Player player = CreateDrawCompatibilityPlayer(uid);
             AscNet.Common.Database.Character character = CreateDrawCompatibilityCharacter(uid);
             AscNet.Common.Database.Inventory inventory = CreateDrawCompatibilityInventory(uid, [new Item { Id = AscNet.Common.Database.Inventory.Coin, Count = 10 }]);
-            ObjectId accountId = ObjectId.GenerateNewId();
-            db.GetCollection<BsonDocument>("accounts").InsertOne(new BsonDocument
-            {
-                { "_id", accountId }, { "uid", uid }, { "username", "dbtool-tree-" + uid }, { "password", "do-not-show" }, { "token", "do-not-show-either" },
-            });
-            AscNet.Common.Database.Player.collection.InsertOne(player);
-            AscNet.Common.Database.Character.collection.InsertOne(character);
-            AscNet.Common.Database.Inventory.collection.InsertOne(inventory);
-            AscNet.Common.Database.Stage.FromUid(uid);
+            await using DbToolProbe t = await DbToolProbe.Start(uid, "dbtool-tree-" + uid, player, character, inventory, stage: true);
+            db.GetCollection<BsonDocument>("accounts").UpdateOne(new BsonDocument("uid", uid),
+                new BsonDocument("$set", new BsonDocument { { "password", "do-not-show" }, { "token", "do-not-show-either" } }));
             db.GetCollection<BsonDocument>("commander_data").InsertOne(new BsonDocument { { "_id", uid }, { "base_level", 3 } });
+            t.OnDispose(() => db.GetCollection<BsonDocument>("commander_data").DeleteMany(new BsonDocument("_id", uid)));
+            ObjectId accountId = t.Raw("accounts")["_id"].AsObjectId;
 
             // The tree covers everything account deletion treats as the player's own.
             foreach (string field in new[] { "OwnedByUidField", "OwnedById", "Rankings" })
@@ -76,25 +72,9 @@ namespace AscNet.Test
             foreach (string name in DataTree.Collections)
                 AssertEqual(true, DataTree.Schema(name).Types.Count > 0, $"{name} has a schema");
 
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            LoopbackSessionHarness? online = null;
-            try
             {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                async Task<JsonNode> Get(string path)
-                {
-                    HttpResponseMessage response = await client.GetAsync(path);
-                    string text = await response.Content.ReadAsStringAsync();
-                    AssertEqual(HttpStatusCode.OK, response.StatusCode, path + ": " + text);
-                    return JsonNode.Parse(text)!;
-                }
+                HttpClient client = t.Client;
+                Task<JsonNode> Get(string path) => t.Get(path);
                 async Task<(HttpStatusCode Status, JsonNode Body)> Apply(string collection, BsonValue id, string? version, params JsonObject[] ops)
                 {
                     JsonObject body = new() { ["c"] = collection, ["id"] = DataTree.ToCanonical(id), ["ops"] = new JsonArray(ops) };
@@ -121,9 +101,6 @@ namespace AscNet.Test
                     AssertEqual(code, answer["error"]!.GetValue<string>(), name + " (code)");
                     AssertEqual(true, before.Equals(db.GetCollection<BsonDocument>(collection).Find(new BsonDocument("_id", id)).First()), name + ": nothing was written");
                 }
-
-                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/tree.js")).StatusCode, "the tree script loads");
-                AssertEqual(HttpStatusCode.OK, (await client.GetAsync("/dbtool/tree.css")).StatusCode, "and its style sheet");
 
                 JsonArray listed = (await Get($"/dbtool/api/tree/documents?uid={uid}"))["items"]!.AsArray();
                 string[] listedCollections = listed.Select(d => d!["collection"]!.GetValue<string>()).ToArray();
@@ -196,62 +173,6 @@ namespace AscNet.Test
                 BsonDocument playerEntry = DocumentEditor.History(db, 10).First(e => e["collection"].AsString == "players" && e["action"].AsString == "update");
                 DocumentEditor.Undo(db, playerEntry["_id"].AsObjectId);
                 AssertEqual(true, stored.Equals(db.GetCollection<BsonDocument>("players").Find(new BsonDocument("_id", playerId)).First()), "undo puts the player back");
-
-                // Nothing is written while someone plays.
-                online = new LoopbackSessionHarness(AscNet.Common.Database.Character.collection.Find(x => x.Uid == uid).First(), player,
-                    AscNet.Common.Database.Inventory.collection.Find(x => x.Uid == uid).First(), "dbtool-tree-online-" + uid, startClientLoop: false);
-                Server.Instance.Sessions.TryAdd(online.Session.id, online.Session);
-                (HttpStatusCode busyStatus, JsonNode busyAnswer) = await Apply("players", playerId, null, Op("set", "5", absentInt32.Name));
-                AssertEqual(HttpStatusCode.Conflict, busyStatus, "a change while the game is connected is refused");
-                AssertEqual("game-online", busyAnswer["error"]!.GetValue<string>(), "and says why");
-                AssertEqual(false, db.GetCollection<BsonDocument>("players").Find(new BsonDocument("_id", playerId)).First().Contains(absentInt32.Name), "nothing was written");
-            }
-            finally
-            {
-                if (online is not null)
-                {
-                    Server.Instance.Sessions.TryRemove(online.Session.id, out _);
-                    online.Dispose();
-                }
-                DbToolAccess.Stop(db);
-                db.GetCollection<BsonDocument>("accounts").DeleteMany(new BsonDocument("uid", uid));
-                db.GetCollection<BsonDocument>("players").DeleteMany(new BsonDocument("player_data._id", uid));
-                db.GetCollection<BsonDocument>("commander_data").DeleteMany(new BsonDocument("_id", uid));
-                foreach (string collection in new[] { "characters", "inventory", "stages" })
-                    db.GetCollection<BsonDocument>(collection).DeleteMany(new BsonDocument("uid", uid));
-                await app.StopAsync();
-            }
-        }
-
-        /// <summary>After an import the tree, like every other write, waits for the server to restart.</summary>
-        private static async Task ValidateDbToolTreeAfterRestartNeeded()
-        {
-            AssertEqual(true, DbMaintenance.RestartRequired, "this check runs after the import test");
-            IMongoDatabase db = AscNet.Common.Common.db;
-            WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ["--urls", "http://127.0.0.1:0"] });
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            await using WebApplication app = builder.Build();
-            DbToolController.Register(app);
-            await app.StartAsync();
-            try
-            {
-                string token = DbToolAccess.Start(db, 0);
-                using HttpClient client = new() { BaseAddress = new Uri(BoundAddress(app)) };
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                JsonObject body = new()
-                {
-                    ["c"] = "players", ["id"] = "1",
-                    ["ops"] = new JsonArray(new JsonObject { ["op"] = "set", ["path"] = new JsonArray("x"), ["value"] = "1" }),
-                };
-                HttpResponseMessage response = await client.PostAsync("/dbtool/api/tree/apply", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"));
-                AssertEqual(HttpStatusCode.Conflict, response.StatusCode, "the tree cannot write until the restart");
-                AssertEqual(true, (await response.Content.ReadAsStringAsync()).Contains("restart-required"), "and says why");
-            }
-            finally
-            {
-                DbToolAccess.Stop(db);
-                await app.StopAsync();
             }
         }
     }

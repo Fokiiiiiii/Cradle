@@ -14,6 +14,27 @@ PREVIOUS = "android-server.previous.json"
 PAYLOAD = re.compile(r"server-[0-9a-f]{40}\.tar\.gz")
 PARTS = re.compile(r"server-([0-9a-f]{40})\.parts")
 PART = re.compile(r"server-part-([0-9a-f]{64})\.tar\.gz")
+SOURCE = re.compile(r"[0-9a-f]{64}")
+# What the release page says. It is the server on its own, rebuilt from main, that installed apps update their server from;
+# people install the app from the android-vX.Y.Z release instead.
+TITLE = "サーバーのみ（常に最新）/ Server only (always the latest)"
+NOTES = """\
+**これはアプリではありません。** Infinite Loop のサーバー本体だけを置いている場所です。
+
+- main のサーバーが変わるたびに自動で作り直され、いつも最新の 1 つだけが置かれています。
+- アプリは「サーバーを更新」で、ここから最新のサーバーを取ってきます（変わった部分だけをダウンロードします）。
+- アプリを入れる・更新するときは、`android-v` で始まるリリースの Infinite-Loop.apk を使ってください。ここのファイルを手で使う必要はありません。
+- サーバーに関係しない変更では作り直されません。
+
+---
+
+**This is not the app.** It holds only the Infinite Loop server.
+
+- It is rebuilt automatically whenever the server on main changes, and only the newest build is kept here.
+- The app's "Update server" downloads the latest server from here (only the parts that changed).
+- To install or update the app, use Infinite-Loop.apk from a release whose tag starts with `android-v`. Nothing here needs to be downloaded by hand.
+- Changes that do not touch the server do not rebuild it.
+"""
 
 
 def read_parts(text):
@@ -51,13 +72,16 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def publish(directory, repository, branch, commit):
+def publish(directory, repository, branch, commit, force=False):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid commit")
     payload = directory / f"server-{commit}.tar.gz"
     with payload.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if json.loads((directory / POINTER).read_text()) != {"commit": commit, "sha256": digest}:
+    built = json.loads((directory / POINTER).read_text())
+    source = built.get("source")
+    if {key: value for key, value in built.items() if key != "source"} != {"commit": commit, "sha256": digest} or \
+            (source is not None and not (isinstance(source, str) and SOURCE.fullmatch(source))):
         raise ValueError("Artifact digest does not match its manifest")
 
     api = f"repos/{repository}"
@@ -73,13 +97,18 @@ def publish(directory, repository, branch, commit):
     if not current():
         return
     try:
-        release = gh("api", "--include", f"{api}/releases/tags/{TAG}", "--jq", ".id").splitlines()[-1]
+        release, title, notes = json.loads(gh("api", "--include", f"{api}/releases/tags/{TAG}", "--jq",
+                                              "[.id, .name, .body] | @json").splitlines()[-1])
+        release = str(release)
     except subprocess.CalledProcessError as error:
         if not re.search(r"(?m)^HTTP/\S+\s+404\b", error.output):
             raise
         gh("release", "create", TAG, "--repo", repository, "--target", commit, "--prerelease",
-           "--latest=false", "--title", "Android server", "--notes", "")
+           "--latest=false", "--title", TITLE, "--notes", NOTES)
         release = gh("api", f"{api}/releases/tags/{TAG}", "--jq", ".id")
+        title, notes = TITLE, NOTES
+    if (title, (notes or "").strip()) != (TITLE, NOTES.strip()):
+        gh("release", "edit", TAG, "--repo", repository, "--title", TITLE, "--notes", NOTES)
 
     def assets():
         result = gh("api", "--paginate", f"{api}/releases/{release}/assets?per_page=100", "--jq", ".[] | @json")
@@ -95,6 +124,14 @@ def publish(directory, repository, branch, commit):
     if POINTER not in listed and PREVIOUS in listed:
         rename(listed[PREVIOUS], POINTER)
         listed = assets()
+    previous = {}
+    if POINTER in listed:
+        previous = json.loads(gh("api", "-H", "Accept: application/octet-stream", f"{api}/releases/assets/{listed[POINTER]['id']}"))
+    # A build of the same server sources is already what the apps update from: publishing this commit would only offer
+    # every app an update that changes nothing.
+    if source and not force and previous.get("source") == source and previous.get("commit") != commit:
+        print(f"android-server-latest already has a build of these server sources ({previous.get('commit')}); not published")
+        return
     existing = listed.get(payload.name)
     if existing and existing["state"] == "starter":
         delete(existing)
@@ -132,16 +169,16 @@ def publish(directory, repository, branch, commit):
         if listed[manifest.name].get("digest") != "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest():
             raise ValueError("Invalid uploaded server parts manifest")
 
-    previous = {}
-    if POINTER in listed:
-        previous = json.loads(gh("api", "-H", "Accept: application/octet-stream", f"{api}/releases/assets/{listed[POINTER]['id']}"))
     version = previous.get("version", "0.0.0")
     if not re.fullmatch(r"0\.0\.[0-9]+", version):
         raise ValueError("Invalid server version")
     if previous.get("commit") != commit:
         version = f"0.0.{int(version[4:]) + 1}"
     candidate = directory / NEXT
-    candidate.write_text(json.dumps({"commit": commit, "sha256": remote_digest[7:], "version": version}) + "\n", encoding="utf-8")
+    pointer = {"commit": commit, "sha256": remote_digest[7:], "version": version}
+    if source:
+        pointer["source"] = source
+    candidate.write_text(json.dumps(pointer) + "\n", encoding="utf-8")
     expected = "sha256:" + hashlib.sha256(candidate.read_bytes()).hexdigest()
     if listed.get(POINTER, {}).get("digest") != expected:
         gh("release", "upload", TAG, str(candidate), "--repo", repository, "--clobber")
@@ -189,4 +226,5 @@ def publish(directory, repository, branch, commit):
 
 
 if __name__ == "__main__":
-    publish(Path(sys.argv[1]), os.environ["GITHUB_REPOSITORY"], os.environ["DEFAULT_BRANCH"], os.environ["GITHUB_SHA"])
+    publish(Path(sys.argv[1]), os.environ["GITHUB_REPOSITORY"], os.environ["DEFAULT_BRANCH"], os.environ["GITHUB_SHA"],
+            force=os.environ.get("FORCE_PUBLISH") == "true")

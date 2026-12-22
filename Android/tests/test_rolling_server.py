@@ -75,6 +75,8 @@ class RollingPublishTests(unittest.TestCase):
         self.new_head_during_upload = None
         self.counter = 0
         self.calls = []
+        self.title = None
+        self.notes = None
         mock = patch.object(publisher, "gh", side_effect=self.github)
         mock.start()
         self.addCleanup(mock.stop)
@@ -86,6 +88,11 @@ class RollingPublishTests(unittest.TestCase):
                 self.assertIn("--latest=false", args)
                 self.assertIn("--prerelease", args)
                 self.tag = args[args.index("--target") + 1]
+                self.title = args[args.index("--title") + 1]
+                self.notes = args[args.index("--notes") + 1]
+            elif args[1] == "edit":
+                self.title = args[args.index("--title") + 1]
+                self.notes = args[args.index("--notes") + 1]
             else:
                 path = Path(args[3])
                 if path.name in self.files:
@@ -117,7 +124,7 @@ class RollingPublishTests(unittest.TestCase):
         if "/releases/tags/" in endpoint:
             if self.tag is None:
                 raise subprocess.CalledProcessError(1, args, output="HTTP/2.0 404 Not Found\n")
-            return "1"
+            return "HTTP/2.0 200 OK\n\n" + json.dumps([1, self.title, self.notes])
         if "--paginate" in args:
             return "\n".join(json.dumps({k: v for k, v in item.items() if k != "data"}) for item in self.files.values())
         asset_id = int(endpoint.rsplit("/", 1)[1])
@@ -137,14 +144,17 @@ class RollingPublishTests(unittest.TestCase):
             del self.files[asset["name"]]
         return ""
 
-    def publish(self, n, data=b"server", set_head=True):
+    def publish(self, n, data=b"server", set_head=True, source=None, force=False):
         commit = f"{n:040x}"
         if set_head:
             self.head = commit
             self.latest_build = commit
         (self.directory / f"server-{commit}.tar.gz").write_bytes(data)
-        (self.directory / publisher.POINTER).write_text(json.dumps({"commit": commit, "sha256": hashlib.sha256(data).hexdigest()}))
-        publisher.publish(self.directory, "owner/repo", "main", commit)
+        built = {"commit": commit, "sha256": hashlib.sha256(data).hexdigest()}
+        if source is not None:
+            built["source"] = source
+        (self.directory / publisher.POINTER).write_text(json.dumps(built))
+        publisher.publish(self.directory, "owner/repo", "main", commit, force=force)
 
     def pointer(self):
         return json.loads(self.files[publisher.POINTER]["data"])
@@ -191,6 +201,45 @@ class RollingPublishTests(unittest.TestCase):
         self.publish(1, set_head=False)
         self.assertEqual(self.latest_build, self.pointer()["commit"])
         self.assertEqual(self.latest_build, self.tag)
+
+    def test_the_release_page_says_it_is_the_server_only_and_always_the_latest(self):
+        self.tag = "e" * 40
+        self.title, self.notes = "Android server", ""
+        self.publish(1)
+        self.assertEqual(publisher.TITLE, self.title)
+        self.assertEqual(publisher.NOTES, self.notes)
+        for words in ("サーバーのみ", "always the latest"):
+            self.assertIn(words, self.title)
+        for words in ("これはアプリではありません", "This is not the app", "android-v", "Infinite-Loop.apk"):
+            self.assertIn(words, self.notes)
+        self.calls.clear()
+        self.publish(2)
+        self.assertFalse([args for args in self.calls if args[:2] == ("release", "edit")])
+
+    def test_a_build_of_the_same_server_sources_is_not_offered_again(self):
+        same, other = "a" * 64, "b" * 64
+        self.publish(1, source=same)
+        first = self.pointer()
+        self.assertEqual(same, first["source"])
+        self.calls.clear()
+        self.publish(2, b"server rebuilt", source=same)
+        self.assertEqual(first, self.pointer())
+        self.assertFalse([args for args in self.calls if args[:2] == ("release", "upload")])
+        self.assertNotIn(f"server-{2:040x}.tar.gz", self.files)
+        self.assertEqual(first["commit"], self.tag)
+        # Publishing again for the same commit still repairs it, a forced run publishes anyway, and new sources publish.
+        self.publish(2, b"server rebuilt", source=same, force=True)
+        self.assertEqual((f"{2:040x}", "0.0.2"), (self.pointer()["commit"], self.pointer()["version"]))
+        self.publish(3, b"new server", source=other)
+        self.assertEqual((f"{3:040x}", other), (self.pointer()["commit"], self.pointer()["source"]))
+        # A pointer without a recorded source (published before this check) never blocks a build.
+        self.files[publisher.POINTER]["data"] = json.dumps({k: v for k, v in self.pointer().items() if k != "source"}).encode()
+        self.publish(4, b"same again", source=other)
+        self.assertEqual(f"{4:040x}", self.pointer()["commit"])
+
+    def test_a_malformed_source_in_the_build_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.publish(1, source="not a digest")
 
     def test_force_push_removing_the_last_build_prevents_publication(self):
         self.latest_build = f"{1:040x}"

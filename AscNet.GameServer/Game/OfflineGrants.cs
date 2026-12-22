@@ -299,7 +299,7 @@ public static class OfflineGrants
         return result! with { Documents = outcome.Documents };
     }
 
-    private static CosmeticOutcome UnlockOn(Session session, string kind, bool all, int id, int count, long now)
+    internal static CosmeticOutcome UnlockOn(Session session, string kind, bool all, int id, int count, long now)
     {
         switch (kind)
         {

@@ -269,6 +269,40 @@ uses, the sets it has opened, removable when not in use) and the set bonus of a 
 Batches take up to 500 ids, are checked before anything changes, and are journaled like the rest (one history entry,
 undone document by document). Refusals are `400`/`409` with a code and the rule's message.
 
+### Recommended gear
+
+The character screen's gear section ends with "推奨装備を適用" (`#/p/<uid>/c/<cid>/recommend`), and the characters
+list's menu has "全キャラに推奨装備を適用" (`#/p/<uid>/recommend`). Both show a preview first (pieces, resonances,
+overclock, CUB and any skill-level adjustment), then apply everything in one history group, so the toast's undo takes
+it all back (`DbTool/recommend.js`, `AscNet.GameServer/Game/RecommendedGear.cs`).
+
+The recommendations come from `TeamRecommendCharacterTarget` and `TeamRecommendBaseCharacter`, the game's per-character
+builds: weapon, six memories, weapon and memory resonances, overclock set and CUB. `EquipTarget`/`EquipRecommend` (the
+equipment guide) only name a weapon and memory set, so they are not used. A character with several builds (for example
+"For Advanced Player") uses the first unless another is picked in the preview; a character with none is listed and left
+alone.
+
+| Choice | Default | Other values |
+| --- | --- | --- |
+| A piece the player does not have (`add`) | added, like the add-item screen | `add=0`: slot skipped |
+| A piece another character wears (`worn`) | `skip`: slot left as it is, counted in the preview | `move`: taken off the other character; `copy`: a new copy is added |
+| Level, breakthrough of the worn pieces (`max`) | maxed | `max=0`: left |
+| CUB (`cub`) | carried and maxed | `cub=0`: left |
+| A resonance that would pass the skill-level cap (`skills`) | `fit`: the skill's base level is lowered so the effective level stays at the cap | `keep`: that resonance is skipped |
+
+Pieces are worn through the same code as `EquipPutOnRequest`, resonances through the game's resonance rules and the
+skill-level cap (see the skill section), the overclock set through `EquipBuild.ChooseOverrunSuit` and the CUB through
+`PartnerCarryRequest`'s code. A second run finds nothing to change and adds nothing.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/character/recommend?uid=&id=&targets=&add=&worn=&max=&cub=&skills=` | the plan, without writing: per character the build used, every slot's action, resonance, overclock and CUB steps, skill adjustments, and totals (changes, added, moved, skipped, without a recommendation). No `id` means every owned character |
+| `POST /dbtool/api/character/recommend` | the same fields in the body; applies the plan through the write gate, one history entry (`X-DbTool-Group`) |
+
+`targets` is `characterId:targetId,…`. Refusals: `bad-target` (malformed, or a build that is not the character's;
+its message is shown in the page's language as `err.noRecommendation`), `bad-choice`, `bad-flag`, `bad-number`,
+`not-owned`, and the usual `409` game-online and restart-required.
+
 ### History notes and refusal text in the page's language
 
 Each history entry keeps its English note and, from now on, `note_kind` and `note_args` (`ToolText.Note` in

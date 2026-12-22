@@ -10,6 +10,7 @@
 
   // `v` holds the values, `n(key, fallback)` a name from the tables when the server found one.
   const ja = {
+    'recommend.all': () => '全キャラに推奨装備を適用', 'recommend.one': (v, n) => `${n('character', 'キャラ ' + v.character)} に推奨装備を適用`,
     'chars.maxAll': () => '全キャラを最大まで強化', 'chars.max': (v, n) => `${n('character', 'キャラ ' + v.character)} を最大まで強化`,
     'chars.addAll': () => '全キャラを追加', 'equips.addAll': () => '持っていない装備をすべて追加', 'equips.maxAll': () => '全装備を最大まで強化',
     'equips.max': v => `装備 #${v.equip} を最大まで強化`, 'equips.maxSome': v => `装備 ${fmt(v.count)} 個を最大まで強化`,
@@ -89,6 +90,7 @@
     'err.teamNotOwned': () => '持っていないキャラが入っています。', 'err.teamDuplicate': () => '同じキャラを 2 つの枠に入れられません。',
     'err.teamLeader': () => 'リーダーと最初に出るキャラは、キャラが入っている枠にしてください。',
     'err.gameRefused': v => `ゲームの処理で断られました（コード ${v.code}）。`, 'err.noCharacter': (v, n) => `${n('character', 'キャラ ' + v.character)} を持っていません。`,
+    'err.noRecommendation': (v, n) => `おすすめ #${v.target} は ${n('character', 'キャラ ' + v.character)} のものではありません。`,
     'err.noEquip': v => `装備 #${v.equip} を持っていません。`, 'err.noItem': (v, n) => `${n('item', 'アイテム ' + v.item)} を持っていません。`,
     'err.noCub': v => `CUB #${v.partner} を持っていません。`,
     'err.skillLevel': v => Number(v.cap) < 1 ? `スキル ${v.skill} は、意識・武器・境界の契約の加算だけで上限の Lv ${v.ceiling} に届いているため、上げられません。` : `スキル ${v.skill} は Lv 1〜${v.cap} にしてください（加算を含めた上限は Lv ${v.ceiling}）。`,
@@ -106,6 +108,7 @@
     'err.cubSkillUnknown': () => 'この CUB にはそのスキルがありません。',
   };
   const en = {
+    'recommend.all': () => 'Recommended gear on every character', 'recommend.one': (v, n) => `Recommended gear on ${n('character', 'character ' + v.character)}`,
     'chars.maxAll': () => 'Maxed every character', 'chars.max': (v, n) => `Maxed ${n('character', 'character ' + v.character)}`,
     'chars.addAll': () => 'Added every character', 'equips.addAll': () => 'Added every missing piece of equipment', 'equips.maxAll': () => 'Maxed all equipment',
     'equips.max': v => `Maxed equipment #${v.equip}`, 'equips.maxSome': v => `Maxed ${fmt(v.count)} pieces of equipment`,
@@ -183,6 +186,7 @@
     'err.teamNotOwned': () => 'A chosen character is not owned.', 'err.teamDuplicate': () => 'A character can only be in one position.',
     'err.teamLeader': () => 'The leader and the first fighter must be filled positions.',
     'err.gameRefused': v => `The game refused it (code ${v.code}).`, 'err.noCharacter': (v, n) => `${n('character', 'Character ' + v.character)} is not owned.`,
+    'err.noRecommendation': (v, n) => `Recommendation #${v.target} is not one of ${n('character', 'character ' + v.character)}'s.`,
     'err.noEquip': v => `Equipment #${v.equip} is not owned.`, 'err.noItem': (v, n) => `${n('item', 'Item ' + v.item)} is not owned.`,
     'err.noCub': v => `CUB #${v.partner} is not owned.`,
     'err.skillLevel': v => Number(v.cap) < 1 ? `Skill ${v.skill} cannot go higher: bonuses from memories, weapon and Border Pact already reach its limit of Lv ${v.ceiling}.` : `Set skill ${v.skill} to Lv 1-${v.cap} (its limit with bonuses is Lv ${v.ceiling}).`,

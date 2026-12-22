@@ -243,7 +243,7 @@ public static class CharacterEditor
         return new ResonanceView(info.Slot, kind, info.TemplateId, label, info.CharacterId);
     }
 
-    static string AttribLabel(int id)
+    internal static string AttribLabel(int id)
     {
         AttribPoolTable? row = TableReaderV2.Parse<AttribPoolTable>().Find(entry => entry.Id == id);
         return row is null ? "#" + id : string.IsNullOrWhiteSpace(row.Description) ? row.Name : row.Description;

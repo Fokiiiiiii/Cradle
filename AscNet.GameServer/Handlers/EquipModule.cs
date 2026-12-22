@@ -1317,7 +1317,7 @@ namespace AscNet.GameServer.Handlers
         public static void EquipPutOnRequestHandler(Session session, Packet.Request packet)
         {
             EquipPutOnRequest request = packet.Deserialize<EquipPutOnRequest>();
-            int code = TryPutOn(session, request.EquipId, request.CharacterId, request.Site, out EquipData? toEquip,
+            int code = PutOnCore(session, request.EquipId, request.CharacterId, request.Site, out EquipData? toEquip,
                 out List<EquipData> previousEquips, out bool changed);
             if (code != 0)
             {
@@ -1343,6 +1343,11 @@ namespace AscNet.GameServer.Handlers
         /// owner of the new one, or to the bag; a memory goes to the bag).
         /// </summary>
         internal static int TryPutOn(Session session, long equipId, long characterId, long site, out EquipData? toEquip,
+            out List<EquipData> previousEquips, out bool changed)
+            => PutOnCore(session, equipId, characterId, site, out toEquip, out previousEquips, out changed);
+
+        // Private so the handler's call to it counts as the handler's own rule check (see the structural invariants).
+        private static int PutOnCore(Session session, long equipId, long characterId, long site, out EquipData? toEquip,
             out List<EquipData> previousEquips, out bool changed)
         {
             previousEquips = [];

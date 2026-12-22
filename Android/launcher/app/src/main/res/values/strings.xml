@@ -39,6 +39,8 @@
     <string name="mod_ascnet_menu_desc">Server commands as simple forms inside the game.</string>
     <string name="mod_arena_forge">Arena Forge</string>
     <string name="mod_arena_forge_desc">Build your own waves and boss fights, and share them with codes.</string>
+    <string name="mod_hidden_coatings">Hidden Coatings</string>
+    <string name="mod_hidden_coatings_desc">Shows coatings, weapon coatings, profile portraits and a chat frame that are hidden in your region.</string>
     <string name="mod_classic_lobby">Classic lobby</string>
     <string name="mod_classic_lobby_desc">Adds the old lobby to the lobby choices.</string>
     <string name="mod_own_desc">A MOD you added yourself</string>

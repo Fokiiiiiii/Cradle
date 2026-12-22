@@ -19,6 +19,7 @@ public final class ModCatalogTest {
         + "mod\tascnet-menu\tbundled\tAscNet Menu\tServer commands.\n"
         + "mod\tclassic-lobby\tbundled\t旧ロビー互換\t\n"
         + "mod\tgm-menu\tbundled\tGM Menu\tThe game's own GM menu.\n"
+        + "mod\thidden-coatings\tbundled\tHidden Coatings\tUnhides region-gated cosmetics.\n"
         + "mod\tzeta\town\tAlpha tools\t\n"
         + "mod\tbeta\town\tbeta\tMine.\n"
         + "skip\tbad name\tname\n";
@@ -32,14 +33,15 @@ public final class ModCatalogTest {
     @Test
     public void theListIsShownBundledFirstInAFixedOrderThenThePlayersOwnByName() {
         ModCatalog catalog = ModCatalog.parse(LIST);
-        assertEquals(Arrays.asList("gm-menu", "ascnet-menu", "arena-forge", "classic-lobby", "zeta", "beta"), ids(catalog));
+        assertEquals(Arrays.asList("gm-menu", "ascnet-menu", "arena-forge", "hidden-coatings", "classic-lobby", "zeta", "beta"), ids(catalog));
         ModCatalog.Entry own = catalog.find("zeta");
         assertFalse(own.bundled);
         assertEquals("Alpha tools", own.name);
         assertEquals("", own.description);
         assertEquals("旧ロビー互換", catalog.find("classic-lobby").name);
         assertEquals("name", catalog.skipped.get("bad name"));
-        assertEquals("gm-menu, ascnet-menu, arena-forge, classic-lobby, zeta*, beta*; skipped {bad name=name}", catalog.describe());
+        assertEquals("gm-menu, ascnet-menu, arena-forge, hidden-coatings, classic-lobby, zeta*, beta*; skipped {bad name=name}",
+            catalog.describe());
     }
 
     @Test
@@ -47,8 +49,21 @@ public final class ModCatalogTest {
         ModCatalog catalog = ModCatalog.parse(LIST);
         assertTrue(catalog.ids(JP).contains("classic-lobby"));
         assertFalse(catalog.ids(EN).contains("classic-lobby"));
-        assertEquals(5, catalog.ids(EN).size());
+        assertEquals(6, catalog.ids(EN).size());
         assertTrue(ModCatalog.availableFor("gm-menu", EN));
+    }
+
+    @Test
+    public void theEarlierLuaSwitchBuiltTheBundledModsItKnewAndThePlayersOwn() {
+        ModCatalog catalog = ModCatalog.parse(LIST);
+        // Hidden Coatings came after the per-MOD switches: the Lua switch never built it in, so it is not under it.
+        assertEquals(Arrays.asList("ascnet-menu", "arena-forge", "classic-lobby", "zeta", "beta"), catalog.legacyLuaIds(JP));
+        assertEquals(Arrays.asList("ascnet-menu", "arena-forge", "zeta", "beta"), catalog.legacyLuaIds(EN));
+        assertFalse(ModCatalog.builtByLegacyLua(catalog.find("gm-menu")));
+        assertFalse(ModCatalog.builtByLegacyLua(catalog.find("hidden-coatings")));
+        // A bundled MOD unknown to this launcher (added by a later server) is not under it either.
+        ModCatalog later = ModCatalog.parse("cradle-mod-list 1\nmod\tnew-mod\tbundled\tNew\t\n");
+        assertTrue(later.legacyLuaIds(EN).isEmpty());
     }
 
     @Test

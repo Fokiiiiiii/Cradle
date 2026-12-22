@@ -39,6 +39,8 @@
     <string name="mod_ascnet_menu_desc">在游戏中用简单的表单使用服务器命令。</string>
     <string name="mod_arena_forge">竞技场工坊</string>
     <string name="mod_arena_forge_desc">自己编排波次和首领战，并用代码分享。</string>
+    <string name="mod_hidden_coatings">隐藏涂装</string>
+    <string name="mod_hidden_coatings_desc">显示因地区限制而隐藏的涂装、武器涂装、头像和聊天框。</string>
     <string name="mod_classic_lobby">旧版大厅</string>
     <string name="mod_classic_lobby_desc">在大厅选项中加入旧版大厅。</string>
     <string name="mod_own_desc">你自己添加的模组</string>

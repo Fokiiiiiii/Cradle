@@ -2,6 +2,7 @@ package jp.cradle.link;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -13,6 +14,12 @@ import java.util.TreeSet;
 final class ModChoice {
     private ModChoice() { }
 
+    /**
+     * Set in the "client-mods" preferences once the earlier two switches were turned into one switch per MOD
+     * ({@link #migration}). From then on a MOD without its own switch, such as one added later, is off.
+     */
+    static final String MIGRATED_KEY = "mod-switches-migrated";
+
     /** The switch of one MOD in the "client-mods" preferences. */
     static String key(String id) {
         return "mod:" + id;
@@ -23,19 +30,31 @@ final class ModChoice {
         return key != null && key.startsWith("mod:") && ModCatalog.ID.matcher(key.substring(4)).matches() ? key.substring(4) : null;
     }
 
+    /** Whether a MOD's switch is on: only when it was turned on; a MOD with no switch saved is off. */
+    static boolean on(Boolean saved) {
+        return saved != null && saved;
+    }
+
     /**
-     * Whether a MOD's switch is on: its own saved choice, else what the earlier switches meant for it (the GM switch for the
-     * GM menu, the Lua switch for every other MOD), so an update keeps what a player had on.
+     * The switches to save once, for every listed MOD without a switch of its own: what the earlier switches meant for it
+     * (the GM switch for the GM menu, the Lua switch for each MOD it built in), so an update keeps what a player had on. A
+     * bundled MOD the Lua switch never built (one added since) is saved off: it starts off until the player turns it on.
      */
-    static boolean on(String id, Boolean saved, boolean legacyGm, boolean legacyLua) {
-        if (saved != null) return saved;
-        return ModCatalog.GM_MENU.equals(id) ? legacyGm : legacyLua;
+    static Map<String, Boolean> migration(Collection<ModCatalog.Entry> listed, Map<String, Boolean> saved, boolean legacyGm,
+                                          boolean legacyLua) {
+        Map<String, Boolean> switches = new LinkedHashMap<>();
+        for (ModCatalog.Entry entry : listed) {
+            if (saved.containsKey(entry.id)) continue;
+            boolean value = ModCatalog.GM_MENU.equals(entry.id) ? legacyGm : ModCatalog.builtByLegacyLua(entry) && legacyLua;
+            switches.put(entry.id, value);
+        }
+        return switches;
     }
 
     /** The MODs to apply: those switched on among the ones that can be built for this game, sorted (a stable record). */
-    static List<String> selected(Collection<String> available, Map<String, Boolean> saved, boolean legacyGm, boolean legacyLua) {
+    static List<String> selected(Collection<String> available, Map<String, Boolean> saved) {
         TreeSet<String> on = new TreeSet<>();
-        for (String id : available) if (on(id, saved.get(id), legacyGm, legacyLua)) on.add(id);
+        for (String id : available) if (on(saved.get(id))) on.add(id);
         return new ArrayList<>(on);
     }
 
@@ -65,9 +84,9 @@ final class ModChoice {
     }
 
     /**
-     * The MODs an earlier version's record names: "gm" the GM menu, "lua" every other MOD the game could take (as its Lua
-     * switch built them all in). Null when it cannot be told: no record, an unreadable one, or "lua" before the MOD list is
-     * known.
+     * The MODs an earlier version's record names: "gm" the GM menu, "lua" every MOD its Lua switch built in that the game
+     * can take ({@link ModCatalog#legacyLuaIds}; a bundled MOD added since is not among them). Null when it cannot be told:
+     * no record, an unreadable one, or "lua" before the MOD list is known.
      */
     static List<String> fromLegacy(String legacy, Collection<String> available) {
         if (legacy == null) return null;
@@ -89,7 +108,8 @@ final class ModChoice {
     /**
      * The applied MODs per the records: the new record when there is one, else an earlier version's. Null when unknown.
      *
-     * @param available the MODs the game can take now (for an earlier "lua" record), or null while the list is not known
+     * @param available the MODs the earlier Lua switch built in that the game can take now (for an earlier "lua" record),
+     *                  or null while the list is not known
      */
     static List<String> applied(String record, String legacy, Collection<String> available) {
         if (record != null) return parseRecord(record);

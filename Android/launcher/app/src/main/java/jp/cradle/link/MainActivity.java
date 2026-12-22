@@ -3562,6 +3562,7 @@ public final class MainActivity extends Activity {
                 case ModCatalog.GM_MENU: return getString(R.string.gm_menu);
                 case "ascnet-menu": return getString(R.string.mod_ascnet_menu);
                 case "arena-forge": return getString(R.string.mod_arena_forge);
+                case ModCatalog.HIDDEN_COATINGS: return getString(R.string.mod_hidden_coatings);
                 case ModCatalog.CLASSIC_LOBBY: return getString(R.string.mod_classic_lobby);
                 default: break;
             }
@@ -3575,6 +3576,7 @@ public final class MainActivity extends Activity {
                 case ModCatalog.GM_MENU: return getString(R.string.mod_gm_menu_desc);
                 case "ascnet-menu": return getString(R.string.mod_ascnet_menu_desc);
                 case "arena-forge": return getString(R.string.mod_arena_forge_desc);
+                case ModCatalog.HIDDEN_COATINGS: return getString(R.string.mod_hidden_coatings_desc);
                 case ModCatalog.CLASSIC_LOBBY: return getString(R.string.mod_classic_lobby_desc);
                 default: break;
             }
@@ -3602,11 +3604,20 @@ public final class MainActivity extends Activity {
             String id = ModChoice.idOfKey(entry.getKey());
             if (id != null && entry.getValue() instanceof Boolean) saved.put(id, (Boolean) entry.getValue());
         }
-        // The earlier GM and Lua switches decide every MOD that has no switch of its own yet.
-        boolean legacyGm = prefs.getBoolean("gm", false);
-        boolean legacyLua = prefs.getBoolean("lua", false);
+        if (!prefs.getBoolean(ModChoice.MIGRATED_KEY, false)) {
+            // Once: the earlier GM and Lua switches become one switch per listed MOD. A MOD listed later starts off.
+            boolean legacyGm = prefs.getBoolean("gm", false);
+            boolean legacyLua = prefs.getBoolean("lua", false);
+            Map<String, Boolean> moved = ModChoice.migration(catalog.entries, saved, legacyGm, legacyLua);
+            SharedPreferences.Editor edit = prefs.edit().putBoolean(ModChoice.MIGRATED_KEY, true);
+            for (Map.Entry<String, Boolean> entry : moved.entrySet()) edit.putBoolean(ModChoice.key(entry.getKey()), entry.getValue());
+            edit.apply();
+            saved.putAll(moved);
+            LauncherLog.event("mod", "MOD switches set from the earlier GM/Lua switches (gm=" + legacyGm + ", lua=" + legacyLua
+                + "): " + moved + "; a MOD listed from now on starts off");
+        }
         List<String> on = new ArrayList<>();
-        for (String id : catalog.ids(gamePackage)) if (ModChoice.on(id, saved.get(id), legacyGm, legacyLua)) on.add(id);
+        for (String id : catalog.ids(gamePackage)) if (ModChoice.on(saved.get(id))) on.add(id);
         return on;
     }
 
@@ -3685,7 +3696,7 @@ public final class MainActivity extends Activity {
         ModCatalog catalog = modCatalog();
         String record = state.getString(gamePackage + ".modIds", null);
         String legacy = state.getString(gamePackage + ".mods", null);
-        List<String> appliedIds = ModChoice.applied(record, legacy, catalog == null ? null : catalog.ids(gamePackage));
+        List<String> appliedIds = ModChoice.applied(record, legacy, catalog == null ? null : catalog.legacyLuaIds(gamePackage));
         String appliedState = state.getString(gamePackage, null);
         if (pendingFromEarlierInstall(gamePackage, state)) {
             appliedState = null;

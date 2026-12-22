@@ -39,6 +39,8 @@
     <string name="mod_ascnet_menu_desc">서버 명령을 게임 안의 간단한 양식으로 사용합니다.</string>
     <string name="mod_arena_forge">아레나 포지</string>
     <string name="mod_arena_forge_desc">나만의 웨이브와 보스전을 만들고 코드로 공유합니다.</string>
+    <string name="mod_hidden_coatings">숨겨진 코팅</string>
+    <string name="mod_hidden_coatings_desc">지역 한정으로 숨겨진 코팅, 무기 코팅, 프로필 아이콘, 채팅 테두리를 표시합니다.</string>
     <string name="mod_classic_lobby">이전 로비</string>
     <string name="mod_classic_lobby_desc">로비 선택지에 이전 로비를 추가합니다.</string>
     <string name="mod_own_desc">직접 추가한 모드</string>

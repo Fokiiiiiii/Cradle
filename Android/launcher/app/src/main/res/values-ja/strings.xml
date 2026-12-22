@@ -39,6 +39,8 @@
     <string name="mod_ascnet_menu_desc">サーバーのコマンドをゲーム内のかんたんなフォームで使えます。</string>
     <string name="mod_arena_forge">アリーナフォージ</string>
     <string name="mod_arena_forge_desc">自分だけのウェーブやボス戦を作り、コードで共有できます。</string>
+    <string name="mod_hidden_coatings">隠しコーティング</string>
+    <string name="mod_hidden_coatings_desc">地域限定で隠れているコーティング、武器コーティング、プロフィールアイコン、チャット枠を表示します。</string>
     <string name="mod_classic_lobby">旧ロビー</string>
     <string name="mod_classic_lobby_desc">ロビーの選択肢に旧ロビーを追加します。</string>
     <string name="mod_own_desc">自分で追加したMOD</string>

@@ -21,8 +21,15 @@ final class ModCatalog {
     static final String CLASSIC_LOBBY = "classic-lobby";
     /** The only game the classic lobby is built for (setup.sh apply_mods, modctl.py CLASSIC_PACKAGE). */
     static final String CLASSIC_PACKAGE = "com.herogame.gplay.punishing.grayraven.jp";
+    static final String HIDDEN_COATINGS = "hidden-coatings";
     /** The bundled MODs in the order the MOD screen shows them; any other bundled MOD follows, then the player's own. */
-    private static final List<String> BUNDLED_ORDER = java.util.Arrays.asList(GM_MENU, "ascnet-menu", "arena-forge", CLASSIC_LOBBY);
+    private static final List<String> BUNDLED_ORDER =
+        java.util.Arrays.asList(GM_MENU, "ascnet-menu", "arena-forge", HIDDEN_COATINGS, CLASSIC_LOBBY);
+    /**
+     * The bundled MODs the earlier "Lua MODs" switch built in (every bundled MOD but the GM menu, before MODs got their own
+     * switches). A bundled MOD added since was never under that switch, so it starts off until the player turns it on.
+     */
+    private static final List<String> LEGACY_LUA_BUNDLED = java.util.Arrays.asList("ascnet-menu", "arena-forge", CLASSIC_LOBBY);
 
     static final class Entry {
         final String id;
@@ -110,6 +117,21 @@ final class ModCatalog {
     List<String> ids(String gamePackage) {
         List<String> ids = new ArrayList<>();
         for (Entry entry : entries) if (availableFor(entry.id, gamePackage)) ids.add(entry.id);
+        return ids;
+    }
+
+    /**
+     * Whether the earlier "Lua MODs" switch built this MOD in: the bundled MODs it knew, and the player's own MODs (it built
+     * every folder). Never the GM menu, which had its own switch.
+     */
+    static boolean builtByLegacyLua(Entry entry) {
+        return entry.bundled ? LEGACY_LUA_BUNDLED.contains(entry.id) : !GM_MENU.equals(entry.id);
+    }
+
+    /** The ids of the MODs the earlier "Lua MODs" switch built in that can be built for this game, in screen order. */
+    List<String> legacyLuaIds(String gamePackage) {
+        List<String> ids = new ArrayList<>();
+        for (Entry entry : entries) if (availableFor(entry.id, gamePackage) && builtByLegacyLua(entry)) ids.add(entry.id);
         return ids;
     }
 

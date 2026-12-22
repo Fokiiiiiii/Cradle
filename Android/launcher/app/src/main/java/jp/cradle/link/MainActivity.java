@@ -3083,7 +3083,7 @@ public final class MainActivity extends Activity {
         switch (view.status) {
             case CUSTOM_SERVER: title = R.string.online_custom; break;
             case NEXT_PLAY: title = R.string.online_next_play; break;
-            case CONNECTING: title = R.string.online_connecting; detail = R.string.online_connecting_note; break;
+            case CONNECTING: title = R.string.online_connecting; break;
             case ONLINE: title = R.string.online_on; break;
             case MISSING: title = R.string.online_missing; detail = R.string.online_missing_note; break;
             case ENDING: title = R.string.online_ending; break;
@@ -3097,24 +3097,19 @@ public final class MainActivity extends Activity {
         content.addView(card, w.cardParams());
 
         content.addView(w.divider());
-        content.addView(w.toggleRow(getString(R.string.online_switch), getString(R.string.online_switch_note), onlineWanted(), this::setOnline));
+        content.addView(w.toggleRow(getString(R.string.online_switch), null, onlineWanted(), this::setOnline));
         content.addView(w.divider());
-        // What others can see stands right under the switch, before anything is sent.
-        LinearLayout privacy = padded(14);
-        privacy.addView(w.paragraph(getString(R.string.online_privacy), pal.sub));
-        content.addView(privacy);
 
         content.addView(w.section(getString(R.string.online_friends)));
         content.addView(w.divider());
         // Both need the running program: the code is its identity, and it is the one that looks for the friend.
         boolean ready = onlineWanted() && onlineSnapshot != null;
-        String notReady = getString(R.string.online_friends_wait);
-        View share = w.row(getString(R.string.online_share), ready ? getString(R.string.online_share_note) : notReady, pal.sub,
+        View share = w.row(getString(R.string.online_share), null, pal.sub,
             w.chevronBox(), ready ? this::shareFriendCode : null);
         content.addView(ready ? share : w.disabled(share));
         content.addView(w.divider());
         boolean canAdd = ready && !onlineAdding;
-        View add = w.row(getString(R.string.online_add), getString(onlineAdding ? R.string.online_adding : R.string.online_add_note), pal.sub,
+        View add = w.row(getString(R.string.online_add), onlineAdding ? getString(R.string.online_adding) : null, pal.sub,
             w.chevronBox(), canAdd ? this::showAddFriendDialog : null);
         content.addView(canAdd ? add : w.disabled(add));
         content.addView(w.divider());
@@ -3183,12 +3178,7 @@ public final class MainActivity extends Activity {
 
     private void showAddFriendDialog() {
         LinearLayout body = w.column();
-        TextView note = w.paragraph(getString(R.string.online_add_paste), pal.sub);
-        note.setPadding(0, w.dp(12), 0, w.dp(12));
-        body.addView(note);
         EditText field = accountField(getString(R.string.online_add_hint));
-        field.setId(View.generateViewId());
-        note.setLabelFor(field.getId());
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         body.addView(field);
         showDialog(getString(R.string.online_add), body, getString(R.string.online_add_action), () -> {

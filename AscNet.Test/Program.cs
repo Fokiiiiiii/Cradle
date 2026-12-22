@@ -618,6 +618,11 @@ namespace AscNet.Test
                     ValidateTeamRecommendGlobalStandings();
                     return;
                 }
+                if (args.Contains("--honor-level-only"))
+                {
+                    ValidateHonorLevelCompatibility();
+                    return;
+                }
                 if (args.Contains("--fangkuai-only"))
                 {
                     RunFangKuaiCompatibility();
@@ -1786,6 +1791,7 @@ namespace AscNet.Test
                 Step("ValidateCharacterTowerCompatibility", () => ValidateCharacterTowerCompatibility());
                 Step("ValidateShopCompatibility", () => ValidateShopCompatibility());
                 Step("ValidateShopRefreshCompatibility", () => ValidateShopRefreshCompatibility());
+                Step("ValidateHonorLevelCompatibility", () => ValidateHonorLevelCompatibility());
                 Step("ValidatePurchasesCompatibility", () => ValidatePurchasesCompatibility());
                 Step("ValidateCnFirstPayCompatibility", () => ValidateCnFirstPayCompatibility());
                 Step("ValidateChatSocialCompatibility", () => ValidateChatSocialCompatibility());
@@ -21418,6 +21424,7 @@ namespace AscNet.Test
                 [new Item { Id = AscNet.Common.Database.Inventory.TeamExp, Count = terminalPlayerLevel.MaxExp }]);
             AscNet.Common.Database.Player terminalPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId);
             terminalPlayer.PlayerData.Level = terminalPlayerLevel.Level;
+            terminalPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
             using (LoopbackSessionHarness terminalHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId),
                 terminalPlayer,
@@ -21435,6 +21442,7 @@ namespace AscNet.Test
                 [new Item { Id = AscNet.Common.Database.Inventory.TeamExp, Count = crossingExp }]);
             AscNet.Common.Database.Player crossingPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId + 1);
             crossingPlayer.PlayerData.Level = penultimatePlayerLevel.Level;
+            crossingPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
             using (LoopbackSessionHarness crossingHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId + 1),
                 crossingPlayer,
@@ -21454,6 +21462,7 @@ namespace AscNet.Test
                 [new Item { Id = AscNet.Common.Database.Inventory.TeamExp, Count = commandExp }]);
             AscNet.Common.Database.Player commandPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId + 2);
             commandPlayer.PlayerData.Level = penultimatePlayerLevel.Level;
+            commandPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
             using (LoopbackSessionHarness commandHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId + 2),
                 commandPlayer,
@@ -21472,6 +21481,7 @@ namespace AscNet.Test
 
             AscNet.Common.Database.Player aboveMaximumPlayer = CreateDrawCompatibilityPlayer(commandantPlayerId + 3);
             aboveMaximumPlayer.PlayerData.Level = terminalPlayerLevel.Level + 1;
+            aboveMaximumPlayer.PlayerData.HonorLevel = SessionExtensions.MaxHonorLevel;
             using (LoopbackSessionHarness aboveMaximumHarness = new(
                 CreateDrawCompatibilityCharacter(commandantPlayerId + 3),
                 aboveMaximumPlayer,

@@ -239,11 +239,11 @@
     },
     {
       "path": "share/player/HonorLevel.tsv",
-      "columns": 2,
+      "columns": 5,
       "rows": 1000,
       "naturalKey": "HonorLevel",
       "filter": "all",
-      "contentSha256": "249c26b63e3049ab09b020b4cdd7147bbf57f9f8f9318996820191bea28b1d36",
+      "contentSha256": "6aeb6e2ca9ef0f42cb0ddd0ad4d2577f63fd9bc14e74079bb988b03f5a4b8c9d",
       "source": [
         "PGR_DATA/cn/bytes/share/player/HonorLevel.json"
       ],
@@ -6078,7 +6078,7 @@
           "authority": "official 4.8 event schedule; derived server availability windows"
         }
       ],
-      "transformation": "4.8 banner IDs/targets from preview and client group rules; window from official 4.8 notice; collab groups 37\u201340 (draws 5612/5613/381/7068) open at the 4.8 maintenance end 1790226000 (AscNet user-approved early-open policy; retail start 1790676000), end unchanged; Tag 5 from client DrawTabs Id=5 (Collab / Kurumi Tokisaki Pool) on 5612/5613 and on collab weapon 381 (group 39, Order 2) and CUB 7068 (group 40, Order 1). The client sorts that tab by Order descending: frame 4002, weapon 2, CUB 1. Priorities stay 22000, 510, and 8100. Season weapon 383 and CUB 7071 stay on tags 1 and 7 with Order 1. Collab Fate 5613 stays fail-closed (published pity only an 80\u2013100 range). 4.9 rows 1526/2520/384/7073: AscNet missing-calendar policy (start = 4.8 official end, no end); Fate 2520 closed.",
+      "transformation": "4.8 banner IDs/targets from preview and client group rules; window from official 4.8 notice; collab groups 37–40 (draws 5612/5613/381/7068) open at the 4.8 maintenance end 1790226000 (AscNet user-approved early-open policy; retail start 1790676000), end unchanged; Tag 5 from client DrawTabs Id=5 (Collab / Kurumi Tokisaki Pool) on 5612/5613 and on collab weapon 381 (group 39, Order 2) and CUB 7068 (group 40, Order 1). The client sorts that tab by Order descending: frame 4002, weapon 2, CUB 1. Priorities stay 22000, 510, and 8100. Season weapon 383 and CUB 7071 stay on tags 1 and 7 with Order 1. Collab Fate 5613 stays fail-closed (published pity only an 80–100 range). 4.9 rows 1526/2520/384/7073: AscNet missing-calendar policy (start = 4.8 official end, no end); Fate 2520 closed.",
       "naturalKey": "Id"
     },
     {
@@ -6091,7 +6091,7 @@
       "source": [
         "AscNet policy. The client ships no DropGroup for these ids. Each box description says one random gift of that quality and publishes no rates."
       ],
-      "transformation": "Equal chance among CharacterTrustItem favor gifts of the row Quality. Not Reward 1003\u20131005. Quality 6 stays out."
+      "transformation": "Equal chance among CharacterTrustItem favor gifts of the row Quality. Not Reward 1003–1005. Quality 6 stays out."
     },
     {
       "path": "share/item/ConstructResearchFortuneBagPolicy.tsv",
@@ -13835,7 +13835,7 @@
           40009,
           40010
         ],
-        "reason": "CN Mail fallback rows omit SendName,Title,Content; EN Mail absent. Referenced legacy RewardIds30004\u201330008 absent from EN Reward source. Current rank rewards independently authored by GuildBossRankReward.RewardId350505\u2013350501; no missing mail text or legacy rewards synthesized."
+        "reason": "CN Mail fallback rows omit SendName,Title,Content; EN Mail absent. Referenced legacy RewardIds30004–30008 absent from EN Reward source. Current rank rewards independently authored by GuildBossRankReward.RewardId350505–350501; no missing mail text or legacy rewards synthesized."
       }
     ],
     "scheduleEvidence": [

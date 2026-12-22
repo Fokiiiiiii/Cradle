@@ -24,7 +24,7 @@ namespace AscNet.Test
         private static async Task ValidateDbToolRest()
         {
             IMongoDatabase db = AscNet.Common.Common.db;
-            long uid = 1_940_000_000 + Random.Shared.Next(1, 1_000_000);
+            long uid = 194_000_000 + Random.Shared.Next(1, 1_000_000);
             long friendUid = uid + 1, strangerUid = uid + 2;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             List<int> ownable = PlayerEditor.Catalog("character").Select(row => row.Id).Take(4).ToList();

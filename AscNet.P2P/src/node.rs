@@ -608,6 +608,20 @@ impl P2PNode {
         synthetic_uid(&self.endpoint.id())
     }
 
+    pub fn dns_resolver(&self) -> Result<iroh::dns::DnsResolver> {
+        Ok(self.endpoint.dns_resolver()?.clone())
+    }
+
+    /// Whether other players can reach this node now: it has a home relay.
+    pub fn network_ready(&self) -> bool {
+        self.endpoint.addr().relay_urls().next().is_some()
+    }
+
+    /// Waits until this node has a home relay, however long the network stays away.
+    pub async fn wait_network(&self) {
+        self.endpoint.online().await;
+    }
+
     pub fn addr(&self) -> EndpointAddr {
         self.endpoint.addr()
     }
@@ -1084,6 +1098,7 @@ impl P2PNode {
         BridgeEvent::Status {
             node_id: self.id().to_string(),
             synthetic_uid: self.synthetic_uid(),
+            network: self.network_ready(),
             channels,
             peers,
         }

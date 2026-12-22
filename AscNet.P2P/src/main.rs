@@ -5,6 +5,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use ascnet_p2p::bridge::serve_bridge;
 use ascnet_p2p::node::P2PNode;
+use tracing::info;
 
 const DEFAULT_BOOTSTRAP_URL: &str = "https://ascnet-p2p-bootstrap.8roku8.workers.dev";
 
@@ -73,6 +74,12 @@ async fn main() -> Result<()> {
     if let Some(url) = bootstrap_url {
         ascnet_p2p::bootstrap::spawn_bootstrap_loop(Arc::clone(&node), url);
     }
+    let waiting = Arc::clone(&node);
+    tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        waiting.wait_network().await;
+        info!("network ready after {} s", started.elapsed().as_secs());
+    });
     let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     serve_bridge(node, bind).await
 }

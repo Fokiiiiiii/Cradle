@@ -96,7 +96,7 @@ Running step 4 again updates the server. It keeps the database and your own mods
 
 ## Client mods
 
-Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. The list shows the MODs bundled with the server (GM Menu, AscNet Menu, Arena Forge, and the classic lobby for the JP game) and your own MODs from Termux's `~/.local/share/infinite-loop/Mods` folder (one folder with a `mod.json` per MOD); the shared core MOD is always added. Turning every MOD off restores the original game files. Restart the game afterwards. The game reaches the server through the relay and its VPN only: no MOD changes the game's server address.
+Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. Turning every MOD off restores the original game files. Restart the game afterwards. Put your own MODs in Termux's `~/.local/share/infinite-loop/Mods` folder, one folder with a `mod.json` per MOD.
 
 Mods need Shizuku to be installed and running. The app shows **Install Shizuku** when it is missing. The server also sends the game its debug setting every time it starts; without it the game ignores the mods.
 

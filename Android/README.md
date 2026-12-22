@@ -14,7 +14,7 @@ Install `Infinite-Loop.apk` and open it. The big button at the top always shows 
 4. Coming back to the app, it checks that the command ran and installs the server by itself; **I pasted it — continue** (later **Install server**) is the fallback. It downloads the server from this app's release, checks it and installs it. This takes a few minutes.
 5. **PLAY** starts the server and the relay and opens the game, in one tap. The relay redirects the game's traffic through Android's VPN service, so Android asks you once to allow a VPN connection. Tap it again while it is working to cancel. Without the game installed, the button is **Get the game** (on the setup screen **Download the game**) and opens the official download page for your region.
 
-   PLAY also works without opening the app first: long-press the app icon and pick **PLAY**, or add the **PLAY** tile to Quick Settings. Both open the launcher and do exactly what its PLAY button would do, asking the same questions; if setup is not finished, the game is missing or other work is running, the launcher shows that step instead. While the server or the game connection runs, the tile shows **Running** and a tap opens the launcher, where Stop is.
+   To play without opening the app first, long-press its icon and pick **PLAY**, or add the **PLAY** tile to Quick Settings.
 
 When something fails, the message under the button says what happened and, when you can fix it yourself, shows one button that does it (Allow, Open Termux settings, Fix in Termux, Open Shizuku, VPN settings, Free up space, Set up, Restart Server, Open MOD settings, Get the game); otherwise it offers Export Logs. The message shows no error codes: long-press it to copy the code and details for a support request, and Export Logs includes them too. On Android 13 and later the app asks once to show notifications, so a pending install and a running relay stay visible.
 
@@ -67,7 +67,7 @@ Running step 4 again updates the server. It keeps the database and your own mods
 
 ## Client mods
 
-Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. The list shows the MODs bundled with the server (GM Menu, AscNet Menu, Arena Forge, Hidden Coatings, and the classic lobby for the JP game) and your own MODs from Termux's `~/.local/share/infinite-loop/Mods` folder (one folder with a `mod.json` per MOD); the shared core MOD is always added. A MOD that is new to the list starts off until you turn it on. Turning every MOD off restores the original game files. Restart the game afterwards. The game reaches the server through the relay and its VPN only: no MOD changes the game's server address.
+Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. Turning every MOD off restores the original game files. Restart the game afterwards. Put your own MODs in Termux's `~/.local/share/infinite-loop/Mods` folder, one folder with a `mod.json` per MOD.
 
 Mods need Shizuku to be installed and running. The app shows **Install Shizuku** when it is missing. The server also sends the game its debug setting every time it starts; without it the game ignores the mods.
 
@@ -81,13 +81,7 @@ bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods -    # resto
 
 ## Online play
 
-**Settings › Online play** connects the server on the phone to other players' servers (`AscNet.P2P`, see [Docs/p2p-federated-multiplayer.md](../Docs/p2p-federated-multiplayer.md)). It is off until you switch it on; a running server joins at the next **PLAY**, and switching it off disconnects at once. It carries chat, friends, rankings and guild dorm visits. Battles together are not implemented. It is separate from sharing a save between your own devices ([Docs/p2p-sharing.md](../Docs/p2p-sharing.md)).
-
-While it is on, other players, including ones you do not know, can see your name, level, icon, signature, guild name, ranking scores and world chat. The players you are connected to, the relay servers of the [iroh](https://www.iroh.computer/) network and the server that introduces players to each other learn your IP address. It does not use the outbound proxy.
-
-To add a friend, send them your friend code from the same screen, or add theirs there, then send the request in the game. The code stays the same after updates; it lives in `/root/.local/share/infinite-loop/p2p` in the Ubuntu guest, and `node.key` in that folder must not be shared.
-
-The game server never waits for it: without a network, or when the program stops, the game goes on alone and the program is started again. By hand, start with `INFINITE_LOOP_ONLINE=1 bash ~/.local/share/infinite-loop/setup.sh start`, and `setup.sh offline` disconnects.
+Turn it on in **Settings › Online play**, then tap **PLAY**. To add a friend, exchange friend codes on the same screen.
 
 ## Accounts
 
@@ -113,7 +107,6 @@ For local C++ iterations, push a built `libred_tide_shield.so` to `/sdcard/Andro
 
 - the server log (`start-cradle.log`), kept after a normal stop too
 - the relay log (`relay.log`) and the MongoDB log (`mongodb.log`)
-- the online play log (`p2p.log`), without other players' names, codes and addresses
 - the server update log (`update-runtime.log`): every download with its HTTP status, size, time and retries, each checksum, unpack and install step, and the free space before and after
 - the game's logcat (`client.log`), collected through Shizuku when you tap Export Logs. Export right after the problem, because Android keeps only recent lines.
 

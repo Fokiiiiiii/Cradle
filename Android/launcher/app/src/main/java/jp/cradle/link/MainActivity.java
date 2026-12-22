@@ -58,12 +58,13 @@ import java.util.concurrent.FutureTask;
 import jp.cradle.link.RuntimeUpdate.Phase;
 
 public final class MainActivity extends Activity {
-    private enum Screen { MAIN, SETTINGS, ACCOUNT, REGION, CLIENT_CDN, CLIENT_CHECK, DISPLAY, LANGUAGE, MOD, DIAG, EXPORT, UNINSTALL, UPDATES }
+    private enum Screen { MAIN, SETTINGS, ACCOUNT, REGION, CLIENT_CDN, CLIENT_CHECK, DISPLAY, LANGUAGE, MOD, DIAG, EXPORT, UNINSTALL, UPDATES, ONLINE }
 
     private enum HomeSetting {
         FILES(Screen.CLIENT_CHECK, R.string.client_manage_title),
         MODS(Screen.MOD, R.string.set_mod),
         CONNECTION(Screen.REGION, R.string.settings_game_connection),
+        ONLINE(Screen.ONLINE, R.string.set_online),
         DISPLAY(Screen.DISPLAY, R.string.set_display),
         UPDATES(Screen.UPDATES, R.string.set_update),
         DIAGNOSTICS(Screen.DIAG, R.string.diagnostics);
@@ -167,6 +168,14 @@ public final class MainActivity extends Activity {
     private volatile boolean uninstallPromptActive;
     private volatile boolean windowFocused;
     private final ExecutorService accountExecutor = Executors.newSingleThreadExecutor();
+    /** Asks the online program; adding a friend takes a thread for up to a minute, the screen's questions the other. */
+    private final ExecutorService onlineExecutor = Executors.newFixedThreadPool(2);
+    private final Runnable onlinePoll = this::pollOnline;
+    private OnlinePlay.Snapshot onlineSnapshot;
+    /** The program was asked at least once since this screen opened. */
+    private boolean onlineAsked;
+    private boolean onlineAdding;
+    private long onlineEndSentAt;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean destroyed;
     private final Runnable probe = this::checkServices;
@@ -866,6 +875,7 @@ public final class MainActivity extends Activity {
             case EXPORT: renderExport(); break;
             case UNINSTALL: renderUninstall(); break;
             case UPDATES: renderUpdates(); break;
+            case ONLINE: renderOnline(); break;
             default:
                 if (fullScreenWizard) renderWizard();
                 else renderMain();
@@ -1048,6 +1058,8 @@ public final class MainActivity extends Activity {
             .add(selectedGameBuild()).add(customServer()).add(getSharedPreferences("public-server", MODE_PRIVATE).getString("address", ""))
             // The game connection card names the outbound proxy (or that it cannot be used).
             .add(outboundProxy())
+            .add(onlineWanted()).add(onlineApplied()).add(onlineAsked).add(onlineAdding)
+            .add(onlineSnapshot == null ? null : onlineSnapshot.code + onlineSnapshot.describe())
             .toString();
     }
 
@@ -1597,6 +1609,8 @@ public final class MainActivity extends Activity {
         String destination = region.name;
         if (customServer()) destination += " · " + getSharedPreferences("public-server", MODE_PRIVATE).getString("address", "");
         content.addView(settingShortcut(HomeSetting.CONNECTION, destination, pal.sub));
+        content.addView(w.divider());
+        content.addView(settingShortcut(HomeSetting.ONLINE, getString(onlineWanted() ? R.string.online_setting_on : R.string.online_setting_off), pal.sub));
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.settings_launcher_group)));
@@ -3043,6 +3057,177 @@ public final class MainActivity extends Activity {
         content.addView(w.space(24));
     }
 
+    private SharedPreferences onlinePrefs() {
+        return getSharedPreferences("online-play", MODE_PRIVATE);
+    }
+
+    /** The Online switch. Off unless the user turned it on. */
+    private boolean onlineWanted() {
+        return onlinePrefs().getBoolean("enabled", false);
+    }
+
+    /** Whether the server was last started with online play on. */
+    private boolean onlineApplied() {
+        return onlinePrefs().getBoolean("applied", false);
+    }
+
+    private void renderOnline() {
+        addSubScreenBar(getString(R.string.set_online));
+        boolean serverUp = runtimeState.mode == RuntimeState.Mode.LOCAL;
+        OnlinePlay view = OnlinePlay.of(onlineWanted(), onlineApplied(), customServer(), serverUp, onlineSnapshot, onlineAsked);
+        LogDetail.changed("online", "online-view", view.status.name(), "Online play screen: " + view.status);
+
+        UiKit.Band card = w.card();
+        int title;
+        int detail = 0;
+        switch (view.status) {
+            case CUSTOM_SERVER: title = R.string.online_custom; break;
+            case NEXT_PLAY: title = R.string.online_next_play; break;
+            case CONNECTING: title = R.string.online_connecting; detail = R.string.online_connecting_note; break;
+            case ONLINE: title = R.string.online_on; break;
+            case MISSING: title = R.string.online_missing; detail = R.string.online_missing_note; break;
+            case ENDING: title = R.string.online_ending; break;
+            default: title = R.string.online_off; break;
+        }
+        w.addStatusLine(card, toneColor(view.tone), getString(title), toneTitle(view.tone), 0);
+        LinearLayout lines = w.statusDetails();
+        if (detail != 0) w.statusDetail(lines, getString(detail), pal.sub);
+        if (view.status == OnlinePlay.Status.ONLINE) w.statusDetail(lines, getString(R.string.online_players, onlineSnapshot.players), pal.sub);
+        card.addView(lines);
+        content.addView(card, w.cardParams());
+
+        content.addView(w.divider());
+        content.addView(w.toggleRow(getString(R.string.online_switch), getString(R.string.online_switch_note), onlineWanted(), this::setOnline));
+        content.addView(w.divider());
+        // What others can see stands right under the switch, before anything is sent.
+        LinearLayout privacy = padded(14);
+        privacy.addView(w.paragraph(getString(R.string.online_privacy), pal.sub));
+        content.addView(privacy);
+
+        content.addView(w.section(getString(R.string.online_friends)));
+        content.addView(w.divider());
+        // Both need the running program: the code is its identity, and it is the one that looks for the friend.
+        boolean ready = onlineWanted() && onlineSnapshot != null;
+        String notReady = getString(R.string.online_friends_wait);
+        View share = w.row(getString(R.string.online_share), ready ? getString(R.string.online_share_note) : notReady, pal.sub,
+            w.chevronBox(), ready ? this::shareFriendCode : null);
+        content.addView(ready ? share : w.disabled(share));
+        content.addView(w.divider());
+        boolean canAdd = ready && !onlineAdding;
+        View add = w.row(getString(R.string.online_add), getString(onlineAdding ? R.string.online_adding : R.string.online_add_note), pal.sub,
+            w.chevronBox(), canAdd ? this::showAddFriendDialog : null);
+        content.addView(canAdd ? add : w.disabled(add));
+        content.addView(w.divider());
+        content.addView(w.space(24));
+
+        if (!ui.hasCallbacks(onlinePoll)) ui.postDelayed(onlinePoll, onlineAsked ? 4_000 : 0);
+    }
+
+    /** While the screen shows, asks the program every few seconds; it is the only one that knows whether the phone is online. */
+    private void pollOnline() {
+        ui.removeCallbacks(onlinePoll);
+        if (screen != Screen.ONLINE || !visible) {
+            // The next visit starts from a fresh answer.
+            onlineAsked = false;
+            onlineSnapshot = null;
+            return;
+        }
+        executeIfActive(onlineExecutor, () -> {
+            OnlinePlay.Snapshot answer = OnlineLink.read(OnlineLink.PORT);
+            postIfActive(() -> {
+                String before = onlineSnapshot == null ? "" : onlineSnapshot.code + onlineSnapshot.describe();
+                boolean changed = !onlineAsked || !before.equals(answer == null ? "" : answer.code + answer.describe());
+                onlineAsked = true;
+                onlineSnapshot = answer;
+                if (answer != null && !onlineWanted()) endOnline();
+                if (changed && screen == Screen.ONLINE) render();
+                if (visible) ui.postDelayed(onlinePoll, 4_000);
+            });
+        });
+    }
+
+    private void setOnline(boolean checked) {
+        onlinePrefs().edit().putBoolean("enabled", checked).apply();
+        LauncherLog.event("online", "Online play switched " + (checked ? "on" : "off") + ", server started with it " + onlineApplied());
+        // Off means off now, not at the next PLAY. The server goes on without it.
+        if (!checked && onlineApplied()) endOnline();
+        render();
+    }
+
+    /** Ends online play in the running server, asked again every few seconds for as long as the program still answers. */
+    private void endOnline() {
+        long now = SystemClock.elapsedRealtime();
+        if (onlineEndSentAt != 0 && now - onlineEndSentAt < 8_000) return;
+        if (checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) return;
+        if (!runSetupCommand(new String[] {"offline"}, null)) return;
+        onlineEndSentAt = now;
+        onlinePrefs().edit().putBoolean("applied", false).apply();
+    }
+
+    private void shareFriendCode() {
+        if (onlineSnapshot == null) return;
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, getString(R.string.online_share_text, onlineSnapshot.code));
+        try {
+            startActivity(Intent.createChooser(send, getString(R.string.online_share)));
+        } catch (ActivityNotFoundException | SecurityException blocked) {
+            LauncherLog.event("online", "No share sheet: the friend code was copied instead");
+            copyOnline(onlineSnapshot.code);
+        }
+    }
+
+    private void copyOnline(String text) {
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Infinite Loop", text));
+        Toast.makeText(this, R.string.online_copied, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showAddFriendDialog() {
+        LinearLayout body = w.column();
+        TextView note = w.paragraph(getString(R.string.online_add_paste), pal.sub);
+        note.setPadding(0, w.dp(12), 0, w.dp(12));
+        body.addView(note);
+        EditText field = accountField(getString(R.string.online_add_hint));
+        field.setId(View.generateViewId());
+        note.setLabelFor(field.getId());
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        body.addView(field);
+        showDialog(getString(R.string.online_add), body, getString(R.string.online_add_action), () -> {
+            String code = OnlinePlay.friendCode(field.getText().toString());
+            if (code == null) {
+                field.setError(getString(R.string.online_add_invalid));
+                return false;
+            }
+            if (onlineSnapshot != null && code.equals(onlineSnapshot.code)) {
+                field.setError(getString(R.string.online_add_self));
+                return false;
+            }
+            addFriend(code);
+            return true;
+        }, true, pal.ink);
+    }
+
+    private void addFriend(String code) {
+        if (onlineAdding) return;
+        onlineAdding = true;
+        render();
+        executeIfActive(onlineExecutor, () -> {
+            OnlinePlay.Added added = OnlineLink.add(OnlineLink.PORT, code);
+            postIfActive(() -> {
+                onlineAdding = false;
+                if (screen == Screen.ONLINE) render();
+                if (added == null) {
+                    showDialog(getString(R.string.online_add), getString(R.string.online_add_failed), getString(R.string.online_ok), null, true, false);
+                    return;
+                }
+                // The game's own friend search takes this number; the request itself is sent there.
+                String uid = String.valueOf(added.uid);
+                showDialog(getString(added.answered ? R.string.online_add_found : R.string.online_add_saved),
+                    getString(added.answered ? R.string.online_add_found_body : R.string.online_add_saved_body, uid),
+                    getString(R.string.online_copy_uid), () -> copyOnline(uid), true, false);
+            });
+        });
+    }
+
     private void setCustomServer(boolean checked) {
         // Turning it on without a usable address changes nothing (the field asks below); anything else restarts the relay.
         boolean changes = !checked || RuntimeState.origin(typedAddress().trim()) != null;
@@ -3809,6 +3994,8 @@ public final class MainActivity extends Activity {
     // Counts the server as ready when the services this mode needs are up.
     private boolean servicesReady() {
         if (!runtimeState.matches(customServer(), customAddress()) || !outboundProxyApplied()) return false;
+        // Switched on since the server started: the next PLAY starts it again with online play.
+        if (!customServer() && onlineWanted() && !onlineApplied()) return false;
         if (customServer()) return serviceUp[SERVICE_PORTS.length - 1];
         return onlineServices == SERVICE_PORTS.length;
     }
@@ -6346,13 +6533,18 @@ public final class MainActivity extends Activity {
             : OutboundProxy.arguments(customServer(), target, proxy);
         String flow = LogFlow.restart(serverFlow, stopRequested ? (restart ? "server-restart" : "server-stop") : "server-start",
             "custom server " + customServer() + ", runtime " + runtimeState.mode + ", " + onlineServices + " services online");
-        if (!runSetupCommand(args, stopRequested ? null : new Intent(STACK_START_ACTION))) {
+        boolean online = !stopRequested && !customServer() && onlineWanted();
+        if (!runTermuxCommand(TermuxCommands.start(online, args), stopRequested ? null : new Intent(STACK_START_ACTION))) {
             serverFlow = LogFlow.end(flow, "not sent: Termux service not found");
             reportError("TERMUX_SERVICE", "Termux service not found");
             return StackRequest.NOT_SENT;
         }
         serverFlow = flow;
         if (!stopRequested) getSharedPreferences("outbound-proxy", MODE_PRIVATE).edit().putString("applied", proxy).apply();
+        if (!stopRequested) {
+            onlinePrefs().edit().putBoolean("applied", online).apply();
+            LauncherLog.event("online", "Server start asked with online play " + (online ? "on" : "off"));
+        }
         restartStackAfterStop = restart;
         startRequestedAt = SystemClock.elapsedRealtime();
         startDeadline = SystemClock.elapsedRealtime() + START_TIMEOUT_MS;
@@ -8875,6 +9067,7 @@ public final class MainActivity extends Activity {
         // Games installed or removed while the launcher was away are looked up again; while it shows, a broadcast says so.
         installedClientsCache = null;
         registerClientWatch();
+        if (screen == Screen.ONLINE) ui.post(onlinePoll);
         TermuxResultReceiver.attach(this);
         BackgroundJobs.watch(jobWatcher);
         syncJobs();
@@ -8948,6 +9141,7 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(apkInstallPoll);
         ui.removeCallbacks(probe);
         ui.removeCallbacks(updateVpnButton);
+        ui.removeCallbacks(onlinePoll);
         // These two send Termux commands or read the log folder: nothing of that is needed while nobody looks.
         boolean updatePolled = ui.hasCallbacks(updateProgressPoll);
         boolean filesPolled = ui.hasCallbacks(clientCdnProgressPoll);
@@ -9054,6 +9248,7 @@ public final class MainActivity extends Activity {
         executor.shutdownNow();
         updateExecutor.shutdownNow();
         accountExecutor.shutdownNow();
+        onlineExecutor.shutdownNow();
         super.onDestroy();
     }
 }

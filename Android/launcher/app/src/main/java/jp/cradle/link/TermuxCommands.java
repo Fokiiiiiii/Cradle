@@ -35,9 +35,21 @@ final class TermuxCommands {
     }
 
     static String[] setup(String... args) {
+        return command("", args);
+    }
+
+    /**
+     * Starts the server, with online play when {@code online}. The choice travels as a variable: a setup.sh from before
+     * online play does not read it and starts offline, where an extra argument would stop it.
+     */
+    static String[] start(boolean online, String... args) {
+        return command(online ? "export INFINITE_LOOP_ONLINE=1; " : "", args);
+    }
+
+    private static String[] command(String before, String... args) {
         String[] command = new String[args.length + 3];
         command[0] = "-c";
-        command[1] = "root=\"$HOME/.local/share/infinite-loop\"; if [ -f \"$root/current/setup.sh\" ]; "
+        command[1] = before + "root=\"$HOME/.local/share/infinite-loop\"; if [ -f \"$root/current/setup.sh\" ]; "
             + "then exec bash \"$root/current/setup.sh\" \"$@\"; else exec bash \"$root/setup.sh\" \"$@\"; fi";
         command[2] = "infinite-loop";
         System.arraycopy(args, 0, command, 3, args.length);

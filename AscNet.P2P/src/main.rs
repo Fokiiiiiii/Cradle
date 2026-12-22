@@ -74,6 +74,14 @@ async fn main() -> Result<()> {
     if let Some(url) = bootstrap_url {
         ascnet_p2p::bootstrap::spawn_bootstrap_loop(Arc::clone(&node), url);
     }
+    let friends = Arc::clone(&node);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            friends.reach_saved_peers().await;
+        }
+    });
     let waiting = Arc::clone(&node);
     tokio::spawn(async move {
         let started = std::time::Instant::now();

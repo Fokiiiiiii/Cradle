@@ -14,7 +14,10 @@ public class LauncherShortcutsTest {
         assertNull(LauncherShortcuts.kind(""));
         assertNull(LauncherShortcuts.kind("DBTOOL"));
         assertNull(LauncherShortcuts.kind("dbtool "));
-        assertNull(LauncherShortcuts.kind("play"));
+        assertEquals(LauncherShortcuts.PLAY, LauncherShortcuts.kind("play"));
+        assertEquals(LauncherShortcuts.HOME, LauncherShortcuts.kind("home"));
+        assertNull(LauncherShortcuts.kind("PLAY"));
+        assertNull(LauncherShortcuts.kind("stop"));
     }
 
     @Test

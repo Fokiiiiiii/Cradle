@@ -359,3 +359,11 @@ h3.label { padding-top: 12px; }
 .form-stack { display: grid; gap: 16px; }
 .form-stack > .note { margin: 12px 0 0; }
 .chip .tag { margin-left: 6px; }
+
+/* ---- a skill's level in battle: base + bonuses against its limit (character.js) ---- */
+.bk { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--band); }
+.bk-head { display: flex; justify-content: space-between; gap: 8px; color: var(--sub); font-size: 14px; font-weight: 500; }
+.bk-row { display: flex; justify-content: space-between; gap: 8px; font-size: 16px; }
+.bk-row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bk-row.total { padding-top: 6px; border-top: 1px solid var(--rule); }
+.bk .meter { margin-top: 4px; }

@@ -221,9 +221,21 @@ has overclock (breakthrough) first, then level, quality and skill levels, and op
 - The rules are the in-game commands' rules, now kept in shared code: skill levels in `PlayerBuild.SetSkillLevel`
   (the in-game `/character ... skill`), equipment in `Game/EquipBuild.cs` (`/equip level`, `breakthrough`, `resonance`,
   `overrun`), CUBs in `Game/PartnerBuild.cs` (`/cub`). The commands answer as before.
-- A skill's cap is the client's skill effect table maximum minus what resonance, overrun and Border Pact add, and never
-  above the upgrade table's last level, so no level is saved that the client has no data for. Breaking a rule is `400`
-  with `not-allowed` and the rule's message.
+- A skill's level in battle is its base level plus what memory resonance, weapon overrun (`UpSkillGroupLevel`) and
+  Border Pact (`CharacterSkillPlus`) add, as the client's `GetCharSkillLevelMap` counts it. The ceiling for that total
+  is `Character.SkillLevelCeiling`: 35 (`Character.SkillLevelLimit`), or the last row of `CharacterSkillLevelEffect`
+  when the skill's table ends sooner (1, 2 or 3 for some skills). The base level's cap is that ceiling minus the
+  bonuses (`Character.EffectiveSkillCap`, parts from `Character.SkillBonusParts`). It is no longer held to the
+  upgrade table's last level (18 for most skills), so the tool and the in-game `/character ... skill` and `max` can
+  go past 18; normal upgrades in game still stop at 18. Breaking a rule is `400` with `not-allowed` and the rule's
+  message (`err.skillLevel`).
+- The character screen gets, per skill group, `ceiling` and `bonusResonance`, `bonusOverrun`, `bonusBorderPact`; the
+  skill sheet shows the base level, each bonus, the total against the ceiling, and a stepper that stops at the cap.
+- A bonus raised later is checked where it is added: a resonance or overrun that would push a skill past its ceiling
+  is refused (`err.skillCap`). Border Pact comes from Uniframe data the tool does not own, so battle data is clamped
+  instead: `FightModule.BuildBattleSkillPlus` (through `Character.ClampSkillPlus`) lowers the Border Pact levels sent
+  to the client so base plus all bonuses stays at or under the ceiling, in pre-fight and the theatre and guild
+  battle paths. Login keeps levels up to the effect table's maximum, so a level past 18 loads as saved.
 - Swaps, take-off, outfit use and CUB carry run the game's own request handlers on the unconnected session
   (`Game/OfflineRequests.cs` reads their response code); a refusal is `not-allowed` with the game's code.
 - Each change is journaled with a note, one entry per document it changed (usually the player and characters
@@ -256,6 +268,40 @@ uses, the sets it has opened, removable when not in use) and the set bonus of a 
 
 Batches take up to 500 ids, are checked before anything changes, and are journaled like the rest (one history entry,
 undone document by document). Refusals are `400`/`409` with a code and the rule's message.
+
+### Recommended gear
+
+The character screen's gear section ends with "推奨装備を適用" (`#/p/<uid>/c/<cid>/recommend`), and the characters
+list's menu has "全キャラに推奨装備を適用" (`#/p/<uid>/recommend`). Both show a preview first (pieces, resonances,
+overclock, CUB and any skill-level adjustment), then apply everything in one history group, so the toast's undo takes
+it all back (`DbTool/recommend.js`, `AscNet.GameServer/Game/RecommendedGear.cs`).
+
+The recommendations come from `TeamRecommendCharacterTarget` and `TeamRecommendBaseCharacter`, the game's per-character
+builds: weapon, six memories, weapon and memory resonances, overclock set and CUB. `EquipTarget`/`EquipRecommend` (the
+equipment guide) only name a weapon and memory set, so they are not used. A character with several builds (for example
+"For Advanced Player") uses the first unless another is picked in the preview; a character with none is listed and left
+alone.
+
+| Choice | Default | Other values |
+| --- | --- | --- |
+| A piece the player does not have (`add`) | added, like the add-item screen | `add=0`: slot skipped |
+| A piece another character wears (`worn`) | `skip`: slot left as it is, counted in the preview | `move`: taken off the other character; `copy`: a new copy is added |
+| Level, breakthrough of the worn pieces (`max`) | maxed | `max=0`: left |
+| CUB (`cub`) | carried and maxed | `cub=0`: left |
+| A resonance that would pass the skill-level cap (`skills`) | `fit`: the skill's base level is lowered so the effective level stays at the cap | `keep`: that resonance is skipped |
+
+Pieces are worn through the same code as `EquipPutOnRequest`, resonances through the game's resonance rules and the
+skill-level cap (see the skill section), the overclock set through `EquipBuild.ChooseOverrunSuit` and the CUB through
+`PartnerCarryRequest`'s code. A second run finds nothing to change and adds nothing.
+
+| Route | Does |
+| --- | --- |
+| `GET /dbtool/api/character/recommend?uid=&id=&targets=&add=&worn=&max=&cub=&skills=` | the plan, without writing: per character the build used, every slot's action, resonance, overclock and CUB steps, skill adjustments, and totals (changes, added, moved, skipped, without a recommendation). No `id` means every owned character |
+| `POST /dbtool/api/character/recommend` | the same fields in the body; applies the plan through the write gate, one history entry (`X-DbTool-Group`) |
+
+`targets` is `characterId:targetId,…`. Refusals: `bad-target` (malformed, or a build that is not the character's;
+its message is shown in the page's language as `err.noRecommendation`), `bad-choice`, `bad-flag`, `bad-number`,
+`not-owned`, and the usual `409` game-online and restart-required.
 
 ### History notes and refusal text in the page's language
 

@@ -87,6 +87,83 @@ namespace AscNet.Test
                 await Refused("/character/skill/switch", new JsonObject { ["id"] = chooser.Id, ["skillId"] = 999_999 },
                     HttpStatusCode.BadRequest, "not-allowed", "a skill that is no option");
 
+                // ---- skill ceiling: past normal play's 18 up to 35 with bonuses counted ----
+                {
+                    JsonNode deep = (await Detail(chooser.Id))["skills"]!.AsArray().First(s => s!["unlocked"]!.GetValue<bool>()
+                        && s["ceiling"]!.GetValue<int>() == 35 && s["cap"]!.GetValue<int>() >= 2)!;
+                    int deepSkill = deep["skillId"]!.GetValue<int>();
+                    int deepCap = deep["cap"]!.GetValue<int>();
+                    int deepBonus = deep["bonus"]!.GetValue<int>();
+                    AssertEqual(deepBonus, deep["bonusResonance"]!.GetValue<int>() + deep["bonusOverrun"]!.GetValue<int>() + deep["bonusBorderPact"]!.GetValue<int>(),
+                        "the bonus is the sum of its sources");
+                    AssertEqual(35 - deepBonus, deepCap, "the base cap is 35 minus the bonuses");
+                    AssertEqual(true, deepCap > Character.SkillUpgradeTerminalLevel(deepSkill) || deepBonus > 35 - Character.SkillUpgradeTerminalLevel(deepSkill) - 1,
+                        "the cap goes past normal play's upgrade terminal");
+                    await Ok("/character/skill", new JsonObject { ["id"] = chooser.Id, ["skillId"] = deepSkill, ["level"] = deepCap }, "a skill goes to its cap");
+                    JsonNode atCap = (await Detail(chooser.Id))["skills"]!.AsArray().First(s => s!["skillId"]?.GetValue<int>() == deepSkill)!;
+                    AssertEqual(35, atCap["level"]!.GetValue<int>() + atCap["bonus"]!.GetValue<int>(), "base + bonuses reach 35 exactly");
+                    await Refused("/character/skill", new JsonObject { ["id"] = chooser.Id, ["skillId"] = deepSkill, ["level"] = deepCap + 1 },
+                        HttpStatusCode.BadRequest, "not-allowed", "one past 35 with bonuses");
+
+                    // The login path keeps a level above 18 (it only clamps to the client's last effect row).
+                    Character reloaded = Character.FromUid(uid, Player.collection.Find(x => x.PlayerData.Id == uid).First().GatherRewards);
+                    AssertEqual(deepCap, reloaded.Characters.First(c => c.Id == chooser.Id).SkillList.First(s => s.Id == (uint)deepSkill).Level,
+                        "the edited level survives the login normalization");
+
+                    // Max all skills: every unlocked skill ends at its ceiling with the bonuses counted, never above it.
+                    await Ok("/character/skill/max", new JsonObject { ["id"] = chooser.Id }, "all skills are maxed");
+                    foreach (JsonNode s in (await Detail(chooser.Id))["skills"]!.AsArray().Where(s => s!["unlocked"]!.GetValue<bool>()).Select(s => s!))
+                    {
+                        int ceil = s["ceiling"]!.GetValue<int>();
+                        if (ceil <= 0)
+                            continue;
+                        int total = s["level"]!.GetValue<int>() + s["bonus"]!.GetValue<int>();
+                        AssertEqual(true, total <= Math.Max(ceil, 1 + s["bonus"]!.GetValue<int>()), $"skill {s["skillId"]}: {total} within ceiling {ceil}");
+                        if (ceil - s["bonus"]!.GetValue<int>() >= 1)
+                            AssertEqual(ceil, total, $"skill {s["skillId"]}: max reaches the ceiling {ceil}");
+                    }
+                }
+
+                // ---- the rule itself: each bonus source, a table ending below 35, and Border Pact raised later ----
+                {
+                    List<AscNet.Table.V2.share.character.skill.CharacterSkillLevelEffectTable> effects =
+                        AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.character.skill.CharacterSkillLevelEffectTable>();
+                    int shortSkill = effects.GroupBy(r => r.SkillId).First(g => g.Max(r => r.Level) is > 1 and < 35).Key;
+                    int shortMax = Character.SkillEffectMaxLevel(shortSkill);
+                    AssertEqual(shortMax, Character.SkillLevelCeiling(shortSkill), "a table ending below 35 is that skill's ceiling");
+                    CharacterData bare = new() { Id = 1, SkillList = [new CharacterSkill { Id = (uint)shortSkill, Level = 1 }] };
+                    AssertEqual(shortMax, Character.EffectiveSkillCap([], bare, shortSkill), "with no bonus the cap is the table's end");
+
+                    AscNet.Table.V2.share.equip.WeaponOverrunTable lift = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.equip.WeaponOverrunTable>()
+                        .First(r => r.UpSkillGroupId > 0 && r.UpSkillGroupLevel > 0 && Character.ResolveCharacterSkillIdsForGroupId(r.UpSkillGroupId).Count > 0
+                            && Character.SkillLevelCeiling((int)Character.ResolveCharacterSkillIdsForGroupId(r.UpSkillGroupId)[0]) == 35);
+                    int liftSkill = (int)Character.ResolveCharacterSkillIdsForGroupId(lift.UpSkillGroupId)[0];
+                    uint holder = lift.CharacterId > 0 ? (uint)lift.CharacterId : 1;
+                    CharacterData probe = new() { Id = holder, SkillList = [new CharacterSkill { Id = (uint)liftSkill, Level = 20 }] };
+                    List<EquipData> gear =
+                    [
+                        new EquipData { Id = 1, TemplateId = (uint)lift.WeaponId, CharacterId = (int)holder, Level = 1,
+                            WeaponOverrunData = new WeaponOverrunData { Level = lift.Level, ActiveSuits = [] } },
+                        new EquipData { Id = 2, TemplateId = 1, CharacterId = (int)holder, Level = 1, ResonanceInfo =
+                            [new ResonanceInfo { Slot = 1, Type = EquipResonanceType.CharacterSkill, CharacterId = (int)holder, TemplateId = liftSkill }] },
+                    ];
+                    Character.SkillBonus parts = Character.SkillBonusParts(gear, probe, liftSkill, new Dictionary<int, int> { [liftSkill] = 2 });
+                    AssertEqual(1, parts.Resonance, "a character-skill resonance adds 1");
+                    AssertEqual(true, parts.Overrun >= lift.UpSkillGroupLevel, "the weapon overclock adds its UpSkillGroupLevel");
+                    AssertEqual(2, parts.BorderPact, "Border Pact adds its CharacterSkillPlus");
+                    AssertEqual(35 - parts.Total, Character.EffectiveSkillCap(gear, probe, liftSkill, new Dictionary<int, int> { [liftSkill] = 2 }),
+                        "the cap is 35 minus every source");
+
+                    // A Border Pact garrison made after the skill was raised: battle gets only what still fits under 35.
+                    int gearBonus = Character.SkillBonusLevels(gear, probe, liftSkill);
+                    probe.SkillList[0].Level = 35 - gearBonus - 1;
+                    Dictionary<int, int> battle = Character.ClampSkillPlus(gear, probe, new Dictionary<int, int> { [liftSkill] = 3 });
+                    AssertEqual(1, battle.GetValueOrDefault(liftSkill), "Border Pact is lowered to the room left under 35");
+                    probe.SkillList[0].Level = 35 - gearBonus;
+                    AssertEqual(0, Character.ClampSkillPlus(gear, probe, new Dictionary<int, int> { [liftSkill] = 3 }).GetValueOrDefault(liftSkill),
+                        "no Border Pact level when the skill is already at 35");
+                }
+
                 // Awakening: a group goes to a level within its own maximum; max opens what it can.
                 CharacterData awakener = roster.Characters.First(c =>
                     AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.character.enhanceskill.EnhanceSkillTable>().Any(row => row.CharacterId == c.Id));

@@ -380,6 +380,7 @@
         { icon: 'bolt', label: t('charsMax'), meta: t('charsMaxMeta'), run: async () => {
           if (await confirm({ title: t('charsMax'), body: t('confirmCharsMax'), ok: t('charsMaxOk') })) write(uid, '/player/character/max', {}, null, outcome);
         } },
+        { icon: 'star', label: t('rc.applyAll'), meta: t('rc.applyAllMeta'), run: () => A.go(`/p/${uid}/recommend`) },
         { icon: 'cub', label: t('ch.cubList'), meta: t('ch.cubListMeta'), run: () => A.go(`/p/${uid}/cubs`) },
       ] : null,
       body: [el('div', { class: 'searchbar' }, search.node), holder],

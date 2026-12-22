@@ -47,6 +47,55 @@ def stamped(root: Path, bundle: str, index: bytes = b"index v1"):
 
 
 class ModControlTests(unittest.TestCase):
+    def test_mod_list_names_every_choosable_mod_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundled, own = root / "bundled", root / "own"
+
+            def mod(base, name, metadata):
+                (base / name).mkdir(parents=True)
+                (base / name / "mod.json").write_text(metadata if isinstance(metadata, str) else json.dumps(metadata), encoding="utf-8")
+
+            mod(bundled, "core", {"name": "Core", "core": True})
+            mod(bundled, "gm-menu", {"name": "GM Menu", "description": "The game's own GM menu."})
+            mod(own, "gm-menu", {"name": "Player copy"})
+            mod(own, "my-mod", {"name": "My\tMOD\n", "description": "Line one\nline two"})
+            mod(own, "_disabled", {"name": "Hidden"})
+            mod(own, "bad name", {"name": "Bad"})
+            mod(own, "broken", "{not json")
+            (own / "no-metadata").mkdir()
+            listing = modctl.mod_list(bundled, own).splitlines()
+            self.assertEqual("cradle-mod-list 1", listing[0])
+            self.assertEqual([
+                "mod\tgm-menu\tbundled\tGM Menu\tThe game's own GM menu.",
+                "mod\tmy-mod\town\tMy MOD\tLine one line two",
+                "skip\tbad name\tname",
+                "skip\tbroken\tmod.json",
+            ], listing[1:])
+            # Nothing installed yet: an empty list, not a failure.
+            self.assertEqual("cradle-mod-list 1\n", modctl.mod_list(None, root / "missing"))
+
+    def test_every_layer_accepts_the_same_mod_ids(self):
+        # A MOD id goes from this list through the launcher (ModCatalog), setup.sh and the builder: one pattern for all.
+        android = Path(__file__).parents[1]
+        java = (android / "launcher/app/src/main/java/jp/cradle/link/ModCatalog.java").read_text(encoding="utf-8")
+        java_pattern = re.search(r'ID = Pattern\.compile\("([^"]+)"\)', java).group(1).replace("\\\\", "\\")
+        self.assertEqual(modctl.MOD_ID.pattern, java_pattern)
+        sys.path.insert(0, str(android.parent))
+        from Scripts.pgr_gm_bundle import MOD_ID as builder_id
+        self.assertEqual(modctl.MOD_ID.pattern, builder_id.pattern)
+        setup = (android / "setup.sh").read_text(encoding="utf-8")
+        self.assertIn("[[ $selected =~ ^" + modctl.MOD_ID.pattern + "(," + modctl.MOD_ID.pattern + ")*$ ]]", setup)
+
+    def test_mod_list_runs_without_shizuku(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([sys.executable, str(Path(modctl.__file__)), "--rish", "/nonexistent", "mod-list",
+                                     "--bundled", str(Path(__file__).parents[2] / "Mods"), "--own", directory],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stderr)
+            ids = [line.split("\t")[1] for line in result.stdout.splitlines() if line.startswith("mod\t")]
+            self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "gm-menu"], ids)
+
     def test_rish_returns_when_descendant_keeps_output_open(self):
         with tempfile.TemporaryDirectory() as directory:
             rish = Path(directory) / "rish"

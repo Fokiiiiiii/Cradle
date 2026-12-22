@@ -13,11 +13,16 @@
         skills: 'スキル', skillTab: n => `スキル枠 ${n}`, skillName: (tab, n) => `枠 ${tab} の ${n} 番目`, skillId: id => `スキル ID ${id}`,
         options: n => `${n} 種類から選べます`, locked: '未解放', canUnlock: '解放できます', liberationOpens: n => `解放段階 ${n} で開きます`,
         lockedText: 'ランク・解放段階などの条件を満たすと開きます。', unlockableText: '条件を満たしています。「解放できるスキルを解放」で開きます。',
-        levelOf: (l, c) => `Lv ${l} / ${c}`, useSkill: '使うスキル', capNote: (cap, max, bonus) => bonus > 0
-          ? `ゲームの上限は Lv ${max}。装備の共鳴・超越などで +${bonus} されるため、ここでは Lv ${cap} までです。`
-          : `ゲームの上限は Lv ${cap} です。`,
-        capZero: '装備の共鳴・超越だけでゲームの上限に届いているため、レベルを上げられません。',
-        maxSkills: '全スキルを最大', maxSkillsMeta: '解放できるものも開いて、装備込みの上限まで上げます', unlockSkills: '解放できるスキルを解放',
+        levelOf: (l, c) => `Lv ${l} / ${c}`, useSkill: '使うスキル',
+        effOf: (base, bonus, ceil) => bonus > 0 ? `Lv ${base} +${bonus} / ${ceil}` : `Lv ${base} / ${ceil}`,
+        capNote: (cap, ceil, bonus) => bonus > 0
+          ? `加算を含めた上限は Lv ${ceil}。加算が +${bonus} あるので、基本レベルは Lv ${cap} まで上げられます。`
+          : `加算を含めた上限は Lv ${ceil}。基本レベルは Lv ${cap} まで上げられます。`,
+        tableEnds: ceil => `このスキルはゲームの表が Lv ${ceil} までのため、それが上限です。`,
+        capZero: '意識・武器・境界の契約の加算だけで上限に届いているため、レベルを上げられません。',
+        breakdown: 'バトルでのレベル', baseLevel: '基本レベル', bonusResonance: '意識の共鳴', bonusOverrun: '武器の超越', bonusBorderPact: '境界の契約',
+        effective: '合計', limit: ceil => `上限 Lv ${ceil}`,
+        maxSkills: '全スキルを最大', maxSkillsMeta: '解放できるものも開いて、加算を含めて上限（Lv 35 か表の最後）まで上げます', unlockSkills: '解放できるスキルを解放',
         unlockSkillsMeta: 'ランク・解放段階・レベルの条件を満たすスキル枠を開きます', noNames: 'サーバーの表にスキル名がないため、スキルは枠の場所と ID で表示します。',
         awaken: '覚醒', awakenName: n => `覚醒スキル ${n}`, maxAwaken: '覚醒を最大', maxAwakenMeta: '開けられる覚醒スキルをすべて上限まで上げます',
         noAwaken: 'このキャラには覚醒スキルがありません。',
@@ -52,11 +57,16 @@
         skills: 'Skills', skillTab: n => `Skill tab ${n}`, skillName: (tab, n) => `Tab ${tab}, skill ${n}`, skillId: id => `Skill ID ${id}`,
         options: n => `${n} to choose from`, locked: 'Locked', canUnlock: 'Can unlock', liberationOpens: n => `Opens at liberation ${n}`,
         lockedText: 'Opens when the rank, liberation or level condition is met.', unlockableText: 'The condition is met. Use "Unlock available skills" to open it.',
-        levelOf: (l, c) => `Lv ${l} / ${c}`, useSkill: 'Skill in use', capNote: (cap, max, bonus) => bonus > 0
-          ? `The game's cap is Lv ${max}. Resonance, overrun and similar add +${bonus}, so this goes up to Lv ${cap}.`
-          : `The game's cap is Lv ${cap}.`,
-        capZero: 'Gear bonuses alone already reach the game\'s cap, so the level cannot go up.',
-        maxSkills: 'Max all skills', maxSkillsMeta: 'Opens what can be opened and raises every skill to its cap with the current gear',
+        levelOf: (l, c) => `Lv ${l} / ${c}`, useSkill: 'Skill in use',
+        effOf: (base, bonus, ceil) => bonus > 0 ? `Lv ${base} +${bonus} / ${ceil}` : `Lv ${base} / ${ceil}`,
+        capNote: (cap, ceil, bonus) => bonus > 0
+          ? `The limit with bonuses is Lv ${ceil}. Bonuses add +${bonus}, so the base level goes up to Lv ${cap}.`
+          : `The limit with bonuses is Lv ${ceil}. The base level goes up to Lv ${cap}.`,
+        tableEnds: ceil => `The game's table for this skill ends at Lv ${ceil}, so that is its limit.`,
+        capZero: 'Bonuses from memories, weapon and Border Pact already reach the limit, so the level cannot go up.',
+        breakdown: 'Level in battle', baseLevel: 'Base level', bonusResonance: 'Memory resonance', bonusOverrun: 'Weapon overclock', bonusBorderPact: 'Border Pact',
+        effective: 'Total', limit: ceil => `Limit Lv ${ceil}`,
+        maxSkills: 'Max all skills', maxSkillsMeta: 'Opens what can be opened and raises every skill to its limit with bonuses (Lv 35 or the end of its table)',
         unlockSkills: 'Unlock available skills', unlockSkillsMeta: 'Opens skill slots whose rank, liberation or level condition is met',
         noNames: 'The server\'s tables have no skill names, so skills are shown by their place and ID.',
         awaken: 'Awakening', awakenName: n => `Awakening skill ${n}`, maxAwaken: 'Max awakening', maxAwakenMeta: 'Raises every awakening skill that can open to its cap',
@@ -123,7 +133,7 @@
       title: c('skillName', tab, s.order),
       meta: [s.skillId ? c('skillId', s.skillId) : c('skillId', s.options[0] && s.options[0].id), s.options.length > 1 ? c('options', s.options.length) : null,
         !s.unlocked && s.liberationStep ? c('liberationOpens', s.liberationStep) : null].filter(Boolean).join(' · '),
-      end: s.unlocked ? levelTag(s.level, Math.max(s.cap, 0)) : el('span', { class: 'tag' + (s.canUnlock ? ' brand' : '') }, s.canUnlock ? c('canUnlock') : c('locked')),
+      end: s.unlocked ? el('span', { class: 'value' }, c('effOf', s.level, s.bonus, s.ceiling || Math.max(s.cap, 0))) : el('span', { class: 'tag' + (s.canUnlock ? ' brand' : '') }, s.canUnlock ? c('canUnlock') : c('locked')),
       chevron: true, onclick: () => skillSheet(uid, cid, s),
     })))));
 
@@ -148,7 +158,7 @@
           x.overrun && x.overrun.level ? c('overrunShort', x.overrun.level) : null].filter(Boolean).join(' · ') : name,
         cls: x ? '' : 'dim', chevron: true, onclick: () => A.go(`/p/${uid}/c/${cid}/s/${slot.site}`),
       });
-    })));
+    }).concat([row({ lead: 'star', title: t('rc.applyOne'), meta: t('rc.applyOneMeta'), chevron: true, onclick: () => A.go(`/p/${uid}/c/${cid}/recommend`) })])));
 
     const outfitName = (d.fashions.find(f => f.id === d.fashionId) || {}).name;
     const weaponOutfitName = (d.weaponFashions.find(f => f.id === d.weaponFashionId) || {}).name;
@@ -198,16 +208,40 @@
       return;
     }
     const cap = Math.max(s.cap, 1);
+    const ceil = s.ceiling || s.effectMax || cap;
     const st = A.stepper(s.level, { min: 1, max: cap, label: t('level') });
     const pick = s.options.length > 1 ? A.chips(s.options.map(o => ({ value: o.id, label: String(o.id) })), s.skillId, () => {}, c('useSkill')) : null;
     const save = el('button', { class: 'btn primary', type: 'button' }, t('save'));
     const toMax = el('button', { class: 'btn', type: 'button', disabled: s.level >= cap }, icon('bolt'), t('toLimit'));
+    // What the battle uses: the base level plus every bonus, against the skill's limit; follows the stepper.
+    const baseOut = el('b', {}, String(s.level));
+    const totalOut = el('b', {}, String(s.level + s.bonus));
+    const fill = el('span', { class: 'fill' });
+    const sources = [['bonusResonance', s.bonusResonance], ['bonusOverrun', s.bonusOverrun], ['bonusBorderPact', s.bonusBorderPact]];
+    const bline = (label, value) => el('div', { class: 'bk-row' }, el('span', {}, label), value);
+    const breakdown = el('div', { class: 'bk', role: 'group', 'aria-label': c('breakdown') },
+      el('div', { class: 'bk-head' }, el('span', {}, c('breakdown')), el('span', {}, c('limit', ceil))),
+      bline(c('baseLevel'), baseOut),
+      ...sources.filter(([, n]) => n > 0).map(([key, n]) => bline(c(key), el('b', {}, `+${n}`))),
+      el('div', { class: 'bk-row total' }, el('span', {}, c('effective')), el('span', {}, totalOut, ` / ${ceil}`)),
+      el('span', { class: 'meter', 'aria-hidden': 'true' }, fill));
+    const update = () => {
+      const base = st.read();
+      baseOut.textContent = String(base);
+      totalOut.textContent = String(base + s.bonus);
+      fill.style.width = `${Math.min(100, Math.round(((base + s.bonus) / ceil) * 100))}%`;
+      toMax.disabled = base >= cap;
+    };
+    st.input.addEventListener('input', update);
+    update();
     const sh = sheet({
       title: c('skillName', s.tab, s.order), sub: c('skillId', s.skillId),
       body: el('div', { class: 'form' },
         pick ? el('div', { class: 'field' }, el('span', {}, c('useSkill')), pick.node) : null,
         el('label', { class: 'field' }, el('span', {}, t('level')), st.node,
-          el('small', {}, s.cap < 1 ? c('capZero') : c('capNote', cap, s.effectMax || cap, s.bonus)))),
+          el('small', {}, s.cap < 1 ? c('capZero') : c('capNote', cap, ceil, s.bonus)),
+          ceil < 35 ? el('small', {}, c('tableEnds', ceil)) : null),
+        breakdown),
       footer: [toMax, save],
     });
     toMax.addEventListener('click', () => st.set(cap));

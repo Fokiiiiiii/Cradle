@@ -8,8 +8,6 @@ import os
 import re
 import struct
 import tempfile
-import ipaddress
-from urllib.parse import urlsplit
 from pathlib import Path
 
 
@@ -192,7 +190,28 @@ def apply_diff(original: str, patch: str) -> str:
     return "".join(output)
 
 
-def selected_mod_ids(mods: Path, gm: bool, lua: bool, *, exclude_classic_lobby: bool = False) -> list[str]:
+# A MOD id is its folder name; keep it identical to modctl.MOD_ID and setup.sh's mod_id_pattern.
+MOD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def chosen_mods(mods: Path, select: list[str], *, exclude_classic_lobby: bool = False) -> list[str]:
+    """The MODs chosen one by one, checked: each is a MOD folder of `mods` and not the always-installed core."""
+    chosen = []
+    for mod_id in select:
+        if not MOD_ID.fullmatch(mod_id) or mod_id == "core" or mod_id in chosen:
+            raise ValueError(f"Invalid MOD selection: {mod_id!r}")
+        if not (mods / mod_id / "mod.json").is_file():
+            raise ValueError(f"A chosen MOD is no longer on the phone: {mod_id}.")
+        if not (exclude_classic_lobby and mod_id == "classic-lobby"):
+            chosen.append(mod_id)
+    return chosen
+
+
+def selected_mod_ids(mods: Path, gm: bool, lua: bool, *, exclude_classic_lobby: bool = False,
+                     select: list[str] | None = None) -> list[str]:
+    if select is not None:
+        chosen = chosen_mods(mods, select, exclude_classic_lobby=exclude_classic_lobby)
+        return sorted({"core", *chosen}) if chosen else []
     if not (gm or lua):
         return []
     selected = {"core"}
@@ -241,8 +260,9 @@ LUA_MOD_ACTIVATION = (
 )
 
 
-def build_preload_runtime(mods: Path, gm: bool, lua: bool, *, activate: bool = True, exclude_classic_lobby: bool = False) -> str:
-    selected = selected_mod_ids(mods, gm=gm, lua=lua, exclude_classic_lobby=exclude_classic_lobby)
+def build_preload_runtime(mods: Path, gm: bool, lua: bool, *, activate: bool = True, exclude_classic_lobby: bool = False,
+                          select: list[str] | None = None) -> str:
+    selected = selected_mod_ids(mods, gm=gm, lua=lua, exclude_classic_lobby=exclude_classic_lobby, select=select)
     if not selected:
         return ""
     sources: dict[str, str] = {}
@@ -285,38 +305,6 @@ def _write_verified(output: Path, data: bytes, verify) -> None:
             name.unlink(missing_ok=True)
 
 
-GATE_REGIONS = ("cn", "tw", "kr", "jp", "en")
-
-
-def gate_origin(value: str) -> str:
-    if not re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", value):
-        raise ValueError("Invalid gate address")
-    try:
-        parsed = urlsplit(value)
-        if not parsed.hostname or parsed.username is not None or parsed.path or parsed.query or parsed.fragment:
-            raise ValueError("Invalid gate address")
-        if parsed.port is not None and not 1 <= parsed.port <= 65535:
-            raise ValueError("Invalid gate port")
-        if ":" in parsed.hostname:
-            ipaddress.IPv6Address(parsed.hostname)
-    except ValueError as error:
-        raise ValueError("Invalid gate address") from error
-    return value
-
-
-def patch_gate_login(script: str, origin: str, region: str) -> str:
-    if region not in GATE_REGIONS:
-        raise ValueError("Invalid gate region")
-    address = gate_origin(origin) + "/api/Login/Login-" + region + "-android"
-    anchor = "XServerManager.GetLoginUrl()"
-    pattern = r"(?m)^([ \t]*local loginUrl = )XServerManager\.GetLoginUrl\(\)([ \t]*\.\.)"
-    matches = list(re.finditer(pattern, script))
-    if len(matches) != 1:
-        raise ValueError("Login gate target changed")
-    expression = '(CS.UnityEngine.Application.platform == CS.UnityEngine.RuntimePlatform.Android and ' + _lua_string(address) + ' or ' + anchor + ')'
-    return re.sub(pattern, lambda match: match.group(1) + expression + match.group(2), script, count=1)
-
-
 def object_fingerprints(objects) -> dict[int, tuple[str, str]]:
     result = {}
     for obj in objects:
@@ -334,18 +322,17 @@ def verify_object_integrity(before, after, changed) -> None:
             raise ValueError("Unexpected bundle object change")
 
 
-def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = False,
-          gate_origin_value: str | None = None, gate_region: str | None = None, *,
-          exclude_classic_lobby: bool = False) -> None:
+def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = False, *,
+          exclude_classic_lobby: bool = False, select: list[str] | None = None) -> None:
+    """Builds the Lua bundle with the GM menu (`gm`) and the other MODs (`lua`: all of them), or with the MODs `select`
+    names one by one: then the GM menu is built in when "gm-menu" is chosen, and the Lua loader when any other MOD is."""
     if source.resolve() == output.resolve() or (output.exists() and os.path.samefile(source, output)):
         raise ValueError("Output must not replace the source bundle")
+    if select is not None:
+        select = chosen_mods(mods, select, exclude_classic_lobby=exclude_classic_lobby)
+        gm = "gm-menu" in select
+        lua = any(mod_id != "gm-menu" for mod_id in select)
     original = source.read_bytes()
-    if (gate_origin_value is None) != (gate_region is None):
-        raise ValueError("Gate address and region are required together")
-    if gate_origin_value is not None:
-        gate_origin(gate_origin_value)
-        if gate_region not in GATE_REGIONS:
-            raise ValueError("Invalid gate region")
     import UnityPy
 
     try:
@@ -373,15 +360,13 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         raise ValueError("Lua bundle is missing a required MOD asset")
 
     login = assets["XLoginManager.lua"].m_Script
-    if gate_origin_value is not None:
-        login = patch_gate_login(login, gate_origin_value, gate_region)
     boot = assets.get("XMain.lua")
     load_from_main = (
         lua and boot is not None and "XMain.Step2 = function()" in boot.m_Script
         and "XMVCA:InitAllAgencyRpc()" in boot.m_Script
     )
     runtime = build_preload_runtime(mods, gm=gm, lua=lua, activate=not load_from_main,
-                                    exclude_classic_lobby=exclude_classic_lobby)
+                                    exclude_classic_lobby=exclude_classic_lobby, select=select)
     if load_from_main:
         boot.m_Script += (
             "\n" + runtime + "\nlocal __ascnetOriginalStep2 = XMain.Step2\n"
@@ -399,6 +384,7 @@ def build(source: Path, output: Path, mods: Path, gm: bool = True, lua: bool = F
         load_from_main and not exclude_classic_lobby and picker is not None
         and "return XScenePanelSkin" in picker.m_Script
         and (mods / "classic-lobby" / "mod.json").is_file()
+        and (select is None or "classic-lobby" in select)
     )
     if picker_changed:
         hook = (
@@ -462,13 +448,13 @@ def main() -> None:
     parser.add_argument("--mods", type=Path, default=Path(__file__).parents[1] / "Mods")
     parser.add_argument("--gm", choices=("0", "1"), default="1")
     parser.add_argument("--lua", choices=("0", "1"), default="0")
-    parser.add_argument("--gate-origin")
-    parser.add_argument("--gate-region", choices=GATE_REGIONS)
     parser.add_argument("--exclude-classic-lobby", action="store_true")
+    # The MODs chosen one by one, comma-separated (the launcher's MOD list); replaces --gm and --lua.
+    parser.add_argument("--select")
     args = parser.parse_args()
+    select = None if args.select is None else [mod_id for mod_id in args.select.split(",") if mod_id]
     build(args.source, args.output, args.mods, gm=args.gm == "1", lua=args.lua == "1",
-          gate_origin_value=args.gate_origin, gate_region=args.gate_region,
-          exclude_classic_lobby=args.exclude_classic_lobby)
+          exclude_classic_lobby=args.exclude_classic_lobby, select=select)
     print(args.output)
 
 

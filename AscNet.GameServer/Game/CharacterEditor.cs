@@ -33,7 +33,8 @@ public static class CharacterEditor
 
     /// <summary>One skill group as the game's skill screen lists it: tab, place, the skill in use, its level and cap.</summary>
     public sealed record SkillGroupView(int GroupId, int Tab, int Order, IReadOnlyList<SkillOption> Options, int? SkillId, int Level,
-        int Cap, int EffectMax, int Bonus, bool Unlocked, bool CanUnlock, int? LiberationStep);
+        int Cap, int EffectMax, int Bonus, bool Unlocked, bool CanUnlock, int? LiberationStep,
+        int Ceiling = 0, int BonusResonance = 0, int BonusOverrun = 0, int BonusBorderPact = 0);
 
     public sealed record AwakenGroupView(int GroupId, int Order, IReadOnlyList<SkillOption> Options, int? SkillId, int Level, int Max,
         bool Unlocked, bool CanUnlock);
@@ -153,11 +154,12 @@ public static class CharacterEditor
                 }
                 int skillId = (int)(current?.Id ?? (groupSkills.Count > 0 ? groupSkills[0] : 0));
                 int cap = skillId > 0 ? Math.Max(0, PlayerBuild.SkillCap(session, character, skillId)) : 0;
+                Character.SkillBonus bonus = skillId > 0 ? Character.SkillBonusParts(session.character.Equips, character, skillId, plus) : default;
                 skills.Add(new SkillGroupView(groupId, tab, order[tab], groupSkills.Select(id => new SkillOption((int)id, null)).ToList(),
                     current is null ? null : (int)current.Id, current?.Level ?? 0, cap,
                     skillId > 0 ? Character.SkillEffectMaxLevel(skillId) : 0,
-                    skillId > 0 ? Character.SkillBonusLevels(session.character.Equips, character, skillId, plus) : 0,
-                    current is not null, canUnlock, step));
+                    bonus.Total, current is not null, canUnlock, step,
+                    skillId > 0 ? Character.SkillLevelCeiling(skillId) : 0, bonus.Resonance, bonus.Overrun, bonus.BorderPact));
             }
         }
 
@@ -241,7 +243,7 @@ public static class CharacterEditor
         return new ResonanceView(info.Slot, kind, info.TemplateId, label, info.CharacterId);
     }
 
-    static string AttribLabel(int id)
+    internal static string AttribLabel(int id)
     {
         AttribPoolTable? row = TableReaderV2.Parse<AttribPoolTable>().Find(entry => entry.Id == id);
         return row is null ? "#" + id : string.IsNullOrWhiteSpace(row.Description) ? row.Name : row.Description;

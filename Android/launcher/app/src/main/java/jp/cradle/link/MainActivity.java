@@ -7974,7 +7974,12 @@ public final class MainActivity extends Activity {
             }
             modLabelRes = retryLabel;
             // The whole tail, not the last line: that is always the "phase=... failed" trailer, and the reason is above it.
-            modFailed(auto, "MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
+            if (auto) {
+                modFailed(true, "MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
+                return;
+            }
+            // Keep this line as it is: the release build's error reporting is inserted right before it.
+            reportError("MOD_APPLY", detail.length() > 2000 ? detail.substring(detail.length() - 2000) : detail);
         }
     }
 

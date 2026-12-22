@@ -88,4 +88,26 @@ public final class ModCatalogTest {
         assertFalse(ModCatalog.olderRuntime("Another operation is using the runtime files."));
         assertFalse(ModCatalog.olderRuntime(null));
     }
+
+    @Test
+    public void contentFingerprintsAreReadBesideTheList() {
+        ModCatalog catalog = ModCatalog.parse(LIST + "fp\tgm-menu\t0123456789abcdef01234567\nfp\tzeta\tfedcba9876543210fedcba98\n"
+            + "fp\tgone\t0123456789abcdef01234567\nfp\tbeta\tNOT-HEX\nfp-core\t00000000000000000000aaaa\n"
+            + "fp-builder\t11111111111111111111bbbb\n");
+        assertEquals("0123456789abcdef01234567", catalog.fingerprint("gm-menu"));
+        assertEquals("fedcba9876543210fedcba98", catalog.fingerprint("zeta"));
+        // Not a listed MOD, or not a fingerprint: unknown.
+        assertNull(catalog.fingerprint("gone"));
+        assertNull(catalog.fingerprint("beta"));
+        assertNull(catalog.fingerprint("arena-forge"));
+        assertEquals("00000000000000000000aaaa", catalog.coreFingerprint);
+        assertEquals("11111111111111111111bbbb", catalog.builderFingerprint);
+        // The MODs themselves are the same as without them.
+        assertEquals(ids(ModCatalog.parse(LIST)), ids(catalog));
+        // An older runtime prints none.
+        ModCatalog older = ModCatalog.parse(LIST);
+        assertNull(older.coreFingerprint);
+        assertNull(older.builderFingerprint);
+        assertNull(older.fingerprint("gm-menu"));
+    }
 }

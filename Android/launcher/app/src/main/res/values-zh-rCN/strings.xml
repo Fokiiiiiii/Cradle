@@ -18,6 +18,11 @@
     <string name="restoring">还原中…</string>
     <string name="applied_restart">已应用 · 请重启游戏</string>
     <string name="mods_not_applied">尚未应用</string>
+    <string name="mods_update">更新模组</string>
+    <string name="mods_outdated">有更新</string>
+    <string name="mods_updating">正在更新模组…</string>
+    <string name="mods_updated">模组已更新</string>
+    <string name="mods_not_updated_shizuku">Shizuku 未运行，模组未更新</string>
     <string name="mod_turn_one_on">请先在下方打开至少一个模组，再点按“应用模组”。</string>
     <string name="mod_wait_server_update">正在更新服务器。完成后即可应用模组。</string>
     <string name="mod_wait_uninstall">正在删除文件。完成后即可应用模组。</string>

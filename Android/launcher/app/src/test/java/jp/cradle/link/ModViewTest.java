@@ -72,4 +72,18 @@ public final class ModViewTest {
         assertEquals(ModView.Status.NOTHING_ON, view.status);
         assertEquals(StatusTone.NEUTRAL, view.tone);
     }
+
+    @Test
+    public void appliedModsOlderThanTheirFilesAskForAnUpdate() {
+        ModView view = ModView.of(false, false, ModView.Need.NONE, false, GM, MATCHES, true);
+        assertEquals(ModView.Status.OUTDATED, view.status);
+        assertEquals(StatusTone.ATTENTION, view.tone);
+        assertEquals(GM, view.on);
+        // A running command, an error, a missing step or switches not applied yet say that first.
+        assertEquals(ModView.Status.APPLYING, ModView.of(true, false, ModView.Need.NONE, false, GM, MATCHES, true).status);
+        assertEquals(ModView.Status.PROBLEM, ModView.of(false, false, ModView.Need.NONE, true, GM, MATCHES, true).status);
+        assertEquals(ModView.Status.NEEDS_SHIZUKU, ModView.of(false, false, ModView.Need.SHIZUKU, false, GM, MATCHES, true).status);
+        assertEquals(ModView.Status.NOT_APPLIED, ModView.of(false, false, ModView.Need.NONE, false, GM, DIFFERS, true).status);
+        assertEquals(ModView.Status.APPLIED, ModView.of(false, false, ModView.Need.NONE, false, GM, MATCHES, false).status);
+    }
 }

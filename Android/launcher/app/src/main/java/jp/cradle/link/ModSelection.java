@@ -155,8 +155,18 @@ final class ModSelection {
 
     /** {@code setup.sh mod-apply <package> mods <id,id,...|->}; an older server refuses it with its usage line. */
     String[] setupArguments(String setup, String packageName) {
+        return setupArguments(setup, packageName, false);
+    }
+
+    /**
+     * With {@code keepGame} (the MOD update the launcher starts by itself after a server update), "keep-game" is added: the
+     * command then stops, before any file changes, while the game runs, instead of closing it.
+     */
+    String[] setupArguments(String setup, String packageName, boolean keepGame) {
         LogDetail.event("state", "MOD selection for " + packageName + ": " + (restoring() ? "none (restoring the original client)"
-            : String.join(", ", mods)));
-        return new String[] {setup, "mod-apply", packageName, "mods", restoring() ? "-" : String.join(",", mods)};
+            : String.join(", ", mods)) + (keepGame ? " (never closing the game)" : ""));
+        String list = restoring() ? "-" : String.join(",", mods);
+        return keepGame ? new String[] {setup, "mod-apply", packageName, "mods", list, "keep-game"}
+            : new String[] {setup, "mod-apply", packageName, "mods", list};
     }
 }

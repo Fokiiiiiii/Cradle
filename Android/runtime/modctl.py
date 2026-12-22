@@ -949,14 +949,60 @@ def _mod_text(value: object, limit: int) -> str:
     return text[:limit]
 
 
-def mod_list(bundled: Path | None, own: Path | None) -> str:
+# The builder files whose code decides what a MOD build writes into the game (setup.sh apply_mods runs them).
+BUILDER_FILES = ("pgr_gm_bundle.py", "pgr_bundles.py")
+FINGERPRINT_CHARS = 24
+FINGERPRINT_CHUNK = 1 << 20
+
+
+def _hash_file(digest, path: Path) -> None:
+    with path.open("rb") as stream:
+        while chunk := stream.read(FINGERPRINT_CHUNK):
+            digest.update(chunk)
+
+
+def folder_fingerprint(folder: Path) -> str | None:
+    """What a MOD folder holds: a short hash over every file's relative path and bytes. None when it cannot be read."""
+    digest = hashlib.sha256(b"cradle-mod-folder 1\0")
+    try:
+        files = sorted((path.relative_to(folder).as_posix(), path) for path in folder.rglob("*") if path.is_file())
+        for name, path in files:
+            digest.update(name.encode("utf-8", "surrogateescape") + b"\0")
+            _hash_file(digest, path)
+            digest.update(b"\0")
+    except (OSError, ValueError):
+        return None
+    return digest.hexdigest()[:FINGERPRINT_CHARS]
+
+
+def builder_fingerprint(builder: Path) -> str | None:
+    """The builder scripts' code (BUILDER_FILES), hashed the same way; None when one is missing or unreadable."""
+    digest = hashlib.sha256(b"cradle-mod-builder 1\0")
+    try:
+        for name in BUILDER_FILES:
+            digest.update(name.encode("utf-8") + b"\0")
+            _hash_file(digest, builder / name)
+            digest.update(b"\0")
+    except OSError:
+        return None
+    return digest.hexdigest()[:FINGERPRINT_CHARS]
+
+
+def mod_list(bundled: Path | None, own: Path | None, builder: Path | None = None) -> str:
     """The MODs a player can choose, one per line: `mod<TAB>id<TAB>bundled|own<TAB>name<TAB>description`.
 
     Core MODs (`"core": true`) are always installed and not listed; folders starting with "_" are not MODs. A folder whose
     name or mod.json cannot be used is listed as `skip<TAB>name<TAB>reason`, so the launcher's log says why it is missing.
     A bundled MOD wins over a player's folder of the same name, as in the build (it is bound over it).
+
+    What a build would be made of follows, so the launcher can tell when the MODs in the game are older than these files
+    (after a server update, or when a player edits their own MOD): `fp<TAB>id<TAB>hash` for each listed MOD,
+    `fp-core<TAB>hash` for the always-built core folder and `fp-builder<TAB>hash` for the builder (`builder`). A line is
+    left out when its files cannot be read. Earlier launchers skip these lines.
     """
     found: dict[str, tuple[str, str, str]] = {}
+    paths: dict[str, Path] = {}
+    core: Path | None = None
     skipped: dict[str, str] = {}
     for source, root in (("own", own), ("bundled", bundled)):
         if root is None or not root.is_dir():
@@ -977,12 +1023,27 @@ def mod_list(bundled: Path | None, own: Path | None) -> str:
                 found.pop(name, None)
                 continue
             skipped.pop(name, None)
+            if name == "core":
+                # The build always takes the folder named core (the bundled one wins), whatever its mod.json says.
+                core = path
             if metadata.get("core") is True:
                 found.pop(name, None)
+                paths.pop(name, None)
                 continue
             found[name] = (source, _mod_text(metadata.get("name"), 80) or name, _mod_text(metadata.get("description"), 240))
+            paths[name] = path
     lines = [MOD_LIST_HEADER]
     lines.extend("\t".join(("mod", mod_id, *found[mod_id])) for mod_id in sorted(found))
+    for mod_id in sorted(found):
+        fingerprint = folder_fingerprint(paths[mod_id])
+        if fingerprint:
+            lines.append("\t".join(("fp", mod_id, fingerprint)))
+    core_fingerprint = folder_fingerprint(core) if core is not None else None
+    if core_fingerprint:
+        lines.append("fp-core\t" + core_fingerprint)
+    builder_hash = builder_fingerprint(builder) if builder is not None else None
+    if builder_hash:
+        lines.append("fp-builder\t" + builder_hash)
     lines.extend("\t".join(("skip", _mod_text(name, 80), reason)) for name, reason in sorted(skipped.items()))
     return "\n".join(lines) + "\n"
 
@@ -1004,6 +1065,8 @@ def main() -> int:
     probe.add_argument("--package", required=True)
     stop = subcommands.add_parser("stop")
     stop.add_argument("--package", required=True)
+    # Never closes the game: refuses while it runs (a MOD update the launcher starts by itself after a server update).
+    stop.add_argument("--keep-running", action="store_true")
     install = subcommands.add_parser("install")
     install.add_argument("--package", required=True)
     install.add_argument("--bundle")
@@ -1041,6 +1104,7 @@ def main() -> int:
     listing = subcommands.add_parser("mod-list")
     listing.add_argument("--bundled", type=Path)
     listing.add_argument("--own", type=Path)
+    listing.add_argument("--builder", type=Path)
     discover_parser = subcommands.add_parser("discover")
     discover_parser.add_argument("--package", required=True)
     discover_parser.add_argument("--plain", action="store_true")
@@ -1051,7 +1115,7 @@ def main() -> int:
 
     if args.command == "mod-list":
         # Reads folders only: no Shizuku, and nothing it prints is a failure of the game's files.
-        sys.stdout.write(mod_list(args.bundled, args.own))
+        sys.stdout.write(mod_list(args.bundled, args.own, args.builder))
         return 0
     try:
         if args.command == "ping":
@@ -1063,7 +1127,8 @@ def main() -> int:
             print(json.dumps({"ok": True, "package": args.package, "output": output}))
             return 0
         if args.command == "stop":
-            connected_client(args.rish, args.verified).run(stop_package_script(args.package), verify_exit=True, label="stop")
+            script = stopped_script(args.package) + "exit 0" if args.keep_running else stop_package_script(args.package)
+            connected_client(args.rish, args.verified).run(script, verify_exit=True, label="stop")
             print(json.dumps({"ok": True, "package": args.package, "stopped": True}))
             return 0
         if args.command == "install":

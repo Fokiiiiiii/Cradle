@@ -30,6 +30,8 @@ final class ModView {
         NOT_APPLIED,
         /** What the switches say is what the game's files hold, and at least one MOD is on. */
         APPLIED,
+        /** As APPLIED, but the MOD files are newer than what was built into the game (a server update, an edited MOD). */
+        OUTDATED,
         /** Every switch is off and the game's files hold no MOD. */
         NOTHING_ON
     }
@@ -57,6 +59,12 @@ final class ModView {
      */
     static ModView of(boolean busy, boolean restoring, Need need, boolean error, List<String> selected,
                       ModSelection.Applied applied) {
+        return of(busy, restoring, need, error, selected, applied, false);
+    }
+
+    /** @param outdated {@link ModRefresh#showUpdate}: the applied MODs are older than the MOD files now */
+    static ModView of(boolean busy, boolean restoring, Need need, boolean error, List<String> selected,
+                      ModSelection.Applied applied, boolean outdated) {
         if (busy) return of(restoring ? Status.RESTORING : Status.APPLYING, StatusTone.WORKING);
         if (error) return of(Status.PROBLEM, StatusTone.BAD);
         if (need == Need.TERMUX) return of(Status.NEEDS_TERMUX, StatusTone.ATTENTION);
@@ -66,6 +74,7 @@ final class ModView {
         if (applied == null || applied.notApplied) return of(Status.NOT_APPLIED, StatusTone.ATTENTION);
         // Nothing differs: what is on is what is applied.
         if (selected.isEmpty()) return of(Status.NOTHING_ON, StatusTone.NEUTRAL);
-        return new ModView(Status.APPLIED, StatusTone.GOOD, Collections.unmodifiableList(new ArrayList<>(selected)));
+        List<String> on = Collections.unmodifiableList(new ArrayList<>(selected));
+        return outdated ? new ModView(Status.OUTDATED, StatusTone.ATTENTION, on) : new ModView(Status.APPLIED, StatusTone.GOOD, on);
     }
 }

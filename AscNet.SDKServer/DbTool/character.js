@@ -158,7 +158,7 @@
           x.overrun && x.overrun.level ? c('overrunShort', x.overrun.level) : null].filter(Boolean).join(' · ') : name,
         cls: x ? '' : 'dim', chevron: true, onclick: () => A.go(`/p/${uid}/c/${cid}/s/${slot.site}`),
       });
-    })));
+    }).concat([row({ lead: 'star', title: t('rc.applyOne'), meta: t('rc.applyOneMeta'), chevron: true, onclick: () => A.go(`/p/${uid}/c/${cid}/recommend`) })])));
 
     const outfitName = (d.fashions.find(f => f.id === d.fashionId) || {}).name;
     const weaponOutfitName = (d.weaponFashions.find(f => f.id === d.weaponFashionId) || {}).name;

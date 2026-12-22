@@ -71,6 +71,8 @@ namespace AscNet.Common.Database.Transfer
             ("ppc.default", @"Intensive Battle back to the weekly default"),
             ("forge.clear", @"Arena Forge personal bests cleared"),
             ("forge.remove", @"Arena Forge personal best removed"),
+            ("recommend.all", @"recommended gear for all characters"),
+            ("recommend.one", @"recommended gear for character (?<character>\d+)"),
             ("chars.maxAll", @"max all characters"),
             ("chars.max", @"max character (?<character>\d+)"),
             ("chars.addAll", @"add all characters"),
@@ -146,6 +148,7 @@ namespace AscNet.Common.Database.Transfer
         static readonly (string Kind, Regex Pattern)[] Errors = Build(
             ("err.gameRefused", @"The game refused (?<what>.+?) \(code (?<code>-?\d+)\)\.?"),
             ("err.noCharacter", @"(?:The player|Player \d+) (?:has no|does not have) character (?<character>\d+)\.?"),
+            ("err.noRecommendation", @"Recommendation (?<target>\d+) is not one of character (?<character>\d+)'s\.?"),
             ("err.noEquip", @"(?:The player|Player \d+) has no equipment #?(?<equip>\d+)\.?"),
             ("err.noItem", @"Player \d+ has no item (?<item>\d+)\.?"),
             ("err.noCub", @"The player has no CUB #(?<partner>\d+)\.?"),

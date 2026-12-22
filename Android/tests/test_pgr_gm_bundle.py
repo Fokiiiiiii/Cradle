@@ -48,6 +48,14 @@ class GmBundleTests(unittest.TestCase):
         self.assertNotIn('"arena-forge"', runtime)
         self.assertNotIn('"gm-menu"', runtime)
         self.assertIn("XAscNetModList", runtime)
+        self.assertNotIn("XAscNetHiddenCoatingsBoot", runtime)
+        # Hidden Coatings boots from core's MOD list, so it is built in (with the Lua loader) only when chosen.
+        coatings = build_preload_runtime(MODS, gm=False, lua=True, select=["hidden-coatings"])
+        self.assertEqual(["core", "hidden-coatings"], selected_mod_ids(MODS, gm=False, lua=False, select=["hidden-coatings"]))
+        self.assertIn('__ascnetPreload["XAscNet/XAscNetHiddenCoatingsBoot"]', coatings)
+        self.assertIn('__ascnetPreload["XAscNet/XAscNetSubMenu"]', coatings)
+        self.assertNotIn('__ascnetPreload["XAscNet/XAscNetMenuBoot"]', coatings)
+        self.assertIn('pcall(require, "XAscNet/XAscNetModList")', coatings)
 
     def test_an_invalid_or_missing_choice_is_refused(self):
         for select in (["core"], ["../etc"], ["a,b"], ["gm-menu", "gm-menu"], [""], ["_hidden"]):

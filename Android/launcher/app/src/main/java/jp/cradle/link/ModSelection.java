@@ -1,15 +1,21 @@
 package jp.cradle.link;
 
-final class ModSelection {
-    final boolean gm;
-    final boolean lua;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.TreeSet;
 
-    ModSelection(boolean gm, boolean lua) {
-        this.gm = gm;
-        this.lua = lua;
+final class ModSelection {
+    /** The MODs to apply, by id, sorted; none restores the original game. Core is always built in and never named. */
+    final List<String> mods;
+
+    ModSelection(Collection<String> mods) {
+        this.mods = Collections.unmodifiableList(new ArrayList<>(new TreeSet<>(mods)));
     }
 
-    boolean restoring() { return !gm && !lua; }
+    boolean restoring() { return mods.isEmpty(); }
 
     /**
      * The state saved per game once a MOD command succeeded ("mod state", kept under the older "gate-mod-state" name so
@@ -21,16 +27,13 @@ final class ModSelection {
     String appliedState() { return CLEAN; }
 
     /**
-     * The GM and Lua MODs of this selection, saved beside the MOD state once a MOD command succeeded: "gm", "lua",
-     * "gm,lua", or "" for none. A missing record means unknown (applied by a version that did not save it).
+     * The MODs of this selection, saved beside the MOD state once a MOD command succeeded ({@link ModChoice#record}). A
+     * missing record means unknown (applied by a version that did not save it).
      */
-    String modsState() { return gm ? (lua ? "gm,lua" : "gm") : lua ? "lua" : ""; }
+    String modsState() { return ModChoice.record(mods); }
 
-    static boolean hasMod(String modsState, String mod) {
-        if (modsState == null || modsState.isEmpty()) return false;
-        for (String part : modsState.split(",")) if (part.equals(mod)) return true;
-        return false;
-    }
+    /** The same as an earlier version saves it ("gm", "lua", "gm,lua", ""), kept beside it for a launcher put back. */
+    String legacyModsState() { return ModChoice.legacyRecord(mods); }
 
     /**
      * A MOD state an older version saved after applying its game server connection MOD ("local|..." or "remote|..."):
@@ -43,23 +46,23 @@ final class ModSelection {
 
     /** What is applied to the client, as far as the launcher's own records show; the switches alone prove nothing. */
     static final class Applied {
-        final boolean gm;
-        final boolean lua;
+        /** The MODs the game's files hold per the records, sorted (none when unknown). */
+        final List<String> mods;
         /** The switches differ from what was applied, or the last MOD command did not finish. */
         final boolean notApplied;
         /**
          * The record says which MODs the game's files hold: saved with the MOD list, never saved (nothing was applied), or
-         * replaced since by an update or reinstall. False for a record of an older version that saved only the gate.
+         * replaced since by an update or reinstall. False for a record of an older version that saved only the state, or
+         * one of its Lua switch while the MOD list is not known.
          */
         final boolean known;
 
-        Applied(boolean gm, boolean lua, boolean notApplied) {
-            this(gm, lua, notApplied, true);
+        Applied(List<String> mods, boolean notApplied) {
+            this(mods, notApplied, true);
         }
 
-        Applied(boolean gm, boolean lua, boolean notApplied, boolean known) {
-            this.gm = gm;
-            this.lua = lua;
+        Applied(List<String> mods, boolean notApplied, boolean known) {
+            this.mods = Collections.unmodifiableList(new ArrayList<>(new TreeSet<>(mods)));
             this.notApplied = notApplied;
             this.known = known;
         }
@@ -70,18 +73,17 @@ final class ModSelection {
      *
      * @param appliedState the saved MOD state ({@link #CLEAN}, an older version's server connection, {@link #PENDING},
      *                     or null when none was saved)
-     * @param appliedMods  the saved {@link #modsState()}, or null when unknown
+     * @param appliedMods  the MODs the records name ({@link ModChoice#applied}), or null when unknown
      * @param buildChanged the game was installed again or updated since the record was saved (its files were replaced)
+     * @param selected     the MODs switched on that the game can take
      */
-    static Applied applied(String appliedState, String appliedMods, boolean buildChanged, boolean gm, boolean lua) {
-        if (PENDING.equals(appliedState)) return new Applied(false, false, true, false);
-        String modsNow = buildChanged ? "" : appliedMods;
-        boolean appliedGm = hasMod(modsNow, "gm");
-        boolean appliedLua = hasMod(modsNow, "lua");
-        boolean modsDiffer = modsNow == null ? gm || lua : appliedGm != gm || appliedLua != lua;
+    static Applied applied(String appliedState, List<String> appliedMods, boolean buildChanged, List<String> selected) {
+        if (PENDING.equals(appliedState)) return new Applied(Collections.emptyList(), true, false);
+        List<String> modsNow = buildChanged ? Collections.emptyList() : appliedMods;
+        boolean modsDiffer = modsNow == null ? !selected.isEmpty() : !new HashSet<>(modsNow).equals(new HashSet<>(selected));
         // An older server connection MOD still in the game's files: applying again (or restoring) takes it out.
         boolean leftover = !buildChanged && leftoverConnection(appliedState);
-        return new Applied(appliedGm, appliedLua, modsDiffer || leftover,
+        return new Applied(modsNow == null ? Collections.emptyList() : modsNow, modsDiffer || leftover,
             buildChanged || modsNow != null || appliedState == null);
     }
 
@@ -151,9 +153,10 @@ final class ModSelection {
         return success;
     }
 
+    /** {@code setup.sh mod-apply <package> mods <id,id,...|->}; an older server refuses it with its usage line. */
     String[] setupArguments(String setup, String packageName) {
-        LogDetail.event("state", "MOD selection for " + packageName + ": GM " + gm + ", Lua " + lua
-            + (restoring() ? " (restoring the original client)" : ""));
-        return new String[] {setup, "mod-apply", packageName, gm ? "1" : "0", lua ? "1" : "0"};
+        LogDetail.event("state", "MOD selection for " + packageName + ": " + (restoring() ? "none (restoring the original client)"
+            : String.join(", ", mods)));
+        return new String[] {setup, "mod-apply", packageName, "mods", restoring() ? "-" : String.join(",", mods)};
     }
 }

@@ -101,6 +101,9 @@ public final class MainActivity extends Activity {
     private static final String MOD_RESULT_ACTION = "jp.cradle.link.MOD_RESULT";
     /** The answer to `setup.sh mod-alive`, asked while a MOD command's own answer is awaited; see {@link ModLiveness}. */
     private static final String MOD_ALIVE_ACTION = "jp.cradle.link.MOD_ALIVE";
+    /** The answer of {@code setup.sh mod-list}: the MODs the MOD screen offers one by one. */
+    private static final String MOD_LIST_ACTION = "jp.cradle.link.MOD_LIST_RESULT";
+    private static final long MOD_LIST_TIMEOUT_MS = 30_000;
     /** Deadlines (elapsedRealtime) of the Termux commands that hold a button busy; see {@link BusyDeadline}. */
     private static final String BUSY_DEADLINES = "busy-deadlines";
     private static final String BUSY_MOD = "mod";
@@ -435,6 +438,14 @@ public final class MainActivity extends Activity {
     private int shortcutTries;
     private final Runnable shortcutRun = this::runShortcut;
     private ModSelection pendingModSelection;
+    /** The MOD list the runtime printed last (kept in "client-mods" across runs), or null while none was read. */
+    private ModCatalog modCatalog;
+    private boolean modCatalogCacheRead;
+    /** IDLE: the list should be read (again) when the MOD screen shows; READING: asked; READ; FAILED: asked, no list. */
+    private enum ModListState { IDLE, READING, READ, FAILED }
+    private ModListState modListState = ModListState.IDLE;
+    private long modListOperation;
+    private long modListAskedAt;
     private boolean modBusy;
     /** Whether Shizuku's service answers rish: null until checked. */
     private Boolean shizukuRunning;
@@ -690,8 +701,8 @@ public final class MainActivity extends Activity {
             modRestoring = savedInstanceState.getBoolean("modRestoring");
             if (modBusy) modLabelRes = modRestoring ? R.string.restoring : R.string.building;
             if (savedInstanceState.getBoolean("pendingMod")) {
-                pendingModSelection = new ModSelection(savedInstanceState.getBoolean("pendingModGm"),
-                    savedInstanceState.getBoolean("pendingModLua"));
+                ArrayList<String> pendingIds = savedInstanceState.getStringArrayList("pendingModIds");
+                if (pendingIds != null) pendingModSelection = new ModSelection(pendingIds);
             }
         } else {
             String savedPackage = getPreferences(MODE_PRIVATE).getString("regionPackage", "");
@@ -755,7 +766,11 @@ public final class MainActivity extends Activity {
         backStack.addLast(screen);
         screen = target;
         if (target == Screen.EXPORT) openExport();
-        if (target == Screen.MOD) checkShizuku();
+        if (target == Screen.MOD) {
+            checkShizuku();
+            // MODs may have been added or removed in Termux's Mods folder since the list was read.
+            wantModList();
+        }
         if (target == Screen.UNINSTALL) uninstallShizukuAsked = false;
         if (target == Screen.ACCOUNT && !playerSynced && !accountChanging && !playerSyncing) {
             if (runtimeState.mode == RuntimeState.Mode.LOCAL) syncPlayers();
@@ -1020,6 +1035,7 @@ public final class MainActivity extends Activity {
             .add(appUpdating).add(availableTag).add(updateChecking).add(updateCheckFailed).add(appCheckFailed)
             .add(dependencyBusy).add(dependencyStatus).add(setupFailed).add(setupFinished).add(noClientDismissed)
             .add(selectedRegionIndex).add(modBusy).add(modRestoring).add(modTermuxSilent()).add(unBusy).add(unFilesDone)
+            .add(modListState).add(modCatalog == null ? null : modCatalog.describe())
             .add(clientCdnApplying).add(clientCdnWorking).add(clientCdnProgress).add(clientCdnRateStale).add(distributionLoading)
             .add(clientAuditNotice).add(clientCdnNotice).add(clientAuditRegion).add(clientAuditPlan != null).add(clientAuditMissing)
             .add(clientCdnFreshRegion).add(localApkWorking).add(officialApkWorking).add(officialApkState().getInt("session", -1))
@@ -1570,8 +1586,7 @@ public final class MainActivity extends Activity {
         // From what was applied, never from the switches alone: a switch only saves a choice.
         ModSelection.Applied applied = appliedMods();
         List<String> enabled = new ArrayList<>();
-        if (applied.gm) enabled.add(getString(R.string.gm_menu));
-        if (applied.lua) enabled.add(getString(R.string.lua_mods));
+        for (String id : applied.mods) enabled.add(modName(id));
         String modSummary = modBusy ? getString(modRestoring ? R.string.restoring : R.string.building)
             : applied.notApplied ? getString(R.string.mods_not_applied) : enabled.isEmpty() ? null : String.join(" · ", enabled);
         content.addView(settingShortcut(HomeSetting.MODS, modSummary, toneText(SummaryTone.mods(modBusy, applied.notApplied))));
@@ -3257,9 +3272,12 @@ public final class MainActivity extends Activity {
         String shizukuSub = shizukuNeedsTermux ? getString(R.string.mod_shizuku_no_answer_termux) : shizukuStatusText(shizukuState);
         int shizukuColor = toneText(shizukuState.tone());
         SharedPreferences prefs = getSharedPreferences("client-mods", MODE_PRIVATE);
-        boolean gmOn = prefs.getBoolean("gm", false);
-        boolean luaOn = prefs.getBoolean("lua", false);
+        String modGame = clientPackage(selectedRegion());
+        // The MODs switched on, in screen order; null while the MOD list has not been read yet.
+        List<String> selectedNow = modsOn(modGame);
         ModSelection.Applied appliedNow = appliedMods();
+        // The list is read whenever the screen asks for it (opened, back from Termux, after a MOD change) and can be read.
+        if (termuxReady && modListState == ModListState.IDLE) ui.post(this::readModList);
 
         String primaryLabel;
         // Another job that changes the same files, or holds the same lock, comes first; the line under the button says which.
@@ -3344,7 +3362,22 @@ public final class MainActivity extends Activity {
                     render();
                     runFix(leading);
                 };
-            } else if (ModFlow.nothingToApply(gmOn, luaOn, appliedNow)) {
+            } else if (selectedNow == null && modListState != ModListState.FAILED) {
+                // Nothing to choose from yet: the switches below appear when the list is read (a second or two); the card
+                // says so.
+                modStep = "reading the MOD list";
+                primaryLabel = getString(modLabelRes);
+                primaryEnabled = false;
+                primaryAction = () -> { };
+            } else if (selectedNow == null) {
+                modStep = "read the MOD list again (the last read failed)";
+                primaryLabel = getString(R.string.ex_retry);
+                primaryAction = () -> {
+                    errorText = null;
+                    wantModList();
+                    readModList();
+                };
+            } else if (ModFlow.nothingToApply(selectedNow, appliedNow)) {
                 // Every switch is off and nothing is applied: "Apply" would end in "Applied" with nothing changed.
                 modStep = "turn on a MOD (every switch is off, nothing applied)";
                 primaryLabel = getString(modLabelRes);
@@ -3354,12 +3387,19 @@ public final class MainActivity extends Activity {
             } else {
                 modStep = "apply (" + (wait == ModFlow.Wait.NONE ? "ready" : "waiting for " + wait) + ")";
                 primaryLabel = getString(modLabelRes);
-                primaryAction = () -> runTermuxMods(new ModSelection(prefs.getBoolean("gm", false), prefs.getBoolean("lua", false)));
+                // What is on when the button is pressed: a switch may have changed since this screen was built.
+                primaryAction = () -> {
+                    List<String> chosen = modsOn(modGame);
+                    if (chosen != null) runTermuxMods(new ModSelection(chosen));
+                };
             }
         }
         ModView.Need need = !termuxInstalled || termuxDisabled || !termuxPerm ? ModView.Need.TERMUX
             : !termuxReady ? ModView.Need.SETUP : shizukuState != ShizukuState.RUNNING ? ModView.Need.SHIZUKU : ModView.Need.NONE;
-        ModView view = ModView.of(modBusy, modRestoring, need, errorText != null, gmOn, luaOn, appliedNow);
+        // A list that could not be read is not "reading": the card then says nothing is applied yet, under the error.
+        List<String> viewSelected = selectedNow != null || modListState != ModListState.FAILED ? selectedNow : new ArrayList<>();
+        ModView view = ModView.of(modBusy, modRestoring, need, errorText != null, viewSelected,
+            selectedNow == null && modListState == ModListState.FAILED ? null : appliedNow);
         LogDetail.changed("mod", "mod-step", modStep + "|" + primaryEnabled + "|" + view.status, "MOD screen step: " + modStep
             + (primaryEnabled ? "" : " (button disabled)") + ", card " + view.status + "; Shizuku " + shizukuState + " (checked "
             + (shizukuCheckedAt == 0 ? "never" : (SystemClock.elapsedRealtime() - shizukuCheckedAt) / 1000 + " s ago") + ")");
@@ -3396,13 +3436,7 @@ public final class MainActivity extends Activity {
         content.addView(actions);
 
         // The switches only save a choice; the button above applies them.
-        content.addView(w.divider());
-        content.addView(w.section(getString(R.string.mod_section_choose)));
-        content.addView(w.divider());
-        content.addView(modToggle(R.string.gm_menu, prefs, "gm"));
-        content.addView(w.divider());
-        content.addView(modToggle(R.string.lua_mods, prefs, "lua"));
-        content.addView(w.divider());
+        addModSwitches(prefs, modGame, selectedNow);
 
         // Quieter rows: Shizuku's own state (a tap checks it again, or installs it), and where the MOD files are kept.
         content.addView(w.section(getString(R.string.mod_section_more)));
@@ -3429,11 +3463,11 @@ public final class MainActivity extends Activity {
             case NEEDS_TERMUX: title = getString(R.string.mod_status_needs_termux); break;
             case NEEDS_SETUP: title = getString(R.string.mod_status_needs_setup); break;
             case NEEDS_SHIZUKU: title = getString(R.string.mod_status_needs_shizuku); break;
+            case READING_LIST: title = getString(R.string.mod_list_reading); break;
             case NOT_APPLIED: title = getString(R.string.mods_not_applied); break;
             case APPLIED: {
                 List<String> on = new ArrayList<>();
-                if (view.gm) on.add(getString(R.string.gm_menu));
-                if (view.lua) on.add(getString(R.string.lua_mods));
+                for (String id : view.on) on.add(modName(id));
                 title = getString(R.string.mod_status_applied, String.join(" · ", on));
                 break;
             }
@@ -3457,17 +3491,61 @@ public final class MainActivity extends Activity {
     }
 
     /**
+     * One switch per MOD the game can take: the bundled MODs first, then the player's own from Termux's Mods folder. The
+     * always-installed core MOD is never listed. Nothing shows until the runtime's list was read once.
+     */
+    private void addModSwitches(SharedPreferences prefs, String gamePackage, List<String> selected) {
+        ModCatalog catalog = modCatalog();
+        content.addView(w.divider());
+        content.addView(w.section(getString(R.string.mod_section_choose)));
+        content.addView(w.divider());
+        if (catalog == null || selected == null) {
+            if (modListState != ModListState.FAILED) {
+                content.addView(w.paragraph(getString(R.string.mod_list_reading), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 8, 8));
+                content.addView(w.divider());
+            }
+            return;
+        }
+        List<ModCatalog.Entry> own = new ArrayList<>();
+        int shown = 0;
+        for (ModCatalog.Entry entry : catalog.entries) {
+            if (!ModCatalog.availableFor(entry.id, gamePackage)) continue;
+            if (!entry.bundled) {
+                own.add(entry);
+                continue;
+            }
+            content.addView(modToggle(entry, prefs, selected.contains(entry.id)));
+            content.addView(w.divider());
+            shown++;
+        }
+        if (!own.isEmpty()) {
+            content.addView(w.section(getString(R.string.mod_section_own)));
+            content.addView(w.divider());
+            for (ModCatalog.Entry entry : own) {
+                content.addView(modToggle(entry, prefs, selected.contains(entry.id)));
+                content.addView(w.divider());
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            content.addView(w.paragraph(getString(R.string.mod_list_empty), pal.sub), w.params(Widgets.MATCH, Widgets.WRAP, 8, 8));
+            content.addView(w.divider());
+        }
+    }
+
+    /**
      * A MOD switch. It only saves the choice; nothing is applied until the apply button runs. While a MOD command runs
      * the switches are locked, so the screen keeps showing that command's progress.
      */
-    private View modToggle(int title, SharedPreferences prefs, String key) {
-        LinearLayout row = w.toggleRow(getString(title), null, prefs.getBoolean(key, false), checked -> {
+    private View modToggle(ModCatalog.Entry entry, SharedPreferences prefs, boolean checked) {
+        LinearLayout row = w.toggleRow(modName(entry.id), modDescription(entry), checked, on -> {
             if (modBusy) {
                 render();
                 return;
             }
-            prefs.edit().putBoolean(key, checked).apply();
-            LauncherLog.event("mod", "MOD switch " + key + " set to " + checked + " (not applied until Apply)");
+            prefs.edit().putBoolean(ModChoice.key(entry.id), on).apply();
+            LauncherLog.event("mod", "MOD switch " + entry.id + (entry.bundled ? "" : " (player's own)") + " set to " + on
+                + " (not applied until Apply)");
             modLabelRes = R.string.apply_mods;
             render();
         });
@@ -3475,11 +3553,126 @@ public final class MainActivity extends Activity {
         return modBusy ? w.disabled(row) : row;
     }
 
+    /** The name the MOD screen shows: the launcher's own translation for a bundled MOD it knows, else its mod.json name. */
+    private String modName(String id) {
+        ModCatalog catalog = modCatalog();
+        ModCatalog.Entry entry = catalog == null ? null : catalog.find(id);
+        if (entry == null || entry.bundled) {
+            switch (id) {
+                case ModCatalog.GM_MENU: return getString(R.string.gm_menu);
+                case "ascnet-menu": return getString(R.string.mod_ascnet_menu);
+                case "arena-forge": return getString(R.string.mod_arena_forge);
+                case ModCatalog.CLASSIC_LOBBY: return getString(R.string.mod_classic_lobby);
+                default: break;
+            }
+        }
+        return entry == null ? id : entry.name;
+    }
+
+    private String modDescription(ModCatalog.Entry entry) {
+        if (entry.bundled) {
+            switch (entry.id) {
+                case ModCatalog.GM_MENU: return getString(R.string.mod_gm_menu_desc);
+                case "ascnet-menu": return getString(R.string.mod_ascnet_menu_desc);
+                case "arena-forge": return getString(R.string.mod_arena_forge_desc);
+                case ModCatalog.CLASSIC_LOBBY: return getString(R.string.mod_classic_lobby_desc);
+                default: break;
+            }
+        }
+        return entry.description.isEmpty() ? (entry.bundled ? null : getString(R.string.mod_own_desc)) : entry.description;
+    }
+
+    /** The MOD list read last, from this run or saved by an earlier one; null when none was ever read. */
+    private ModCatalog modCatalog() {
+        if (modCatalog == null && !modCatalogCacheRead) {
+            modCatalogCacheRead = true;
+            modCatalog = ModCatalog.parse(getSharedPreferences("client-mods", MODE_PRIVATE).getString("catalog", null));
+            if (modCatalog != null) LauncherLog.event("mod", "MOD list from the last read: " + modCatalog.describe());
+        }
+        return modCatalog;
+    }
+
+    /** The MODs switched on for this game, in screen order; null while the MOD list has not been read. */
+    private List<String> modsOn(String gamePackage) {
+        ModCatalog catalog = modCatalog();
+        if (catalog == null) return null;
+        SharedPreferences prefs = getSharedPreferences("client-mods", MODE_PRIVATE);
+        Map<String, Boolean> saved = new java.util.HashMap<>();
+        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            String id = ModChoice.idOfKey(entry.getKey());
+            if (id != null && entry.getValue() instanceof Boolean) saved.put(id, (Boolean) entry.getValue());
+        }
+        // The earlier GM and Lua switches decide every MOD that has no switch of its own yet.
+        boolean legacyGm = prefs.getBoolean("gm", false);
+        boolean legacyLua = prefs.getBoolean("lua", false);
+        List<String> on = new ArrayList<>();
+        for (String id : catalog.ids(gamePackage)) if (ModChoice.on(id, saved.get(id), legacyGm, legacyLua)) on.add(id);
+        return on;
+    }
+
+    /** The list is read again the next time the MOD screen shows (unless a read is under way). */
+    private void wantModList() {
+        if (modListState != ModListState.READING) modListState = ModListState.IDLE;
+    }
+
+    /** Asks the runtime for its MOD list ({@code setup.sh mod-list}); the answer arrives as MOD_LIST_ACTION. */
+    private void readModList() {
+        boolean inFlight = modListState == ModListState.READING && SystemClock.elapsedRealtime() - modListAskedAt < MOD_LIST_TIMEOUT_MS;
+        if (inFlight) return;
+        if (!installed(TERMUX_PACKAGE) || packageDisabled(TERMUX_PACKAGE) || !runtimeStatusInstalled
+            || checkSelfPermission(TERMUX_RUN_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            // The MOD screen shows that step first; the list is read once it is done.
+            modListState = ModListState.IDLE;
+            return;
+        }
+        Intent command = new Intent("com.termux.RUN_COMMAND");
+        command.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService");
+        command.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+        command.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[] {SETUP_PATH, "mod-list"});
+        command.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+        command.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Infinite Loop MOD list");
+        long operationId = SystemClock.elapsedRealtimeNanos();
+        Intent result = new Intent(MOD_LIST_ACTION).putExtra("operationId", operationId);
+        command.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", TermuxResultReceiver.pending(this, result));
+        try {
+            if (startForegroundService(command) == null) {
+                logDispatch(MOD_LIST_ACTION, command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS"), false,
+                    "startForegroundService returned null");
+                modListFailed("Termux service not found");
+                return;
+            }
+            logDispatch(MOD_LIST_ACTION, command.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS"), true, null);
+            modListState = ModListState.READING;
+            modListOperation = operationId;
+            modListAskedAt = SystemClock.elapsedRealtime();
+            ui.postDelayed(() -> {
+                if (modListState == ModListState.READING && modListOperation == operationId) {
+                    LauncherLog.event("timer", "MOD list got no answer after " + MOD_LIST_TIMEOUT_MS / 1000 + " s (a late answer is still used)");
+                    modListFailed("Termux did not answer the MOD list request");
+                }
+            }, MOD_LIST_TIMEOUT_MS);
+        } catch (RuntimeException error) {
+            logThrowable("termux", "MOD list request not sent", error);
+            modListFailed(ErrorHints.describe(error));
+        }
+        if (screen == Screen.MOD) render();
+    }
+
+    /** The list could not be read: with an earlier list the screen goes on with it; without one it says what to do. */
+    private void modListFailed(String detail) {
+        modListState = ModListState.FAILED;
+        boolean older = ModCatalog.olderRuntime(detail);
+        LauncherLog.event("mod", "MOD list not read: " + clip(detail, 300) + (older ? " (an older server: update it)" : "")
+            + (modCatalog() == null ? "" : "; the last list read stays in use"));
+        // Said on the MOD screen only: elsewhere nothing waits for the list, and opening that screen reads it again.
+        if (screen == Screen.MOD && (modCatalog() == null || older)) reportError("MOD_LIST", detail);
+        else if (screen == Screen.MOD) render();
+    }
+
     /** What the launcher's own records say is applied to the selected game, against the MOD switches. */
     private ModSelection.Applied appliedMods() {
         String gamePackage = clientPackage(selectedRegion());
         SharedPreferences state = getSharedPreferences("gate-mod-state", MODE_PRIVATE);
-        SharedPreferences switches = getSharedPreferences("client-mods", MODE_PRIVATE);
         boolean buildChanged;
         try {
             android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(gamePackage, 0);
@@ -3489,19 +3682,28 @@ public final class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException missing) {
             buildChanged = true;
         }
-        String appliedMods = state.getString(gamePackage + ".mods", null);
+        ModCatalog catalog = modCatalog();
+        String record = state.getString(gamePackage + ".modIds", null);
+        String legacy = state.getString(gamePackage + ".mods", null);
+        List<String> appliedIds = ModChoice.applied(record, legacy, catalog == null ? null : catalog.ids(gamePackage));
         String appliedState = state.getString(gamePackage, null);
         if (pendingFromEarlierInstall(gamePackage, state)) {
             appliedState = null;
             buildChanged = true;
         }
-        ModSelection.Applied applied = ModSelection.applied(appliedState, appliedMods, buildChanged,
-            switches.getBoolean("gm", false), switches.getBoolean("lua", false));
-        LogDetail.changed("mod", "mods-applied", applied.gm + "|" + applied.lua + "|" + applied.notApplied,
-            "MODs applied per record: GM " + applied.gm + ", Lua " + applied.lua + (appliedMods == null ? " (MOD record unknown)" : "")
+        List<String> selected = modsOn(gamePackage);
+        ModSelection.Applied applied = selected != null ? ModSelection.applied(appliedState, appliedIds, buildChanged, selected)
+            // No list read yet (settings opened first after an update): what the records name, compared with nothing.
+            : ModSelection.PENDING.equals(appliedState) ? new ModSelection.Applied(new ArrayList<>(), true, false)
+            : new ModSelection.Applied(buildChanged || appliedIds == null ? new ArrayList<>() : appliedIds, false, appliedIds != null);
+        LogDetail.changed("mod", "mods-applied", applied.mods + "|" + applied.notApplied + "|" + selected,
+            "MODs applied per record: " + (applied.mods.isEmpty() ? "none" : String.join(", ", applied.mods))
+                + (appliedIds == null ? " (MOD record unknown" + (record == null && legacy != null ? ": an earlier Lua switch, MOD list not read)" : ")") : "")
                 + (buildChanged ? " (game changed since)" : "")
                 + (!buildChanged && ModSelection.leftoverConnection(appliedState) ? " (an older server connection MOD is still in the game's files)" : "")
-                + (applied.notApplied ? "; the switches are NOT applied yet" : "; matches the switches"));
+                + (selected == null ? "; switches not known yet (MOD list not read)"
+                    : applied.notApplied ? "; the switches (" + (selected.isEmpty() ? "none" : String.join(", ", selected)) + ") are NOT applied yet"
+                    : "; matches the switches"));
         return applied;
     }
 
@@ -3856,7 +4058,8 @@ public final class MainActivity extends Activity {
         // Installed again since an unfinished MOD change: nothing of it is left to restore.
         boolean reinstalled = pendingFromEarlierInstall(gamePackage, state);
         UninstallState.Restore restore = UninstallState.restore(installed(gamePackage), reinstalled ? null : state.getString(gamePackage, null),
-            reinstalled ? "" : state.getString(gamePackage + ".mods", null), !serverDataGone(), Boolean.TRUE.equals(shizukuRunning));
+            reinstalled ? "" : state.getString(gamePackage + ".modIds", state.getString(gamePackage + ".mods", null)), !serverDataGone(),
+            Boolean.TRUE.equals(shizukuRunning));
         LogDetail.changed("uninstall", "restore-mods", restore.name(), "Restore MODs on the uninstall screen: " + restore);
         return restore;
     }
@@ -3904,7 +4107,7 @@ public final class MainActivity extends Activity {
             }
             default:
                 return unRow(title, getString(R.string.un_mod_hint), false, getString(R.string.un_run), idle,
-                    () -> runTermuxMods(new ModSelection(false, false)));
+                    () -> runTermuxMods(new ModSelection(new ArrayList<>())));
         }
     }
 
@@ -6252,6 +6455,8 @@ public final class MainActivity extends Activity {
         String installedRevision = runtimeUpdate.serverRevision();
         updatePhase = Phase.IDLE;
         runtimeUpdate.finish();
+        // A new server brings its own bundled MODs: the MOD list is read again.
+        wantModList();
         TermuxResultReceiver.clear(this, UPDATE_ACTION);
         TermuxResultReceiver.clear(this, UPDATE_STATUS_ACTION);
         startDeadline = 0;
@@ -6332,7 +6537,7 @@ public final class MainActivity extends Activity {
             Intent result = new Intent("jp.cradle.link.MOD_RESULT").putExtra("modCommandPackage", gamePackage)
                 .putExtra("modCommandGateState", selection.appliedState()).putExtra("modCommandVersion", info.getLongVersionCode())
                 .putExtra("modCommandInstallTime", info.firstInstallTime).putExtra("modRestoring", restoring)
-                .putExtra("modCommandMods", selection.modsState())
+                .putExtra("modCommandMods", selection.legacyModsState()).putExtra("modCommandModIds", selection.modsState())
                 // Put back when the command fails before it touched the game's files (ModFlow.failedBeforeChange).
                 .putExtra("modPreviousGate", previousState);
             // The install it is pending for: a game installed again since has its original files (ModFlow.effectiveState).
@@ -7055,6 +7260,38 @@ public final class MainActivity extends Activity {
             intent.removeExtra("result");
             return;
         }
+        if (MOD_LIST_ACTION.equals(intent.getAction())) {
+            intent.setAction(null);
+            Bundle result = intent.getBundleExtra("result");
+            intent.removeExtra("result");
+            if (intent.getLongExtra("operationId", 0) != modListOperation) {
+                ignoredResult(MOD_LIST_ACTION, "answer to an older MOD list request");
+                return;
+            }
+            String output = result == null ? "" : result.getString("stdout", "");
+            ModCatalog read = result != null && result.getInt("exitCode", -1) == 0 ? ModCatalog.parse(output) : null;
+            if (read == null) {
+                // The whole output, not termuxOutput's last 600 characters: an older server's usage line must stay in it.
+                String detail = result == null ? "Termux returned no result"
+                    : (output + "\n" + result.getString("stderr", "")).trim();
+                if (detail.length() > 2000) detail = detail.substring(detail.length() - 2000);
+                if (detail.isEmpty() && result != null) detail = result.getString("errmsg", "exit " + result.getInt("exitCode", -1));
+                modListFailed(detail);
+                return;
+            }
+            modCatalog = read;
+            modCatalogCacheRead = true;
+            modListState = ModListState.READ;
+            // Kept for the next run: the screen then shows the switches at once, and reads the list again meanwhile.
+            boolean saved = getSharedPreferences("client-mods", MODE_PRIVATE).edit().putString("catalog", output)
+                // The game server connection MOD's switch is gone (see ModSelection.leftoverConnection).
+                .remove("gate").commit();
+            LauncherLog.event("mod", "MOD list read in " + (SystemClock.elapsedRealtime() - modListAskedAt) + " ms: " + read.describe()
+                + (saved ? "" : " (SAVE FAILED)"));
+            if ("MOD_LIST".equals(lastErrorCode) && errorText != null) errorText = null;
+            if (screen == Screen.MOD || screen == Screen.SETTINGS) render();
+            return;
+        }
         if (SHIZUKU_ACTION.equals(intent.getAction())) {
             // The latest check's answer is used even after the wait for it ended: it is the one that names the cause.
             if (!ShizukuState.useAnswer(intent.getLongExtra("operationId", 0), shizukuOperationId, modBusy)) {
@@ -7203,6 +7440,8 @@ public final class MainActivity extends Activity {
         clearBusyDeadline(BUSY_MOD);
         TermuxResultReceiver.clear(this, MOD_ALIVE_ACTION);
         ui.removeCallbacks(modLivenessCheck);
+        // A chosen MOD may have gone from the phone (the command says so): the list is read again for the next try.
+        wantModList();
         boolean restoringResult = intent.getBooleanExtra("modRestoring", false);
         String modCommandPackage = intent.getStringExtra("modCommandPackage");
         // "Applied" on the MOD screen only for the game it shows (the region cannot change while a command runs).
@@ -7226,6 +7465,7 @@ public final class MainActivity extends Activity {
             long modCommandVersion = intent.getLongExtra("modCommandVersion", -1);
             long modCommandInstallTime = intent.getLongExtra("modCommandInstallTime", -1);
             String modCommandMods = intent.getStringExtra("modCommandMods");
+            String modCommandModIds = intent.getStringExtra("modCommandModIds");
             android.content.pm.PackageInfo info = null;
             if (modCommandPackage != null) {
                 try {
@@ -7255,11 +7495,15 @@ public final class MainActivity extends Activity {
                     .putString(modCommandPackage, modCommandGateState)
                     .putLong(modCommandPackage + ".version", modCommandVersion).putLong(modCommandPackage + ".installed", modCommandInstallTime)
                     .remove(modCommandPackage + ".pendingInstalled");
-                // A result sent by an older version names no MODs: what is applied is then unknown, not the old record.
+                // A result sent by an older version names no MODs (or only its GM and Lua switches): what is applied is then
+                // unknown, or read from those switches, not an earlier record.
+                if (modCommandModIds != null) applied.putString(modCommandPackage + ".modIds", modCommandModIds);
+                else applied.remove(modCommandPackage + ".modIds");
                 if (modCommandMods != null) applied.putString(modCommandPackage + ".mods", modCommandMods);
                 else applied.remove(modCommandPackage + ".mods");
                 committed = applied.commit();
-                LauncherLog.event("mod", "applied MODs recorded: " + (modCommandMods == null ? "unknown" : modCommandMods.isEmpty() ? "none" : modCommandMods)
+                String recorded = modCommandModIds != null ? modCommandModIds : modCommandMods == null ? null : "earlier switches " + modCommandMods;
+                LauncherLog.event("mod", "applied MODs recorded: " + (recorded == null ? "unknown" : recorded.isEmpty() ? "none" : recorded)
                     + (committed ? "" : " (SAVE FAILED)"));
             }
             if (!committed) {
@@ -8681,6 +8925,8 @@ public final class MainActivity extends Activity {
             shizukuRecheck = false;
             if (screen == Screen.MOD || screen == Screen.UNINSTALL) checkShizuku();
         }
+        // Back from Termux or the file manager: a MOD may have been put into (or taken from) Termux's Mods folder.
+        if (screen == Screen.MOD) wantModList();
         shortcutTries = 0;
         runShortcut();
     }
@@ -8775,8 +9021,7 @@ public final class MainActivity extends Activity {
         outState.putBoolean("modRestoring", modRestoring);
         if (pendingModSelection != null) {
             outState.putBoolean("pendingMod", true);
-            outState.putBoolean("pendingModGm", pendingModSelection.gm);
-            outState.putBoolean("pendingModLua", pendingModSelection.lua);
+            outState.putStringArrayList("pendingModIds", new ArrayList<>(pendingModSelection.mods));
         }
         super.onSaveInstanceState(outState);
     }

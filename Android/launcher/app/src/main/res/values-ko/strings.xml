@@ -13,7 +13,6 @@
     <string name="runtime_updated">서버를 업데이트했습니다</string>
     <string name="update_server">최신 서버로 업데이트</string>
     <string name="gm_menu">GM 메뉴</string>
-    <string name="lua_mods">Lua 모드</string>
     <string name="apply_mods">모드 적용</string>
     <string name="building">빌드 중…</string>
     <string name="restoring">복원 중…</string>
@@ -35,6 +34,17 @@
     <string name="mod_status_none">켜진 모드가 없습니다.</string>
     <string name="mod_section_choose">모드 선택</string>
     <string name="mod_section_more">기타</string>
+    <string name="mod_gm_menu_desc">게임에 내장된 GM 메뉴입니다. 메인 화면의 보조 메뉴에서 엽니다.</string>
+    <string name="mod_ascnet_menu">AscNet 메뉴</string>
+    <string name="mod_ascnet_menu_desc">서버 명령을 게임 안의 간단한 양식으로 사용합니다.</string>
+    <string name="mod_arena_forge">아레나 포지</string>
+    <string name="mod_arena_forge_desc">나만의 웨이브와 보스전을 만들고 코드로 공유합니다.</string>
+    <string name="mod_classic_lobby">이전 로비</string>
+    <string name="mod_classic_lobby_desc">로비 선택지에 이전 로비를 추가합니다.</string>
+    <string name="mod_own_desc">직접 추가한 모드</string>
+    <string name="mod_section_own">내 모드</string>
+    <string name="mod_list_reading">모드 목록을 읽는 중…</string>
+    <string name="mod_list_empty">모드를 찾지 못했습니다. 서버를 업데이트한 다음 다시 여세요.</string>
     <string name="mod_wait_region">모드를 변경하는 중입니다. 끝난 뒤 지역을 바꿔 주세요.</string>
     <string name="install_shizuku">Shizuku 설치(모드에 필요)</string>
     <string name="export_logs">로그 내보내기</string>
@@ -108,6 +118,9 @@
     <string name="err_mod_server">서버를 아직 한 번도 시작하지 않았습니다. 서버 시작을 탭하고, 서버가 실행되면 모드를 적용하세요.</string>
     <string name="err_mod_stale">게임의 모드 파일이 오래되었습니다. 모드를 다시 적용한 다음 플레이하세요.</string>
     <string name="err_mod_unfinished">지난 모드 변경이 끝나지 않았습니다. 모드를 다시 적용하거나 되돌린 다음 플레이하세요.</string>
+    <string name="err_mod_list">모드 목록을 읽지 못했습니다. 다시 시도를 탭하세요.</string>
+    <string name="err_mod_needs_update">모드를 하나씩 고르려면 새 서버가 필요합니다. 업데이트를 탭한 다음 돌아오세요.</string>
+    <string name="err_mod_missing">고른 모드가 더 이상 휴대폰에 없습니다. 목록을 확인한 다음 다시 적용하세요.</string>
     <string name="err_mod_interrupted">Termux가 닫혀 모드 변경이 중간에 멈췄습니다. 다시 시도하세요.</string>
     <string name="err_mod_client">게임이 설치되어 있지 않습니다. 게임 받기를 탭하세요.</string>
     <string name="err_update_failed">서버 업데이트에 실패했습니다. 연결을 확인하고 다시 시도하거나, 로그를 내보내 파일을 보내 주세요.</string>

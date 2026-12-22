@@ -13,7 +13,6 @@
     <string name="runtime_updated">伺服器已更新</string>
     <string name="update_server">更新至最新伺服器</string>
     <string name="gm_menu">GM 選單</string>
-    <string name="lua_mods">Lua 模組</string>
     <string name="apply_mods">套用模組</string>
     <string name="building">建置中…</string>
     <string name="restoring">還原中…</string>
@@ -35,6 +34,17 @@
     <string name="mod_status_none">沒有開啟的模組。</string>
     <string name="mod_section_choose">選擇模組</string>
     <string name="mod_section_more">更多</string>
+    <string name="mod_gm_menu_desc">遊戲內建的 GM 選單，從主畫面的次選單開啟。</string>
+    <string name="mod_ascnet_menu">AscNet 選單</string>
+    <string name="mod_ascnet_menu_desc">在遊戲中用簡單的表單使用伺服器指令。</string>
+    <string name="mod_arena_forge">競技場工坊</string>
+    <string name="mod_arena_forge_desc">自己編排波次和首領戰，並用代碼分享。</string>
+    <string name="mod_classic_lobby">舊版大廳</string>
+    <string name="mod_classic_lobby_desc">在大廳選項中加入舊版大廳。</string>
+    <string name="mod_own_desc">你自己加入的模組</string>
+    <string name="mod_section_own">你的模組</string>
+    <string name="mod_list_reading">正在讀取模組清單…</string>
+    <string name="mod_list_empty">找不到模組。請更新伺服器後再開啟。</string>
     <string name="mod_wait_region">正在變更模組。完成後再變更地區。</string>
     <string name="install_shizuku">安裝 Shizuku（模組需要）</string>
     <string name="export_logs">匯出記錄</string>
@@ -108,6 +118,9 @@
     <string name="err_mod_server">伺服器還從未啟動過。請點按「啟動伺服器」，等伺服器執行後再套用模組。</string>
     <string name="err_mod_stale">遊戲的模組檔案已過時。請重新套用模組，然後再開始遊戲。</string>
     <string name="err_mod_unfinished">上次的模組變更沒有完成。請重新套用或還原模組，然後再開始遊戲。</string>
+    <string name="err_mod_list">無法讀取模組清單。請點按「重試」。</string>
+    <string name="err_mod_needs_update">逐一選擇模組需要較新的伺服器。請點按「更新」，然後回來。</string>
+    <string name="err_mod_missing">你選擇的一個模組已不在手機上。請檢查清單，然後重新套用。</string>
     <string name="err_mod_interrupted">Termux 已關閉，模組變更中途停止了。請再試一次。</string>
     <string name="err_mod_client">未安裝遊戲。請點按「取得遊戲」。</string>
     <string name="err_update_failed">伺服器更新失敗。請檢查網路連線後再試一次，或匯出記錄並傳送檔案。</string>

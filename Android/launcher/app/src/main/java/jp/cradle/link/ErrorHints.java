@@ -26,6 +26,8 @@ final class ErrorHints {
             case "MOD_CLIENT": return R.string.err_mod_client;
             case "MOD_STALE": return R.string.err_mod_stale;
             case "MOD_UNFINISHED": return R.string.err_mod_unfinished;
+            // The MOD list could not be read: an older server does not know the command, anything else may pass.
+            case "MOD_LIST": return ModCatalog.olderRuntime(text) ? R.string.err_mod_needs_update : R.string.err_mod_list;
             // Termux was closed under a MOD change (ModLiveness): "Try again" is the one action, no logs to send.
             case "MOD_INTERRUPTED": return R.string.err_mod_interrupted;
             case "TERMUX_NO_ANSWER": return R.string.err_termux_no_answer;
@@ -84,7 +86,8 @@ final class ErrorHints {
         if (hint == R.string.err_relay) return Fix.RESTART_SERVER;
         if (hint == R.string.err_mod_client) return Fix.GET_GAME;
         // Installing the server again puts the missing files (or the proxy helper of a newer server) back.
-        if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update) return Fix.UPDATE_SERVER;
+        if (hint == R.string.err_server_files || hint == R.string.err_proxy_needs_update || hint == R.string.err_mod_needs_update)
+            return Fix.UPDATE_SERVER;
         if (hint == R.string.err_server_timeout || hint == R.string.err_termux_no_answer || hint == R.string.err_server_start || hint == R.string.err_mod_phase || hint == R.string.err_mod_generic
             || hint == R.string.err_mod_lua_in_package || hint == R.string.err_mod_index_unknown
             || hint == R.string.err_update_packages || hint == R.string.err_update_failed || hint == R.string.err_install_failed
@@ -292,6 +295,10 @@ final class ErrorHints {
 
     private static int modApply(String detail) {
         String lower = detail.toLowerCase(java.util.Locale.ROOT);
+        // A MOD deleted from Termux's Mods folder after the list was read: the list is read again, so applying again works.
+        if (detail.contains("A chosen MOD is no longer on the phone")) return R.string.err_mod_missing;
+        // An older server knows only the GM and Lua switches: updating it brings MODs chosen one by one.
+        if (detail.contains("Usage: bash setup.sh mod-apply")) return R.string.err_mod_needs_update;
         // The game data is in another copy of the game: another build of the region or an app clone in another Android user
         // (whose folder Shizuku's shell cannot see), or the game of another region.
         if (detail.contains("another copy of the game for this region has its game data")

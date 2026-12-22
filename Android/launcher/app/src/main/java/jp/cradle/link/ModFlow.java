@@ -51,6 +51,8 @@ final class ModFlow {
     private static final String[] BEFORE_CHANGE = {
         // setup.sh: the MOD lock or the runtime files lock is held, or there is no server to build with.
         "mod operation lock is unavailable", "run install first", "start the server once before applying mods",
+        // setup.sh: a chosen MOD was deleted since the list was read, or an older server does not know MODs chosen one by one.
+        "a chosen mod is no longer on the phone", "invalid mod selection", "usage: bash setup.sh mod-apply",
         // setup.sh checks made before the game is stopped: package name, other jobs, server files, room, writable folder.
         "invalid game package name", "another mod operation is active", "another runtime update is still active",
         "server runtime is incomplete", "needed to change mods", "cannot write to /sdcard/download/infiniteloop",
@@ -134,8 +136,9 @@ final class ModFlow {
      * in "Applied" while nothing changed. The button waits for a switch instead. An unknown record (an older version saved
      * only the gate), or an older server connection MOD still in the game's files, keeps the button: a restore is needed.
      */
-    static boolean nothingToApply(boolean gm, boolean lua, ModSelection.Applied applied) {
-        return !gm && !lua && applied != null && applied.known && !applied.notApplied && !applied.gm && !applied.lua;
+    static boolean nothingToApply(java.util.List<String> selected, ModSelection.Applied applied) {
+        return selected != null && selected.isEmpty() && applied != null && applied.known && !applied.notApplied
+            && applied.mods.isEmpty();
     }
 
     /** What a failed MOD command says about Shizuku, so the screen shows the Shizuku step instead of a stale "running". */

@@ -13,7 +13,6 @@
     <string name="runtime_updated">サーバーを更新しました</string>
     <string name="update_server">最新のサーバーに更新</string>
     <string name="gm_menu">GMメニュー</string>
-    <string name="lua_mods">Lua MOD</string>
     <string name="apply_mods">MODを適用</string>
     <string name="building">構築中…</string>
     <string name="restoring">復元中…</string>
@@ -35,6 +34,17 @@
     <string name="mod_status_none">オンのMODはありません。</string>
     <string name="mod_section_choose">MODを選ぶ</string>
     <string name="mod_section_more">その他</string>
+    <string name="mod_gm_menu_desc">ゲーム内蔵のGMメニュー。メイン画面のサブメニューから開けます。</string>
+    <string name="mod_ascnet_menu">AscNetメニュー</string>
+    <string name="mod_ascnet_menu_desc">サーバーのコマンドをゲーム内のかんたんなフォームで使えます。</string>
+    <string name="mod_arena_forge">アリーナフォージ</string>
+    <string name="mod_arena_forge_desc">自分だけのウェーブやボス戦を作り、コードで共有できます。</string>
+    <string name="mod_classic_lobby">旧ロビー</string>
+    <string name="mod_classic_lobby_desc">ロビーの選択肢に旧ロビーを追加します。</string>
+    <string name="mod_own_desc">自分で追加したMOD</string>
+    <string name="mod_section_own">自分のMOD</string>
+    <string name="mod_list_reading">MODの一覧を読み込み中…</string>
+    <string name="mod_list_empty">MODが見つかりません。サーバーを更新してから、もう一度開いてください。</string>
     <string name="mod_wait_region">MODを変更中です。終わってから地域を変更してください。</string>
     <string name="install_shizuku">Shizukuをインストール（MODに必要）</string>
     <string name="export_logs">ログを書き出す</string>
@@ -108,6 +118,9 @@
     <string name="err_mod_server">サーバーがまだ一度も起動されていません。「サーバーを起動」をタップし、起動が終わったらMODを適用してください。</string>
     <string name="err_mod_stale">ゲームのMODファイルが古くなっています。MODをもう一度適用してから遊んでください。</string>
     <string name="err_mod_unfinished">前回のMODの変更が最後まで終わっていません。MODをもう一度適用するか元に戻してから遊んでください。</string>
+    <string name="err_mod_list">MODの一覧を読み込めませんでした。「もう一度試す」をタップしてください。</string>
+    <string name="err_mod_needs_update">MODを1つずつ選ぶには新しいサーバーが必要です。「更新」をタップしてから戻ってください。</string>
+    <string name="err_mod_missing">選んだMODがスマホにもうありません。一覧を確認してから、もう一度適用してください。</string>
     <string name="err_mod_interrupted">Termuxが閉じたため、MODの変更が途中で止まりました。もう一度試してください。</string>
     <string name="err_mod_client">ゲームがインストールされていません。「ゲームを入手」をタップしてください。</string>
     <string name="err_update_failed">サーバーの更新に失敗しました。通信状況を確認してもう一度試すか、ログを書き出してファイルを送ってください。</string>

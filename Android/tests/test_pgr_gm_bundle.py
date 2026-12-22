@@ -37,6 +37,39 @@ class GmBundleTests(unittest.TestCase):
         runtime = build_preload_runtime(MODS, gm=True, lua=True, exclude_classic_lobby=True)
         self.assertNotIn("XAscNetLegacyLobbyBoot", runtime)
 
+    def test_mods_chosen_one_by_one_build_only_those_and_core(self):
+        self.assertEqual(["core", "gm-menu"], selected_mod_ids(MODS, gm=False, lua=False, select=["gm-menu"]))
+        self.assertEqual(["arena-forge", "core"], selected_mod_ids(MODS, gm=True, lua=True, select=["arena-forge"]))
+        self.assertEqual([], selected_mod_ids(MODS, gm=True, lua=True, select=[]))
+        # The classic lobby is left out when it is not available for this game; nothing else is then built in.
+        self.assertEqual([], selected_mod_ids(MODS, gm=False, lua=False, select=["classic-lobby"], exclude_classic_lobby=True))
+        runtime = build_preload_runtime(MODS, gm=False, lua=True, select=["ascnet-menu"])
+        self.assertIn('"ascnet-menu"', runtime)
+        self.assertNotIn('"arena-forge"', runtime)
+        self.assertNotIn('"gm-menu"', runtime)
+        self.assertIn("XAscNetModList", runtime)
+
+    def test_an_invalid_or_missing_choice_is_refused(self):
+        for select in (["core"], ["../etc"], ["a,b"], ["gm-menu", "gm-menu"], [""], ["_hidden"]):
+            with self.subTest(select=select), self.assertRaisesRegex(ValueError, "Invalid MOD selection"):
+                selected_mod_ids(MODS, gm=False, lua=False, select=select)
+        with self.assertRaisesRegex(ValueError, "A chosen MOD is no longer on the phone: gone-mod."):
+            selected_mod_ids(MODS, gm=False, lua=False, select=["gone-mod"])
+
+    def test_the_builder_takes_the_choice_from_its_command_line(self):
+        calls = []
+        with patch("Scripts.pgr_gm_bundle.build", side_effect=lambda *args, **kwargs: calls.append(kwargs)), \
+             patch.object(sys, "argv", ["pgr_gm_bundle.py", "in.uab", "out.uab", "--select", "gm-menu,arena-forge"]), \
+             patch("builtins.print"):
+            from Scripts import pgr_gm_bundle
+            pgr_gm_bundle.main()
+        self.assertEqual(["gm-menu", "arena-forge"], calls[0]["select"])
+        with patch("Scripts.pgr_gm_bundle.build", side_effect=lambda *args, **kwargs: calls.append(kwargs)), \
+             patch.object(sys, "argv", ["pgr_gm_bundle.py", "in.uab", "out.uab", "--gm", "1", "--lua", "1"]), \
+             patch("builtins.print"):
+            pgr_gm_bundle.main()
+        self.assertIsNone(calls[1]["select"])
+
     def test_bundle_integrity_rejects_unexpected_changes(self):
         before = {1: ("TextAsset", "a"), 2: ("TextAsset", "b")}
         verify_object_integrity(before, {1: ("TextAsset", "changed"), 2: ("TextAsset", "b")}, {1})

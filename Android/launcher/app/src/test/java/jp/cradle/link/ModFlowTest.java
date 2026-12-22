@@ -5,6 +5,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 
 public class ModFlowTest {
@@ -148,21 +150,34 @@ public class ModFlowTest {
 
     @Test
     public void applyWithEverySwitchOffAndNothingAppliedWaitsForASwitch() {
+        List<String> none = Collections.emptyList();
+        List<String> gm = Collections.singletonList("gm-menu");
         // Fresh game, no record: Apply would only "restore" an original game and say "Applied".
-        assertTrue(ModFlow.nothingToApply(false, false, ModSelection.applied(null, null, false, false, false)));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied(null, null, false, none)));
         // Recorded as none applied, or the game was updated since (its files are original again).
-        assertTrue(ModFlow.nothingToApply(false, false, ModSelection.applied("off|", "", false, false, false)));
-        assertTrue(ModFlow.nothingToApply(false, false, ModSelection.applied("off|", "gm", true, false, false)));
-        assertTrue(ModFlow.nothingToApply(false, false, ModSelection.applied("local|http://127.0.0.1:8080", "gm", true, false, false)));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied("off|", none, false, none)));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied("off|", gm, true, none)));
+        assertTrue(ModFlow.nothingToApply(none, ModSelection.applied("local|http://127.0.0.1:8080", gm, true, none)));
         // A switch is on: there is something to apply.
-        assertFalse(ModFlow.nothingToApply(true, false, ModSelection.applied(null, null, false, true, false)));
+        assertFalse(ModFlow.nothingToApply(gm, ModSelection.applied(null, null, false, gm)));
         // Every switch off over applied MODs or an older server connection MOD: Apply restores the original game.
-        assertFalse(ModFlow.nothingToApply(false, false, ModSelection.applied("off|", "gm", false, false, false)));
-        assertFalse(ModFlow.nothingToApply(false, false, ModSelection.applied("local|http://127.0.0.1:8080", "", false, false, false)));
-        assertFalse(ModFlow.nothingToApply(false, false, ModSelection.applied("remote|https://example.com", "", false, false, false)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("off|", gm, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("local|http://127.0.0.1:8080", none, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("remote|https://example.com", none, false, none)));
         // An unfinished change, or a record that does not say which MODs were applied: a restore may be needed.
-        assertFalse(ModFlow.nothingToApply(false, false, ModSelection.applied(ModSelection.PENDING, "", false, false, false)));
-        assertFalse(ModFlow.nothingToApply(false, false, ModSelection.applied("off|", null, false, false, false)));
-        assertFalse(ModFlow.nothingToApply(false, false, null));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied(ModSelection.PENDING, none, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, ModSelection.applied("off|", null, false, none)));
+        assertFalse(ModFlow.nothingToApply(none, null));
+        // The MOD list is not read yet: nothing can be said about the switches.
+        assertFalse(ModFlow.nothingToApply(null, ModSelection.applied(null, null, false, none)));
+    }
+
+    @Test
+    public void aMissingModOrAnOlderServerStopsBeforeTheGameIsTouched() {
+        assertEquals(true, ModFlow.failedBeforeChange("A chosen MOD is no longer on the phone: my-mod.\n"
+            + "phase=initializing status=failed exit=1 line=1 command=die", false));
+        assertEquals(true, ModFlow.failedBeforeChange("Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>\n"
+            + "phase=initializing status=failed exit=1 line=1 command=die", false));
+        assertEquals(true, ModFlow.failedBeforeChange("Invalid MOD selection.\nphase=initializing status=failed", false));
     }
 }

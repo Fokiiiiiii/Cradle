@@ -243,7 +243,7 @@ public class ErrorHintsTest {
         String[] codes = {"SERVER_START_TIMEOUT", "SERVER_STOP_TIMEOUT", "SERVER_START_FAILED", "TERMUX_MISSING", "TERMUX_DISABLED",
             "TERMUX_PERMISSION", "TERMUX_SERVICE", "TERMUX_START_BLOCKED", "MOD_SERVER", "MOD_CLIENT", "UPDATE_FAILED", "APP_UPDATE",
             "DEPENDENCY", "RELAY", "RELAY_DISPATCH", "VPN_DENIED", "ACCOUNT_SELECT", "ACCOUNT_ADD", "ACCOUNT_DELETE", "ACCOUNT_SYNC",
-            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_STALE", "PUBLIC_ADDRESS", "MOD_UNFINISHED", "MOD_INTERRUPTED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
+            "LAUNCH", "MOD_APPLY", "SERVER_DROPPED", "MOD_STALE", "PUBLIC_ADDRESS", "MOD_UNFINISHED", "MOD_LIST", "MOD_INTERRUPTED", "TERMUX_NO_ANSWER", "TERMUX_UNSUPPORTED", "INSTALL_FAILED",
             "SERVER_INSTALL_FAILED"};
         for (String code : codes) {
             assertEquals(code, true, ErrorHints.messageFor(code, null) != 0);
@@ -257,6 +257,23 @@ public class ErrorHintsTest {
         assertEquals(ErrorHints.Fix.MODS, ErrorHints.fixFor("MOD_STALE", "Could not save the applied MOD state"));
         assertEquals(R.string.err_mod_client, ErrorHints.messageFor("MOD_CLIENT", "Game package not found: com.example"));
         assertEquals(R.string.public_address_invalid, ErrorHints.messageFor("PUBLIC_ADDRESS", "Custom server address is invalid"));
+    }
+
+    @Test
+    public void theModListNeedsANewerServerOrAnotherTry() {
+        String older = "Usage: bash setup.sh {install <server-arm64.tar.gz>|start|stop}\nphase=initializing status=failed exit=1";
+        assertEquals(R.string.err_mod_needs_update, ErrorHints.messageFor("MOD_LIST", older));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("MOD_LIST", older));
+        assertEquals(R.string.err_mod_list, ErrorHints.messageFor("MOD_LIST", "Termux did not answer the MOD list request"));
+        assertEquals(ErrorHints.Fix.NONE, ErrorHints.fixFor("MOD_LIST", "Termux did not answer the MOD list request"));
+        // Applying: a MOD deleted since the list was read, or an older server that knows only the GM and Lua switches.
+        String trailer = "\nphase=initializing status=failed exit=1 line=1 command=die";
+        assertEquals(R.string.err_mod_missing, ErrorHints.messageFor("MOD_APPLY", "A chosen MOD is no longer on the phone: my-mod." + trailer));
+        assertEquals(R.string.err_mod_needs_update, ErrorHints.messageFor("MOD_APPLY",
+            "Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>" + trailer));
+        assertEquals(ErrorHints.Fix.UPDATE_SERVER, ErrorHints.fixFor("MOD_APPLY",
+            "Usage: bash setup.sh mod-apply <package> <gm:0|1> <lua:0|1>" + trailer));
+        assertEquals(true, ModFlow.fixLeads(ErrorHints.Fix.UPDATE_SERVER));
     }
 
     @Test

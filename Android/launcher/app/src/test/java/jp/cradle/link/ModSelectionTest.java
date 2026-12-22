@@ -5,9 +5,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 
 public final class ModSelectionTest {
+    private static final List<String> NONE = Collections.emptyList();
+    private static final List<String> GM = Collections.singletonList("gm-menu");
     private static final String SETUP = "/home/infinite-loop/setup.sh";
     private static final String PACKAGE = "com.herogame.gplay.punishing.grayraven.jp";
 
@@ -25,30 +30,32 @@ public final class ModSelectionTest {
     }
 
     @Test
-    public void bothOffRestoresOriginalBundle() {
-        assertArrayEquals(
-            new String[] {SETUP, "mod-apply", PACKAGE, "0", "0"},
-            new ModSelection(false, false).setupArguments(SETUP, PACKAGE));
+    public void noModChosenRestoresTheOriginalBundle() {
+        ModSelection none = new ModSelection(Collections.emptyList());
+        assertTrue(none.restoring());
+        assertArrayEquals(new String[] {SETUP, "mod-apply", PACKAGE, "mods", "-"}, none.setupArguments(SETUP, PACKAGE));
     }
 
     @Test
-    public void enabledModesKeepIndependentFlags() {
-        assertArrayEquals(
-            new String[] {SETUP, "mod-apply", PACKAGE, "1", "0"},
-            new ModSelection(true, false).setupArguments(SETUP, PACKAGE));
-        assertArrayEquals(
-            new String[] {SETUP, "mod-apply", PACKAGE, "0", "1"},
-            new ModSelection(false, true).setupArguments(SETUP, PACKAGE));
-        assertArrayEquals(
-            new String[] {SETUP, "mod-apply", PACKAGE, "1", "1"},
-            new ModSelection(true, true).setupArguments(SETUP, PACKAGE));
+    public void chosenModsAreSentSortedAndOnce() {
+        ModSelection chosen = new ModSelection(Arrays.asList("my-mod", "gm-menu", "arena-forge", "gm-menu"));
+        assertFalse(chosen.restoring());
+        assertEquals(Arrays.asList("arena-forge", "gm-menu", "my-mod"), chosen.mods);
+        assertArrayEquals(new String[] {SETUP, "mod-apply", PACKAGE, "mods", "arena-forge,gm-menu,my-mod"},
+            chosen.setupArguments(SETUP, PACKAGE));
+        // The record, and the same as an earlier version saves it for a launcher that is put back.
+        assertEquals("arena-forge,gm-menu,my-mod", chosen.modsState());
+        assertEquals("gm,lua", chosen.legacyModsState());
+        assertEquals("gm", new ModSelection(Collections.singletonList("gm-menu")).legacyModsState());
+        assertEquals("lua", new ModSelection(Collections.singletonList("arena-forge")).legacyModsState());
+        assertEquals("", new ModSelection(Collections.emptyList()).modsState());
     }
 
     @Test
     public void everyApplyAndRestoreLeavesTheGamesLoginAsShipped() {
         // Saved as the value older versions used for "no server connection MOD", so a downgrade reads it the same way.
-        assertEquals("off|", new ModSelection(true, true).appliedState());
-        assertEquals("off|", new ModSelection(false, false).appliedState());
+        assertEquals("off|", new ModSelection(GM).appliedState());
+        assertEquals("off|", new ModSelection(NONE).appliedState());
         assertTrue(ModSelection.leftoverConnection("local|http://127.0.0.1:8080"));
         assertTrue(ModSelection.leftoverConnection("remote|https://example.com"));
         assertFalse(ModSelection.leftoverConnection("off|"));
@@ -93,65 +100,58 @@ public final class ModSelectionTest {
     }
 
     @Test
-    public void appliedModsAreSavedAsAStableRecord() {
-        assertEquals("", new ModSelection(false, false).modsState());
-        assertEquals("gm", new ModSelection(true, false).modsState());
-        assertEquals("lua", new ModSelection(false, true).modsState());
-        assertEquals("gm,lua", new ModSelection(true, true).modsState());
-        assertTrue(ModSelection.hasMod("gm,lua", "lua"));
-        assertFalse(ModSelection.hasMod("gm", "lua"));
-        assertFalse(ModSelection.hasMod(null, "gm"));
-    }
-
-    @Test
     public void theSummaryNamesOnlyWhatWasApplied() {
-        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, false);
-        assertTrue(applied.gm);
-        assertFalse(applied.lua);
+        ModSelection.Applied applied = ModSelection.applied("off|", GM, false, GM);
+        assertEquals(GM, applied.mods);
         assertFalse(applied.notApplied);
-        ModSelection.Applied nothing = ModSelection.applied(null, null, false, false, false);
-        assertFalse(nothing.gm || nothing.lua || nothing.notApplied);
+        ModSelection.Applied nothing = ModSelection.applied(null, null, false, NONE);
+        assertTrue(nothing.mods.isEmpty());
+        assertFalse(nothing.notApplied);
     }
 
     @Test
     public void aSwitchThatWasNotAppliedIsNotShownAsActive() {
-        // Lua switched on after GM was applied: GM is still the only thing applied, and the screen says it is not applied yet.
-        ModSelection.Applied applied = ModSelection.applied("off|", "gm", false, true, true);
-        assertTrue(applied.gm);
-        assertFalse(applied.lua);
+        // Arena Forge switched on after the GM menu was applied: the GM menu is still the only thing applied.
+        ModSelection.Applied applied = ModSelection.applied("off|", GM, false, Arrays.asList("arena-forge", "gm-menu"));
+        assertEquals(GM, applied.mods);
         assertTrue(applied.notApplied);
+        // The same MODs in another order are the same choice.
+        assertFalse(ModSelection.applied("off|", Arrays.asList("gm-menu", "arena-forge"), false,
+            Arrays.asList("arena-forge", "gm-menu")).notApplied);
         // Switched on, never applied.
-        assertTrue(ModSelection.applied(null, null, false, true, false).notApplied);
+        assertTrue(ModSelection.applied(null, null, false, GM).notApplied);
+        // A MOD applied before and deleted from the phone since: applying again builds the game without it.
+        assertTrue(ModSelection.applied("off|", Arrays.asList("gm-menu", "gone"), false, GM).notApplied);
     }
 
     @Test
     public void anOlderServerConnectionModInTheFilesIsNotAppliedUntilApplyCleansItUp() {
-        ModSelection.Applied leftover = ModSelection.applied("local|http://127.0.0.1:8080", "gm", false, true, false);
-        assertTrue(leftover.gm);
+        ModSelection.Applied leftover = ModSelection.applied("local|http://127.0.0.1:8080", GM, false, GM);
+        assertEquals(GM, leftover.mods);
         assertTrue(leftover.notApplied);
-        assertTrue(ModSelection.applied("remote|https://example.com", "", false, false, false).notApplied);
+        assertTrue(ModSelection.applied("remote|https://example.com", NONE, false, NONE).notApplied);
         // Replaced by a game update or reinstall: nothing of it is left.
-        assertFalse(ModSelection.applied("remote|https://example.com", "", true, false, false).notApplied);
+        assertFalse(ModSelection.applied("remote|https://example.com", NONE, true, NONE).notApplied);
     }
 
     @Test
     public void anUnfinishedOrOutdatedApplyIsNotApplied() {
-        ModSelection.Applied pending = ModSelection.applied(ModSelection.PENDING, "gm,lua", false, true, true);
-        assertFalse(pending.gm || pending.lua);
+        ModSelection.Applied pending = ModSelection.applied(ModSelection.PENDING, GM, false, GM);
+        assertTrue(pending.mods.isEmpty());
         assertTrue(pending.notApplied);
         // The game was installed again: its files were replaced, so nothing the launcher applied is left.
-        ModSelection.Applied replaced = ModSelection.applied("off|", "gm", true, true, false);
-        assertFalse(replaced.gm);
+        ModSelection.Applied replaced = ModSelection.applied("off|", GM, true, GM);
+        assertTrue(replaced.mods.isEmpty());
         assertTrue(replaced.notApplied);
-        assertFalse(ModSelection.applied("off|", "gm", true, false, false).notApplied);
+        assertFalse(ModSelection.applied("off|", GM, true, NONE).notApplied);
     }
 
     @Test
     public void aRecordWithoutModsIsUnknownNotNone() {
         // Saved by an older version: the state alone does not say which MODs went with it.
-        assertTrue(ModSelection.applied("off|", null, false, true, false).notApplied);
-        assertFalse(ModSelection.applied("off|", null, false, true, false).gm);
-        assertFalse(ModSelection.applied("off|", null, false, false, false).notApplied);
-        assertFalse(ModSelection.applied("off|", null, false, false, false).known);
+        assertTrue(ModSelection.applied("off|", null, false, GM).notApplied);
+        assertTrue(ModSelection.applied("off|", null, false, GM).mods.isEmpty());
+        assertFalse(ModSelection.applied("off|", null, false, NONE).notApplied);
+        assertFalse(ModSelection.applied("off|", null, false, NONE).known);
     }
 }

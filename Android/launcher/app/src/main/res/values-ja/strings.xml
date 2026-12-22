@@ -83,6 +83,10 @@
     <string name="step_runtime_hint">サーバーをダウンロードしてインストールします。数分かかります。</string>
     <string name="step_no_client_hint">この端末にゲームが見つかりません。</string>
     <string name="step_play">プレイ</string>
+    <string name="quick_play_short">プレイ</string>
+    <string name="quick_play_long">サーバーを起動してプレイ</string>
+    <string name="quick_play_running">起動中</string>
+    <string name="quick_play_busy">いまは処理中です。終わったら「プレイ」を押してください。</string>
     <string name="step_play_hint">サーバーを起動して、ゲームを開きます。</string>
     <string name="home_get_game">ゲームを入手</string>
     <string name="home_accounts_busy">アカウントを読み込み中…</string>

@@ -94,6 +94,11 @@
     <string name="step_runtime_hint">Downloads and installs the server. This takes a few minutes.</string>
     <string name="step_no_client_hint">The game was not found on this phone.</string>
     <string name="step_play">PLAY</string>
+    <!-- One-tap PLAY: the app icon's PLAY shortcut and the Quick Settings tile (short label: at most 10 characters). -->
+    <string name="quick_play_short">PLAY</string>
+    <string name="quick_play_long">Start server and play</string>
+    <string name="quick_play_running">Running</string>
+    <string name="quick_play_busy">Busy right now. Press PLAY once it is done.</string>
     <string name="step_play_hint">Starts the server, then opens the game.</string>
     <string name="home_get_game">Get the game</string>
     <string name="home_accounts_busy">Loading accounts…</string>

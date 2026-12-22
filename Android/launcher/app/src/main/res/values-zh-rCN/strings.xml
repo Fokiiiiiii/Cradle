@@ -83,6 +83,10 @@
     <string name="step_runtime_hint">下载并安装服务器，需要几分钟。</string>
     <string name="step_no_client_hint">这部手机上未找到游戏。</string>
     <string name="step_play">开始游戏</string>
+    <string name="quick_play_short">开始游戏</string>
+    <string name="quick_play_long">启动服务器并开始游戏</string>
+    <string name="quick_play_running">运行中</string>
+    <string name="quick_play_busy">正在处理中。完成后请点按“开始游戏”。</string>
     <string name="step_play_hint">启动服务器，然后打开游戏。</string>
     <string name="home_get_game">获取游戏</string>
     <string name="home_accounts_busy">正在加载账号…</string>

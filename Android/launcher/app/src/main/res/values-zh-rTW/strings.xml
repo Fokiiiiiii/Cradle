@@ -83,6 +83,10 @@
     <string name="step_runtime_hint">下載並安裝伺服器，需要數分鐘。</string>
     <string name="step_no_client_hint">這支手機上找不到遊戲。</string>
     <string name="step_play">開始遊戲</string>
+    <string name="quick_play_short">開始遊戲</string>
+    <string name="quick_play_long">啟動伺服器並開始遊戲</string>
+    <string name="quick_play_running">執行中</string>
+    <string name="quick_play_busy">正在處理中。完成後請點按「開始遊戲」。</string>
     <string name="step_play_hint">啟動伺服器，然後開啟遊戲。</string>
     <string name="home_get_game">取得遊戲</string>
     <string name="home_accounts_busy">正在載入帳號…</string>

@@ -7322,6 +7322,10 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(shortcutRun);
         String kind = shortcut;
         if (kind == null || !visible) return;
+        if (QuickPlay.needsArming(kind)) {
+            runQuickPlay(kind);
+            return;
+        }
         if (LauncherShortcuts.LOGS.equals(kind)) {
             shortcut = null;
             LauncherLog.event("nav", "home-screen shortcut: log export");
@@ -7347,6 +7351,51 @@ public final class MainActivity extends Activity {
         screen = Screen.MAIN;
         notice = getString(R.string.dbtool_needs_server);
         render();
+    }
+
+    /**
+     * PLAY from the app icon's shortcut or the Quick Settings tile ({@link QuickPlay}): the home screen, then exactly what
+     * its PLAY button does now, once. It waits a few seconds for the first checks after a cold start and for the launcher
+     * to be in front with no question open; setup, a missing game or other work is left to the home screen's one button.
+     */
+    private void runQuickPlay(String kind) {
+        if (LauncherShortcuts.HOME.equals(kind)) {
+            shortcut = null;
+            LauncherLog.event("nav", "PLAY tile while running: home screen" + busyFlags());
+            showHomeForQuickPlay();
+            return;
+        }
+        HomeAction home = homeAction();
+        QuickPlay.State state = new QuickPlay.State();
+        state.setupScreen = fullScreenWizard;
+        state.setupChecking = wizardStep == SetupFlow.Step.CHECKING || wizardStep == SetupFlow.Step.BUSY;
+        state.inFront = windowFocused;
+        state.home = home.action;
+        state.tries = shortcutTries;
+        QuickPlay.Run run = QuickPlay.decide(state);
+        if (run == QuickPlay.Run.WAIT) {
+            shortcutTries++;
+            ui.postDelayed(shortcutRun, QuickPlay.WAIT_STEP_MS);
+            return;
+        }
+        shortcut = null;
+        LauncherLog.event("play", "Quick PLAY (shortcut or tile): " + run + " after " + shortcutTries + " wait(s); home action "
+            + home + ", wizard " + (fullScreenWizard ? "full:" : "") + wizardStep + ", in front " + windowFocused + busyFlags());
+        showHomeForQuickPlay();
+        if (run == QuickPlay.Run.PLAY) {
+            onPrimary();
+        } else if (run == QuickPlay.Run.BUSY) {
+            notice = getString(R.string.quick_play_busy);
+            render();
+        }
+    }
+
+    private void showHomeForQuickPlay() {
+        if (screen == Screen.MAIN && backStack.isEmpty()) return;
+        backStack.clear();
+        screen = Screen.MAIN;
+        render();
+        scroll.scrollTo(0, 0);
     }
 
     private boolean dbToolReady() {
@@ -7908,6 +7957,7 @@ public final class MainActivity extends Activity {
     /** Logs the fields that decide what the launcher does next, when any of them changed since the last look. */
     private void trackState() {
         long now = SystemClock.elapsedRealtime();
+        PlayTileService.publish(this, !customServer() && servicesReady(), playStep != 0 || startDeadline != 0, vpnConnected);
         StringBuilder changes = new StringBuilder();
         track(changes, "phase", updatePhase, null);
         track(changes, "playStep", playStep, null);
@@ -8213,6 +8263,8 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         windowFocused = hasFocus;
         LauncherLog.event("life", "window focus " + (hasFocus ? "gained" : "lost") + " screen=" + screen);
+        // A PLAY from the shortcut or the tile waits for the launcher to be in front: go on now rather than at the next try.
+        if (hasFocus && QuickPlay.needsArming(shortcut)) runShortcut();
         // Back in front after the system installer (or from elsewhere) with Termux now installed: the next question follows.
         if (hasFocus) askTermuxPermissionIfJustInstalled("launcher in front");
     }

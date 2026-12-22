@@ -83,6 +83,11 @@ bash ~/.local/share/infinite-loop/setup.sh mod-apply <package> mods -    # resto
 
 Turn it on in **Settings › Online play**, then tap **PLAY**. To add a friend, exchange friend codes on the same screen.
 
+```sh
+INFINITE_LOOP_ONLINE=1 bash ~/.local/share/infinite-loop/setup.sh start   # start with online play
+bash ~/.local/share/infinite-loop/setup.sh offline                        # disconnect, the server keeps running
+```
+
 ## Accounts
 
 **Settings → Account** lists the accounts in the server database. Tap one to play as it, **Add account** creates one from a name alone, and sliding a row to the left (or long-pressing it) deletes the account with its game data and its entries in other players' lists and in guilds. The account in use cannot be deleted. The launcher edits the database directly, so only MongoDB has to be running.

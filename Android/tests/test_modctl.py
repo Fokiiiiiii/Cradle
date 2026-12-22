@@ -94,7 +94,7 @@ class ModControlTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(0, result.returncode, result.stderr)
             ids = [line.split("\t")[1] for line in result.stdout.splitlines() if line.startswith("mod\t")]
-            self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "gm-menu"], ids)
+            self.assertEqual(["arena-forge", "ascnet-menu", "classic-lobby", "gm-menu", "hidden-coatings"], ids)
 
     def test_rish_returns_when_descendant_keeps_output_open(self):
         with tempfile.TemporaryDirectory() as directory:

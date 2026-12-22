@@ -456,7 +456,7 @@
   }
 
   function showLogin() {
-    // The status poll can land here every 10 seconds: keep the form (and what is typed in it) when it is already up.
+    // The status poll can land here again: keep the form (and what is typed in it) when it is already up.
     if ($('#screen form.login')) return;
     $('#nav').hidden = true; $('#actionbar').hidden = true; $('#banner').hidden = true;
     document.body.classList.remove('with-nav', 'has-bar');
@@ -509,7 +509,12 @@
     }
     if (!location.hash.startsWith('#/')) history.replaceState({ depth: 0 }, '', '#/players');
     render();
-    if (!start.polling) start.polling = setInterval(() => refreshStatus().catch(() => {}), 10000);
+    // Whether the game is running: asked now and then while the page is shown, and at once when it is shown again
+    // (the game is started from the launcher, with this page in the background). Writes are refused while it runs anyway.
+    if (!start.polling) {
+      start.polling = setInterval(() => { if (!document.hidden) refreshStatus().catch(() => {}); }, 30000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus().catch(() => {}); });
+    }
   }
   // Wait for the screen scripts to register their routes.
   addEventListener('DOMContentLoaded', start);

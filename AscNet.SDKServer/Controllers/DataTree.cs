@@ -166,6 +166,17 @@ namespace AscNet.SDKServer.Controllers
             return documents;
         }
 
+        /// <summary>The ids of the documents <see cref="Documents"/> lists, read without the documents themselves.</summary>
+        public static IReadOnlyList<(string Collection, BsonValue Id)> DocumentIds(long uid)
+        {
+            List<(string, BsonValue)> ids = new();
+            foreach (PlayerCollection collection in PlayerCollections)
+                foreach (BsonDocument doc in Db.GetCollection<BsonDocument>(collection.Name).Find(collection.Filter(uid))
+                             .Sort(new BsonDocument("_id", 1)).Limit(200).Project(Builders<BsonDocument>.Projection.Include("_id")).ToList())
+                    ids.Add((collection.Name, doc["_id"]));
+            return ids;
+        }
+
         private static string Summary(string collection, BsonDocument doc)
         {
             List<string> parts = new();

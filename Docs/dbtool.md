@@ -225,10 +225,10 @@ has overclock (breakthrough) first, then level, quality and skill levels, and op
   Border Pact (`CharacterSkillPlus`) add, as the client's `GetCharSkillLevelMap` counts it. The ceiling for that total
   is `Character.SkillLevelCeiling`: 35 (`Character.SkillLevelLimit`), or the last row of `CharacterSkillLevelEffect`
   when the skill's table ends sooner (1, 2 or 3 for some skills). The base level's cap is that ceiling minus the
-  bonuses (`Character.EffectiveSkillCap`, parts from `Character.SkillBonusParts`). It is no longer held to the
-  upgrade table's last level (18 for most skills), so the tool and the in-game `/character ... skill` and `max` can
-  go past 18; normal upgrades in game still stop at 18. Breaking a rule is `400` with `not-allowed` and the rule's
-  message (`err.skillLevel`).
+  bonuses (`Character.EditingSkillCap`, parts from `Character.SkillBonusParts`). The tool is not held to the upgrade
+  table's last level (18 for most skills); the in-game commands (`Character.EffectiveSkillCap`) and normal upgrades are.
+  `/character ... max`, `/account` and `/equip max` therefore lower a skill the tool took past 18. Breaking a rule is
+  `400` with `not-allowed` and the rule's message (`err.skillLevel`).
 - The character screen gets, per skill group, `ceiling` and `bonusResonance`, `bonusOverrun`, `bonusBorderPact`; the
   skill sheet shows the base level, each bonus, the total against the ceiling, and a stepper that stops at the cap.
 - A bonus raised later is checked where it is added: a resonance or overrun that would push a skill past its ceiling

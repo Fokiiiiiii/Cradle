@@ -31,7 +31,7 @@ public static class OfflinePlayerBuild
         foreach (CharacterData character in targets)
         {
             PlayerBuild.MaxProgress(session, character, newGatherIds);
-            PlayerBuild.MaxSkills(session, character);
+            PlayerBuild.MaxSkills(session, character, editing: true);
         }
         bool headsChanged = EvolutionHeadPortraitModule.ReconcileOwnedCharacters(session);
         session.character.SaveChecked();
@@ -60,7 +60,7 @@ public static class OfflinePlayerBuild
                 ?? throw new EditRejected("not-owned", $"Player {uid} has no equipment {equipId}.")];
         if (equips.Count == 0)
             return 0;
-        PlayerBuild.MaxEquips(session, equips, out _);
+        PlayerBuild.MaxEquips(session, equips, out _, editing: true);
         session.character.SaveChecked();
         return equips.Count;
     });

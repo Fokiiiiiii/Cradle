@@ -153,7 +153,7 @@ public static class CharacterEditor
                         session.player.GatherRewards, session.player.PlayerData.Level);
                 }
                 int skillId = (int)(current?.Id ?? (groupSkills.Count > 0 ? groupSkills[0] : 0));
-                int cap = skillId > 0 ? Math.Max(0, PlayerBuild.SkillCap(session, character, skillId)) : 0;
+                int cap = skillId > 0 ? Math.Max(0, PlayerBuild.SkillCap(session, character, skillId, editing: true)) : 0;
                 Character.SkillBonus bonus = skillId > 0 ? Character.SkillBonusParts(session.character.Equips, character, skillId, plus) : default;
                 skills.Add(new SkillGroupView(groupId, tab, order[tab], groupSkills.Select(id => new SkillOption((int)id, null)).ToList(),
                     current is null ? null : (int)current.Id, current?.Level ?? 0, cap,
@@ -348,7 +348,7 @@ public static class CharacterEditor
 
     public static OfflinePlayerBuild.Outcome SetSkillLevel(long uid, uint characterId, int skillId, int level) =>
         Change(uid, $"character {characterId} skill {skillId} level {level}", session =>
-            PlayerBuild.SetSkillLevel(session, Owned(session, characterId), skillId, level));
+            PlayerBuild.SetSkillLevel(session, Owned(session, characterId), skillId, level, editing: true));
 
     /// <summary>Uses another skill of the same group (CharacterSwitchSkillRequest); the level stays.</summary>
     public static OfflinePlayerBuild.Outcome SwitchSkill(long uid, uint characterId, int skillId) =>
@@ -379,7 +379,7 @@ public static class CharacterEditor
             CharacterData character = Owned(session, characterId);
             session.character.UnlockQualityGatedSkills(character, session.player.GatherRewards);
             PlayerBuild.UnlockEligibleSkillGroups(session, character);
-            PlayerBuild.MaxSkills(session, character);
+            PlayerBuild.MaxSkills(session, character, editing: true);
         });
 
     public static OfflinePlayerBuild.Outcome SetAwaken(long uid, uint characterId, int groupId, int level) =>
@@ -441,10 +441,10 @@ public static class CharacterEditor
 
     public static OfflinePlayerBuild.Outcome SetResonance(long uid, uint equipId, int slot, string kind, int id) =>
         Change(uid, $"#{equipId} resonance {slot} {kind} {id}", session =>
-            EquipBuild.SetResonance(session, OwnedEquip(session, equipId), slot, kind, id, null));
+            EquipBuild.SetResonance(session, OwnedEquip(session, equipId), slot, kind, id, null, editing: true));
 
     public static OfflinePlayerBuild.Outcome SetOverrun(long uid, uint equipId, int level) =>
-        Change(uid, $"#{equipId} overrun {level}", session => EquipBuild.SetOverrunLevel(session, OwnedEquip(session, equipId), level));
+        Change(uid, $"#{equipId} overrun {level}", session => EquipBuild.SetOverrunLevel(session, OwnedEquip(session, equipId), level, editing: true));
 
     public static OfflinePlayerBuild.Outcome ChooseOverrunSuit(long uid, uint equipId, int suitId) =>
         Change(uid, $"#{equipId} overrun suit {suitId}", session => EquipBuild.ChooseOverrunSuit(OwnedEquip(session, equipId), suitId));

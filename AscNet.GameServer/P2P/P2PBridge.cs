@@ -1556,7 +1556,7 @@ internal static class P2PBridge
                 case "world_chat_history":
                 {
                     int channel = root.Value<int>("channel");
-                    if (channel < 1 || channel > 7 || root["messages"] is not JArray messages)
+                    if (channel < 0 || channel > 7 || root["messages"] is not JArray messages)
                         break;
                     List<(string MsgId, bool IsLocalSelf, NotifyChatMessage Message)> parsed = [];
                     foreach (JToken token in messages)

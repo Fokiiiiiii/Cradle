@@ -160,7 +160,7 @@ namespace AscNet.GameServer.Handlers
     internal class ChatModule
     {
         private const int DefaultWorldChannelId = 1;
-        private const int MinWorldChannelId = 1;
+        private const int MinWorldChannelId = 0;
         private const int MaxWorldChannelId = 7;
         private const int MaxWorldHistoryPerChannel = 50;
         private const int ChatChannelNotExist = 20033013;

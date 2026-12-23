@@ -158,8 +158,8 @@ internal partial class Program
         AssertEqual(0, defaultEnter.Code, "default EnterWorldChat code");
         AssertEqual(1, defaultEnter.ChannelId, "default world chat channel is 1");
 
-        // Valid channels 3 and 7 persist for EnterWorldChatResponse.
-        foreach (int validChannel in new[] { 3, 7 })
+        // Valid channels 0, 3 and 7 persist for EnterWorldChatResponse.
+        foreach (int validChannel in new[] { 0, 3, 7 })
         {
             InvokeRegisteredRequestHandler("SelectChatChannelRequest", harness.Session, ++packetId, new SelectChatChannelRequest { ChannelId = validChannel });
             AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, packetId, nameof(SelectChatChannelResponse), $"select channel {validChannel}").Code, $"valid channel {validChannel} accepted");
@@ -170,7 +170,7 @@ internal partial class Program
         }
 
         // Invalid channels rejected with 20033013 without clobbering selected channel 7.
-        foreach (int invalidChannel in new[] { -1, 0, 8, 99 })
+        foreach (int invalidChannel in new[] { -1, 8, 99 })
         {
             InvokeRegisteredRequestHandler("SelectChatChannelRequest", harness.Session, ++packetId, new SelectChatChannelRequest { ChannelId = invalidChannel });
             AssertEqual(20033013, ReadResponsePayload<SelectChatChannelResponse>(harness, packetId, nameof(SelectChatChannelResponse), $"invalid channel {invalidChannel}").Code, $"invalid channel {invalidChannel} returns 20033013");

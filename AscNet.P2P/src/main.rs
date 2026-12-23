@@ -70,7 +70,10 @@ async fn main() -> Result<()> {
         }
     }
 
-    let node = Arc::new(P2PNode::start(Some(data_dir)).await?);
+    let node = Arc::new(tokio::time::timeout(
+        std::time::Duration::from_secs(45),
+        P2PNode::start(Some(data_dir)),
+    ).await.map_err(|_| anyhow::anyhow!("P2P initialization timed out"))??);
     if let Some(url) = bootstrap_url {
         ascnet_p2p::bootstrap::spawn_bootstrap_loop(Arc::clone(&node), url);
     }

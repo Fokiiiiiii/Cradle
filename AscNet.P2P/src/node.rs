@@ -68,7 +68,7 @@ fn evict_one_profile(profiles: &mut BTreeMap<EndpointId, CachedPeerProfile>) {
 const DIRECTORY_REANNOUNCE_COOLDOWN: Duration = Duration::from_secs(10);
 const MAX_BOOTSTRAP_PROBES_PER_CYCLE: usize = 16;
 const MAX_CONCURRENT_PROFILE_PROBES: usize = 4;
-const MIN_WORLD_CHANNEL: i32 = 1;
+const MIN_WORLD_CHANNEL: i32 = 0;
 const MAX_WORLD_CHANNEL: i32 = 7;
 const MAX_CHANNEL_HISTORY: usize = 50;
 const HISTORY_MAX_AGE_MS: u64 = 7 * 86_400 * 1000;
@@ -1098,6 +1098,7 @@ pub struct P2PNode {
 
 impl P2PNode {
     pub async fn start(data_dir: Option<PathBuf>) -> Result<Self> {
+        info!("P2P loading identity");
         let secret_key = match &data_dir {
             Some(dir) => identity::load_or_create_key(dir)?,
             None => SecretKey::generate(),
@@ -1107,12 +1108,14 @@ impl P2PNode {
             None => BTreeSet::new(),
         };
 
+        info!("P2P binding network endpoint");
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(secret_key.clone())
             .bind()
             .await
             .context("failed to bind iroh endpoint")?;
 
+        info!("P2P loading saved state");
         Self::from_endpoint(endpoint, secret_key, data_dir, saved_peers)
     }
 

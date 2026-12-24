@@ -98,6 +98,10 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        // The APK is downloaded from GitHub as is (no store recompresses it): compressed dex is about 1.9 MB smaller.
+        dex {
+            useLegacyPackaging = true
+        }
     }
 
     signingConfigs {

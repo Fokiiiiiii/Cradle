@@ -24,6 +24,10 @@ class LauncherApkSizeTest(unittest.TestCase):
         # Without this the packager stores every "*.so" uncompressed, the local-router libraries under assets/ included.
         self.assertRegex(self.packaging, r"jniLibs \{\s*useLegacyPackaging = true\s*\}")
 
+    def test_dex_is_compressed(self):
+        # minSdk 29 would otherwise store classes.dex uncompressed: most of the APK's download size.
+        self.assertRegex(self.packaging, r"dex \{\s*useLegacyPackaging = true\s*\}")
+
     def test_assets_are_read_as_streams(self):
         # A compressed asset cannot be opened as a file descriptor: AssetManager.openFd and openNonAssetFd would fail.
         for path in sorted(SOURCES.rglob("*.java")):

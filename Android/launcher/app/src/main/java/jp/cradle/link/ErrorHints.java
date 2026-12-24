@@ -325,6 +325,8 @@ final class ErrorHints {
         // An index still being written, or a game file the install expected and the download has not finished.
         if (detail.contains("finish its data download")) return R.string.err_mod_resources_missing;
         if (detail.contains("Close PGR")) return R.string.err_mod_running;
+        // A step from an earlier attempt (one that outlasted its time limit) still runs on the phone: waiting is the fix.
+        if (detail.contains("still running on the phone")) return R.string.err_mod_busy;
         if (detail.contains("Run install first") || detail.contains("setup.sh: No such file or directory")) return R.string.err_run_install;
         // The phone is full: staging, building or installing could not write. Freeing space fixes it, a retry does not.
         if (lower.contains("no space left") || lower.contains("enospc") || lower.contains("disk quota")) return R.string.err_no_space;

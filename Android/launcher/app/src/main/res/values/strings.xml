@@ -172,6 +172,7 @@
     <string name="mod_phase_install">installing the MODs</string>
     <string name="err_mod_generic">Applying MODs failed. Tap Export Logs and send the file.</string>
     <string name="err_mod_running">The game is running. Close it completely, then change MODs.</string>
+    <string name="err_mod_busy">An earlier MOD change is still finishing. Wait a minute, then try again.</string>
     <string name="err_mod_resources_missing">Open the game and finish its data download, then try again.</string>
     <string name="err_mod_lua_in_package">The Lua file wasn\'t found in the game\'s data folder (the game app itself holds it). Nothing was changed. Open the game once, then try again. If this keeps happening, tap Export Logs and send the file.</string>
     <string name="err_mod_no_access">Shizuku was not allowed to read the game\'s files. Tap Open Shizuku, stop and start it, then apply MODs again. If this comes back, tap Export Logs and send the file.</string>

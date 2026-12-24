@@ -160,6 +160,7 @@
     <string name="mod_phase_install">MODのインストール</string>
     <string name="err_mod_generic">MODの適用に失敗しました。ログを書き出してファイルを送ってください。</string>
     <string name="err_mod_running">ゲームが動作中です。ゲームを完全に終了してから、MODを変更してください。</string>
+    <string name="err_mod_busy">前回のMOD変更がまだ終わっていません。1分ほど待ってから、もう一度お試しください。</string>
     <string name="err_mod_resources_missing">ゲームを起動してデータ取得を完了してから、もう一度試してください。</string>
     <string name="err_mod_lua_in_package">ゲームのデータフォルダに Lua ファイルが見つかりませんでした(ゲームアプリ本体の中にあります)。ゲームは変更していません。ゲームを一度起動してから、もう一度試してください。続く場合はログを書き出してファイルを送ってください。</string>
     <string name="err_mod_no_access">Shizukuがゲームのファイルを読めませんでした。「Shizukuを開く」をタップし、いったん停止してから開始し直して、もう一度MODを適用してください。繰り返す場合はログを書き出してファイルを送ってください。</string>

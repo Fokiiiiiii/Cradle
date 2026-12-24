@@ -1617,10 +1617,17 @@ namespace AscNet.GameServer.Handlers
             LoginStep(session, () => ReconcileGatherRewardBaselines(session));
             LoginStep(session, () => RepairProfileCosmeticRewards(session));
             session.player.NormalizeTeamPrefabs();
-            LoginStep(session, () => session.ClampPlayerLevelToConfiguredMaximum());
+            session.ClampPlayerLevelToConfiguredMaximum();
             ActivityResultNotify? arenaResult = null;
             NotifyArenaActivity? arenaActivity = null;
-            LoginStep(session, () => (arenaResult, arenaActivity) = ArenaModule.ReconcileLogin(session));
+            try
+            {
+                (arenaResult, arenaActivity) = ArenaModule.ReconcileLogin(session);
+            }
+            catch (Exception exception) when (IsOneModeFailure(exception))
+            {
+                session.log.Error("Login goes on without: ArenaModule.ReconcileLogin", exception);
+            }
             // The login payload below carries the settled state, so no ChangeDay push here.
             LoginStep(session, () => StrongholdModule.Reconcile(session, DateTimeOffset.UtcNow, push: false));
             LoginStep(session, () => StrongholdModule.PrepareLogin(session.player));

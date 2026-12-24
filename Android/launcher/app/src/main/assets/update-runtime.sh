@@ -466,6 +466,12 @@ start_download() {
             trace fetch "$name: whole from an earlier try ($(stat -c %s -- "$partial") bytes): not downloaded again"
         else
             fetch "$name" "$partial" || code=$?
+            if (( code == 33 )) && [[ -s $partial ]]; then
+                # Something on the way (a proxy) does not let a download go on from where it stopped: start it over now.
+                rm -f -- "$partial"
+                code=0
+                fetch "$name" "$partial" || code=$?
+            fi
             # An HTTP error (a file the release no longer has, or a range past the end of the file) makes the bytes useless.
             if (( code == 22 )); then rm -f -- "$partial"; fi
             (( code == 0 )) || exit "$code"

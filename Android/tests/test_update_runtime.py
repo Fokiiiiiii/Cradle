@@ -71,7 +71,10 @@ if [[ -n ${FAKE_CUT:-} && ${url##*/} == "$FAKE_CUT" && ! -e $FAKE_CUT_DONE ]]; t
     head -c "$FAKE_CUT_BYTES" "$src" > "$out"
     exit 18
 fi
-# -C -: the rest of a file already begun, as a server answering a range request does.
+# -C -: the rest of a file already begun, as a server answering a range request does (or curl's "cannot resume").
+if [[ $resume == 1 && -s $out && -n ${FAKE_NO_RANGES:-} ]]; then
+    exit 33
+fi
 if [[ $resume == 1 && -s $out ]]; then
     have=$(stat -c %s "$out")
     printf '%s %s\n' "${url##*/}" "$have" >> "$FAKE_LOG.resumed"
@@ -667,6 +670,17 @@ ln -s releases/test "$root/current"
         self.assertEqual("lock-1", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
         # Nothing of the finished update stays behind.
         self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-downloads*")))
+
+    def test_a_kept_download_starts_over_where_ranges_are_refused(self):
+        # A proxy on the way may not serve the rest of a file: the bytes kept must not stop every later try.
+        self.publish_split()
+        size = (self.release / RUNTIME_ARCHIVE).stat().st_size
+        self.assertNotEqual(0, self.run_script(FAKE_CUT=RUNTIME_ARCHIVE, FAKE_CUT_BYTES=str(size // 2),
+                                               FAKE_CUT_DONE=str(self.root / "cut")).returncode)
+        result = self.run_script(FAKE_NO_RANGES="1")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual("lock-1", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
 
     def test_a_whole_download_that_fails_its_checksum_is_downloaded_from_the_start_next_time(self):
         self.publish_split()

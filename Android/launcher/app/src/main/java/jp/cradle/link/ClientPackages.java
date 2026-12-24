@@ -1,6 +1,7 @@
 package jp.cradle.link;
 
 import java.util.Collection;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -99,10 +100,34 @@ final class ClientPackages {
         return detected >= 0 ? detected : selected;
     }
 
-    static int startupRegion(String[] regions, Collection<String> installed, int saved) {
-        int region = saved >= 0 && saved < regions.length ? saved : detect(regions, installed);
+    static String localeRegion(Locale locale) {
+        if (locale == null) return "EN";
+        switch (locale.getLanguage()) {
+            case "ja": return "JP";
+            case "ko": return "KR";
+            case "zh":
+                String script = locale.getScript();
+                if ("Hant".equalsIgnoreCase(script)) return "TW";
+                if ("Hans".equalsIgnoreCase(script)) return "CN";
+                String country = locale.getCountry();
+                return "TW".equalsIgnoreCase(country) || "HK".equalsIgnoreCase(country)
+                    || "MO".equalsIgnoreCase(country) ? "TW" : "CN";
+            default: return "EN";
+        }
+    }
+
+    static int startupRegion(String[] regions, Collection<String> installed, int saved, Locale locale) {
+        int preferred = -1;
+        String languageRegion = localeRegion(locale);
+        for (int index = 0; index < regions.length; index++) {
+            if (regions[index].equals(languageRegion)) { preferred = index; break; }
+        }
+        int detected = detect(regions, installed);
+        int region = saved >= 0 && saved < regions.length ? saved
+            : preferred >= 0 && installedFor(regions[preferred], installed) ? preferred
+            : detected >= 0 ? detected : preferred;
         LogDetail.event("region", "startup region: " + (region >= 0 ? regions[region] : "none") + " ("
-            + (saved >= 0 && saved < regions.length ? "saved choice" : "detected from installed clients" + (saved >= 0 ? ", saved index " + saved + " is out of range" : ""))
+            + (saved >= 0 && saved < regions.length ? "saved choice" : detected >= 0 ? "installed client" : "device language")
             + "; installed clients " + new java.util.TreeSet<>(installed) + ")");
         return region;
     }

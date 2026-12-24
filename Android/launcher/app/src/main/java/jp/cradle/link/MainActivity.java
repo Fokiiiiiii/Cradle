@@ -652,7 +652,7 @@ public final class MainActivity extends Activity {
         pal = Palette.of(this);
         w = new Widgets(this, pal);
         if (savedInstanceState != null) {
-            selectedRegionIndex = savedInstanceState.getInt("region", 1);
+            selectedRegionIndex = savedInstanceState.containsKey("region") ? savedInstanceState.getInt("region") : startupRegion(-1);
             pendingCdnApply = savedInstanceState.getString("pendingCdnApply");
             clientCdnApplying = savedInstanceState.getString("clientCdnApplying");
             clientCdnJob = savedInstanceState.getString("clientCdnJob");
@@ -1903,7 +1903,8 @@ public final class MainActivity extends Activity {
     private int startupRegion(int saved) {
         String[] names = new String[REGIONS.length];
         for (int index = 0; index < REGIONS.length; index++) names[index] = REGIONS[index].name;
-        return ClientPackages.startupRegion(names, installedClients(), saved);
+        return ClientPackages.startupRegion(names, installedClients(), saved,
+            android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0));
     }
 
     private void renderClientManagement() {

@@ -1709,8 +1709,13 @@ public final class MainActivity extends Activity {
 
     /** Whether the server update can start now; a MOD change builds with the server's files, so it waits for its answer. */
     private boolean canRequestRuntimeUpdate() {
-        return startDeadline == 0 && playStep == 0 && !runtimeMetadataChecking && unBusy == 0 && !maintenanceRequested && !accountChanging
-            && !modBusy;
+        return playStep == 0 && !runtimeMetadataChecking && !runtimeUpdateWaits();
+    }
+
+    /** Other work that keeps the server update from starting (ServerUpdateFlow.waitsForOtherWork). */
+    private boolean runtimeUpdateWaits() {
+        return ServerUpdateFlow.waitsForOtherWork(startDeadline != 0, unBusy != 0, maintenanceRequested, accountChanging, modBusy,
+            clientCdnApplying != null);
     }
 
     private void renderUpdates() {
@@ -4638,7 +4643,7 @@ public final class MainActivity extends Activity {
      */
     private boolean updateServerBeforePlay() {
         // Other work that holds the server: PLAY handles it as before (it says busy) rather than an update that cannot start.
-        if (unBusy != 0 || maintenanceRequested || accountChanging || startDeadline != 0 || updatePhase != Phase.IDLE) return false;
+        if (updatePhase != Phase.IDLE || runtimeUpdateWaits()) return false;
         SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
         String runtime = setup.getString("runtimeVersion", "");
         String app = currentVersion();
@@ -5770,7 +5775,7 @@ public final class MainActivity extends Activity {
             UpdateChecker.ServerBuild selected = choice;
             postIfActive(() -> {
                 runtimeMetadataChecking = false;
-                if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging) {
+                if (updatePhase != Phase.IDLE || runtimeUpdateWaits()) {
                     runtimeFlow = LogFlow.end(runtimeFlow, "not started: busy" + busyFlags());
                     refreshWizard();
                     return;
@@ -6617,7 +6622,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestRuntimeUpdate() {
-        if (updatePhase != Phase.IDLE || startDeadline != 0 || unBusy != 0 || maintenanceRequested || accountChanging || modBusy) {
+        if (updatePhase != Phase.IDLE || runtimeUpdateWaits()) {
             LauncherLog.event("update", "Runtime update not started: busy" + busyFlags());
             return;
         }

@@ -28,6 +28,17 @@ final class ServerUpdateFlow {
     }
 
     /**
+     * Whether other work keeps a server update from starting now. Each holds the server or its files: a server start or
+     * stop, the uninstall steps, database maintenance, an account change, a MOD change, and a game-files job in Termux, which
+     * holds the runtime files for as long as it runs (the update's install would wait 10 s for them and fail after the whole
+     * download).
+     */
+    static boolean waitsForOtherWork(boolean serverStartOrStop, boolean uninstalling, boolean maintenance,
+            boolean accountChanging, boolean modChange, boolean gameFiles) {
+        return serverStartOrStop || uninstalling || maintenance || accountChanging || modChange || gameFiles;
+    }
+
+    /**
      * Whether PLAY should update the server first: the installed server was made for another launcher version (the
      * launcher updated itself since). Not with a custom server (PLAY does not use this one), not when the launcher's own
      * version is unknown (there is no release to fetch), and only once per launcher version per launcher run: after an

@@ -96,6 +96,11 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Routes only the selected game through the local Cradle relay." />
+            <!-- Only PLAY starts it, for one game: as the always-on VPN it would have nothing to route, and its lockdown would
+                 cut every other app off the network. -->
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
         </service>
         <!-- The Quick Settings PLAY tile: idle, a tap opens the launcher and runs PLAY; running, it opens the home screen. -->
         <service

@@ -91,6 +91,14 @@ public class ClientCdnTest {
         assertEquals("203", result.launchBuild);
     }
 
+    @Test public void aRuntimeFailureOfTheConnectionReachesTheCaller() {
+        // Not only IOException comes out of a metadata check: the game files screen catches both, or its "checking" state
+        // (clientCdnWorking) would outlive the check and the uncaught exception would end the launcher.
+        assertThrows(IllegalStateException.class, () -> ClientCdn.fetchMetadata("JP", null, (url, limit) -> {
+            throw new IllegalStateException("connection broke inside HttpURLConnection");
+        }));
+    }
+
     @Test public void aMismatchedIndexCannotBePassedToTheGameUpdater() {
         assertThrows(IOException.class, () -> ClientCdn.fetch("EN", null,
             officialFixture("prod-encdn-ak.pgr-game.com", "203", "{}", "xyz")));

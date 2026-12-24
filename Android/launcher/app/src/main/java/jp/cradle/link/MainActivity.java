@@ -2825,7 +2825,9 @@ public final class MainActivity extends Activity {
                     }
                     runClientCdn(region, null);
                 });
-            } catch (java.io.IOException error) {
+            } catch (java.io.IOException | RuntimeException error) {
+                // A RuntimeException (HttpURLConnection can throw one; ClientCdn.read passes it on) would otherwise end the
+                // launcher with this check's flag still set.
                 logThrowable("client", "Client update metadata for " + region.name + " could not be fetched", error);
                 postIfActive(() -> {
                     clientCdnWorking = null;

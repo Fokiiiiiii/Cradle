@@ -425,6 +425,12 @@ wait_listening() {
         checks=0
         until listening "$port"; do
             process_alive "$pid" || service_exited "$name" "$pid"
+            # A stop asked for meanwhile (the launcher gave up on a slow start) ends the start now, through the exit trap,
+            # instead of after the wait: until then the runtime lock stays held and the next start fails as busy.
+            if [[ -n ${control:-} && -e $control/stop ]]; then
+                trace stop "$name (pid $pid): a stop was requested while waiting for port $port: stopping the start"
+                exit 0
+            fi
             if (( SECONDS >= deadline )); then
                 proc_info "$pid"
                 elapsed_since "$started"

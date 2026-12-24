@@ -1733,6 +1733,41 @@ mod_lock_record() {
     fi
     mod_lock_holder_gone=1
 }
+# Sets mod_lock_holder_overdue when the lock file $1 names a mod-apply that is still alive (as mod_lock_record reads it) and
+# started more than INFINITE_LOOP_MOD_HUNG_SECONDS ago, by the boot clock: longer than the launcher waits for its answer
+# (BusyDeadline.MOD_MS), so that answer reaches no one, and longer than its build may take (apply_mods' build_seconds), so
+# it is hung. Only a mod-apply: another MOD-lock command (a client-files check, an older launcher's mod-install) is never
+# stopped for its age.
+mod_lock_overdue() {
+    local holder= started= stat= uptime= ticks= arg hung=${INFINITE_LOOP_MOD_HUNG_SECONDS:-2100}
+    local -a fields args
+    mod_lock_holder_overdue=0
+    { read -r holder started < "$1"; } 2>/dev/null || true
+    [[ $holder =~ ^[0-9]+$ && $started =~ ^[0-9]+$ ]] || return 0
+    { read -r stat < "/proc/$holder/stat"; } 2>/dev/null || return 0
+    read -r -a fields <<< "${stat##*) }"
+    [[ ${fields[19]:-} == "$started" && ${fields[0]:-} != Z ]] || return 0
+    { read -r uptime _ < /proc/uptime; } 2>/dev/null || return 0
+    uptime=${uptime%%.*}
+    ticks=$(getconf CLK_TCK 2>/dev/null) || ticks=
+    [[ $ticks =~ ^[1-9][0-9]*$ ]] || ticks=100
+    [[ $uptime =~ ^[0-9]+$ ]] || return 0
+    (( uptime - started / ticks >= hung )) || return 0
+    args=()
+    { mapfile -d '' -t args < "/proc/$holder/cmdline"; } 2>/dev/null || return 0
+    for arg in "${args[@]}"; do
+        if [[ $arg == mod-apply ]]; then mod_lock_holder_overdue=1; return 0; fi
+    done
+}
+# Whether the MOD lock $1 may be taken over: the run it records has ended (mod_lock_record) or is a hung mod-apply
+# (mod_lock_overdue).
+mod_lock_takeable() {
+    mod_lock_holder_overdue=0
+    mod_lock_record "$1"
+    (( ! mod_lock_holder_gone )) || return 0
+    mod_lock_overdue "$1"
+    (( mod_lock_holder_overdue ))
+}
 # What `setup.sh mod-alive` prints about the run recorded in the MOD lock $1 (see mod_lock_record), for a launcher whose
 # answer never came (Termux was force-stopped or killed under the run). "mod-run=running": the recorded run is a mod-apply
 # still alive (its PID with the same start time, not a zombie; one whose command line names no MOD command counts too).
@@ -1793,9 +1828,10 @@ mod_lock_holders() {
 # One MOD, game-files or uninstall operation at a time. A second one while the first still runs (a double tap, the launcher
 # asking again after it was restarted) is refused at once. The kernel lets go of the lock when the run that took it ends; only
 # programs that run started and that outlived it (its Termux session closed under it) can still hold it, and their results
-# reach no one: they are stopped and the lock is taken over, so a killed run never blocks the next one.
+# reach no one: they are stopped and the lock is taken over, so a killed run never blocks the next one. A mod-apply that hangs
+# long past the launcher's wait (mod_lock_overdue) is stopped and taken over the same way.
 mod_operation_lock() {
-    local mod_lock=$1 signal stat=
+    local mod_lock=$1 signal stat= recorded= pid
     local -a fields
     command -v flock >/dev/null || die 'MOD operation lock is unavailable.'
     mkdir -p -- "${mod_lock%/*}"
@@ -1806,19 +1842,27 @@ mod_operation_lock() {
     fi
     exec 6>>"$mod_lock"
     if ! flock -n 6; then
-        mod_lock_record "$mod_lock"
-        (( mod_lock_holder_gone )) || die 'Another MOD operation is active.'
+        mod_lock_takeable "$mod_lock" || die 'Another MOD operation is active.'
         # The run that took it has ended: what it started may be about to end too.
         if ! flock -w "${INFINITE_LOOP_MOD_LOCK_GRACE:-2}" 6; then
-            mod_lock_record "$mod_lock"
-            (( mod_lock_holder_gone )) || die 'Another MOD operation is active.'
-            printf 'Stopping the MOD change left behind by a closed Termux session.\n' >&2
+            mod_lock_takeable "$mod_lock" || die 'Another MOD operation is active.'
+            if (( mod_lock_holder_overdue )); then
+                printf 'Stopping an earlier MOD change that stopped responding.\n' >&2
+            else
+                printf 'Stopping the MOD change left behind by a closed Termux session.\n' >&2
+            fi
             for signal in TERM KILL; do
                 # Whatever took the lock once those programs let go (a client-files job, another MOD command) is no leftover.
-                mod_lock_record "$mod_lock"
-                (( mod_lock_holder_gone )) || die 'Another MOD operation is active.'
+                mod_lock_takeable "$mod_lock" || die 'Another MOD operation is active.'
                 mod_lock_holders "$mod_lock"
-                trace mod "the MOD lock is held by what an ended run left behind (pids: ${lock_holders[*]:-none}): sending SIG$signal"
+                trace mod "the MOD lock is held by $( (( mod_lock_holder_overdue )) && echo 'a hung mod-apply' || echo 'what an ended run left behind') (pids: ${lock_holders[*]:-none}): sending SIG$signal"
+                if [[ $signal == TERM ]] && (( mod_lock_holder_overdue )); then
+                    # The hung run's logged wrapper ends by itself once its command has, closing its log and log copier.
+                    { read -r recorded _ < "$mod_lock"; } 2>/dev/null || recorded=
+                    for pid in "${!lock_holders[@]}"; do
+                        [[ ${lock_holders[pid]} != "$recorded" ]] || unset 'lock_holders[pid]'
+                    done
+                fi
                 (( ${#lock_holders[@]} == 0 )) || kill "-$signal" "${lock_holders[@]}" 2>/dev/null || true
                 if flock -w "${INFINITE_LOOP_MOD_TAKEOVER_SECONDS:-5}" 6; then break; fi
             done

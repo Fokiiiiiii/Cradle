@@ -1917,6 +1917,20 @@ internal partial class Program
             AssertEqual(true, Sent(TakeCommands(), "send_guild_leave", otherHost), "a second guild that approves is left again");
             AssertEqual(71_000_081u, GuildModule.FindMembership(uid)?.Id ?? 0u, "the first guild stays");
 
+            // An application outlives a restart of the server: the answer may come days later.
+            P2PBridge.SetConnectedForTests(true);
+            P2PBridge.HandleEventLine($$"""{"event":"peer_profile","peer_id":"{{peer}}","uid":{{peerUid}},"online":true,"profile":{"name":"Late","level":50} }""");
+            AssertEqual(true, P2PBridge.SendFriendApply(uid, peerUid), "friend application is sent");
+            AssertEqual(true, P2PBridge.SendMentorApply(uid, peerUid, true), "mentor application is sent");
+            P2PBridge.RecordOutboundGuildApply(otherHost, $"{otherHost}:10000082", uid);
+            P2PBridge.RestartOutboundAppliesForTests();
+            AssertEqual(true, P2PBridge.ConsumeOutboundFriendApply(uid, peerUid), "friend application is still known after a restart");
+            AssertEqual(true, P2PBridge.ConsumeOutboundMentorApply(uid, peerUid), "mentor application is still known after a restart");
+            AssertEqual(true, P2PBridge.ConsumeOutboundGuildApply(otherHost, $"{otherHost}:10000082", out _), "guild application is still known after a restart");
+            P2PBridge.RestartOutboundAppliesForTests();
+            AssertEqual(false, P2PBridge.ConsumeOutboundFriendApply(uid, peerUid), "an answered application does not come back");
+            TakeCommands();
+
             // 5. The roster of a full guild with long names fits a sealed message (64 KiB).
             var full = new AscNet.Common.Database.Guild
             {

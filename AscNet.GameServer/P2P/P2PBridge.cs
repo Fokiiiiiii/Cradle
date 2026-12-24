@@ -11,6 +11,8 @@ using AscNet.Common.Util;
 using AscNet.GameServer.Handlers;
 using AscNet.Logging;
 using AscNet.Table.V2.share.headportrait;
+using MongoDB.Bson;
+using MongoDB.Driver;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -158,7 +160,8 @@ internal static class P2PBridge
     private const int MaxCachedPeers = 4096;
     private const int MaxCachedScores = 4096;
     private const int MaxPendingApplies = 256;
-    private const long PendingApplyTtlSeconds = 86_400;
+    // The sidecar keeps an application or its answer for 7 days while the other player is offline.
+    private const long PendingApplyTtlSeconds = 14 * 86_400;
     private const int MaxChatContentLength = 512;
     private const int MaxDisplayNameLength = 64;
     private const int MaxScoreCharIds = 16;
@@ -268,7 +271,11 @@ internal static class P2PBridge
             if (int.TryParse(Environment.GetEnvironmentVariable("ASCNET_P2P_PORT"), out int envPort) && envPort is >= 1 and <= 65535)
                 port = envPort;
             CancellationToken ct = _cts.Token;
-            _ = Task.Run(() => RunLoopAsync(host, port, ct), ct);
+            _ = Task.Run(() =>
+            {
+                LoadOutboundApplies();
+                return RunLoopAsync(host, port, ct);
+            }, ct);
         }
     }
 
@@ -329,6 +336,70 @@ internal static class P2PBridge
         return value.Length <= maxLength ? value : value[..maxLength];
     }
 
+    private static readonly object OutboundAppliesSaveLock = new();
+    private static IMongoCollection<BsonDocument> OutboundAppliesCollection =>
+        AscNet.Common.Common.db.GetCollection<BsonDocument>("p2p_outbound_applies");
+
+    /// <summary>Restores who was asked before the server restarted: only an answer to a recorded application counts.</summary>
+    internal static void LoadOutboundApplies()
+    {
+        try
+        {
+            BsonDocument? saved = OutboundAppliesCollection.Find(new BsonDocument("_id", "applies")).FirstOrDefault();
+            if (saved is null)
+                return;
+            foreach (BsonValue item in saved.GetValue("friend", new BsonArray()).AsBsonArray)
+                OutboundFriendApplies.TryAdd((item["local"].ToInt64(), (uint)item["remote"].ToInt64()), item["at"].ToInt64());
+            foreach (BsonValue item in saved.GetValue("mentor", new BsonArray()).AsBsonArray)
+                OutboundMentorApplies.TryAdd((item["local"].ToInt64(), (uint)item["remote"].ToInt64()), item["at"].ToInt64());
+            foreach (BsonValue item in saved.GetValue("guild", new BsonArray()).AsBsonArray)
+                OutboundGuildApplies.TryAdd((item["host"].AsString, item["guild"].AsString), (item["local"].ToInt64(), item["at"].ToInt64()));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not read the saved P2P applications: {ex.Message}");
+        }
+    }
+
+    internal static void RestartOutboundAppliesForTests()
+    {
+        OutboundFriendApplies.Clear();
+        OutboundMentorApplies.Clear();
+        OutboundGuildApplies.Clear();
+        LoadOutboundApplies();
+    }
+
+    private static void SaveOutboundApplies()
+    {
+        static BsonArray Pairs(ConcurrentDictionary<(long LocalPlayerId, uint RemoteUid), long> map) =>
+            new(map.Select(kvp => new BsonDocument
+            {
+                ["local"] = kvp.Key.LocalPlayerId, ["remote"] = (long)kvp.Key.RemoteUid, ["at"] = kvp.Value,
+            }));
+
+        try
+        {
+            lock (OutboundAppliesSaveLock)
+            {
+                OutboundAppliesCollection.ReplaceOne(new BsonDocument("_id", "applies"), new BsonDocument
+                {
+                    ["_id"] = "applies",
+                    ["friend"] = Pairs(OutboundFriendApplies),
+                    ["mentor"] = Pairs(OutboundMentorApplies),
+                    ["guild"] = new BsonArray(OutboundGuildApplies.Select(kvp => new BsonDocument
+                    {
+                        ["host"] = kvp.Key.HostPeerId, ["guild"] = kvp.Key.GuildKey,
+                        ["local"] = kvp.Value.LocalPlayerId, ["at"] = kvp.Value.CreatedAt,
+                    })),
+                }, new ReplaceOptions { IsUpsert = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not save the P2P applications: {ex.Message}");
+        }
+    }
+
     private static void RecordOutboundApply(
         ConcurrentDictionary<(long LocalPlayerId, uint RemoteUid), long> map,
         long localPlayerId,
@@ -348,6 +419,7 @@ internal static class P2PBridge
                 map.TryRemove(oldest.Key, out _);
         }
         map[key] = now;
+        SaveOutboundApplies();
     }
 
     private static bool ConsumeOutboundApply(
@@ -357,6 +429,7 @@ internal static class P2PBridge
     {
         if (!map.TryRemove((localPlayerId, remoteUid), out long createdAt))
             return false;
+        SaveOutboundApplies();
         return DateTimeOffset.UtcNow.ToUnixTimeSeconds() - createdAt <= PendingApplyTtlSeconds;
     }
 
@@ -922,12 +995,15 @@ internal static class P2PBridge
                 OutboundGuildApplies.TryRemove(oldest.Key, out _);
         }
         OutboundGuildApplies[key] = (localPlayerId, now);
+        SaveOutboundApplies();
     }
 
     internal static bool ConsumeOutboundGuildApply(string hostPeerId, string guildKey, out long localPlayerId)
     {
-        if (OutboundGuildApplies.TryRemove((hostPeerId, guildKey), out var entry)
-            && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - entry.CreatedAt <= PendingApplyTtlSeconds)
+        bool found = OutboundGuildApplies.TryRemove((hostPeerId, guildKey), out var entry);
+        if (found)
+            SaveOutboundApplies();
+        if (found && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - entry.CreatedAt <= PendingApplyTtlSeconds)
         {
             localPlayerId = entry.LocalPlayerId;
             return true;

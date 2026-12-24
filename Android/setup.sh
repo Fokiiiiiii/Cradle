@@ -849,12 +849,14 @@ PY
 }
 
 # Sets stopped_code to the exit status of the process it waited for.
+# Waits up to $2 seconds for process $1 to end. Each check is builtins only, so with the nap pipe it looks every 0.05 s: a stop
+# (the player's, a restart's or an update's) waits for each service in turn, and most end within moments of SIGTERM.
 wait_until_stopped() {
     local pid=$1 deadline=$((SECONDS + $2))
     stopped_code=
     while process_alive "$pid"; do
         (( SECONDS < deadline )) || return 1
-        nap .2
+        if [[ -n ${nap_fd:-} ]]; then nap .05; else nap .2; fi
     done
     stopped_code=0
     wait "$pid" || stopped_code=$?

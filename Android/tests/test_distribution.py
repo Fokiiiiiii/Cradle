@@ -359,6 +359,31 @@ echo "programs=$(wc -l < {base}/programs)"
         finally:
             server.close()
 
+    def test_a_stopped_service_is_noticed_at_once(self):
+        # A stop waits for each service in turn (AscNet, the relay, MongoDB), and a restart or an update waits for the stop.
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        functions = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group()
+                              for name in ("process_alive", "nap", "open_nap", "wait_until_stopped", "stop_child"))
+        with tempfile.TemporaryDirectory() as base:
+            script = "set -Eeuo pipefail\n" + diagnostics(setup) + functions + f"""
+base={base}
+sleep() {{ echo sleep >> {base}/programs; command sleep "$@"; }}
+service_line() {{ :; }}
+open_nap
+python3 -c 'import signal, sys, time; signal.signal(signal.SIGTERM, lambda *a: sys.exit(0)); time.sleep(30)' &
+service=$!
+command sleep 0.5
+began=$EPOCHREALTIME
+stop_child Test "$service"
+echo "took=$(( (${{EPOCHREALTIME/./}} - ${{began/./}}) / 1000 )) code=$stopped_code"
+"""
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stderr)
+            took, code = re.search(r"took=(\d+) code=(\S+)", result.stdout).groups()
+            self.assertEqual("0", code)
+            self.assertLess(int(took), 150)
+            self.assertFalse(Path(base, "programs").exists())
+
     def test_a_silent_relay_port_restarts_the_relay(self):
         stubs = """
 die() { echo "$*" >&2; exit 1; }

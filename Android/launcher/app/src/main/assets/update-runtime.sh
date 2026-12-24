@@ -103,6 +103,30 @@ owns_progress=0
 # The log goes beside the progress file, where the launcher's log export finds it.
 publish_update_log() { [[ -z ${update_log:-} ]] || cp -f -- "$update_log" "${progress%/*}/update-runtime.log" 2>/dev/null || true; }
 work=
+# Stops background jobs and every process they started. Killing a job's subshell alone leaves its timeout and curl (timeout
+# runs in a process group of its own) or python3 running after the update has ended, still downloading for up to 15 minutes
+# into a removed folder and keeping the update's output open. The tree is read from /proc before anything is killed.
+stop_jobs() {
+    (( $# )) || return 0
+    local -a tree=("$@")
+    local -A parent=()
+    local entry pid rest ppid index=0
+    for entry in /proc/[0-9]*/stat; do
+        { read -r rest < "$entry"; } 2>/dev/null || continue
+        pid=${entry#/proc/} pid=${pid%/stat}
+        rest=${rest##*) }
+        read -r _ ppid _ <<< "$rest" || continue
+        parent[$pid]=$ppid
+    done
+    while (( index < ${#tree[@]} )); do
+        for pid in "${!parent[@]}"; do
+            [[ ${parent[$pid]} != "${tree[index]}" ]] || tree+=("$pid")
+        done
+        index=$(( index + 1 ))
+    done
+    kill "${tree[@]}" 2>/dev/null || true
+    wait "$@" 2>/dev/null || true
+}
 # journal STATUS [CODE [REASON]]: "STATUS SECONDS CODE", then REASON on a second line when there is one.
 journal() {
     [[ -n $operation ]] || return 0
@@ -115,10 +139,8 @@ cleanup() {
     # work folder after it is removed.
     local running
     running=$(jobs -pr) || true
-    if [[ -n $running ]]; then
-        kill $running 2>/dev/null || true
-        wait $running 2>/dev/null || true
-    fi
+    # shellcheck disable=SC2086 # one job id per word
+    if [[ -n $running ]]; then stop_jobs $running; fi
     journal finished "$code" "$( (( code == 0 )) || printf '%s' "$die_reason")" || true
     elapsed_since "$update_began"
     trace end "the update ended with exit $code after ${elapsed_ms} ms${running:+ (stopped background jobs: ${running//$'\n'/ })}"
@@ -471,8 +493,7 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
     fi
 else
     trace release "single-archive release"
-    kill "$early_id" 2>/dev/null || true
-    wait "$early_id" 2>/dev/null || true
+    stop_jobs "$early_id"
     rm -f -- "$work/.early.$runtime_id_file"
 fi
 use_parts=0 parts_failed=0 parts_expected= parts_target=
@@ -492,8 +513,7 @@ if [[ -n $parts_expected ]] && { [[ -z $early_parts ]] || wait "$early_parts"; }
     if [[ -z $revision ]]; then files=("$setup_archive"); fi
 elif [[ -n $early_parts ]]; then
     trace parts "no usable parts list: the whole server archive is downloaded"
-    kill "$early_parts" 2>/dev/null || true
-    wait "$early_parts" 2>/dev/null || true
+    stop_jobs "$early_parts"
 fi
 archives=("${files[@]}")
 base_archive=${archives[0]}

@@ -55,6 +55,11 @@ if [[ -n ${FAKE_STARTED:-} ]]; then
     fi
 fi
 [[ -f $src ]] || exit 22
+# A download that never ends (a stalled connection): its process id is noted, and it lets go of the test's output.
+if [[ -n ${FAKE_HANG:-} && ${url##*/} == "$FAKE_HANG" ]]; then
+    printf '%s\n' "$$" > "$FAKE_HANG_PID"
+    exec sleep 120 </dev/null >/dev/null 2>&1
+fi
 if [[ -n ${FAKE_DOWNLOAD_MARKER:-} && $url == */Infinite-Loop-Android.zip ]]; then
     : > "$FAKE_DOWNLOAD_MARKER"
     while [[ ! -e $FAKE_DOWNLOAD_CONTINUE ]]; do sleep .05; done
@@ -627,6 +632,36 @@ ln -s releases/test "$root/current"
         self.assertFalse(self.marker.exists())
         self.assertFalse((self.home / ".cache/infinite-loop-runtime-cache").exists())
         self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
+
+    def test_a_failed_download_stops_the_downloads_still_running(self):
+        # The server archive is missing while the runtime archive is still coming in: the update stops, and the runtime
+        # download must stop with it rather than go on for up to 15 minutes, using data and space for nothing.
+        self.publish_split()
+        (self.release / SERVER_ARCHIVE).unlink()
+        hung = self.root / "hung-download"
+        with self.start_script(FAKE_HANG=RUNTIME_ARCHIVE, FAKE_HANG_PID=str(hung)) as process:
+            try:
+                # Not communicate(): a download left running keeps the output open, as it does Termux's.
+                process.wait(timeout=30)
+                self.assertTrue(hung.exists())
+                pid = int(hung.read_text(encoding="utf-8"))
+                deadline = time.monotonic() + 5
+                while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                alive = Path(f"/proc/{pid}").exists()
+            finally:
+                if hung.exists():
+                    try:
+                        os.kill(int(hung.read_text(encoding="utf-8")), 9)
+                    except (OSError, ValueError):
+                        pass
+                if process.poll() is None:
+                    process.kill()
+            _, stderr = process.communicate(timeout=10)
+        self.assertFalse(alive, "the runtime download outlived the update")
+        self.assertNotEqual(0, process.returncode)
+        self.assertIn(f"Download failed: {SERVER_ARCHIVE}", stderr)
+        self.assertFalse(self.marker.exists())
 
     def test_parallel_runtime_digest_matches_the_file_by_file_digest(self):
         script = SCRIPT.read_text(encoding="utf-8")

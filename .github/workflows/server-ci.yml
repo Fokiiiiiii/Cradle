@@ -99,6 +99,7 @@ jobs:
         run: |
           AscNet.Test/run-tests.sh --jobs 4 -- \
             --dbtool-only \
+            --guild-dorm-compat-only \
             --guild-core-compat-only \
             --structural-invariants-only \
             --login-account-compat-only \

@@ -598,6 +598,11 @@ pub enum BridgeCommand {
     LeaveGuild {
         guild_key: String,
     },
+    /// Never read from the wire: the part of `SendGuildLeave` that has to run before a following `LeaveGuild`.
+    #[serde(skip)]
+    AnnounceGuildLeave {
+        guild_key: String,
+    },
     PublishGuildState {
         snapshot: GuildSnapshot,
     },

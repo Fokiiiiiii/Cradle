@@ -50,6 +50,27 @@ class ReclaimOrphansTests(unittest.TestCase):
                     process.kill()
                     process.wait()
 
+    def test_the_scan_starts_no_program(self):
+        # It runs before every start, through every process the app can see, and under proot each program start is slow.
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+        function = re.search(r"^reclaim_orphans\(\) \{\n.*?^\}\n", setup, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as base:
+            spies = "".join(f"{name}() {{ echo {name} >> \"$base/started\"; command {name} \"$@\"; }}\n" for name in ("tr", "cat", "sleep"))
+            ascnet = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "./AscNet.dll", "--urls",
+                                       "http://127.0.0.1:8080"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                time.sleep(0.3)
+                result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + diagnostics(setup) + spies + function + "reclaim_orphans\necho scanned"],
+                                        env=dict(os.environ, base=base), capture_output=True, text=True, timeout=30)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("scanned", result.stdout)
+                self.assertFalse(Path(base, "started").exists(), Path(base, "started").read_text() if Path(base, "started").exists() else "")
+                # Not this runtime's server (no ASCNET_ANDROID_LOCAL_MODE): read, and left alone.
+                self.assertIsNone(ascnet.poll())
+            finally:
+                ascnet.kill()
+                ascnet.wait()
+
 
 if __name__ == "__main__":
     unittest.main()

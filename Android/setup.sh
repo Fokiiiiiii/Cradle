@@ -1218,21 +1218,27 @@ supervise_services() {
 # ports, and every later start would stop at "port in use" until the phone restarts. run.lock is held now, and the services
 # never inherit it, so any process still running this runtime's database, game server, relay or proxy is such an orphan:
 # it is stopped the way the supervisor would have stopped it. Nothing else is touched.
+# It runs before every start, through every process this app can see, and under proot each program start is slow: the
+# command lines are read with builtins (one NUL-separated argument per element), so the scan starts no program.
 reclaim_orphans() {
-    local entry pid command environment stat kind found=() kinds=()
+    local entry pid command environment stat kind argument found=() kinds=()
+    local -a arguments
     for entry in /proc/[0-9]*; do
         pid=${entry#/proc/}
         [[ $pid != "$$" && $pid != "$BASHPID" ]] || continue
-        command=$(tr '\0' '\n' 2>/dev/null < "$entry/cmdline") || continue
-        command=$'\n'$command$'\n'
+        { mapfile -d '' -t arguments < "$entry/cmdline"; } 2>/dev/null || continue
+        command=$'\n'
+        for argument in "${arguments[@]}"; do command+=$argument$'\n'; done
         case $command in
             *$'\n--dbpath\n'"$base/db"$'\n'*) kind=MongoDB ;;
             *$'\n--listen-port\n18084\n'*relay.py*) kind=Relay ;;
             *outbound_proxy.py$'\n'*$'\n18087'*) kind='Outbound proxy' ;;
             *ascnet-p2p-aarch64$'\n--port\n2336\n--data-dir\n'"$base/p2p"$'\n'*) kind='Online play' ;;
             *$'\n./AscNet.dll\n--urls\nhttp://127.0.0.1:8080'*)
-                environment=$(tr '\0' '\n' 2>/dev/null < "$entry/environ") || continue
-                [[ $'\n'$environment$'\n' == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue
+                { mapfile -d '' -t arguments < "$entry/environ"; } 2>/dev/null || continue
+                environment=$'\n'
+                for argument in "${arguments[@]}"; do environment+=$argument$'\n'; done
+                [[ $environment == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue
                 kind=AscNet ;;
             *) continue ;;
         esac
@@ -1248,7 +1254,7 @@ reclaim_orphans() {
     for index in "${!found[@]}"; do
         pid=${found[index]}
         # A process that has exited but not been reaped yet (state Z) no longer holds anything.
-        while (( SECONDS < deadline )) && stat=$(cat 2>/dev/null < "/proc/$pid/stat") && [[ ${stat##*) } != Z* ]]; do
+        while (( SECONDS < deadline )) && { read -r stat < "/proc/$pid/stat"; } 2>/dev/null && [[ ${stat##*) } != Z* ]]; do
             sleep .2
         done
         if kill -KILL "$pid" 2>/dev/null; then

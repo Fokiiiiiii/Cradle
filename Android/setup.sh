@@ -413,36 +413,68 @@ service_exited() {
     trace svc "$name (pid $pid) ended after ${p_age}s, state $p_state: $exit_text$hint"
     die "$name exited unexpectedly (exit $code)."
 }
-# Waits while the service's process lives until all its ports answer, checking every 0.2 s. A service that dies is reported at
+# Sets ports_up to how many of the given ports, from the first on, accept a connection. Under proot every program start is slow
+# and takes CPU time from the services that are starting, so one program checks them every 0.05 s for up to $1 seconds, until
+# they all answer, process $2 ends or a stop is asked for. Its timeout also ends a connect that hangs (a full backlog). Without
+# the nap pipe there is no way to wait inside it without starting a program: it then checks once.
+poll_ports() {
+    local window=$1 pid=$2 answered
+    shift 2
+    [[ -n ${nap_fd:-} ]] || window=0
+    answered=$(timeout $(( window + 2 )) bash -c '
+        window=$1 pid=$2 stop=$3 fd=$4
+        shift 4
+        now=${EPOCHREALTIME/[^0-9]/}
+        end=$(( now + window * 1000000 )) up=0
+        while :; do
+            while (( up < $# )); do
+                : </dev/tcp/127.0.0.1/${@:up+1:1} || break
+                up=$((up + 1))
+                printf .
+            done
+            (( up < $# )) || exit 0
+            kill -0 "$pid" && { read -r state < "/proc/$pid/stat" || state=; } && [[ ${state##*) } != Z* ]] || exit 0
+            [[ -z $stop || ! -e $stop ]] || exit 0
+            now=${EPOCHREALTIME/[^0-9]/}
+            (( now < end )) || exit 0
+            read -r -t 0.05 -u "$fd" _
+        done' _ "$window" "$pid" "${control:+$control/stop}" "${nap_fd:-0}" "$@" 2>/dev/null) || true
+    ports_up=${#answered}
+}
+# Waits while the service's process lives until all its ports answer (see poll_ports). A service that dies is reported at
 # once, so the limit only catches one that hangs: a slow phone, or MongoDB recovering after Android killed it, is given time.
 wait_listening() {
-    local name=$1 pid=$2 limit=$3 deadline=$((SECONDS + $3)) port started checks
+    local name=$1 pid=$2 limit=$3 deadline=$((SECONDS + $3)) started checks=0 ready=0 up
     shift 3
+    local -a ports=("$@")
     trace_clock
     started=$trace_us
     trace svc "$name (pid $pid): waiting up to ${limit}s for port $*"
-    for port; do
-        checks=0
-        until listening "$port"; do
-            process_alive "$pid" || service_exited "$name" "$pid"
-            # A stop asked for meanwhile (the launcher gave up on a slow start) ends the start now, through the exit trap,
-            # instead of after the wait: until then the runtime lock stays held and the next start fails as busy.
-            if [[ -n ${control:-} && -e $control/stop ]]; then
-                trace stop "$name (pid $pid): a stop was requested while waiting for port $port: stopping the start"
-                exit 0
-            fi
-            if (( SECONDS >= deadline )); then
-                proc_info "$pid"
-                elapsed_since "$started"
-                trace svc "$name (pid $pid): port $port still silent after $elapsed_ms ms and $checks checks; state $p_state," \
-                    "rss $p_rss kB, cpu ${p_cpu}s, threads $p_threads"
-                return 1
-            fi
-            checks=$((checks + 1))
-            nap 0.2
+    while :; do
+        poll_ports 1 "$pid" "${ports[@]:ready}"
+        up=$ports_up
+        if (( up )); then elapsed_since "$started"; fi
+        for (( ; up > 0; up-- )); do
+            trace svc "$name (pid $pid): port ${ports[ready]} answered after $elapsed_ms ms ($checks checks before)"
+            ready=$((ready + 1))
         done
-        elapsed_since "$started"
-        trace svc "$name (pid $pid): port $port answered after $elapsed_ms ms ($checks silent checks before)"
+        (( ready < ${#ports[@]} )) || return 0
+        process_alive "$pid" || service_exited "$name" "$pid"
+        # A stop asked for meanwhile (the launcher gave up on a slow start) ends the start now, through the exit trap,
+        # instead of after the wait: until then the runtime lock stays held and the next start fails as busy.
+        if [[ -n ${control:-} && -e $control/stop ]]; then
+            trace stop "$name (pid $pid): a stop was requested while waiting for port ${ports[ready]}: stopping the start"
+            exit 0
+        fi
+        if (( SECONDS >= deadline )); then
+            proc_info "$pid"
+            elapsed_since "$started"
+            trace svc "$name (pid $pid): port ${ports[ready]} still silent after $elapsed_ms ms and $checks checks; state $p_state," \
+                "rss $p_rss kB, cpu ${p_cpu}s, threads $p_threads"
+            return 1
+        fi
+        checks=$((checks + 1))
+        [[ -n ${nap_fd:-} ]] || nap 0.2
     done
 }
 # Waits $1 seconds without starting a process. The supervisor checks its services twice a second for hours, and under proot

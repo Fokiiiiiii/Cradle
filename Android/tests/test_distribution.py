@@ -12,7 +12,7 @@ import shlex
 from pathlib import Path
 from unittest import mock
 
-from setup_snippets import diagnostics
+from setup_snippets import POLL_PORTS_BY_LISTENING, diagnostics
 
 
 ANDROID = Path(__file__).parents[1]
@@ -100,8 +100,10 @@ bash -c 'mod_operation_lock "$1"' _ {shlex.quote(str(lock))}
         match = re.search(r"(?ms)^" + name + r"\(\) " + delimiters, setup)
         self.assertIsNotNone(match, f"missing {name} helper")
         helpers = match.group()
-        if name == "wait_listening":
-            helpers += "\n" + re.search(r"(?ms)^nap\(\) \{\n.*?^\}", setup).group()
+        if name in ("wait_listening", "poll_ports"):
+            for helper in ("nap", "open_nap", "poll_ports"):
+                if helper != name:
+                    helpers += "\n" + re.search(r"(?ms)^" + helper + r"\(\) \{\n.*?^\}", setup).group()
         if name == "mod_operation_lock":
             for helper in ("mod_lock_record", "mod_lock_holders"):
                 helpers += "\n" + re.search(r"(?ms)^" + helper + r"\(\) \{\n.*?^\}", setup).group()
@@ -160,7 +162,7 @@ process_alive() { kill -0 "$1" 2>/dev/null; }
 service_exited() { local code=0; wait "$2" || code=$?; die "$1 exited unexpectedly (exit $code)."; }
 flag=$(mktemp -u)
 listening() { [[ -e $flag.$1 ]]; }
-"""
+""" + POLL_PORTS_BY_LISTENING
         # Up after 2 s, far past the old 20-poll budget per check in a slow phone's terms, and both ports are needed.
         slow = self.run_setup_helper("wait_listening", prelude + """
 ( sleep 1; : > "$flag.8080"; sleep 1; : > "$flag.2335"; exec sleep 30 ) >/dev/null 2>&1 &
@@ -239,6 +241,87 @@ rm -f "$flag".*
         for message in ('"$name port $port stopped listening."', "'AscNet port 2335 stopped listening.'",
                         "'Outbound proxy stopped listening.'"):
             self.assertIn(message, setup)
+
+    def test_a_starting_service_is_awaited_by_one_program_per_second(self):
+        # Under proot every program start is slow and takes CPU time from the services that are starting: a wait checked
+        # its port by starting two programs every 0.2 s. One program now checks every 0.05 s for up to a second.
+        import socket
+        import time
+
+        def poll(*lines):
+            with tempfile.TemporaryDirectory() as base:
+                script = f"base={base}\ntimeout() {{ echo started >> {base}/programs; command timeout \"$@\"; }}\n" + "\n".join(lines) + \
+                    f"\nprintf 'up=%s programs=%s\\n' \"$ports_up\" \"$(wc -l < {base}/programs)\"\n"
+                started = time.monotonic()
+                result = self.run_setup_helper("poll_ports", "set -u\n" + script)
+                self.assertEqual(0, result.returncode, result.stderr)
+                return result.stdout.strip().splitlines()[-1], time.monotonic() - started
+
+        def free_port():
+            probe = socket.socket()
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            return port
+
+        port, other = free_port(), free_port()
+        late = f"python3 -c 'import socket, time; time.sleep(0.4); s = socket.socket(); s.bind((\"127.0.0.1\", {port})); s.listen(); time.sleep(3)' &"
+        # The port opens 0.4 s in: seen by the same program, well before its 2 s are up.
+        output, elapsed = poll("open_nap", late, "service=$!", f"poll_ports 2 $service {port}", "kill $service")
+        self.assertEqual("up=1 programs=1", output)
+        self.assertLess(elapsed, 1.8)
+        # Ports count from the first on: the second, closed, ends the count.
+        output, _ = poll("open_nap", late, "service=$!", "sleep 0.6", f"poll_ports 1 $service {port} {other}", "kill $service")
+        self.assertEqual("up=1 programs=1", output)
+        # The service ends, or a stop is asked for: the check ends at once instead of after its window.
+        output, elapsed = poll("open_nap", "sleep 0.3 & service=$!", f"poll_ports 5 $service {other}")
+        self.assertEqual("up=0 programs=1", output)
+        self.assertLess(elapsed, 2.5)
+        output, elapsed = poll("open_nap", "control=$base", "( sleep 0.3; : > $base/stop ) &", "sleep 30 & service=$!",
+                               f"poll_ports 5 $service {other}", "kill $service")
+        self.assertEqual("up=0 programs=1", output)
+        self.assertLess(elapsed, 2.5)
+        # Without the nap pipe there is no way to wait without a program: one check.
+        output, elapsed = poll("sleep 30 & service=$!", f"poll_ports 5 $service {other}", "kill $service")
+        self.assertEqual("up=0 programs=1", output)
+        self.assertLess(elapsed, 1.5)
+        # A connect that hangs (a listener whose backlog is full) cannot hold it past its timeout.
+        full = socket.socket()
+        full.bind(("127.0.0.1", 0))
+        full.listen(0)
+        clients = []
+        try:
+            for _ in range(4):
+                client = socket.socket()
+                client.setblocking(False)
+                client.connect_ex(full.getsockname())
+                clients.append(client)
+            time.sleep(0.2)
+            output, elapsed = poll("open_nap", "sleep 30 & service=$!", f"poll_ports 1 $service {full.getsockname()[1]}", "kill $service")
+            self.assertEqual("up=0 programs=1", output)
+            self.assertLess(elapsed, 4.5)
+        finally:
+            for item in clients + [full]:
+                item.close()
+
+        # wait_listening itself, with the real check: a service up after 1.2 s takes two or three programs, not a dozen.
+        port = free_port()
+        with tempfile.TemporaryDirectory() as base:
+            result = self.run_setup_helper("wait_listening", f"""
+base={base}
+die() {{ echo "$*" >&2; exit 1; }}
+process_alive() {{ kill -0 "$1" 2>/dev/null; }}
+timeout() {{ echo started >> {base}/programs; command timeout "$@"; }}
+open_nap
+python3 -c 'import socket, time; time.sleep(1.2); s = socket.socket(); s.bind(("127.0.0.1", {port})); s.listen(); time.sleep(5)' &
+wait_listening Test $! 10 {port} && echo online
+kill $!
+echo "programs=$(wc -l < {base}/programs)"
+""")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("online", result.stdout)
+            programs = int(result.stdout.split("programs=")[1])
+            self.assertLessEqual(programs, 3)
 
     def test_a_silent_relay_port_restarts_the_relay(self):
         stubs = """

@@ -126,6 +126,11 @@ namespace AscNet.Test
                     ValidateRegionalConfigTab();
                     return;
                 }
+                if (args.Contains("--notice-aliases-only"))
+                {
+                    ValidateNoticeAliases().GetAwaiter().GetResult();
+                    return;
+                }
                 if (args.Contains("--cn-sdk-login-only"))
                 {
                     ValidateCnSdkLogin().GetAwaiter().GetResult();

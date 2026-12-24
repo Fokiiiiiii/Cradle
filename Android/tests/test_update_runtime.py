@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import io
 import tarfile
 import os
@@ -567,6 +568,94 @@ ln -s releases/test "$root/current"
                         "--parts-dir", str(self.release), "--manifest", str(manifest)], check=True, capture_output=True)
         names = [line.split()[2] for line in manifest.read_text(encoding="utf-8").splitlines()]
         return archive, hashlib.sha256(archive.read_bytes()).hexdigest(), names
+
+    def pack_notice_server(self, commit, code=b"code", dedupe=True, seven=b"[49]"):
+        """A server build whose 4.9.0 and 7.0.0 notice sets are identical (unless seven differs), packed by server_parts.py
+        as builds before notice aliases did (dedupe=False: both folders) or as it does now."""
+        source = self.root / f"src-{commit}"
+        shutil.rmtree(source, ignore_errors=True)
+        for version, notice in (("4.9.0", b"[49]"), ("7.0.0", seven)):
+            (source / "Configs/Notices" / version / "client/notice/pic").mkdir(parents=True)
+            (source / "Configs/Notices" / version / "GameNotice.json").write_bytes(notice)
+            (source / "Configs/Notices" / version / "client/notice/pic/a.png").write_bytes(b"\x89PNG" + bytes(range(256)) * 64)
+        (source / "table").mkdir()
+        (source / "table/a.tsv").write_bytes(b"table")
+        (source / "AscNet.dll").write_bytes(code)
+        (source / "server-revision").write_text(commit + "\n", encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("server_parts_for_tests", PARTS_SCRIPT)
+        packer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packer)
+        archive = self.release / f"server-{commit}.tar.gz"
+        listed = packer.pack(source, archive, self.release, self.release / f"server-{commit}.parts", dedupe_notices=dedupe)
+        return archive, hashlib.sha256(archive.read_bytes()).hexdigest(), [name for _, _, name in listed]
+
+    def test_an_update_from_both_notice_copies_downloads_no_notices_again(self):
+        captured = self.root / "installed.tar.gz"
+        self.publish(setup_extra=f'cp -- "$2" "{captured.as_posix()}"\n')
+        first = "a" * 40
+        _, digest, old = self.pack_notice_server(first, dedupe=False)
+        self.assertEqual(4, len(old))
+        self.assertEqual(0, self.run_script(rolling_args=(first, digest)).returncode)
+        kept = self.home / ".cache/infinite-loop-server-parts"
+        self.assertEqual(sorted(old), sorted(path.name for path in kept.iterdir()))
+        # The first build that stores 7.0.0 as an alias of 4.9.0: the phone has the 4.9.0 and table parts already.
+        (self.root / "curl.log").unlink()
+        second = "b" * 40
+        archive, digest, new = self.pack_notice_server(second, code=b"code 2")
+        self.assertEqual([old[0], old[2]], new[:2])
+        result = self.run_script(rolling_args=(second, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        paths = [url.rsplit("/", 1)[-1] for url in self.urls()]
+        self.assertEqual([new[2]], [name for name in paths if name.startswith("server-part-")])
+        self.assertNotIn(archive.name, paths)
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+        # The 7.0.0 part is no longer kept once the new archive is made.
+        self.assertEqual(sorted(new), sorted(path.name for path in kept.iterdir()))
+        with tarfile.open(captured) as installed:
+            names = installed.getnames()
+        self.assertIn("./Configs/Notices/aliases.json", names)
+        self.assertFalse(any(name.startswith("./Configs/Notices/7.0.0") for name in names))
+
+    def test_a_failed_install_keeps_the_parts_and_the_retry_downloads_nothing(self):
+        captured = self.root / "installed.tar.gz"
+        failing = self.root / "fail-install"
+        self.publish(setup_extra=f'[[ ! -e "{failing.as_posix()}" ]] || exit 7\ncp -- "$2" "{captured.as_posix()}"\n')
+        first = "c" * 40
+        old_archive, digest, _ = self.pack_notice_server(first, dedupe=False)
+        self.assertEqual(0, self.run_script(rolling_args=(first, digest)).returncode)
+        second = "d" * 40
+        archive, digest, new = self.pack_notice_server(second, code=b"code 2")
+        failing.touch()
+        self.assertEqual(7, self.run_script(rolling_args=(second, digest)).returncode)
+        # setup.sh installs nothing then: the running release (with both copies) stays as it was.
+        self.assertEqual(old_archive.read_bytes(), captured.read_bytes())
+        failing.unlink()
+        (self.root / "curl.log").unlink()
+        result = self.run_script(rolling_args=(second, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([], [url for url in self.urls() if "server-part-" in url or url.endswith(archive.name)])
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+
+    def test_notice_sets_that_differ_again_download_only_the_new_set(self):
+        captured = self.root / "installed.tar.gz"
+        self.publish(setup_extra=f'cp -- "$2" "{captured.as_posix()}"\n')
+        first = "e" * 40
+        _, digest, aliased = self.pack_notice_server(first)
+        self.assertEqual(3, len(aliased))
+        self.assertEqual(0, self.run_script(rolling_args=(first, digest)).returncode)
+        (self.root / "curl.log").unlink()
+        second = "f" * 40
+        archive, digest, both = self.pack_notice_server(second, code=b"code 2", seven=b"[70]")
+        self.assertEqual(4, len(both))
+        self.assertEqual(aliased[:1], both[:1])
+        result = self.run_script(rolling_args=(second, digest))
+        self.assertEqual(0, result.returncode, result.stderr)
+        paths = [url.rsplit("/", 1)[-1] for url in self.urls()]
+        self.assertEqual(sorted([both[1], both[3]]), sorted(name for name in paths if name.startswith("server-part-")))
+        self.assertEqual(archive.read_bytes(), captured.read_bytes())
+        with tarfile.open(captured) as installed:
+            self.assertEqual(b"[70]", installed.extractfile("./Configs/Notices/7.0.0/GameNotice.json").read())
+            self.assertNotIn("./Configs/Notices/aliases.json", installed.getnames())
 
     def test_rolling_server_downloads_only_the_parts_it_does_not_have(self):
         captured = self.root / "installed.tar.gz"

@@ -92,6 +92,14 @@ async fn main() -> Result<()> {
             present.check_online_peers().await;
         }
     });
+    let undelivered = Arc::clone(&node);
+    tokio::spawn(async move {
+        for round in 1u32.. {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            // Friends who come back are noticed by the rounds above. Others are tried now and then.
+            ascnet_p2p::bridge::deliver_waiting(&undelivered, round % 20 == 1).await;
+        }
+    });
     let waiting = Arc::clone(&node);
     tokio::spawn(async move {
         let started = std::time::Instant::now();

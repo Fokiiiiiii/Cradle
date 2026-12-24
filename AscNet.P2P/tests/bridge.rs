@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ascnet_p2p::bridge::serve_bridge;
+use ascnet_p2p::bridge::{deliver_waiting, serve_bridge};
 use ascnet_p2p::node::P2PNode;
 use ascnet_p2p::protocol::BridgeEvent;
 use iroh::address_lookup::memory::MemoryLookup;
@@ -13,6 +13,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 async fn loopback_node(seed: u8, lookup: MemoryLookup) -> P2PNode {
+    stored_node(seed, lookup, None).await
+}
+
+async fn stored_node(seed: u8, lookup: MemoryLookup, dir: Option<std::path::PathBuf>) -> P2PNode {
     let secret = SecretKey::from_bytes(&[seed; 32]);
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret.clone())
@@ -20,7 +24,7 @@ async fn loopback_node(seed: u8, lookup: MemoryLookup) -> P2PNode {
         .bind()
         .await
         .expect("bind loopback endpoint");
-    P2PNode::from_endpoint(endpoint, secret, None, BTreeSet::new()).expect("build node")
+    P2PNode::from_endpoint(endpoint, secret, dir, BTreeSet::new()).expect("build node")
 }
 
 async fn connect_bridge(node: Arc<P2PNode>) -> TcpStream {
@@ -128,4 +132,76 @@ async fn an_unreachable_peer_does_not_hold_up_other_commands() {
     })
     .await
     .expect("status answer");
+}
+
+async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..1_200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{what}");
+}
+
+/// What is sent to someone offline reaches them once they are back, in order, also when this device restarted between.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_offline_peer_missed_arrives_after_restarts_on_both_sides() {
+    let dir = std::env::temp_dir().join(format!("ascnet-outbox-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("data dir");
+    let offline = SecretKey::from_bytes(&[37; 32]).public();
+    let peer = offline.to_string();
+    {
+        let node = Arc::new(stored_node(36, MemoryLookup::new(), Some(dir.clone())).await);
+        let mut bridge = connect_bridge(Arc::clone(&node)).await;
+        let burst = dm(&peer, "first")
+            + &serde_json::json!({"op": "send_friend_apply", "peer_id": peer}).to_string() + "\n"
+            + &serde_json::json!({"op": "send_friend_delete", "peer_id": peer}).to_string() + "\n"
+            + &serde_json::json!({"op": "send_friend_apply", "peer_id": peer}).to_string() + "\n"
+            + &dm(&peer, "second");
+        bridge.write_all(burst.as_bytes()).await.expect("send burst");
+        // The two messages and the last word on the friendship.
+        wait_until("commands wait", || {
+            let waiting = node.outbox().waiting_for(&peer);
+            waiting.len() == 3 && serde_json::to_string(&waiting[2].command).unwrap().contains("second")
+        })
+        .await;
+    }
+
+    let lookup_a = MemoryLookup::new();
+    let lookup_b = MemoryLookup::new();
+    let node_a = Arc::new(stored_node(36, lookup_a.clone(), Some(dir.clone())).await);
+    let node_b = loopback_node(37, lookup_b.clone()).await;
+    lookup_a.add_endpoint_info(node_b.addr());
+    lookup_b.add_endpoint_info(node_a.addr());
+    let mut events = node_b.subscribe_events();
+    deliver_waiting(&node_a, true).await;
+    let mut got = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while got.len() < 3 {
+            match events.recv().await.expect("event") {
+                BridgeEvent::DirectChat { msg, .. } => got.push(msg.content),
+                BridgeEvent::FriendApply { .. } => got.push("apply".into()),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("missed commands arrive");
+    assert_eq!(got, ["first", "apply", "second"]);
+    assert!(node_a.outbox().peers().is_empty());
+
+    // The acceptance comes after another restart and still counts as the answer to the delivered application.
+    drop(node_a);
+    let lookup_a = MemoryLookup::new();
+    let node_a = stored_node(36, lookup_a.clone(), Some(dir.clone())).await;
+    let mut events = node_a.subscribe_events();
+    node_b.send_friend_accept(node_a.addr()).await.expect("accept is sent");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(events.recv().await.expect("event"), BridgeEvent::FriendAccepted { .. }) {}
+    })
+    .await
+    .expect("acceptance is heard");
+    let _ = std::fs::remove_dir_all(&dir);
 }

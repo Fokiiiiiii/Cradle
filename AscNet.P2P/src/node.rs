@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 const MAX_CACHED_PEERS: usize = 2_048;
 const MAX_JOINED_GUILD_TOPICS: usize = 16;
 const MAX_PENDING_APPLIES: usize = 512;
-const PENDING_APPLY_TTL: Duration = Duration::from_secs(86_400);
+/// As long as an answer may wait for this player to come back.
+const PENDING_APPLY_TTL_SECS: i64 = 2 * crate::outbox::OUTBOX_TTL_SECS;
 const DIRECT_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const PROFILE_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROFILE_PROBE_COOLDOWN: Duration = Duration::from_secs(300);
@@ -450,8 +451,8 @@ struct SharedState {
     leaderboard_persist_lock: tokio::sync::Mutex<()>,
     leaderboard_probe_slots: Arc<Semaphore>,
     probe_slots: Arc<Semaphore>,
-    pending_friend_applies: RwLock<HashMap<EndpointId, Instant>>,
-    pending_mentor_applies: RwLock<HashMap<EndpointId, Instant>>,
+    pending_friend_applies: RwLock<HashMap<EndpointId, i64>>,
+    pending_mentor_applies: RwLock<HashMap<EndpointId, i64>>,
     pending_showcase_replies: RwLock<HashMap<String, tokio::sync::oneshot::Sender<(i32, String)>>>,
     showcase_seq: AtomicU64,
     events: broadcast::Sender<BridgeEvent>,
@@ -947,23 +948,38 @@ impl SharedState {
         keys.insert(id, (ek, now));
     }
 
-    async fn record_pending(map: &RwLock<HashMap<EndpointId, Instant>>, id: EndpointId) {
-        let now = Instant::now();
+    async fn record_pending(&self, map: &RwLock<HashMap<EndpointId, i64>>, id: EndpointId) {
+        let now = crate::outbox::unix_now();
         let mut guard = map.write().await;
-        guard.retain(|_, ts| now.saturating_duration_since(*ts) <= PENDING_APPLY_TTL);
+        guard.retain(|_, at| now - *at <= PENDING_APPLY_TTL_SECS);
         if guard.len() >= MAX_PENDING_APPLIES && !guard.contains_key(&id) {
-            if let Some(oldest) = guard.iter().min_by_key(|(_, ts)| **ts).map(|(k, _)| *k) {
+            if let Some(oldest) = guard.iter().min_by_key(|(_, at)| **at).map(|(k, _)| *k) {
                 guard.remove(&oldest);
             }
         }
         guard.insert(id, now);
+        drop(guard);
+        self.save_pending_applies().await;
     }
 
-    async fn consume_pending(map: &RwLock<HashMap<EndpointId, Instant>>, id: &EndpointId) -> bool {
-        let now = Instant::now();
-        let mut guard = map.write().await;
-        guard.retain(|_, ts| now.saturating_duration_since(*ts) <= PENDING_APPLY_TTL);
-        guard.remove(id).is_some()
+    async fn consume_pending(&self, map: &RwLock<HashMap<EndpointId, i64>>, id: &EndpointId) -> bool {
+        let now = crate::outbox::unix_now();
+        let asked_at = map.write().await.remove(id);
+        if asked_at.is_some() {
+            self.save_pending_applies().await;
+        }
+        asked_at.is_some_and(|at| now - at <= PENDING_APPLY_TTL_SECS)
+    }
+
+    async fn save_pending_applies(&self) {
+        let Some(dir) = &self.data_dir else {
+            return;
+        };
+        let friend = self.pending_friend_applies.write().await;
+        let mentor = self.pending_mentor_applies.write().await;
+        if let Err(err) = identity::save_pending_applies(dir, &friend, &mentor) {
+            warn!("failed to save pending applies: {err:#}");
+        }
     }
 }
 
@@ -1118,7 +1134,7 @@ impl DirectProtocol {
                 DirectWireMessage::Ack
             }
             DirectWireMessage::FriendAccept { profile } => {
-                if SharedState::consume_pending(&self.state.pending_friend_applies, &remote_id).await {
+                if self.state.consume_pending(&self.state.pending_friend_applies, &remote_id).await {
                     self.state.insert_profile(remote_id, profile.clone()).await;
                     let mut peers = self.state.saved_peers.write().await;
                     peers.insert(remote_id);
@@ -1165,7 +1181,7 @@ impl DirectProtocol {
                 profile,
                 is_teacher_accepting,
             } => {
-                if SharedState::consume_pending(&self.state.pending_mentor_applies, &remote_id).await {
+                if self.state.consume_pending(&self.state.pending_mentor_applies, &remote_id).await {
                     self.state.insert_profile(remote_id, profile.clone()).await;
                     let mut peers = self.state.saved_peers.write().await;
                     peers.insert(remote_id);
@@ -1400,6 +1416,7 @@ pub struct P2PNode {
     gossip: Gossip,
     router: Router,
     state: Arc<SharedState>,
+    outbox: crate::outbox::Outbox,
     channels: RwLock<HashMap<i32, ActiveChannel>>,
     leaderboard: RwLock<Option<ActiveChannel>>,
     guild_directory: RwLock<Option<ActiveChannel>>,
@@ -1694,6 +1711,9 @@ impl P2PNode {
                 },
             );
         }
+        let (pending_friend_applies, pending_mentor_applies) =
+            data_dir.as_deref().map(identity::load_pending_applies).unwrap_or_default();
+        let outbox = crate::outbox::Outbox::load(data_dir.clone());
         let state = Arc::new(SharedState {
             data_dir,
             crypto,
@@ -1718,8 +1738,8 @@ impl P2PNode {
             leaderboard_persist_lock: tokio::sync::Mutex::new(()),
             leaderboard_probe_slots: Arc::new(Semaphore::new(MAX_LEADERBOARD_PROBES_ON_JOIN)),
             probe_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PROFILE_PROBES)),
-            pending_friend_applies: RwLock::new(HashMap::new()),
-            pending_mentor_applies: RwLock::new(HashMap::new()),
+            pending_friend_applies: RwLock::new(pending_friend_applies),
+            pending_mentor_applies: RwLock::new(pending_mentor_applies),
             pending_showcase_replies: RwLock::new(HashMap::new()),
             showcase_seq: AtomicU64::new(0),
             events,
@@ -1741,6 +1761,7 @@ impl P2PNode {
             gossip,
             router,
             state,
+            outbox,
             channels: RwLock::new(HashMap::new()),
             leaderboard: RwLock::new(None),
             guild_directory: RwLock::new(None),
@@ -2384,6 +2405,14 @@ impl P2PNode {
         Ok(())
     }
 
+    pub fn outbox(&self) -> &crate::outbox::Outbox {
+        &self.outbox
+    }
+
+    pub async fn is_online(&self, peer: &EndpointId) -> bool {
+        self.state.online_peers.read().await.contains_key(peer)
+    }
+
     pub async fn send_dm(
         &self,
         target: impl Into<EndpointAddr>,
@@ -2404,7 +2433,7 @@ impl P2PNode {
         let profile = self.state.local_profile.read().await.clone();
         match self.direct_rpc(addr, &DirectWireMessage::FriendApply { profile }).await? {
             DirectWireMessage::Ack => {
-                SharedState::record_pending(&self.state.pending_friend_applies, peer_id).await;
+                self.state.record_pending(&self.state.pending_friend_applies, peer_id).await;
                 Ok(())
             }
             other => Err(anyhow!("unexpected friend_apply reply: {other:?}")),
@@ -2585,7 +2614,7 @@ impl P2PNode {
             .await?
         {
             DirectWireMessage::Ack => {
-                SharedState::record_pending(&self.state.pending_mentor_applies, peer_id).await;
+                self.state.record_pending(&self.state.pending_mentor_applies, peer_id).await;
                 Ok(())
             }
             other => Err(anyhow!("unexpected mentor_apply reply: {other:?}")),

@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tracing::{info, warn};
 
 use crate::node::P2PNode;
+use crate::outbox::Outbox;
 use crate::protocol::{BridgeCommand, BridgeEvent, MAX_WIRE_BYTES};
 
 /// Peers talked to at once. An offline one keeps its place until the connection attempt times out.
@@ -79,7 +80,7 @@ impl PeerLanes {
                 let Ok(_slot) = lanes.slots.acquire().await else {
                     break;
                 };
-                if let Some(reply) = dispatch_command(&lanes.node, cmd).await {
+                if let Some(reply) = deliver(&lanes.node, &peer, Some(cmd)).await {
                     let _ = lanes.replies.send(reply).await;
                 }
             }
@@ -96,6 +97,64 @@ impl PeerLanes {
         }
         cmd
     }
+}
+
+/// Runs a command for one peer after what still waits for them. One that fails because they are offline waits too.
+async fn deliver(node: &P2PNode, peer: &str, cmd: Option<BridgeCommand>) -> Option<BridgeEvent> {
+    let Ok(id) = peer.parse::<EndpointId>() else {
+        return dispatch_command(node, cmd?).await;
+    };
+    let lock = node.outbox().peer_lock(peer);
+    let _in_order = lock.lock().await;
+    let cmd = match cmd {
+        Some(cmd) if !Outbox::accepts(&cmd) => return dispatch_command(node, cmd).await,
+        Some(cmd) if node.outbox().waiting_for(peer).is_empty() => {
+            let reply = dispatch_command(node, cmd.clone()).await;
+            if matches!(reply, Some(BridgeEvent::Error { .. })) {
+                node.outbox().put(peer, cmd);
+            }
+            return reply;
+        }
+        cmd => cmd,
+    };
+    if let Some(cmd) = cmd {
+        node.outbox().put(peer, cmd);
+    }
+    for waiting in node.outbox().waiting_for(peer) {
+        match dispatch_command(node, waiting.command).await {
+            Some(BridgeEvent::Error { message }) => {
+                if !node.is_online(&id).await {
+                    return Some(BridgeEvent::Error { message });
+                }
+                node.outbox().refused(waiting.id);
+            }
+            _ => node.outbox().delivered(waiting.id),
+        }
+    }
+    None
+}
+
+/// Sends what waits for peers that are online, or for all of them.
+pub async fn deliver_waiting(node: &Arc<P2PNode>, also_offline: bool) {
+    node.outbox().expire();
+    let slots = Arc::new(Semaphore::new(MAX_CONCURRENT_PEERS));
+    let mut sending = tokio::task::JoinSet::new();
+    for peer in node.outbox().peers() {
+        let online = match peer.parse::<EndpointId>() {
+            Ok(id) => node.is_online(&id).await,
+            Err(_) => false,
+        };
+        if !online && !also_offline {
+            continue;
+        }
+        let node = Arc::clone(node);
+        let slots = Arc::clone(&slots);
+        sending.spawn(async move {
+            let _slot = slots.acquire_owned().await;
+            deliver(&node, &peer, None).await;
+        });
+    }
+    while sending.join_next().await.is_some() {}
 }
 
 /// Runs the local loopback NDJSON TCP bridge for `AscNet.GameServer`.

@@ -78,9 +78,6 @@ internal static class BigWorldP2PHub
         public long LastPublishMs;
         public long LastReconcileMs;
         public string LastAvatarSignature = string.Empty;
-        // Friends and guildmates, read from the database on entry and on each maintenance tick. Peers' movements arrive
-        // on the bridge reader many times a second, which must neither query nor wait for a request of this player.
-        public HashSet<uint> PriorityUids = [];
         public readonly Dictionary<uint, SpawnedRemotePeer> Spawned = new();
     }
 
@@ -262,9 +259,8 @@ internal static class BigWorldP2PHub
                 foreach (HubSessionState hubSession in Sessions.Values)
                 {
                     hubSession.LastReconcileMs = nowMs;
-                    if (priorityBySession.TryGetValue(hubSession.Session, out HashSet<uint>? priority))
-                        hubSession.PriorityUids = priority;
-                    ReconcileSessionLocked(hubSession, updatedPeerUid: null, nowMs, actions);
+                    HashSet<uint> priority = priorityBySession.TryGetValue(hubSession.Session, out var set) ? set : [];
+                    ReconcileSessionLocked(hubSession, priority, updatedPeerUid: null, nowMs, actions);
                 }
             }
 
@@ -323,12 +319,11 @@ internal static class BigWorldP2PHub
                 LastPublishMs = nowMs,
                 LastReconcileMs = nowMs,
                 LastAvatarSignature = avatarSig,
-                PriorityUids = priorityUids,
             };
             Sessions[session] = hubSession;
             EnsureTimerLocked();
             SweepExpiredPeersLocked(levelId, nowMs, actions);
-            ReconcileSessionLocked(hubSession, updatedPeerUid: null, nowMs, actions);
+            ReconcileSessionLocked(hubSession, priorityUids, updatedPeerUid: null, nowMs, actions);
         }
 
         if (shouldJoinTopic)
@@ -467,13 +462,14 @@ internal static class BigWorldP2PHub
 
         if (shouldReconcile)
         {
+            HashSet<uint> priorityUids = SnapshotPriorityUids(session);
             List<Action> actions = [];
             lock (HubLock)
             {
                 if (Sessions.TryGetValue(session, out HubSessionState? hubSession) && hubSession.LevelId == levelId)
                 {
                     SweepExpiredPeersLocked(levelId, nowMs, actions);
-                    ReconcileSessionLocked(hubSession, updatedPeerUid: null, nowMs, actions);
+                    ReconcileSessionLocked(hubSession, priorityUids, updatedPeerUid: null, nowMs, actions);
                 }
             }
             RunActions(actions);
@@ -617,11 +613,21 @@ internal static class BigWorldP2PHub
         SanitizePeerActivityState(state);
         long nowMs = Environment.TickCount64;
         string avatarSig = BuildAvatarSignature(state);
+        List<Session> targetSessions;
+        lock (HubLock)
+        {
+            targetSessions = Sessions.Values.Where(s => s.LevelId == state.LevelId).Select(s => s.Session).ToList();
+            if (targetSessions.Count == 0)
+                return;
+        }
+
+        Dictionary<Session, HashSet<uint>> priorityBySession = new(targetSessions.Count);
+        foreach (Session session in targetSessions)
+            priorityBySession[session] = SnapshotPriorityUids(session);
+
         List<Action> actions = [];
         lock (HubLock)
         {
-            if (!Sessions.Values.Any(s => s.LevelId == state.LevelId))
-                return;
             if (!RemotePeersByLevel.TryGetValue(state.LevelId, out Dictionary<uint, RemotePeerEntry>? peers))
             {
                 peers = new Dictionary<uint, RemotePeerEntry>();
@@ -681,7 +687,8 @@ internal static class BigWorldP2PHub
             {
                 if (hubSession.LevelId != state.LevelId)
                     continue;
-                ReconcileSessionLocked(hubSession, updatedPeerUid: peerUid, nowMs, actions);
+                HashSet<uint> priority = priorityBySession.TryGetValue(hubSession.Session, out var set) ? set : [];
+                ReconcileSessionLocked(hubSession, priority, updatedPeerUid: peerUid, nowMs, actions);
             }
         }
         RunActions(actions);
@@ -778,7 +785,7 @@ internal static class BigWorldP2PHub
         if (!IsPublicHubLevel(levelId))
             return;
 
-        List<Action> actions = [];
+        List<Session> targetSessions;
         lock (HubLock)
         {
             if (!RemotePeersByLevel.TryGetValue(levelId, out Dictionary<uint, RemotePeerEntry>? peers) || !peers.Remove(peerUid))
@@ -787,13 +794,24 @@ internal static class BigWorldP2PHub
                 if (!Sessions.Values.Any(s => s.LevelId == levelId && s.Spawned.ContainsKey(peerUid)))
                     return;
             }
+            targetSessions = Sessions.Values.Where(s => s.LevelId == levelId).Select(s => s.Session).ToList();
+        }
+
+        Dictionary<Session, HashSet<uint>> priorityBySession = new(targetSessions.Count);
+        foreach (Session session in targetSessions)
+            priorityBySession[session] = SnapshotPriorityUids(session);
+
+        List<Action> actions = [];
+        lock (HubLock)
+        {
             foreach (HubSessionState hubSession in Sessions.Values)
             {
                 if (hubSession.LevelId != levelId)
                     continue;
                 if (hubSession.Spawned.Remove(peerUid, out SpawnedRemotePeer? spawned))
                     EnqueueDespawn(hubSession.Session, levelId, spawned, actions);
-                ReconcileSessionLocked(hubSession, updatedPeerUid: null, Environment.TickCount64, actions);
+                HashSet<uint> priority = priorityBySession.TryGetValue(hubSession.Session, out var set) ? set : [];
+                ReconcileSessionLocked(hubSession, priority, updatedPeerUid: null, Environment.TickCount64, actions);
             }
         }
         RunActions(actions);
@@ -854,6 +872,7 @@ internal static class BigWorldP2PHub
 
     private static void ReconcileSessionLocked(
         HubSessionState hubSession,
+        HashSet<uint> priorityUids,
         uint? updatedPeerUid,
         long nowMs,
         List<Action> actions)
@@ -869,7 +888,7 @@ internal static class BigWorldP2PHub
             return;
         }
 
-        HashSet<uint> desired = SelectVisiblePeers(hubSession, peers);
+        HashSet<uint> desired = SelectVisiblePeers(hubSession, peers, priorityUids);
 
         // Despawn peers no longer visible.
         List<uint>? toRemove = null;
@@ -970,14 +989,15 @@ internal static class BigWorldP2PHub
 
     private static HashSet<uint> SelectVisiblePeers(
         HubSessionState hubSession,
-        Dictionary<uint, RemotePeerEntry> peers)
+        Dictionary<uint, RemotePeerEntry> peers,
+        HashSet<uint> priorityUids)
     {
         if (peers.Count <= MaxVisibleRemotePeers)
             return peers.Keys.ToHashSet();
 
         // Friends and guildmates first, then nearest 3D distance; currently spawned peers get a 5m hysteresis bonus.
         return peers.Values
-            .OrderByDescending(p => hubSession.PriorityUids.Contains(p.PeerUid))
+            .OrderByDescending(p => priorityUids.Contains(p.PeerUid))
             .ThenBy(p =>
             {
                 float dx = p.State.X - hubSession.LocalX;
@@ -1256,8 +1276,6 @@ internal static class BigWorldP2PHub
                     if (memberId > 0 && memberId <= uint.MaxValue)
                         set.Add((uint)memberId);
                 }
-                foreach (GuildP2PMember member in guild.P2PMembers)
-                    set.Add(member.Uid);
             }
             lock (Session.GetPlayerOperationLock(session.player.PlayerData.Id))
             {

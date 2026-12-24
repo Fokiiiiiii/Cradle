@@ -33,17 +33,11 @@ use serde::{Deserialize, Serialize};
 const MAX_CACHED_PEERS: usize = 2_048;
 const MAX_JOINED_GUILD_TOPICS: usize = 16;
 const MAX_PENDING_APPLIES: usize = 512;
-/// As long as an answer may wait for this player to come back.
-const PENDING_APPLY_TTL_SECS: i64 = 2 * crate::outbox::OUTBOX_TTL_SECS;
+const PENDING_APPLY_TTL: Duration = Duration::from_secs(86_400);
 const DIRECT_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const PROFILE_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROFILE_PROBE_COOLDOWN: Duration = Duration::from_secs(300);
 const PROFILE_STALE_REFRESH: Duration = Duration::from_secs(600);
-/// A peer that has gone does not say so. One not heard from is asked again after `PROFILE_STALE_REFRESH` and counts as
-/// offline after this.
-const ONLINE_TTL: Duration = Duration::from_secs(900);
-const ONLINE_CHECKS_AT_ONCE: usize = 8;
-const MAX_ONLINE_CHECK_GROUPS: usize = 8;
 const PROFILE_UPDATED_AT_PERSIST_INTERVAL_SECS: i64 = 300;
 const PROFILE_DUPLICATE_BROADCAST_TTL: Duration = Duration::from_secs(300);
 
@@ -451,8 +445,8 @@ struct SharedState {
     leaderboard_persist_lock: tokio::sync::Mutex<()>,
     leaderboard_probe_slots: Arc<Semaphore>,
     probe_slots: Arc<Semaphore>,
-    pending_friend_applies: RwLock<HashMap<EndpointId, i64>>,
-    pending_mentor_applies: RwLock<HashMap<EndpointId, i64>>,
+    pending_friend_applies: RwLock<HashMap<EndpointId, Instant>>,
+    pending_mentor_applies: RwLock<HashMap<EndpointId, Instant>>,
     pending_showcase_replies: RwLock<HashMap<String, tokio::sync::oneshot::Sender<(i32, String)>>>,
     showcase_seq: AtomicU64,
     events: broadcast::Sender<BridgeEvent>,
@@ -538,72 +532,15 @@ impl SharedState {
 
     async fn mark_online(&self, id: EndpointId) -> bool {
         let now = Instant::now();
-        let is_new = {
-            let mut online = self.online_peers.write().await;
-            let is_new = !online.contains_key(&id);
-            if is_new && online.len() >= MAX_CACHED_PEERS {
-                if let Some(oldest) = online.iter().min_by_key(|(_, ts)| **ts).map(|(k, _)| *k) {
-                    online.remove(&oldest);
-                }
+        let mut online = self.online_peers.write().await;
+        let is_new = !online.contains_key(&id);
+        if is_new && online.len() >= MAX_CACHED_PEERS {
+            if let Some(oldest) = online.iter().min_by_key(|(_, ts)| **ts).map(|(k, _)| *k) {
+                online.remove(&oldest);
             }
-            online.insert(id, now);
-            is_new
-        };
-        if is_new {
-            self.announce_presence(id, true).await;
         }
+        online.insert(id, now);
         is_new
-    }
-
-    /// Tells the game server that a peer it already knows came or went.
-    async fn announce_presence(&self, id: EndpointId, online: bool) {
-        let known = self
-            .peer_profiles
-            .read()
-            .await
-            .get(&id)
-            .filter(|c| c.profile.is_meaningful())
-            .map(|c| c.profile.clone());
-        if let Some(profile) = known {
-            let _ = self.events.send(BridgeEvent::PeerProfile {
-                peer_id: id.to_string(),
-                uid: synthetic_uid(&id),
-                online,
-                profile,
-            });
-        }
-    }
-
-    /// Drops the peers not heard from for `ttl` from the online list.
-    async fn expire_online(&self, ttl: Duration) {
-        let now = Instant::now();
-        let mut gone = Vec::new();
-        self.online_peers.write().await.retain(|id, seen| {
-            let keep = now.saturating_duration_since(*seen) < ttl;
-            if !keep {
-                gone.push(*id);
-            }
-            keep
-        });
-        for id in gone {
-            debug!("peer is offline: {id}");
-            self.announce_presence(id, false).await;
-        }
-    }
-
-    /// The online peers not heard from for `quiet`, longest silence first.
-    async fn quiet_peers(&self, quiet: Duration) -> Vec<EndpointId> {
-        let now = Instant::now();
-        let mut found: Vec<(Instant, EndpointId)> = self
-            .online_peers
-            .read()
-            .await
-            .iter()
-            .filter(|(_, seen)| now.saturating_duration_since(**seen) >= quiet)
-            .map(|(id, seen)| (*seen, *id))
-            .collect();
-        found.sort();
-        found.into_iter().map(|(_, id)| id).collect()
     }
 
     async fn try_claim_profile_probe(&self, id: EndpointId) -> bool {
@@ -948,38 +885,23 @@ impl SharedState {
         keys.insert(id, (ek, now));
     }
 
-    async fn record_pending(&self, map: &RwLock<HashMap<EndpointId, i64>>, id: EndpointId) {
-        let now = crate::outbox::unix_now();
+    async fn record_pending(map: &RwLock<HashMap<EndpointId, Instant>>, id: EndpointId) {
+        let now = Instant::now();
         let mut guard = map.write().await;
-        guard.retain(|_, at| now - *at <= PENDING_APPLY_TTL_SECS);
+        guard.retain(|_, ts| now.saturating_duration_since(*ts) <= PENDING_APPLY_TTL);
         if guard.len() >= MAX_PENDING_APPLIES && !guard.contains_key(&id) {
-            if let Some(oldest) = guard.iter().min_by_key(|(_, at)| **at).map(|(k, _)| *k) {
+            if let Some(oldest) = guard.iter().min_by_key(|(_, ts)| **ts).map(|(k, _)| *k) {
                 guard.remove(&oldest);
             }
         }
         guard.insert(id, now);
-        drop(guard);
-        self.save_pending_applies().await;
     }
 
-    async fn consume_pending(&self, map: &RwLock<HashMap<EndpointId, i64>>, id: &EndpointId) -> bool {
-        let now = crate::outbox::unix_now();
-        let asked_at = map.write().await.remove(id);
-        if asked_at.is_some() {
-            self.save_pending_applies().await;
-        }
-        asked_at.is_some_and(|at| now - at <= PENDING_APPLY_TTL_SECS)
-    }
-
-    async fn save_pending_applies(&self) {
-        let Some(dir) = &self.data_dir else {
-            return;
-        };
-        let friend = self.pending_friend_applies.write().await;
-        let mentor = self.pending_mentor_applies.write().await;
-        if let Err(err) = identity::save_pending_applies(dir, &friend, &mentor) {
-            warn!("failed to save pending applies: {err:#}");
-        }
+    async fn consume_pending(map: &RwLock<HashMap<EndpointId, Instant>>, id: &EndpointId) -> bool {
+        let now = Instant::now();
+        let mut guard = map.write().await;
+        guard.retain(|_, ts| now.saturating_duration_since(*ts) <= PENDING_APPLY_TTL);
+        guard.remove(id).is_some()
     }
 }
 
@@ -1134,7 +1056,7 @@ impl DirectProtocol {
                 DirectWireMessage::Ack
             }
             DirectWireMessage::FriendAccept { profile } => {
-                if self.state.consume_pending(&self.state.pending_friend_applies, &remote_id).await {
+                if SharedState::consume_pending(&self.state.pending_friend_applies, &remote_id).await {
                     self.state.insert_profile(remote_id, profile.clone()).await;
                     let mut peers = self.state.saved_peers.write().await;
                     peers.insert(remote_id);
@@ -1181,7 +1103,7 @@ impl DirectProtocol {
                 profile,
                 is_teacher_accepting,
             } => {
-                if self.state.consume_pending(&self.state.pending_mentor_applies, &remote_id).await {
+                if SharedState::consume_pending(&self.state.pending_mentor_applies, &remote_id).await {
                     self.state.insert_profile(remote_id, profile.clone()).await;
                     let mut peers = self.state.saved_peers.write().await;
                     peers.insert(remote_id);
@@ -1416,7 +1338,6 @@ pub struct P2PNode {
     gossip: Gossip,
     router: Router,
     state: Arc<SharedState>,
-    outbox: crate::outbox::Outbox,
     channels: RwLock<HashMap<i32, ActiveChannel>>,
     leaderboard: RwLock<Option<ActiveChannel>>,
     guild_directory: RwLock<Option<ActiveChannel>>,
@@ -1711,9 +1632,6 @@ impl P2PNode {
                 },
             );
         }
-        let (pending_friend_applies, pending_mentor_applies) =
-            data_dir.as_deref().map(identity::load_pending_applies).unwrap_or_default();
-        let outbox = crate::outbox::Outbox::load(data_dir.clone());
         let state = Arc::new(SharedState {
             data_dir,
             crypto,
@@ -1738,8 +1656,8 @@ impl P2PNode {
             leaderboard_persist_lock: tokio::sync::Mutex::new(()),
             leaderboard_probe_slots: Arc::new(Semaphore::new(MAX_LEADERBOARD_PROBES_ON_JOIN)),
             probe_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_PROFILE_PROBES)),
-            pending_friend_applies: RwLock::new(pending_friend_applies),
-            pending_mentor_applies: RwLock::new(pending_mentor_applies),
+            pending_friend_applies: RwLock::new(HashMap::new()),
+            pending_mentor_applies: RwLock::new(HashMap::new()),
             pending_showcase_replies: RwLock::new(HashMap::new()),
             showcase_seq: AtomicU64::new(0),
             events,
@@ -1761,7 +1679,6 @@ impl P2PNode {
             gossip,
             router,
             state,
-            outbox,
             channels: RwLock::new(HashMap::new()),
             leaderboard: RwLock::new(None),
             guild_directory: RwLock::new(None),
@@ -2195,30 +2112,6 @@ impl P2PNode {
         }
     }
 
-    /// Asks the peers that went quiet whether they are still there, then drops those that have not been heard from.
-    pub async fn check_online_peers(&self) {
-        let quiet = self.state.quiet_peers(PROFILE_STALE_REFRESH).await;
-        for group in quiet.chunks(ONLINE_CHECKS_AT_ONCE).take(MAX_ONLINE_CHECK_GROUPS) {
-            let mut checks = tokio::task::JoinSet::new();
-            for &peer in group {
-                if !self.state.try_claim_profile_probe(peer).await {
-                    continue;
-                }
-                let endpoint = self.endpoint.clone();
-                let state = Arc::clone(&self.state);
-                checks.spawn(async move {
-                    let _ = tokio::time::timeout(
-                        PROFILE_PROBE_TIMEOUT,
-                        fetch_profile_with(&endpoint, &state, peer.into()),
-                    )
-                    .await;
-                });
-            }
-            while checks.join_next().await.is_some() {}
-        }
-        self.state.expire_online(ONLINE_TTL).await;
-    }
-
     pub async fn remove_peer(&self, peer_id: EndpointId) -> Result<()> {
         let mut peers = self.state.saved_peers.write().await;
         peers.remove(&peer_id);
@@ -2405,14 +2298,6 @@ impl P2PNode {
         Ok(())
     }
 
-    pub fn outbox(&self) -> &crate::outbox::Outbox {
-        &self.outbox
-    }
-
-    pub async fn is_online(&self, peer: &EndpointId) -> bool {
-        self.state.online_peers.read().await.contains_key(peer)
-    }
-
     pub async fn send_dm(
         &self,
         target: impl Into<EndpointAddr>,
@@ -2433,7 +2318,7 @@ impl P2PNode {
         let profile = self.state.local_profile.read().await.clone();
         match self.direct_rpc(addr, &DirectWireMessage::FriendApply { profile }).await? {
             DirectWireMessage::Ack => {
-                self.state.record_pending(&self.state.pending_friend_applies, peer_id).await;
+                SharedState::record_pending(&self.state.pending_friend_applies, peer_id).await;
                 Ok(())
             }
             other => Err(anyhow!("unexpected friend_apply reply: {other:?}")),
@@ -2614,7 +2499,7 @@ impl P2PNode {
             .await?
         {
             DirectWireMessage::Ack => {
-                self.state.record_pending(&self.state.pending_mentor_applies, peer_id).await;
+                SharedState::record_pending(&self.state.pending_mentor_applies, peer_id).await;
                 Ok(())
             }
             other => Err(anyhow!("unexpected mentor_apply reply: {other:?}")),
@@ -3114,8 +2999,11 @@ impl P2PNode {
         }
     }
 
-    /// Tells the other members over the guild's topic. The host also gets [`Self::send_guild_leave`].
-    pub async fn announce_guild_leave(&self, guild_key: String) {
+    pub async fn send_guild_leave(
+        &self,
+        target: impl Into<EndpointAddr>,
+        guild_key: String,
+    ) -> Result<()> {
         if self.guild_topics.read().await.contains_key(&guild_key) {
             let _ = self
                 .publish_guild_wire(
@@ -3126,13 +3014,6 @@ impl P2PNode {
                 )
                 .await;
         }
-    }
-
-    pub async fn send_guild_leave(
-        &self,
-        target: impl Into<EndpointAddr>,
-        guild_key: String,
-    ) -> Result<()> {
         match self
             .direct_rpc(target, &DirectWireMessage::GuildMemberLeave { guild_key })
             .await?
@@ -4327,37 +4208,6 @@ mod tests {
             level: 100,
             ..Default::default()
         };
-
-        // 0. The game server hears when a known peer comes and goes. A stranger without a profile is not reported.
-        {
-            let mut events = state.events.subscribe();
-            state.peer_profiles.write().await.insert(
-                meaningful_id,
-                CachedPeerProfile {
-                    profile: profile.clone(),
-                    updated_at: now_unix,
-                    persisted_at: now_unix,
-                    probed_at: None,
-                },
-            );
-            assert!(state.mark_online(meaningful_id).await);
-            assert!(state.mark_online(empty_id).await);
-            assert!(!state.mark_online(meaningful_id).await);
-            state.expire_online(Duration::from_secs(60)).await;
-            assert!(state.online_peers.read().await.contains_key(&meaningful_id));
-            assert_eq!(state.quiet_peers(Duration::ZERO).await, vec![empty_id, meaningful_id]);
-            state.expire_online(Duration::ZERO).await;
-            assert!(state.online_peers.read().await.is_empty());
-            let mut seen = Vec::new();
-            while let Ok(event) = events.try_recv() {
-                if let BridgeEvent::PeerProfile { peer_id, online, .. } = event {
-                    assert_eq!(peer_id, meaningful_id.to_string());
-                    seen.push(online);
-                }
-            }
-            assert_eq!(seen, [true, false]);
-            state.peer_profiles.write().await.clear();
-        }
 
         // 1. Eviction must prefer newer empty placeholder over older meaningful peer.
         {

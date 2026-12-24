@@ -194,8 +194,10 @@ class ModLockTests(unittest.TestCase):
         self.assertIn('exec 5>"$cache/infinite-loop-update-serial.lock"', update)
         # The uninstall steps that delete what a MOD change uses take its lock too.
         activity = (ANDROID / "launcher/app/src/main/java/jp/cradle/link/MainActivity.java").read_text(encoding="utf-8")
-        for method in ("private void deleteServerData()", "private void deleteSharedFiles()"):
-            body = activity[activity.index(method):]
+        uninstall = (ANDROID / "launcher/app/src/main/java/jp/cradle/link/UninstallState.java").read_text(encoding="utf-8")
+        self.assertIn("UninstallState.sharedFilesScript(UninstallState.SHARED_FOLDER)", activity)
+        for source, method in ((activity, "private void deleteServerData()"), (uninstall, "static String sharedFilesScript(")):
+            body = source[source.index(method):]
             body = body[:body.index("\n    }\n")]
             self.assertIn('exec 6>>\\"$HOME/.cache/infinite-loop-mod.lock\\"', body, method)
             self.assertIn("flock -n 6 || { echo 'Another MOD operation is active.' >&2; exit 1; }; : > ", body, method)

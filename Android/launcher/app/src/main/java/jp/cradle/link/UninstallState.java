@@ -49,4 +49,23 @@ final class UninstallState {
         // runtime whose check failed, whose files are still on the phone.
         return deleteStepFinished && !runtimeInstalled;
     }
+
+    /** Where the runtime keeps its logs and MOD working files on shared storage. */
+    static final String SHARED_FOLDER = "/sdcard/Download/InfiniteLoop";
+
+    /**
+     * The "Delete logs and temporary files" step, run by Termux's bash on {@code folder}. The database tool's file picker
+     * opens where the launcher last picked a folder, which is often this one: the database and player copies saved there
+     * (.ildb, .ilplayer) are the player's and stay, with the folders that hold them. Everything else goes.
+     */
+    static String sharedFilesScript(String folder) {
+        // The lock a MOD change holds while it runs (setup.sh mod_operation_lock), also one started before the launcher restarted.
+        // Emptied once held: this step does not record itself, so no MOD command takes it for an ended run's.
+        return "if command -v flock >/dev/null; then mkdir -p -- \"$HOME/.cache\" "
+            + "&& exec 6>>\"$HOME/.cache/infinite-loop-mod.lock\" || exit $?; "
+            + "flock -n 6 || { echo 'Another MOD operation is active.' >&2; exit 1; }; : > \"$HOME/.cache/infinite-loop-mod.lock\"; fi; "
+            + "d='" + folder + "'; [ -d \"$d\" ] || exit 0; "
+            + "find \"$d\" -mindepth 1 ! -type d ! -iname '*.ildb' ! -iname '*.ilplayer' -delete || exit $?; "
+            + "find \"$d\" -depth -type d -empty -delete";
+    }
 }

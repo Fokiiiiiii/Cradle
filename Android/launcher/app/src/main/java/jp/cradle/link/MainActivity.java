@@ -7476,12 +7476,7 @@ public final class MainActivity extends Activity {
         // MOD staging lives in this folder: never delete it under a MOD operation.
         if (unBusy != 0 || modBusy) return;
         errorText = null;
-        // The lock a MOD change holds while it runs (setup.sh mod_operation_lock), also one started before the launcher restarted.
-        // Emptied once held: this step does not record itself, so no MOD command takes it for an ended run's.
-        String script = "if command -v flock >/dev/null; then mkdir -p -- \"$HOME/.cache\" "
-            + "&& exec 6>>\"$HOME/.cache/infinite-loop-mod.lock\" || exit $?; "
-            + "flock -n 6 || { echo 'Another MOD operation is active.' >&2; exit 1; }; : > \"$HOME/.cache/infinite-loop-mod.lock\"; fi; "
-            + "rm -rf /sdcard/Download/InfiniteLoop";
+        String script = UninstallState.sharedFilesScript(UninstallState.SHARED_FOLDER);
         if (termuxScript(script, 4)) {
             unBusy = 4;
             getSharedPreferences(BUSY_DEADLINES, MODE_PRIVATE).edit().putInt(BUSY_UNINSTALL + ".step", 4).apply();

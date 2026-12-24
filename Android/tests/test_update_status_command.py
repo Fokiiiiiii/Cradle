@@ -76,7 +76,29 @@ class UpdateStatusCommandTests(unittest.TestCase):
         self.assertEqual("1", self.run_status())
 
     def test_nothing_is_printed_before_the_update_has_written_its_journal(self):
+        # The update's lock is held: something of it still runs.
         self.assertEqual("", self.run_status())
+
+    def test_an_update_that_never_started_is_reported_missing(self):
+        # No journal, no process of this update and no lock held: Termux was closed in its first second, or never ran it.
+        self.assertEqual("missing", self.run_status(hold_lock=False))
+        # Another update's process does not count for this one.
+        other = subprocess.Popen(["bash", "-c", "sleep 30; :", "update-runtime", "o/r", "android-v1.0.0", "other-op"])
+        try:
+            self.assertEqual("missing", self.run_status(hold_lock=False))
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_an_update_still_before_its_journal_is_not_missing(self):
+        # The update installs a missing tool before it writes its journal: its process is there, so it is waited for.
+        update = subprocess.Popen(["bash", "-c", "sleep 30; :", "update-runtime", "o/r", "android-v1.0.0", "op"])
+        try:
+            self.assertEqual("", self.run_status(hold_lock=False))
+        finally:
+            update.kill()
+            update.wait()
+        self.assertEqual("missing", self.run_status(hold_lock=False))
 
 
 if __name__ == "__main__":

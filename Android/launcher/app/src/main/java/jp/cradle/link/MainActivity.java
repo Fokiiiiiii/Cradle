@@ -373,6 +373,8 @@ public final class MainActivity extends Activity {
      */
     private String updateExitDetail;
     private long updateExitSeenAt;
+    /** Status answers in a row that found neither the update's journal nor its process (UpdateStatus.neverStarted). */
+    private int updateMissingAnswers;
     /** When the update's progress was last read from the log folder (elapsedRealtime); the poll itself ticks every second. */
     private long updateFolderReadAt;
     /** A read of the update's progress from the log folder is running on the executor (set on the UI thread). */
@@ -517,8 +519,9 @@ public final class MainActivity extends Activity {
             // In the background nothing here can be shown and Termux's answers wait for the screen anyway: onStart starts
             // this again, and its first run checks the deadline and asks for the status at once.
             if (!visible) return;
-            long expires = runtimeUpdate.expires();
-            if (expires <= System.currentTimeMillis()) {
+            // On the monotonic clock: a time correction on the phone must not end (or stretch) the wait.
+            if (ServerUpdateFlow.updateTimedOut(runtimeUpdate.deadline(), SystemClock.elapsedRealtime(), runtimeUpdate.expires(),
+                    System.currentTimeMillis(), RuntimeUpdate.TIMEOUT_MS)) {
                 LauncherLog.event("timer", "Runtime update deadline passed after "
                     + seconds(SystemClock.elapsedRealtime() - updateStartedAt) + " (step: " + clip(updateDetail, 120)
                     + ", install phase " + installPhase + ")");
@@ -744,7 +747,8 @@ public final class MainActivity extends Activity {
         if (expires > 0) {
             updatePhase = Phase.INSTALLING;
             if (runtimeFlow == null) runtimeFlow = LogFlow.start("runtime-update", "resumed: an update was already running when this screen started");
-            updateStartedAt = SystemClock.elapsedRealtime() - Math.max(0, RuntimeUpdate.TIMEOUT_MS - (expires - System.currentTimeMillis()));
+            updateStartedAt = ServerUpdateFlow.updateStartedAt(runtimeUpdate.deadline(), SystemClock.elapsedRealtime(), expires,
+                System.currentTimeMillis(), RuntimeUpdate.TIMEOUT_MS);
             updateDetail = getString(R.string.updating_runtime_to);
             updateStepLabel = null;
             ui.postDelayed(updateProgressPoll, 500);
@@ -2825,7 +2829,9 @@ public final class MainActivity extends Activity {
                     }
                     runClientCdn(region, null);
                 });
-            } catch (java.io.IOException error) {
+            } catch (java.io.IOException | RuntimeException error) {
+                // A RuntimeException (HttpURLConnection can throw one; ClientCdn.read passes it on) would otherwise end the
+                // launcher with this check's flag still set.
                 logThrowable("client", "Client update metadata for " + region.name + " could not be fetched", error);
                 postIfActive(() -> {
                     clientCdnWorking = null;
@@ -6713,6 +6719,7 @@ public final class MainActivity extends Activity {
         updateStartedAt = SystemClock.elapsedRealtime();
         logFolderReadable = false;
         updateStatusProbeAt = 0;
+        updateMissingAnswers = 0;
         updateFolderReadAt = 0;
         ui.removeCallbacks(updateProgressPoll);
         ui.postDelayed(updateProgressPoll, 2000);
@@ -7676,7 +7683,17 @@ public final class MainActivity extends Activity {
             }
             Bundle result = intent.getBundleExtra("result");
             UpdateStatus status = UpdateStatus.parse(result == null ? "" : result.getString("stdout", ""));
-            if (status.awaitsTermuxResult()) {
+            updateMissingAnswers = status.journalMissing ? updateMissingAnswers + 1 : 0;
+            if (status.journalMissing) {
+                // Termux was closed in the update's first second, or never ran it: no journal, no process, no lock. Such an
+                // update never answers, so the wait ends now with "Try again" instead of after the whole timeout.
+                long since = SystemClock.elapsedRealtime() - updateStartedAt;
+                if (UpdateStatus.neverStarted(updateMissingAnswers, since)) {
+                    LauncherLog.event("update", "No journal and no process of the update " + seconds(since) + " after it was sent ("
+                        + updateMissingAnswers + " answers in a row): it never started in Termux");
+                    finishRuntimeUpdate(false, UpdateStatus.NEVER_STARTED);
+                }
+            } else if (status.awaitsTermuxResult()) {
                 // The script writes "finished" before its cleanup ends, so Termux's result, with the whole output, usually
                 // follows within seconds: wait for it, and fall back to the journal's own reason only if it never comes.
                 if (updateExitDetail == null) {

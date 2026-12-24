@@ -92,6 +92,14 @@ android {
         resValues = true
     }
 
+    packaging {
+        // The app has no lib/ folder: this only stops the packager storing every "*.so" uncompressed, which also hit the
+        // local-router libraries under assets/ (read as streams, never mapped): 1.4 MB stored, about 0.5 MB compressed.
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     signingConfigs {
         create("release") {
             val path = System.getenv("ASCNET_KEYSTORE")

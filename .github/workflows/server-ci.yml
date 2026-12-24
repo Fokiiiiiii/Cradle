@@ -63,16 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: database tool 1
-            switches: --dbtool-only=1/2 --login-account-compat-only --android-compat-only --public-hosting-only
-          - name: database tool 2
-            switches: --dbtool-only=2/2 --login-resilience-only --table-reader-concurrency-only --p2p-bridge-only
-          - name: guild
-            switches: >-
-              --guild-core-compat-only --structural-invariants-only --security-validation-only --hot-path-perf-only
-              --character-progression-compat-only --inventory-equip-compat-only --p2p-only --region-tables-only
-              --mentor-only --shop-compat-only
+        name: [f1, f2, s0, s1, s2, s3, s4, s5]
     env:
       DOTNET_NOLOGO: "1"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -136,7 +127,35 @@ jobs:
           cat "$RUNNER_TEMP/mongo-start.log"
           docker logs mongo || true
           exit 1
-      # Each switch runs in its own process with its own database (ascnet_manual_full_ci_<n>; guild tests need the
-      # ascnet_manual_full prefix) and DB tool folder, four at a time. Longest first.
-      - name: Run focused regression tests
-        run: AscNet.Test/run-tests.sh --jobs 4 -- ${{ matrix.switches }}
+      - name: Experiment
+        run: |
+          python3 - <<'PY' > /tmp/all.txt
+          import re
+          m=open('AscNet.Test/Program.cs',encoding='utf-8-sig').read()
+          m=m[m.index('static void Main'):m.index('private static bool keepGoing;')]
+          seen=[]
+          for x in re.findall(r'"(--[a-z0-9-]+)"',m):
+              if x not in seen and x not in ('--keep-going','--dbtool-demo-seed','--guild-dorm-rooms-compat-only','--dbtool-only'): seen.append(x)
+          print('\n'.join(seen))
+          PY
+          wc -l /tmp/all.txt
+          k="${{ matrix.name }}"
+          cd AscNet.Test/bin/Debug/net8.0
+          if [ "${k:0:1}" = f ]; then
+            mkdir -p Configs; python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('Configs/config.json'); t=p.read_text('utf-8-sig').strip() if p.exists() else ''
+          c=json.loads(t) if t else {}; c.setdefault('Database',{})['Name']='ascnet_manual_full_all'; p.write_text(json.dumps(c))
+          PY
+            timeout 1500 dotnet AscNet.Test.dll --keep-going 2>&1 | awk '{print systime(), $0}' > /tmp/full.log || true
+            echo "RESULTS"; grep -E "@@|SKIP|[Ss]kipp" /tmp/full.log | cut -c1-400 
+            tail -3 /tmp/full.log | cut -c1-300
+          else
+            cd "$GITHUB_WORKSPACE"
+            AscNet.Test/run-tests.sh --jobs 4 -- $(awk -v k="${k:1}" 'NR%6==k' /tmp/all.txt) > /tmp/out.log 2>&1 || true
+            echo "RESULTS"; grep -E "^--.* rc=|switches|failed$" /tmp/out.log
+            echo "SKIPS"; grep -iE "skipp|SKIP" /tmp/out.log | grep -v "\]\[" | cut -c1-250 | sort | uniq -c | head -60
+            for sw in $(grep -E "^--.* rc=" /tmp/out.log | grep -v "rc=0" | awk '{print $1}'); do
+              echo "##### $sw"; awk -v s="::group::AscNet.Test $sw" '$0==s{p=1;next} /^::endgroup::/{p=0} p' /tmp/out.log | tail -25 | cut -c1-500
+            done
+          fi

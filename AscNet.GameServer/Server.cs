@@ -253,18 +253,8 @@ namespace AscNet.GameServer
         {
             isStopping = true;
             isListening = false;
-            // The sessions below still have to be saved when one of the side services fails to stop.
-            foreach (Action stopService in new Action[] { P2P.P2PBridge.Stop, GuildDormRoomService.Stop })
-            {
-                try
-                {
-                    stopService();
-                }
-                catch (Exception ex)
-                {
-                    log.Warn($"Failed to stop {stopService.Method.DeclaringType?.Name}: {ex.GetType().Name}");
-                }
-            }
+            P2P.P2PBridge.Stop();
+            GuildDormRoomService.Stop();
             try
             {
                 listener.Stop();

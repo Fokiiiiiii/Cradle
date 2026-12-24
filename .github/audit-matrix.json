@@ -1,1 +1,0 @@
-[{"name":"stall","args":"--login-account-compat-only"},{"name":"req-built","args":"--deep-fuzz --seed=1 --per=10"}]

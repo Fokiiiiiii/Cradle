@@ -317,41 +317,6 @@ namespace AscNet.GameServer.Handlers
             return result;
         }
 
-        /// <summary>Newest single-use receipts kept per document; far more than one pending journal can still reference.</summary>
-        private const int SpentClaimsKept = 1000;
-        private const int SpentClaimsTrimAt = SpentClaimsKept + 200;
-
-        // Receipts of one operation (a random or per-run key): only the journal that created the key can present it again.
-        private static bool IsSingleUseClaim(string claim) =>
-            claim.StartsWith("paid-draw:", StringComparison.Ordinal)
-            || claim.StartsWith("item-use:", StringComparison.Ordinal)
-            || claim.StartsWith("partner-decompose:", StringComparison.Ordinal)
-            || claim.StartsWith("bianca:", StringComparison.Ordinal)
-            || claim.StartsWith("theatre:", StringComparison.Ordinal)
-            || claim.StartsWith("theatre3:", StringComparison.Ordinal)
-            || claim.StartsWith("theatre4:", StringComparison.Ordinal)
-            || claim.StartsWith("theatre5:", StringComparison.Ordinal)
-            || claim.StartsWith("theatre6:", StringComparison.Ordinal);
-
-        /// <summary>Drops the oldest single-use receipts so a save does not grow with every draw, item use and roguelike reward.</summary>
-        internal static IReadOnlyList<string> TrimSpentClaims(List<string> claims)
-        {
-            if (claims.Count < SpentClaimsTrimAt)
-                return [];
-            int excess = claims.Count(IsSingleUseClaim) - SpentClaimsKept;
-            if (excess < SpentClaimsTrimAt - SpentClaimsKept)
-                return [];
-            List<string> spent = new(excess);
-            claims.RemoveAll(claim =>
-            {
-                if (spent.Count >= excess || !IsSingleUseClaim(claim))
-                    return false;
-                spent.Add(claim);
-                return true;
-            });
-            return spent;
-        }
-
         public static RewardApplicationResult ApplyRewardsOnceAndPersist(
             IReadOnlyList<RewardGrant> grants,
             Session session)
@@ -769,14 +734,11 @@ namespace AscNet.GameServer.Handlers
 
                 if (inventoryDirty)
                 {
-                    foreach (string spent in TrimSpentClaims(stagedInventory.AppliedRewardClaims))
-                        stagedInventory.RewardClaimTimes.Remove(spent);
                     stagedInventory.SaveChecked();
                     inventoryPersisted = true;
                 }
                 if (characterDirty)
                 {
-                    TrimSpentClaims(stagedCharacter.AppliedRewardClaims);
                     stagedCharacter.SaveChecked();
                     characterPersisted = true;
                 }

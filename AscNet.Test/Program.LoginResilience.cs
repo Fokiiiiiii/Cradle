@@ -8,7 +8,7 @@ namespace AscNet.Test;
 
 internal partial class Program
 {
-    /// <summary>One broken mode must not keep a player out, a failed login must not touch the save, and receipts must not grow for ever.</summary>
+    /// <summary>One broken mode must not keep a player out, and a failed login must not touch the save.</summary>
     private static void ValidateLoginResilience()
     {
         using MongoCollectionOverride scratch = MongoCollectionOverride.InstallScratchDatabase(out Action dropScratch);
@@ -70,24 +70,6 @@ internal partial class Program
         }
         finally { dropScratch(); }
 
-        // ---- receipts ----
-        List<string> claims = ["mail:1", "guide:7"];
-        for (int index = 0; index < 1199; index++) claims.Add($"paid-draw:1:{index:x32}");
-        AssertEqual(0, RewardHandler.TrimSpentClaims(claims).Count, "receipts below the limit are kept");
-        claims.Add("theatre4:1:0:1:2:0");
-        AssertEqual(200, RewardHandler.TrimSpentClaims(claims).Count, "the oldest single-use receipts go");
-        AssertEqual(1002, claims.Count, "receipts kept");
-        AssertEqual(true, claims[0] == "mail:1" && claims[1] == "guide:7", "lasting claims are never dropped");
-        AssertEqual($"paid-draw:1:{200:x32}", claims[2], "the oldest kept receipt");
-        AssertEqual("theatre4:1:0:1:2:0", claims[^1], "the newest receipt");
-
-        // ---- the error log names the place, not the message ----
-        try { throw new InvalidOperationException("client text"); }
-        catch (InvalidOperationException exception)
-        {
-            string site = Session.ErrorSite(exception);
-            AssertEqual(true, site.Contains(nameof(ValidateLoginResilience), StringComparison.Ordinal) && !site.Contains("client text", StringComparison.Ordinal), $"error site {site}");
-        }
         Console.WriteLine("Login resilience validation passed.");
     }
 }

@@ -72,6 +72,34 @@ namespace AscNet.Test
             AssertEqual(1L, docs.Find(new BsonDocument("_id", 599)).First()["Count"].ToInt64(), "a complete action is still undone");
             AssertEqual(1L, docs.Find(new BsonDocument("_id", 598)).First()["Count"].ToInt64(), "a complete action is undone whole");
 
+            // An undo puts all of an action's documents back or none: when one of them can no longer go back (another
+            // account took the user name it had), the others stay as they are too.
+            IMongoCollection<BsonDocument> accounts = db.GetCollection<BsonDocument>("accounts");
+            accounts.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(new BsonDocument("username", 1), new CreateIndexOptions { Unique = true }));
+            accounts.InsertMany([new BsonDocument { { "_id", 1 }, { "username", "left" } }, new BsonDocument { { "_id", 2 }, { "username", "stays" }, { "n", 1 } }]);
+            using (DocumentEditor.BeginGroup())
+            {
+                DocumentEditor.Delete(db, "accounts", 1);
+                DocumentEditor.Save(db, "accounts", 2, new BsonDocument { { "_id", 2 }, { "username", "stays" }, { "n", 2 } });
+            }
+            ObjectId conflicted = NewestEntry();
+            accounts.InsertOne(new BsonDocument { { "_id", 3 }, { "username", "left" } });
+            string? undoCode = null;
+            try
+            {
+                DocumentEditor.Undo(db, conflicted);
+            }
+            catch (EditRejected ex)
+            {
+                undoCode = ex.Code;
+            }
+            AssertEqual("changed-since", undoCode, "an undo that cannot put every document back is refused");
+            AssertEqual(2, accounts.Find(new BsonDocument("_id", 2)).First()["n"].ToInt32(), "no document of the action was put back");
+            AssertEqual(false, accounts.Find(new BsonDocument("_id", 1)).Any(), "the removed account stays removed");
+            accounts.DeleteOne(new BsonDocument("_id", 3));
+            DocumentEditor.Undo(db, conflicted);
+            AssertEqual(1, accounts.Find(new BsonDocument("_id", 2)).First()["n"].ToInt32(), "once nothing conflicts, the undo goes through whole");
+
             // Restoring the oldest automatic backup takes another backup first; making room must not delete the one being
             // restored.
             string directory = Path.Combine(scratch, "recovery-backups");

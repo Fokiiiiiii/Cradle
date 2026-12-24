@@ -1321,6 +1321,16 @@ reclaim_orphans() {
     done
 }
 
+# Each start makes $base/.run.XXXXXXXX for the game server's command pipe, and cleanup_services removes it. A supervisor that
+# was killed runs no cleanup, and its folder stayed: run.lock is held now, so every such folder is one of those.
+remove_stale_fifos() {
+    local stale
+    for stale in "$base"/.run.????????; do
+        [[ -d $stale && ! -L $stale ]] || continue
+        rm -rf -- "$stale" 2>/dev/null || true
+    done
+}
+
 # MongoDB stops when the storage fills up under it, and the game then loses its server mid-session: starting needs some room,
 # and a phone that has none is told so (with the figures) before anything starts.
 need_free_space() {
@@ -1335,6 +1345,7 @@ guest_start() {
     runtime_control
     [[ ! -e $control/stop ]] || { trace stop "a stop was requested before the server started: nothing is started"; return 0; }
     reclaim_orphans
+    remove_stale_fifos
     need_free_space
     find_busy_port 27017 8080 2335 18084
     if [[ -n $busy_port ]]; then port_owner "$busy_port"; die "Port $busy_port is already in use."; fi

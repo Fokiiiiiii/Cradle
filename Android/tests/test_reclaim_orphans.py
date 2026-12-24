@@ -72,5 +72,39 @@ class ReclaimOrphansTests(unittest.TestCase):
                 ascnet.wait()
 
 
+
+class StaleCommandPipeTests(unittest.TestCase):
+    def test_a_start_removes_the_command_pipes_of_killed_supervisors(self):
+        # A supervisor killed by Android runs no EXIT trap, so the folder of its command pipe ($base/.run.XXXXXXXX) stayed,
+        # one more after every such kill.
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        start = setup[setup.index("guest_start() {"):setup.index("guest_relay_only() (")]
+        self.assertIn("remove_stale_fifos\n", start)
+        self.assertLess(start.index("runtime_control\n"), start.index("remove_stale_fifos\n"))
+        self.assertLess(start.index("remove_stale_fifos\n"), start.index('fifo=$(mktemp -d "$base/.run.XXXXXXXX")'))
+        function = re.search(r"^remove_stale_fifos\(\) \{\n.*?^\}\n", setup, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as base:
+            root = Path(base)
+            for name in (".run.Ab3dE6gH", ".run.zz9yy8xx"):
+                (root / name).mkdir()
+                os.mkfifo(root / name / "commands", 0o600)
+            kept = [root / "run.lock", root / "db" / "WiredTiger", root / ".running"]
+            for path in kept:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("x")
+            (root / "elsewhere").mkdir()
+            (root / ".run.LinkLink").symlink_to(root / "elsewhere")
+            result = subprocess.run(["bash", "-c", "set -Eeuo pipefail\n" + function + "remove_stale_fifos"],
+                                    env=dict(os.environ, base=base), capture_output=True, text=True, timeout=10)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], sorted(path.name for path in root.glob(".run.????????") if not path.is_symlink()))
+            for path in kept:
+                self.assertTrue(path.is_file(), path)
+            self.assertTrue((root / "elsewhere").is_dir())
+            result = subprocess.run(["bash", "-c", "set -Eeuo pipefail\n" + function + "remove_stale_fifos"],
+                                    env=dict(os.environ, base=base), capture_output=True, text=True, timeout=10)
+            self.assertEqual(0, result.returncode, "nothing left to remove: " + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

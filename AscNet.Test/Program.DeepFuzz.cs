@@ -182,9 +182,11 @@ internal partial class Program
             return session;
         }
 
-        public Session Load(long uid) => Open(
-            Player.collection.Find(x => x.PlayerData.Id == uid).Single(),
-            Character.FromUid(uid), Stage.FromUid(uid), Inventory.FromUid(uid));
+        public Session Load(long uid)
+        {
+            Player player = Player.collection.Find(x => x.PlayerData.Id == uid).Single();
+            return Open(player, Character.FromUid(uid, player.GatherRewards), Stage.FromUid(uid), Inventory.FromUid(uid));
+        }
 
         public static void Login(Session session)
         {

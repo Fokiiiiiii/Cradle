@@ -236,6 +236,7 @@ namespace AscNet.Common.Database.Transfer
             // Walk the group backwards over a picture of each document, so a document changed twice in one action is
             // checked against its last state and put back to its first.
             Dictionary<(string Collection, BsonValue Id), BsonDocument?> state = new();
+            Dictionary<(string Collection, BsonValue Id), BsonDocument?> original = new();
             BsonDocument? Current(string collection, BsonValue id)
             {
                 if (!state.TryGetValue((collection, id), out BsonDocument? doc))
@@ -243,6 +244,7 @@ namespace AscNet.Common.Database.Transfer
                     CheckCollection(collection);
                     doc = db.GetCollection<BsonDocument>(collection).Find(new BsonDocument("_id", id)).FirstOrDefault();
                     state[(collection, id)] = doc;
+                    original[(collection, id)] = doc;
                 }
                 return doc;
             }
@@ -260,13 +262,32 @@ namespace AscNet.Common.Database.Transfer
                 state[(collection, id)] = before;
                 steps.Add((collection, id, current, before, e.GetValue("note", BsonNull.Value) is { IsString: true } note ? note.AsString : null));
             }
-            foreach (((string collection, BsonValue id), BsonDocument? final) in state)
+            // Removals first, so a document put back never collides with one the same action added in its place (a unique
+            // index); and all or nothing: when one write fails, the ones already made are reverted.
+            List<((string Collection, BsonValue Id) Key, BsonDocument? Final)> writes = state.Where(pair => pair.Value is null)
+                .Concat(state.Where(pair => pair.Value is not null)).Select(pair => (pair.Key, pair.Value)).ToList();
+            List<(string Collection, BsonValue Id)> applied = new();
+            void Put(string collection, BsonValue id, BsonDocument? doc)
             {
                 IMongoCollection<BsonDocument> target = db.GetCollection<BsonDocument>(collection);
-                if (final is null)
+                if (doc is null)
                     target.DeleteOne(new BsonDocument("_id", id));
                 else
-                    target.ReplaceOne(new BsonDocument("_id", id), final, new ReplaceOptions { IsUpsert = true });
+                    target.ReplaceOne(new BsonDocument("_id", id), doc, new ReplaceOptions { IsUpsert = true });
+            }
+            try
+            {
+                foreach (((string collection, BsonValue id), BsonDocument? final) in writes)
+                {
+                    applied.Add((collection, id));
+                    Put(collection, id, final);
+                }
+            }
+            catch (MongoException ex)
+            {
+                for (int i = applied.Count - 1; i >= 0; i--)
+                    Put(applied[i].Collection, applied[i].Id, original[applied[i]]);
+                throw new EditRejected("changed-since", "The change could not be undone; other data now conflicts with it: " + ex.Message);
             }
             history.UpdateMany(new BsonDocument("_id", new BsonDocument("$in", new BsonArray(entries.Select(e => e["_id"])))),
                 new BsonDocument("$set", new BsonDocument("undone", true)));

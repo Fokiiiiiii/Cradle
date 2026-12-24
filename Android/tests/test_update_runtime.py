@@ -280,6 +280,36 @@ class UpdateRuntimeScriptTests(unittest.TestCase):
         self.assertEqual(("finished", str(result.returncode)), (phase, status))
         self.assertEqual("Another runtime operation is active.", reason)
 
+    def test_an_update_waits_for_the_server_that_is_still_stopping(self):
+        # The launcher starts the update once the server's ports have closed; the stopping server holds the runtime lock until
+        # its last service ended. A 10-second wait ended the update with "Another runtime operation is active." when MongoDB
+        # took longer than that.
+        stop = self.home / ".local/share/infinite-loop/control/stop"
+        stop.parent.mkdir(parents=True)
+        stop.touch()
+        calls = self.root / "lock-calls"
+        flock = self.bin / "flock"
+        # Busy for the runtime lock (fd 8) for 15 tries (seconds), and the stop request is gone 2 tries before it is free.
+        flock.write_text('''#!/usr/bin/env bash
+[[ ${!#} == 8 ]] || exit 0
+n=$(( $(cat "$LOCK_CALLS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$LOCK_CALLS"
+(( n < 13 )) || rm -f "$STOP_FILE"
+(( n >= 15 ))
+''', encoding="utf-8")
+        self.publish()
+        result = self.run_script(LOCK_CALLS=str(calls), STOP_FILE=str(stop))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual("15", calls.read_text(encoding="utf-8").strip())
+        stop.touch()
+        calls.unlink()
+        self.marker.unlink()
+        flock.write_text('#!/usr/bin/env bash\n[[ ${!#} != 8 ]]\n', encoding="utf-8")
+        result = self.run_script()
+        self.assertNotEqual(0, result.returncode, "a stop request that never ends does not hold the update forever")
+        self.assertIn("Another runtime operation is active", result.stderr)
+        self.assertFalse(self.marker.exists())
+
     def test_abandoned_work_is_removed_only_after_lock_acquisition(self):
         cache = self.home / ".cache"
         cache.mkdir()

@@ -1847,6 +1847,23 @@ mod_update_guard() {
     if [[ ! /proc/$$/fd/5 -ef $update_lock ]]; then exec 5>>"$update_lock"; fi
     flock -s -n 5 || die 'Another runtime update is still active.'
 }
+# Takes the runtime lock open on fd 8: within 10 seconds, or for as long as the run that holds it is a server stopping.
+# The launcher's restart (and its update after a stop) sends the next command once the server's ports have closed, but the
+# server lets go of the lock only after its last service has ended, its guest has exited and its log was copied: MongoDB
+# alone may take 7 seconds after its port closed (SIGTERM, then SIGKILL), longer on a busy phone. While the stop request is
+# there (the stopping server removes it last), the wait goes on, up to a minute, and 5 seconds more once it is gone.
+wait_for_runtime_lock() {
+    local waited=0 limit=${INFINITE_LOOP_RUNTIME_LOCK_SECONDS:-10}
+    runtime_lock_stopping=
+    until flock -w 1 8; do
+        waited=$((waited + 1))
+        if [[ -e $control/stop ]] && (( waited < 60 )); then
+            runtime_lock_stopping=' (held by a server that was stopping)'
+            (( limit >= waited + 5 )) || limit=$((waited + 5))
+        fi
+        (( waited < limit )) || return 1
+    done
+}
 lock_waits=
 case ${1:-} in
     install|start|relay-only|maintenance)
@@ -1857,8 +1874,8 @@ case ${1:-} in
             exec 8>"$lock"
         fi
         trace_clock; lock_began=$trace_us
-        flock -w 10 8 || die 'Another runtime operation is active.'
-        elapsed_since "$lock_began"; lock_waits+=" runtime lock ${elapsed_ms} ms"
+        wait_for_runtime_lock || die 'Another runtime operation is active.'
+        elapsed_since "$lock_began"; lock_waits+=" runtime lock ${elapsed_ms} ms$runtime_lock_stopping"
         # Nothing else runs under this lock, so a runtime state left here belongs to a server whose session was closed:
         # it would show that server as online while this start is still taking over from it.
         [[ $1 == install ]] || rm -f -- "$control/runtime-state"

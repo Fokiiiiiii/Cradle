@@ -198,7 +198,17 @@ if ! flock -n 5; then
 fi
 exec 8>"$cache/infinite-loop-runtime.lock"
 trace_clock; lock_began=$trace_us
-flock -w 10 8 || die 'Another runtime operation is active.'
+# The launcher starts an update once the server's ports have closed, but a stopping server holds this lock until its last
+# service has ended (MongoDB may take 7 seconds after its port closed): while its stop request is there, wait for it, up to
+# a minute, and 5 seconds more once it is gone (as setup.sh wait_for_runtime_lock does).
+lock_waited=0 lock_limit=10
+until flock -w 1 8; do
+    lock_waited=$((lock_waited + 1))
+    if [[ -e $HOME/.local/share/infinite-loop/control/stop ]] && (( lock_waited < 60 )); then
+        (( lock_limit >= lock_waited + 5 )) || lock_limit=$((lock_waited + 5))
+    fi
+    (( lock_waited < lock_limit )) || die 'Another runtime operation is active.'
+done
 elapsed_since "$lock_began"
 trace lock "runtime lock taken in ${elapsed_ms} ms"
 owns_progress=1

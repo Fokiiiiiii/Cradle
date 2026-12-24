@@ -120,7 +120,7 @@ class LeftoverReleaseTests(unittest.TestCase):
         self.assertLess(branch.index("prune_releases_later\n"), branch.index("proot-distro login"))
         lock = setup[setup.index("lock_waits=\ncase ${1:-} in"):]
         self.assertIn("    install|start|relay-only|maintenance)\n", lock[:lock.index("esac")])
-        self.assertIn("flock -w", lock[:lock.index("esac")])
+        self.assertIn("wait_for_runtime_lock ||", lock[:lock.index("esac")])
         with tempfile.TemporaryDirectory() as directory:
             termux = Path(directory) / "infinite-loop"
             releases = termux / "releases"

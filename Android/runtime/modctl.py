@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -790,6 +791,37 @@ def shizuku_reason(output: str) -> str:
 SYSTEM_SHELL = "/system/bin/sh"
 
 
+def stop_output_holders(*files) -> list[int]:
+    """Kills the processes, other than this one, that still have one of these open files: what a timed-out rish started
+    and that writes its output there. Only this user's processes can be seen; never fails."""
+    try:
+        wanted = {(stat.st_dev, stat.st_ino) for stat in (os.fstat(file.fileno()) for file in files)}
+        entries = [entry.name for entry in os.scandir("/proc") if entry.name.isdigit()]
+    except OSError:
+        return []
+    stopped = []
+    for pid in entries:
+        if int(pid) == os.getpid():
+            continue
+        try:
+            descriptors = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for descriptor in descriptors:
+            try:
+                stat = os.stat(f"/proc/{pid}/fd/{descriptor}")
+            except OSError:
+                continue
+            if (stat.st_dev, stat.st_ino) in wanted:
+                try:
+                    os.kill(int(pid), signal.SIGKILL)
+                    stopped.append(int(pid))
+                except OSError:
+                    pass
+                break
+    return stopped
+
+
 def rish_environment() -> dict:
     """Termux's environment for rish, without what must not reach Android's own programs or the shell Shizuku starts."""
     env = os.environ.copy()
@@ -833,6 +865,11 @@ class RishClient:
                 result = subprocess.run(self._command(script), check=False, stdin=subprocess.DEVNULL,
                                         stdout=stdout, stderr=stderr, env=env, timeout=timeout)
             except subprocess.TimeoutExpired as error:
+                # The timeout ends only rish's own script; its app_process child (the Shizuku client) would go on, and
+                # with it the command Shizuku runs for it, overlapping the next attempt.
+                stopped = stop_output_holders(stdout, stderr)
+                if stopped:
+                    trace("rish", f"timed out: stopped {len(stopped)} leftover rish process(es)")
                 raise subprocess.TimeoutExpired(error.cmd, error.timeout,
                                                 output=read_output(stdout) or error.stdout,
                                                 stderr=read_output(stderr) or error.stderr) from None

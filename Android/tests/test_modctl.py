@@ -161,6 +161,19 @@ class ModControlTests(unittest.TestCase):
             self.assertIn("before", str(failure.exception))
             self.assertIn("problem", str(failure.exception))
 
+    def test_rish_timeout_stops_the_rish_client_it_started(self):
+        # rish runs app_process as a child of its shell script: killing only that script left the client (and with it the
+        # command Shizuku runs for it) going, so a timed-out step kept changing the game's files under the next attempt.
+        with tempfile.TemporaryDirectory() as directory:
+            mark = Path(directory) / "still-running"
+            rish = Path(directory) / "rish"
+            rish.write_text(f'#!/bin/sh\nsh -c \'sleep 1.5; touch "{mark}"\'\n')
+            rish.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                RishClient(str(rish)).run("test", timeout=0.3)
+            time.sleep(2.5)
+            self.assertFalse(mark.exists())
+
     def test_classic_selection_keeps_regular_mods_available(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text()
         apply = setup[setup.index("apply_mods() {"):setup.index("\nprune_releases() {")]

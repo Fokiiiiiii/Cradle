@@ -274,6 +274,9 @@ def detector_script(package_name: str, expected_hash: str, allow_in_package: boo
         + f"if [ ! -s '{root}/index' ] && [ ! -s '{root}/InPkgIndex' ]; then " + missing_index_script(package_name, root) + "fi; "
         + f"if [ ! -f '{DETECTOR_SHARED}' ]; then echo 'DETECTOR_ERROR: detector file is missing'; exit 0; fi; "
         + "if ! command -v sha256sum >/dev/null 2>&1; then echo 'DETECTOR_ERROR: sha256sum unavailable'; exit 0; fi; "
+        # Scratch files of a detector that was killed (a reboot, Shizuku stopped): its own copy, and the head copies of
+        # bundles inside the game app (moddetect's scratch_dir, beside the executable). MOD runs come one at a time.
+        + f"rm -f '{DETECTOR_EXECUTABLE}'.???????? '{os.path.dirname(DETECTOR_EXECUTABLE)}'/cradle-detect-head-* 2>/dev/null || true; "
         + f"tmp=$(mktemp '{DETECTOR_EXECUTABLE}.XXXXXXXX') || {{ echo 'DETECTOR_ERROR: cannot create detector file'; exit 0; }}; "
         + "trap 'rm -f \"$tmp\"' EXIT; "
         + f"if ! cp -f '{DETECTOR_SHARED}' \"$tmp\" 2>/dev/null; then echo 'DETECTOR_ERROR: cannot copy detector'; exit 0; fi; "

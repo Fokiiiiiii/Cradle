@@ -754,6 +754,33 @@ system_bind=()
                 detected_bundle(result.stdout)
             self.assertEqual([], list(root.glob("detector.*")))
 
+    def test_detector_script_removes_scratch_files_a_killed_detector_left(self):
+        # The detector's copy (mktemp) and its head copies of bundles inside the game app are removed by the detector itself;
+        # one killed meanwhile (a reboot, Shizuku stopped) left them in /data/local/tmp for good.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "index").write_bytes(b"index")
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\necho e6b53fac297abd1a.uab\n")
+            executable = root / "infinite-loop-moddetect"
+            leftovers = [root / "infinite-loop-moddetect.Ab3dE6gH", root / "cradle-detect-head-6f1c0d3e-2a4b-4c5d-8e9f-0a1b2c3d4e5f"]
+            for leftover in leftovers:
+                leftover.write_bytes(b"x")
+            kept = root / "cradle-other"
+            kept.write_bytes(b"x")
+            package = "com.herogame.gplay.punishing.grayraven.jp"
+            with patch.object(modctl, "DETECTOR_SHARED", str(shared)), \
+                    patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable)):
+                script = detector_script(package, hashlib.sha256(shared.read_bytes()).hexdigest())
+            script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", str(matrix))
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
+            self.assertEqual([], [leftover for leftover in leftovers if leftover.exists()])
+            self.assertTrue(kept.exists())
+
     def test_detector_failure_survives_verified_rish_transport(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

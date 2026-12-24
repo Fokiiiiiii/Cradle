@@ -106,10 +106,15 @@
     }
     const data = await response.json().catch(() => ({ ok: false, error: response.status >= 500 ? 'server' : 'network' }));
     if (!data.ok) {
+      // A refused or failed change to a player means the page's copy of them may be out of date (the game or another
+      // tab changed them, or part of the change was written): it is read again on the next screen.
+      if (method !== 'GET' && !raw && body && body.uid != null && window.App && window.App.forgetPlayer) window.App.forgetPlayer(String(body.uid));
       if (response.status >= 500 && (!data.error || data.error === 'network')) data.error = 'server';
       // 'missing' means both "nothing changed" and "'x' is required"; the second has its own wording.
       const required = data.error === 'missing' && /^'([^']+)' is required/.exec(data.message || '');
       if (required) throw new ApiError('missing', t('errors.required') + required[1]);
+      // The game started, or an import is waiting for a restart: the banner says so at once, not at the next poll.
+      if (data.error === 'game-online' || data.error === 'restart-required') refreshStatus().catch(() => {});
       const known = T.errors[data.error];
       const detail = A_describe(data.detail) || data.message || '';
       const message = known ? (known.endsWith(': ') || known.endsWith('：') ? known + detail : known) : (detail || data.error);
@@ -154,6 +159,10 @@
     return node;
   }
   const fail = e => toast(e && e.message ? e.message : String(e), { bad: true });
+  // A tap whose loading failed and that had no handler of its own still says why, instead of doing nothing.
+  addEventListener('unhandledrejection', e => {
+    if (e.reason instanceof ApiError) { e.preventDefault(); if (e.reason.code !== 'forbidden') fail(e.reason); }
+  });
 
   async function busy(button, work) {
     if (!button) return work();
@@ -445,14 +454,28 @@
 
   // ---- status: who is playing, and whether a restart is needed ----
   let status = null;
+  // A game that was connected may have saved over what the page holds, so a change in connections (or a game still
+  // connected) drops every player copy and draws the player screen again from the database.
+  let lastSessions = null;
   async function refreshStatus() {
     status = await api('GET', '/status');
+    const was = lastSessions;
+    lastSessions = status.sessions;
+    if (was !== null && (was > 0 || status.sessions !== was)) dataMayHaveChanged();
     const banner = $('#banner');
     const blocked = status.restartRequired || status.sessions > 0;
     banner.hidden = !blocked;
     banner.className = 'banner' + (status.restartRequired ? ' bad' : '');
     banner.replaceChildren(icon('alert'), el('span', {}, status.restartRequired ? t('restartNeeded') : t('gameOnline', status.sessions)));
     return status;
+  }
+
+  function dataMayHaveChanged() {
+    if (!window.App || !window.App.forgetAllPlayers) return;
+    window.App.forgetAllPlayers();
+    // Not over an open sheet or unsaved edits: those keep what they show until the next save reloads it.
+    const typing = document.activeElement && document.activeElement.matches && document.activeElement.matches('#screen textarea, #screen input:not([type=search]):not([type=checkbox])');
+    if (!sheets.length && !dirty() && !typing && /^\/p\//.test(current.path) && pathNow() === current.path) render();
   }
 
   function showLogin() {
@@ -513,7 +536,13 @@
     // (the game is started from the launcher, with this page in the background). Writes are refused while it runs anyway.
     if (!start.polling) {
       start.polling = setInterval(() => { if (!document.hidden) refreshStatus().catch(() => {}); }, 30000);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus().catch(() => {}); });
+      // Hidden means the game may have been played meanwhile (on a phone the launcher starts it over this page).
+      let wasHidden = false;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { wasHidden = true; return; }
+        if (wasHidden) { wasHidden = false; dataMayHaveChanged(); }
+        refreshStatus().catch(() => {});
+      });
     }
   }
   // Wait for the screen scripts to register their routes.

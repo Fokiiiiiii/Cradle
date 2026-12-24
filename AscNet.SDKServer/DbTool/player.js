@@ -191,7 +191,7 @@
     });
     if (remove) remove.addEventListener('click', async () => {
       if (!await confirm({ title: t('removeItemTitle', item.name), body: t('undoable'), ok: t('remove'), danger: true })) return;
-      if (await write(uid, '/player/item/remove', { id: item.id }, null) !== undefined) s.close();
+      if (await write(uid, '/player/item/remove', { id: item.id }, remove) !== undefined) s.close();
     });
   }
 
@@ -485,7 +485,7 @@
     max.addEventListener('click', async () => { if (await write(uid, '/player/equip/max', { equipId: x.id }, max, outcome) !== undefined) s.close(); });
     if (remove) remove.addEventListener('click', async () => {
       if (!await confirm({ title: t('removeEquipTitle', x.name), body: t('undoable'), ok: t('removeEquip'), danger: true })) return;
-      if (await write(uid, '/player/equip/remove', { equipId: x.id }, null) !== undefined) s.close();
+      if (await write(uid, '/player/equip/remove', { equipId: x.id }, remove) !== undefined) s.close();
     });
   }
 

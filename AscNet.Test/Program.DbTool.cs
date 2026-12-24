@@ -399,6 +399,7 @@ namespace AscNet.Test
                     AssertEqual(true, asset.Headers.CacheControl?.ToString().Contains("immutable") == true, file + " is kept by the browser: " + asset.Headers.CacheControl);
                 }
                 await CheckPageCaching(anonymous, pageHtml, page);
+                await CheckPageErrorTexts(anonymous);
                 AssertEqual(HttpStatusCode.Forbidden, (await anonymous.GetAsync("/dbtool/api/status")).StatusCode, "the API needs the token");
                 using (HttpClient wrong = new() { BaseAddress = new Uri(BoundAddress(app)) })
                 {

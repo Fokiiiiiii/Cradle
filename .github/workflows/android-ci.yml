@@ -74,4 +74,5 @@ jobs:
           key: android-ci-cargo-${{ hashFiles('Android/moddetect/Cargo.lock', 'AscNet.P2P/Cargo.lock') }}
           restore-keys: android-ci-cargo-
       - run: cargo test --locked --manifest-path Android/moddetect/Cargo.toml
+      - run: cargo test --locked --manifest-path AscNet.P2P/vendor/netwatch/Cargo.toml --lib bounded_tests
       - run: cargo test --locked --manifest-path AscNet.P2P/Cargo.toml

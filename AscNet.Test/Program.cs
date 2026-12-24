@@ -84,6 +84,11 @@ namespace AscNet.Test
                 // Score expectations must not depend on the install-wide /warzone dmg settings.
                 AscNet.GameServer.Handlers.ArenaLocalScoreSettings.PathOverride =
                     Path.Combine(Path.GetTempPath(), $"ascnet-test-{Environment.ProcessId}-none.local.json");
+                if (args.Contains("--deep-fuzz"))
+                {
+                    RunDeepFuzz(args);
+                    return;
+                }
                 if (args.Contains("--profile-compat-only"))
                 {
                     ValidateProfileCompatibility();

@@ -1,0 +1,66 @@
+name: Audit
+on:
+  push:
+    branches: [claude/project-thread-fxm3sk]
+permissions:
+  contents: read
+concurrency:
+  group: audit
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: ${{ runner.os }}-nuget-
+      - run: dotnet build AscNet.Test/AscNet.Test.csproj 2>&1 | grep -E "error|Warn|Elapsed" | sort -u | head -40; test -f AscNet.Test/bin/Debug/net8.0/AscNet.Test.dll
+      - run: tar --zstd -cf /tmp/bin.tar.zst AscNet.Test Resources Scripts Mods Docs --exclude=obj
+      - uses: actions/upload-artifact@v4
+        with: { name: bin, path: /tmp/bin.tar.zst, compression-level: 0, retention-days: 1 }
+  run:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: full, args: "--keep-going" }
+          - { name: req-built, args: "--deep-fuzz --seed=1 --per=30" }
+          - { name: req-built2, args: "--deep-fuzz --seed=2 --per=30" }
+          - { name: req-fresh, args: "--deep-fuzz --seed=3 --per=30 --account=fresh" }
+          - { name: req-hostile, args: "--deep-fuzz --seed=4 --per=30 --hostile" }
+          - { name: damaged-0, args: "--deep-fuzz --mode=both --per=8 --shard=0 --shards=4" }
+          - { name: damaged-1, args: "--deep-fuzz --mode=both --per=8 --shard=1 --shards=4" }
+          - { name: damaged-2, args: "--deep-fuzz --mode=both --per=8 --shard=2 --shards=4" }
+          - { name: damaged-3, args: "--deep-fuzz --mode=both --per=8 --shard=3 --shards=4" }
+    steps:
+      - run: docker run -d --name mongo -p 27017:27017 mongo:7
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - uses: actions/download-artifact@v4
+        with: { name: bin, path: . }
+      - run: tar --zstd -xf bin.tar.zst
+      - run: |
+          mkdir -p AscNet.Test/bin/Debug/net8.0/Configs
+          echo '{"Database":{"Name":"ascnet_manual_full_cur"}}' > AscNet.Test/bin/Debug/net8.0/Configs/config.json
+          for i in $(seq 60); do docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' 2>/dev/null | grep -q 1 && break; sleep 2; done
+          cd AscNet.Test/bin/Debug/net8.0
+          timeout 6600 dotnet AscNet.Test.dll ${{ matrix.args }} > /tmp/out.log 2>&1 || echo "exit $?"
+          grep -a -A1 '^@@' /tmp/out.log | grep -av '^--$' > /tmp/summary.txt || true
+          tail -c 200000 /tmp/out.log > /tmp/tail.log
+          grep -ac '^@@PASS' /tmp/out.log || true; grep -a '^@@FAIL' /tmp/out.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-${{ matrix.name }}
+          path: |
+            /tmp/summary.txt
+            /tmp/tail.log
+          retention-days: 5

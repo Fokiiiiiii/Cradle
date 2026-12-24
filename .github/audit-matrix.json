@@ -1,0 +1,38 @@
+[
+ {
+  "name": "full",
+  "args": "--keep-going"
+ },
+ {
+  "name": "req-built",
+  "args": "--deep-fuzz --seed=1 --per=30"
+ },
+ {
+  "name": "req-built2",
+  "args": "--deep-fuzz --seed=2 --per=30"
+ },
+ {
+  "name": "req-fresh",
+  "args": "--deep-fuzz --seed=3 --per=30 --account=fresh"
+ },
+ {
+  "name": "req-hostile",
+  "args": "--deep-fuzz --seed=4 --per=30 --hostile"
+ },
+ {
+  "name": "damaged-0",
+  "args": "--deep-fuzz --mode=both --per=8 --shard=0 --shards=4"
+ },
+ {
+  "name": "damaged-1",
+  "args": "--deep-fuzz --mode=both --per=8 --shard=1 --shards=4"
+ },
+ {
+  "name": "damaged-2",
+  "args": "--deep-fuzz --mode=both --per=8 --shard=2 --shards=4"
+ },
+ {
+  "name": "damaged-3",
+  "args": "--deep-fuzz --mode=both --per=8 --shard=3 --shards=4"
+ }
+]

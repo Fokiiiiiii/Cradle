@@ -5,13 +5,17 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: audit
+  group: audit-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
     steps:
       - uses: actions/checkout@v5
+      - id: m
+        run: echo "matrix=$(jq -c . .github/audit-matrix.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: "8.0.x" }
       - uses: actions/cache@v4
@@ -20,7 +24,7 @@ jobs:
           key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
           restore-keys: ${{ runner.os }}-nuget-
       - run: dotnet build AscNet.Test/AscNet.Test.csproj 2>&1 | grep -E "error|Warn|Elapsed" | sort -u | head -40; test -f AscNet.Test/bin/Debug/net8.0/AscNet.Test.dll
-      - run: tar --zstd -cf /tmp/bin.tar.zst AscNet.Test Resources Scripts Mods Docs --exclude=obj
+      - run: tar --exclude=obj --exclude="*.sock" --warning=no-file-changed --zstd -cf /tmp/bin.tar.zst AscNet.Test Resources Scripts Mods Docs || [ $? -eq 1 ]
       - uses: actions/upload-artifact@v4
         with: { name: bin, path: /tmp/bin.tar.zst, compression-level: 0, retention-days: 1 }
   run:
@@ -30,16 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: full, args: "--keep-going" }
-          - { name: req-built, args: "--deep-fuzz --seed=1 --per=30" }
-          - { name: req-built2, args: "--deep-fuzz --seed=2 --per=30" }
-          - { name: req-fresh, args: "--deep-fuzz --seed=3 --per=30 --account=fresh" }
-          - { name: req-hostile, args: "--deep-fuzz --seed=4 --per=30 --hostile" }
-          - { name: damaged-0, args: "--deep-fuzz --mode=both --per=8 --shard=0 --shards=4" }
-          - { name: damaged-1, args: "--deep-fuzz --mode=both --per=8 --shard=1 --shards=4" }
-          - { name: damaged-2, args: "--deep-fuzz --mode=both --per=8 --shard=2 --shards=4" }
-          - { name: damaged-3, args: "--deep-fuzz --mode=both --per=8 --shard=3 --shards=4" }
+        include: ${{ fromJSON(needs.build.outputs.matrix) }}
     steps:
       - run: docker run -d --name mongo -p 27017:27017 mongo:7
       - uses: actions/setup-dotnet@v4

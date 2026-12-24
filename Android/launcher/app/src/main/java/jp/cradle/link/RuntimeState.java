@@ -69,6 +69,14 @@ final class RuntimeState {
         return lastAttempt < 0 || now < lastAttempt || now - lastAttempt >= (pending ? 60_000L : interval);
     }
 
+    /**
+     * During a start, the probe that first finds every port answering leaves the runtime state as the one thing to confirm:
+     * it is asked for at once, instead of at the next probe half a second or more later. Not while an earlier question waits.
+     */
+    static boolean confirmAtOnce(boolean starting, int before, int online, int ports, boolean matches, boolean pending) {
+        return starting && before < ports && online == ports && !matches && !pending;
+    }
+
     static int playStepAfterVpnFailure(int step) {
         return step == 2 ? 0 : step;
     }

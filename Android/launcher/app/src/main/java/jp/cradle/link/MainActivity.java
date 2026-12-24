@@ -4729,7 +4729,15 @@ public final class MainActivity extends Activity {
             probeSeen = details;
         }
         heartbeat();
+        int before = onlineServices;
         onlineServices = online;
+        if (RuntimeState.confirmAtOnce(startDeadline != 0 && !stopping, before, online, SERVICE_PORTS.length,
+                runtimeState.matches(customServer(), customAddress()),
+                getSharedPreferences("termux-operations", MODE_PRIVATE).contains(RUNTIME_STATE_ACTION))) {
+            LogFlow.step(serverFlow, "every port answers: asking for the runtime state now");
+            runtimeProbeAt = SystemClock.elapsedRealtime();
+            queryRuntimeState();
+        }
         if (servicesReady()) {
             if (runningSince == 0) runningSince = SystemClock.elapsedRealtime();
         } else {

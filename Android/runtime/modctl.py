@@ -825,6 +825,53 @@ def stop_output_holders(*files) -> list[int]:
     return stopped
 
 
+# One device-side MOD step at a time, also across a rish timeout. A timeout stops only the local rish client
+# (stop_output_holders): the shell Shizuku started on the phone, and the cp, detector or unzip it runs, go on as the shell
+# user, out of Termux's reach, and the next attempt (an install's rollback included) would run over them. So a guarded step
+# runs with DEVICE_RUN_DIR/busy open as fd 9, which everything it starts inherits, and the next one first waits while any
+# process still has that file open. It waits at most a third of its own rish limit (never past it: an unwatched step must not
+# start after the launcher gave up), then refuses with DEVICE_BUSY; a holder that started more than DEVICE_HUNG_SECONDS ago
+# (longer than any step's limit) is hung and is stopped. Holders are found through /proc/<pid>/fd with one `ls`, which
+# needs no process group (Shizuku's own children share Shizuku's), no setsid and nothing mksh or toybox may lack. A phone
+# where the folder cannot be written runs the step unguarded, as before.
+DEVICE_RUN_DIR = "/data/local/tmp/infinite-loop-mod"
+DEVICE_WAIT_SECONDS = 120
+DEVICE_HUNG_SECONDS = 3600
+DEVICE_BUSY_STATUS = 75
+DEVICE_BUSY = "An earlier MOD step is still running on the phone; wait a minute, then try again."
+
+
+def guarded_script(script: str, wait: int) -> str:
+    """A device-script fragment that runs `script` in `sh -c` under the device guard (see DEVICE_RUN_DIR) and leaves its exit
+    status, or DEVICE_BUSY_STATUS when it was refused, in $status."""
+    folder = shlex.quote(DEVICE_RUN_DIR)
+    return (
+        f"cradle_busy={shlex.quote(DEVICE_RUN_DIR + '/busy')}; cradle_held=/dev/null; "
+        # The processes with the busy file open: `ls -l` names each /proc/<pid>/fd folder before its entries. grep keeps only
+        # those names and the busy file's entries (a root Shizuku sees every process's descriptors: tens of thousands of lines).
+        "cradle_holders() { ls -l /proc/[0-9]*/fd 2>/dev/null | grep -F -e /fd: -e \" -> $cradle_busy\" | "
+        "while read -r line; do case \"$line\" in "
+        "/proc/*/fd:) pid=${line#/proc/}; pid=${pid%/fd:} ;; "
+        "*\" -> $cradle_busy\"|*\" -> $cradle_busy (deleted)\") echo \"$pid\" ;; esac; done; }; "
+        "cradle_guard() { "
+        # Only the last folder is made: /data/local/tmp is the shell user's own and always there on a phone.
+        f"if ! {{ mkdir {folder} 2>/dev/null || [ -d {folder} ]; }} || ! : >> \"$cradle_busy\" 2>/dev/null; then "
+        f"echo \"{DIAG}guard: {DEVICE_RUN_DIR} cannot be written; running without waiting for earlier steps\"; return 0; fi; "
+        "waited=0; while holders=$(cradle_holders); [ -n \"$holders\" ]; do "
+        "holders=$(echo $holders); started=$(cat \"$cradle_busy\" 2>/dev/null); now=$(date +%s 2>/dev/null); age=0; "
+        "case \"$started\" in ''|*[!0-9]*) ;; *) case \"$now\" in ''|*[!0-9]*) ;; *) age=$((now - started)) ;; esac ;; esac; "
+        f"if [ \"$age\" -ge {int(DEVICE_HUNG_SECONDS)} ]; then "
+        f"echo \"{DIAG}guard: stopping what an earlier MOD step left running for $age s (pids $holders)\"; kill -9 $holders 2>/dev/null; "
+        f"elif [ \"$waited\" -eq 0 ]; then echo \"{DIAG}guard: waiting for what an earlier MOD step left running for $age s (pids $holders)\"; fi; "
+        f"if [ \"$waited\" -ge {int(wait)} ]; then "
+        f"echo \"{DIAG}guard: an earlier MOD step still runs after $waited s (pids $holders)\"; "
+        f"echo {shlex.quote(DEVICE_BUSY)} >&2; return {DEVICE_BUSY_STATUS}; fi; "
+        "sleep 1; waited=$((waited + 1)); done; "
+        "date +%s > \"$cradle_busy\" 2>/dev/null || :; cradle_held=$cradle_busy; }; "
+        f"if cradle_guard; then sh -c {shlex.quote(script)} 9<\"$cradle_held\"; status=$?; else status=$?; fi"
+    )
+
+
 def rish_environment() -> dict:
     """Termux's environment for rish, without what must not reach Android's own programs or the shell Shizuku starts."""
     env = os.environ.copy()
@@ -910,12 +957,18 @@ class RishClient:
         raise ShizukuUnavailable(reason)
 
     def run(self, script: str, redact: bool = False, verify_exit: bool = False, timeout: int = 300, *, _retried: bool = False,
-            label: str = "command") -> str:
+            label: str = "command", exclusive: bool = True) -> str:
+        """exclusive=False: a step that only reads (the client log) neither waits for an earlier step nor makes the next one
+        wait; every other verified step runs under the device guard (see DEVICE_RUN_DIR)."""
         env = rish_environment()
         original = script
         nonce = secrets.token_hex(16) if verify_exit else None
         if nonce:
-            script = f"sh -c {shlex.quote(script)}; status=$?; printf '\\n__ASCNET_EXIT_{nonce}__:%s\\n' \"$status\""
+            if exclusive:
+                started = guarded_script(script, max(0, min(DEVICE_WAIT_SECONDS, int(timeout) // 3)))
+            else:
+                started = f"sh -c {shlex.quote(script)}; status=$?"
+            script = f"{started}; printf '\\n__ASCNET_EXIT_{nonce}__:%s\\n' \"$status\""
         def safe(value: str | bytes | None) -> str:
             value = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
             return redact_client_log(value) if redact else value
@@ -936,7 +989,7 @@ class RishClient:
             refused = re.search(r"(?i)server is not running|not authorized|securityexception", stdout + "\n" + stderr)
             self.connect()
             if refused and not _retried:
-                return self.run(original, redact, verify_exit, timeout, _retried=True, label=label)
+                return self.run(original, redact, verify_exit, timeout, _retried=True, label=label, exclusive=exclusive)
         if result.returncode != 0:
             stderr = safe(stderr)
             if stderr:
@@ -1248,7 +1301,8 @@ def main() -> int:
         if args.command == "logcat":
             if args.capture_id is not None and not re.fullmatch(r"[0-9a-f]{32}", args.capture_id):
                 raise ValueError("invalid capture id")
-            output = connected_client(args.rish).run(logcat_script(args.package), redact=True, verify_exit=True)
+            output = connected_client(args.rish).run(logcat_script(args.package), redact=True, verify_exit=True,
+                                                     label="logcat", exclusive=False)
             if not re.search(r"(?m)^=== (?:logcat pid [0-9]+|/sdcard/Android/data/[^\r\n]+) ===$", output):
                 raise RuntimeError("No client logs available")
             target = Path(CLIENT_LOG) if args.capture_id is None else Path(CLIENT_LOG).with_name(f"client-{args.capture_id}.log")

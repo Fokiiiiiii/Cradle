@@ -1128,7 +1128,7 @@ system_bind=()
     def test_verified_commands_do_not_start_rish_a_second_time_for_the_check(self):
         package = "com.kurogame.punishing.grayraven.en"
         for verb in ("stage", "remove"):
-            for verified, expected in ((True, ["sh -c"]), (False, ["id", "sh -c"])):
+            for verified, expected in ((True, ["cradle_busy="]), (False, ["id", "cradle_busy="])):
                 with self.subTest(command=verb, verified=verified):
                     argv = ["modctl", "--rish", "rish"] + (["--verified"] if verified else []) + [verb, "--package", package, "--bundle", "e6b53fac297abd1a.uab"]
                     with patch("modctl.subprocess.run") as run, patch.object(sys, "argv", argv):
@@ -2081,6 +2081,132 @@ class RealDeviceRouteTests(unittest.TestCase):
         client.run.return_value = "e6b53fac297abd1a.uab"
         self.assertEqual("e6b53fac297abd1a.uab", modctl.discover_bundle(client, "script"))
         self.assertGreaterEqual(client.run.call_args.kwargs["timeout"], 900)
+# A rish that behaves like Shizuku: the command runs on the phone's side, in a session of its own that the local rish client
+# does not reach (stopping the client, as a timeout does, leaves it running as the shell user), and its output comes back
+# through pipes. DEVICE_SH is the shell the phone runs it with (Android's sh is mksh).
+SHIZUKU_LIKE_RISH = r"""#!/bin/sh
+if [ "$2" = id ]; then echo "uid=2000(shell)"; exit 0; fi
+pipes=$(mktemp -d)
+mkfifo "$pipes/out" "$pipes/err"
+setsid "$DEVICE_SH" -c "$2" > "$pipes/out" 2> "$pipes/err" &
+remote=$!
+cat "$pipes/err" >&2 &
+cat "$pipes/out"
+wait "$remote"; status=$?
+rm -rf "$pipes"
+exit $status
+"""
+
+
+@unittest.skipUnless(shutil.which("setsid") and shutil.which("mkfifo") and Path("/proc/self/fd").is_dir(),
+                     "needs setsid, mkfifo and /proc")
+class DeviceGuardTests(unittest.TestCase):
+    """A command Shizuku runs outlives a rish timeout; the next one must not run over what it left running."""
+
+    SHELLS = [name for name in ("mksh", "dash", "bash") if shutil.which(name)]
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.rish = self.root / "rish"
+        self.rish.write_text(SHIZUKU_LIKE_RISH)
+        self.rish.chmod(0o755)
+        self.log = self.root / "log"
+        self.leftover = self.root / "leftover"
+        patcher = patch.object(modctl, "DEVICE_RUN_DIR", str(self.root / "device"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.directory.cleanup)
+        self.addCleanup(self.stop_leftover)
+
+    def stop_leftover(self):
+        try:
+            os.kill(int(self.leftover.read_text()), 9)
+        except (OSError, ValueError):
+            pass
+
+    def client(self, shell):
+        os.environ["DEVICE_SH"] = shutil.which(shell)
+        self.addCleanup(os.environ.pop, "DEVICE_SH", None)
+        return RishClient(str(self.rish))
+
+    def time_out(self, client, seconds):
+        """A step that outlives rish's limit: it logs 'start', keeps running, then logs 'first-end'."""
+        script = (f"echo start >> '{self.log}'; sleep {seconds} & echo $! > '{self.leftover}'; wait; "
+                  f"echo first-end >> '{self.log}'")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "rish timed out"):
+            client.run(script, verify_exit=True, timeout=0.5)
+        self.assertEqual(["start"], self.log.read_text().split())
+
+    def test_the_next_command_waits_for_what_a_timed_out_one_left_running(self):
+        for shell in self.SHELLS:
+            with self.subTest(shell=shell):
+                self.log.unlink(missing_ok=True)
+                client = self.client(shell)
+                self.time_out(client, 2)
+                began = time.monotonic()
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual("second", client.run(f"echo second >> '{self.log}'; echo second", verify_exit=True,
+                                                          timeout=30))
+                self.assertEqual(["start", "first-end", "second"], self.log.read_text().split())
+                self.assertLess(time.monotonic() - began, 10)
+
+    def test_a_leftover_that_outlasts_the_wait_refuses_the_next_command_with_a_reason(self):
+        for shell in self.SHELLS:
+            with self.subTest(shell=shell):
+                self.log.unlink(missing_ok=True)
+                client = self.client(shell)
+                self.time_out(client, 6)
+                began = time.monotonic()
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(RuntimeError) as refused:
+                    client.run(f"echo second >> '{self.log}'", verify_exit=True, timeout=3)
+                self.assertEqual(f"{modctl.DEVICE_BUSY} (rish command failed with exit {modctl.DEVICE_BUSY_STATUS})",
+                                 str(refused.exception))
+                self.assertLess(time.monotonic() - began, 3)
+                self.assertEqual(["start"], self.log.read_text().split())
+                # The earlier step is left to finish: it is never stopped half-way.
+                os.kill(int(self.leftover.read_text()), 0)
+                self.stop_leftover()
+                for _ in range(100):
+                    if "first-end" in self.log.read_text():
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(["start", "first-end"], self.log.read_text().split())
+                time.sleep(0.3)
+
+    def test_a_hung_leftover_is_stopped_and_the_next_command_runs(self):
+        for shell in self.SHELLS:
+            with self.subTest(shell=shell), patch.object(modctl, "DEVICE_HUNG_SECONDS", 1):
+                self.log.unlink(missing_ok=True)
+                client = self.client(shell)
+                self.time_out(client, 60)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual("second", client.run(f"echo second >> '{self.log}'; echo second", verify_exit=True,
+                                                          timeout=30))
+                self.assertEqual(["start", "second"], self.log.read_text().split())
+                with self.assertRaises(OSError):
+                    for _ in range(20):
+                        os.kill(int(self.leftover.read_text()), 0)
+                        time.sleep(0.1)
+
+    def test_a_read_only_command_does_not_wait(self):
+        client = self.client(self.SHELLS[0])
+        self.time_out(client, 6)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual("log", client.run("echo log", verify_exit=True, timeout=30, exclusive=False))
+        self.assertEqual(["start"], self.log.read_text().split())
+
+    def test_the_launcher_says_to_wait_for_the_refusal(self):
+        hints = (Path(__file__).parents[1] / "launcher/app/src/main/java/jp/cradle/link/ErrorHints.java").read_text()
+        self.assertIn('detail.contains("still running on the phone")) return R.string.err_mod_busy;', hints)
+        self.assertIn("still running on the phone", modctl.DEVICE_BUSY)
+
+    def test_a_phone_without_the_guard_folder_still_runs_the_command(self):
+        (self.root / "device").write_text("not a folder")
+        client = self.client(self.SHELLS[0])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual("ran", client.run("echo ran", verify_exit=True, timeout=30))
+
 
 if __name__ == "__main__":
     unittest.main()

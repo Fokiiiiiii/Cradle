@@ -40,9 +40,11 @@ function New-SplitArchives([string] $Package, [string] $Directory) {
         }
     }
     $runtimeParts = @('runtime/debs', 'runtime/termux', 'runtime/wheels', 'runtime/requirements.lock')
+    # The app itself stays out: the phone already has it (setup.sh and update-runtime.sh never use it), and it is published
+    # on its own and in Infinite-Loop-Android.zip.
     $entries = @(Get-ChildItem -LiteralPath $Package -File -Recurse -Force | Where-Object { $_.Name -ne 'SHA256SUMS' } | ForEach-Object {
         [pscustomobject]@{ Full = $_.FullName; Name = $_.FullName.Substring($Package.Length + 1).Replace('\', '/') }
-    })
+    } | Where-Object { $_.Name -ne 'Infinite-Loop.apk' })
     $runtimeEntries = @($entries | Where-Object { $entry = $_; @($runtimeParts | Where-Object { $entry.Name -eq $_ -or $entry.Name.StartsWith("$_/") }).Count -gt 0 })
     $serverEntries = @($entries | Where-Object { $runtimeEntries.Name -notcontains $_.Name })
     if ($runtimeEntries.Count -eq 0 -or $serverEntries.Count -eq 0) { throw 'Cannot split the release archive.' }

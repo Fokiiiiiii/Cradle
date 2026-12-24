@@ -41,6 +41,15 @@ final class UninstallState {
     }
 
     /**
+     * Whether "Delete server data" must warn first: MODs are recorded as applied and "Restore MODs" can still remove them
+     * (now, or once Shizuku runs). The restore runs in the server's files, so after the delete only reinstalling the game
+     * removes them.
+     */
+    static boolean restoreFirst(Restore restore) {
+        return restore == Restore.AVAILABLE || restore == Restore.NEEDS_SHIZUKU;
+    }
+
+    /**
      * Whether the server's data is gone: the uninstall screen's delete step finished and no runtime was installed or
      * reported since. Anything else keeps the step offered.
      */

@@ -385,6 +385,28 @@ find_silent_port() {
         trace port "port check of $* took $elapsed_ms ms"
     fi
 }
+# Sets busy_port to the first of the given ports that already accepts a connection, or to nothing. Checked before a start, under
+# proot, where each program start is slow: one program checks them all. Only a connection that was made counts. When that program
+# runs out of time (a connect that hangs, or a phone so slow that bash itself took that long), the ports it did not get to are
+# checked one by one.
+find_busy_port() {
+    local answered port
+    local -a seen
+    busy_port=
+    answered=$(timeout 3 bash -c 'for p; do if : </dev/tcp/127.0.0.1/$p; then printf "%s " "$p"; exit; fi; printf ". "; done; printf done' \
+        _ "$@" 2>/dev/null) || true
+    read -r -a seen <<< "$answered" || true
+    if (( ${#seen[@]} )); then
+        case ${seen[-1]} in
+            done) return 0 ;;
+            .) ;;
+            *) busy_port=${seen[-1]}; return 0 ;;
+        esac
+    fi
+    for port in "${@:${#seen[@]}+1}"; do
+        if listening "$port"; then busy_port=$port; return 0; fi
+    done
+}
 # A child that died stays a zombie until bash reaps it, and kill -0 still succeeds on it. The Ubuntu guest has no ps (procps is
 # not installed), so the state comes from /proc: without it a crashed service looked alive until its wait ran out.
 process_alive() {
@@ -1312,9 +1334,8 @@ guest_start() {
     [[ ! -e $control/stop ]] || { trace stop "a stop was requested before the server started: nothing is started"; return 0; }
     reclaim_orphans
     need_free_space
-    for port in 27017 8080 2335 18084; do
-        if listening "$port"; then port_owner "$port"; die "Port $port is already in use."; fi
-    done
+    find_busy_port 27017 8080 2335 18084
+    if [[ -n $busy_port ]]; then port_owner "$busy_port"; die "Port $busy_port is already in use."; fi
     supervise_services
     fifo=$(mktemp -d "$base/.run.XXXXXXXX")
     mkfifo -m 600 "$fifo/commands"
@@ -1442,9 +1463,8 @@ guest_maintenance() (
     runtime_control
     reclaim_orphans
     need_free_space
-    for port in 27017 8080 2335 18084; do
-        if listening "$port"; then port_owner "$port"; die "Port $port is already in use."; fi
-    done
+    find_busy_port 27017 8080 2335 18084
+    if [[ -n $busy_port ]]; then port_owner "$busy_port"; die "Port $busy_port is already in use."; fi
     supervise_services
     [[ $logs != "$base" ]] || rotate_log "$logs/mongodb.log"
     start_database

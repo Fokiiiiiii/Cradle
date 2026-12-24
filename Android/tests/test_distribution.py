@@ -323,6 +323,42 @@ echo "programs=$(wc -l < {base}/programs)"
             programs = int(result.stdout.split("programs=")[1])
             self.assertLessEqual(programs, 3)
 
+    def test_ports_in_use_before_a_start_are_found_by_one_program(self):
+        import socket
+        import time
+
+        def free_port():
+            probe = socket.socket()
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            return port
+
+        def busy(*ports, prelude=""):
+            with tempfile.TemporaryDirectory() as base:
+                body = (f"base={base}\ntimeout() {{ echo started >> {base}/programs; command timeout \"$@\"; }}\n"
+                        "listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ \"$1\" 2>/dev/null; }\n" + prelude
+                        + "find_busy_port " + " ".join(map(str, ports))
+                        + f"\nprintf 'busy=%s programs=%s\\n' \"$busy_port\" \"$(wc -l < {base}/programs)\"\n")
+                result = self.run_setup_helper("find_busy_port", "set -u\n" + body)
+                self.assertEqual(0, result.returncode, result.stderr)
+                return result.stdout.strip()
+
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        try:
+            open_port, closed, other = server.getsockname()[1], free_port(), free_port()
+            self.assertEqual("busy= programs=1", busy(closed, other))
+            self.assertEqual(f"busy={open_port} programs=1", busy(closed, open_port, other))
+            self.assertEqual(f"busy={open_port} programs=1", busy(open_port, closed))
+            # A check that runs out of time (here: bash too slow to start) goes on port by port, and still finds it.
+            slow = "timeout() { echo started >> $base/programs; if [[ $1 == 3 ]]; then return 124; fi; command timeout \"$@\"; }\n"
+            self.assertEqual(f"busy={open_port} programs=3", busy(closed, open_port, prelude=slow))
+            self.assertEqual("busy= programs=3", busy(closed, other, prelude=slow))
+        finally:
+            server.close()
+
     def test_a_silent_relay_port_restarts_the_relay(self):
         stubs = """
 die() { echo "$*" >&2; exit 1; }

@@ -103,6 +103,7 @@ jobs:
             --guild-core-compat-only \
             --structural-invariants-only \
             --login-account-compat-only \
+            --login-resilience-only \
             --android-compat-only \
             --table-reader-concurrency-only \
             --security-validation-only \

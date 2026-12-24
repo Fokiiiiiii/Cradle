@@ -7578,6 +7578,8 @@ public final class MainActivity extends Activity {
                 termuxStatusReady = true;
                 answered = true;
                 runtimeStatusInstalled = status.getBoolean("installed");
+                if (!status.optBoolean("verified", true))
+                    LauncherLog.event("termux", "Status: the server check ran out of time; the installed release still counts as installed");
                 SharedPreferences.Editor setup = getSharedPreferences("setup", MODE_PRIVATE).edit();
                 setup.putBoolean("termuxReady", true).putLong("termuxReadyInstall", termuxInstallTime())
                     .putBoolean("runtimeInstalled", runtimeStatusInstalled);

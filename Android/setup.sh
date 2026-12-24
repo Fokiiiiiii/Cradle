@@ -2324,10 +2324,19 @@ case ${1:-} in
                 read -r version < "$active/version"
             fi
             [[ $version =~ ^[A-Za-z0-9.-]+$ ]] || version=unknown
-            if command -v proot-distro >/dev/null && timeout -k 5 25 \
-                proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" -- env INFINITE_LOOP_APP="$guest_app" \
-                /bin/bash -s -- --guest verify < "$0" >/dev/null 2>&1; then
+            verify_code=127
+            if command -v proot-distro >/dev/null; then
+                verify_code=0
+                timeout -k 5 25 \
+                    proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" -- env INFINITE_LOOP_APP="$guest_app" \
+                    /bin/bash -s -- --guest verify < "$0" >/dev/null 2>&1 || verify_code=$?
+            fi
+            if (( verify_code == 0 )); then
                 printf '{"installed":true,"version":"%s"}\n' "$version"
+            elif (( verify_code == 124 || verify_code == 137 )) && [[ $active != "$termux_dir" ]]; then
+                # The check ran out of time (a busy phone, the game running) on a release that verified itself when it was
+                # installed: not a missing server, which would put the setup screen and "Install server" back up.
+                printf '{"installed":true,"version":"%s","verified":false}\n' "$version"
             else
                 printf '{"installed":false}\n'
             fi

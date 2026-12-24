@@ -310,6 +310,37 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
             self.assertNotEqual(0, stuck_result.returncode)
             self.assertIn("Already running.", stuck_result.stderr)
 
+    def run_status_json(self, verify):
+        """setup.sh status --json against an installed release, with the guest check ending as `verify` says."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            release = root / "home/.local/share/infinite-loop/releases/runtime.a1b2c3d4"
+            (release / "server").mkdir(parents=True)
+            (release / "server/.runtime-verified").write_text("verified\n", encoding="utf-8")
+            (release / "version").write_text("1.8.5\n", encoding="utf-8")
+            (root / "home/.local/share/infinite-loop/current").symlink_to("releases/runtime.a1b2c3d4")
+            tools = root / "bin"
+            tools.mkdir()
+            # timeout stands in for the whole guest check: 124 is what it returns when the check ran out of time.
+            (tools / "timeout").write_text(f"#!/usr/bin/env bash\nexit {verify}\n", encoding="utf-8")
+            (tools / "proot-distro").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            env = dict(os.environ, HOME=str(root / "home"), PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+            return subprocess.run(["bash", str(ANDROID / "setup.sh"), "status", "--json"], env=env,
+                                  capture_output=True, text=True, timeout=60)
+
+    def test_a_server_check_that_runs_out_of_time_does_not_call_the_server_missing(self):
+        # The launcher asks this every time it comes to the front. On a busy phone (the game running) the guest check can
+        # take longer than its 25 seconds: "not installed" then put the setup screen with "Install server" back up.
+        self.assertEqual('{"installed":true,"version":"1.8.5"}', self.run_status_json(0).stdout.strip())
+        for ran_out in (124, 137):
+            result = self.run_status_json(ran_out)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual('{"installed":true,"version":"1.8.5","verified":false}', result.stdout.strip())
+        # A check that ran and failed still says so.
+        self.assertEqual('{"installed":false}', self.run_status_json(1).stdout.strip())
+
     def test_an_install_takes_over_from_a_server_whose_termux_session_was_closed(self):
         # The update and the first install hold the Termux-side runtime lock, so a run.lock holder is a server left behind
         # by a closed Termux session: without a takeover every update ended as "busy" until the phone restarted.

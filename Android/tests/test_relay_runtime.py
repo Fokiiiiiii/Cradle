@@ -116,8 +116,52 @@ listening "$target"
 
     def test_the_log_is_copied_to_shared_storage_only_when_it_changed(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
-        loop = re.search(r"\( while sleep 15; do (.*?); done \)", setup).group(1)
-        self.assertEqual('[[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"', loop)
+        loop = re.search(r"\( while sleep 15; do (.*); done \)", setup).group(1)
+        self.assertTrue(loop.endswith('; [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"'), loop)
+
+    def test_the_log_syncer_ends_when_its_wrapper_is_killed(self):
+        # Android can SIGKILL the logged wrapper on its own (its children live on): the background loop then copied the log
+        # to shared storage every 15 seconds for as long as the phone stayed on.
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        line = re.search(r"(?m)^\s*(\( .*?while sleep 15; do .*; done \).*&)$", setup).group(1)
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash unavailable")
+        script = (
+            'work_log=$1/work.log; share=$1/share; log_name=start-cradle\n'
+            'mkdir -p "$share"; : > "$work_log"\n'
+            'publish() { : > "$share/$1"; }\n'
+            + line.replace("sleep 15", "sleep .1") + '\n'
+            'echo "$!"\n'
+            'exec sleep 30\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            wrapper = subprocess.Popen([bash, "-c", script, "_", directory], stdout=subprocess.PIPE, text=True)
+            try:
+                syncer = int(wrapper.stdout.readline())
+                time.sleep(.3)
+                self.assertTrue(self._running(syncer), "the syncer runs while its wrapper does")
+                wrapper.kill()
+                wrapper.wait(5)
+                deadline = time.monotonic() + 3
+                while self._running(syncer) and time.monotonic() < deadline:
+                    time.sleep(.05)
+                outlived = self._running(syncer)
+                if outlived:
+                    os.kill(syncer, 9)
+                self.assertFalse(outlived, "the syncer outlived its wrapper")
+            finally:
+                if wrapper.poll() is None:
+                    wrapper.kill()
+                wrapper.stdout.close()
+
+    @staticmethod
+    def _running(pid):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return False
+        return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
     def test_stop_request_survives_guest_startup(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")

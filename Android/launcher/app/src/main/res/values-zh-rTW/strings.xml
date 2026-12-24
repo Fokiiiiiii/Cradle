@@ -327,6 +327,7 @@
     <string name="un_mod_needs_shizuku">需要 Shizuku</string>
     <string name="un_data">刪除伺服器資料</string>
     <string name="un_data_hint">玩家資料也會被刪除</string>
+    <string name="un_data_mods_first">請先還原模組</string>
     <string name="un_files">刪除記錄與暫存檔</string>
     <string name="un_app">刪除應用程式</string>
     <string name="un_app_hint">開啟 Android 解除安裝畫面</string>
@@ -337,7 +338,9 @@
     <string name="un_open">開啟</string>
     <string name="un_note">Termux 與 Shizuku 是獨立的應用程式。不需要時請在 Android 設定中解除安裝。</string>
     <string name="un_confirm_title">刪除伺服器資料</string>
-    <string name="un_confirm_body">帳號與進度將被刪除，無法復原。</string>
+    <string name="un_confirm_body">帳號、進度與你的模組將被刪除，無法復原。</string>
+    <string name="un_confirm_mods_left">重新安裝遊戲前，模組會一直保留。</string>
+    <string name="un_delete_anyway">仍要刪除</string>
     <string name="un_confirm_files">將刪除 Download/InfiniteLoop 中的記錄與模組工作檔。</string>
     <string name="un_failed">刪除失敗。請匯出記錄並傳送檔案。</string>
     <string name="cancel">取消</string>

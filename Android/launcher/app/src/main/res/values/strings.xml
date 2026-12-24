@@ -339,6 +339,7 @@
     <string name="un_mod_needs_shizuku">Needs Shizuku</string>
     <string name="un_data">Delete server data</string>
     <string name="un_data_hint">Player data is deleted too</string>
+    <string name="un_data_mods_first">Restore MODs first</string>
     <string name="un_files">Delete logs and temporary files</string>
     <string name="un_app">Delete the app</string>
     <string name="un_app_hint">Opens Android\'s uninstall screen</string>
@@ -349,7 +350,9 @@
     <string name="un_open">Open</string>
     <string name="un_note">Termux and Shizuku are separate apps. Remove them in Android Settings if you do not need them.</string>
     <string name="un_confirm_title">Delete server data</string>
-    <string name="un_confirm_body">Accounts and progress are deleted. This cannot be undone.</string>
+    <string name="un_confirm_body">Accounts, progress and your MODs are deleted. This cannot be undone.</string>
+    <string name="un_confirm_mods_left">MODs stay in the game until it is reinstalled.</string>
+    <string name="un_delete_anyway">Delete anyway</string>
     <string name="un_confirm_files">Logs and MOD working files in Download/InfiniteLoop are deleted.</string>
     <string name="un_failed">Deleting failed. Export the logs and send the file.</string>
     <string name="cancel">Cancel</string>

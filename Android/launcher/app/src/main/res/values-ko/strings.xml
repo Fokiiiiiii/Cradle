@@ -327,6 +327,7 @@
     <string name="un_mod_needs_shizuku">Shizuku가 필요합니다</string>
     <string name="un_data">서버 데이터 삭제</string>
     <string name="un_data_hint">플레이어 데이터도 삭제됩니다</string>
+    <string name="un_data_mods_first">먼저 모드를 되돌리세요</string>
     <string name="un_files">로그 및 임시 파일 삭제</string>
     <string name="un_app">앱 삭제</string>
     <string name="un_app_hint">Android 삭제 화면을 엽니다</string>
@@ -337,7 +338,9 @@
     <string name="un_open">열기</string>
     <string name="un_note">Termux와 Shizuku는 별도의 앱입니다. 필요 없으면 Android 설정에서 삭제하세요.</string>
     <string name="un_confirm_title">서버 데이터 삭제</string>
-    <string name="un_confirm_body">계정과 진행 상황이 삭제됩니다. 되돌릴 수 없습니다.</string>
+    <string name="un_confirm_body">계정, 진행 상황, 내 모드가 삭제됩니다. 되돌릴 수 없습니다.</string>
+    <string name="un_confirm_mods_left">게임을 다시 설치할 때까지 모드가 남습니다.</string>
+    <string name="un_delete_anyway">그래도 삭제</string>
     <string name="un_confirm_files">Download/InfiniteLoop의 로그와 모드 작업 파일을 삭제합니다.</string>
     <string name="un_failed">삭제하지 못했습니다. 로그를 내보내 파일을 보내 주세요.</string>
     <string name="cancel">취소</string>

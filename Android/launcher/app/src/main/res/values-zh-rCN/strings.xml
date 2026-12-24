@@ -327,6 +327,7 @@
     <string name="un_mod_needs_shizuku">需要 Shizuku</string>
     <string name="un_data">删除服务器数据</string>
     <string name="un_data_hint">玩家数据也会被删除</string>
+    <string name="un_data_mods_first">请先还原模组</string>
     <string name="un_files">删除日志和临时文件</string>
     <string name="un_app">删除应用</string>
     <string name="un_app_hint">打开 Android 卸载界面</string>
@@ -337,7 +338,9 @@
     <string name="un_open">打开</string>
     <string name="un_note">Termux 和 Shizuku 是独立的应用。不需要时请在 Android 设置中卸载。</string>
     <string name="un_confirm_title">删除服务器数据</string>
-    <string name="un_confirm_body">账号和进度将被删除，无法恢复。</string>
+    <string name="un_confirm_body">账号、进度和你的模组将被删除，无法恢复。</string>
+    <string name="un_confirm_mods_left">重新安装游戏前，模组会一直保留。</string>
+    <string name="un_delete_anyway">仍然删除</string>
     <string name="un_confirm_files">将删除 Download/InfiniteLoop 中的日志和模组工作文件。</string>
     <string name="un_failed">删除失败。请导出日志并发送文件。</string>
     <string name="cancel">取消</string>

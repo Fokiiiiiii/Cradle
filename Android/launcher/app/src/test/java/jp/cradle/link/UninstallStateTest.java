@@ -95,6 +95,22 @@ public final class UninstallStateTest {
         assertEquals(Restore.AVAILABLE, UninstallState.restore(true, "off|", null, true, true));
     }
 
+    /**
+     * "Restore MODs" runs in the server's files. Deleting them first (Shizuku was off, the player skipped a step) left the
+     * game modded with only a reinstall to fix it, so the delete step asks first whenever the restore is still to be done.
+     */
+    @Test
+    public void deletingServerDataWarnsWhileTheModRestoreIsStillToBeDone() {
+        assertTrue(UninstallState.restoreFirst(Restore.AVAILABLE));
+        assertTrue("Shizuku off is not a reason to lose the restore", UninstallState.restoreFirst(Restore.NEEDS_SHIZUKU));
+        assertTrue(UninstallState.restoreFirst(UninstallState.restore(true, ModSelection.PENDING, null, true, false)));
+        assertFalse(UninstallState.restoreFirst(Restore.DONE));
+        assertFalse(UninstallState.restoreFirst(Restore.NOTHING_APPLIED));
+        assertFalse(UninstallState.restoreFirst(Restore.NO_GAME));
+        assertFalse("already too late: nothing to warn about", UninstallState.restoreFirst(Restore.NO_SERVER));
+        assertFalse(UninstallState.restoreFirst(null));
+    }
+
     @Test
     public void serverDataIsGoneOnlyWhenTermuxSaidSo() {
         assertTrue(UninstallState.serverDataGone(true, false));

@@ -4274,8 +4274,10 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(restoreModsRow());
         content.addView(w.divider());
-        content.addView(unRow(getString(R.string.un_data), getString(R.string.un_data_hint), serverDataGone(), getString(unBusy == 3 ? R.string.un_deleting : R.string.un_delete), serverDataDeletable(), () ->
-            showDialog(getString(R.string.un_confirm_title), getString(R.string.un_confirm_body), getString(R.string.un_delete), this::deleteServerData, true, true)));
+        // Read after restoreModsRow above: while the restore is still to be done, it comes first.
+        boolean restoreFirst = UninstallState.restoreFirst(shownRestore);
+        content.addView(unRow(getString(R.string.un_data), getString(restoreFirst ? R.string.un_data_mods_first : R.string.un_data_hint), serverDataGone(),
+            getString(unBusy == 3 ? R.string.un_deleting : R.string.un_delete), serverDataDeletable(), this::confirmDeleteServerData));
         content.addView(w.divider());
         content.addView(unRow(getString(R.string.un_files), "Download/InfiniteLoop", unFilesDone, getString(unBusy == 4 ? R.string.un_deleting : R.string.un_delete),
             unBusy == 0 && !modBusy, () ->
@@ -7496,6 +7498,19 @@ public final class MainActivity extends Activity {
     private boolean serverDataDeletable() {
         return unBusy == 0 && updatePhase == Phase.IDLE && onlineServices == 0 && startDeadline == 0 && !modBusy
             && !maintenanceRequested && !accountChanging && !accountDeleting;
+    }
+
+    /**
+     * "Restore MODs" runs in the server's files: deleting them first leaves the MODs in the game until it is reinstalled. While
+     * the restore is still to be done, the one question says so and its button reads "Delete anyway".
+     */
+    private void confirmDeleteServerData() {
+        boolean restoreFirst = UninstallState.restoreFirst(restoreModsState());
+        if (restoreFirst) LauncherLog.event("uninstall", "Delete server data tapped before Restore MODs: the question says the MODs stay in the game");
+        String body = getString(R.string.un_confirm_body);
+        if (restoreFirst) body = getString(R.string.un_confirm_mods_left) + "\n\n" + body;
+        showDialog(getString(R.string.un_confirm_title), body, getString(restoreFirst ? R.string.un_delete_anyway : R.string.un_delete),
+            this::deleteServerData, true, true);
     }
 
     private void deleteServerData() {

@@ -1321,6 +1321,16 @@ reclaim_orphans() {
     done
 }
 
+# Each start makes $base/.run.XXXXXXXX for the game server's command pipe, and cleanup_services removes it. A supervisor that
+# was killed runs no cleanup, and its folder stayed: run.lock is held now, so every such folder is one of those.
+remove_stale_fifos() {
+    local stale
+    for stale in "$base"/.run.????????; do
+        [[ -d $stale && ! -L $stale ]] || continue
+        rm -rf -- "$stale" 2>/dev/null || true
+    done
+}
+
 # MongoDB stops when the storage fills up under it, and the game then loses its server mid-session: starting needs some room,
 # and a phone that has none is told so (with the figures) before anything starts.
 need_free_space() {
@@ -1335,6 +1345,7 @@ guest_start() {
     runtime_control
     [[ ! -e $control/stop ]] || { trace stop "a stop was requested before the server started: nothing is started"; return 0; }
     reclaim_orphans
+    remove_stale_fifos
     need_free_space
     find_busy_port 27017 8080 2335 18084
     if [[ -n $busy_port ]]; then port_owner "$busy_port"; die "Port $busy_port is already in use."; fi
@@ -1880,6 +1891,23 @@ mod_update_guard() {
     if [[ ! /proc/$$/fd/5 -ef $update_lock ]]; then exec 5>>"$update_lock"; fi
     flock -s -n 5 || die 'Another runtime update is still active.'
 }
+# Takes the runtime lock open on fd 8: within 10 seconds, or for as long as the run that holds it is a server stopping.
+# The launcher's restart (and its update after a stop) sends the next command once the server's ports have closed, but the
+# server lets go of the lock only after its last service has ended, its guest has exited and its log was copied: MongoDB
+# alone may take 7 seconds after its port closed (SIGTERM, then SIGKILL), longer on a busy phone. While the stop request is
+# there (the stopping server removes it last), the wait goes on, up to a minute, and 5 seconds more once it is gone.
+wait_for_runtime_lock() {
+    local waited=0 limit=${INFINITE_LOOP_RUNTIME_LOCK_SECONDS:-10}
+    runtime_lock_stopping=
+    until flock -w 1 8; do
+        waited=$((waited + 1))
+        if [[ -e $control/stop ]] && (( waited < 60 )); then
+            runtime_lock_stopping=' (held by a server that was stopping)'
+            (( limit >= waited + 5 )) || limit=$((waited + 5))
+        fi
+        (( waited < limit )) || return 1
+    done
+}
 lock_waits=
 case ${1:-} in
     install|start|relay-only|maintenance)
@@ -1890,8 +1918,8 @@ case ${1:-} in
             exec 8>"$lock"
         fi
         trace_clock; lock_began=$trace_us
-        flock -w 10 8 || die 'Another runtime operation is active.'
-        elapsed_since "$lock_began"; lock_waits+=" runtime lock ${elapsed_ms} ms"
+        wait_for_runtime_lock || die 'Another runtime operation is active.'
+        elapsed_since "$lock_began"; lock_waits+=" runtime lock ${elapsed_ms} ms$runtime_lock_stopping"
         # Nothing else runs under this lock, so a runtime state left here belongs to a server whose session was closed:
         # it would show that server as online while this start is still taking over from it.
         [[ $1 == install ]] || rm -f -- "$control/runtime-state"
@@ -1978,7 +2006,9 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             publish() { cap_command_log; cp -f -- "$work_log" "$share/$1" 2>/dev/null || true; }
             rm -f -- "$share/$log_name.log.tmp" 2>/dev/null || true
             # An idle server writes nothing: copying an unchanged log to shared storage every 15 seconds only wears the flash.
-            ( while sleep 15; do [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 5>&- 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
+            # Android can kill this wrapper on its own (SIGKILL, so no kill below): once it is gone, so is the loop. Its parent
+            # (field 4 of /proc/PID/stat) is then no longer this shell, whose PID may meanwhile belong to another process.
+            ( while sleep 15; do { read -r syncer_stat < "/proc/$BASHPID/stat"; } 2>/dev/null && [[ ${syncer_stat##*) } =~ ^[A-Za-z]\ $$\  ]] || exit 0; [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 5>&- 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
             syncer=$!
             # The inner run reports its own failure. Without this, the ERR trap would report the pipeline's last command
             # (tee) as the one that failed, whichever side of the pipe really did.
@@ -2289,6 +2319,48 @@ prune_releases() {
         fi
     done
 }
+# An install that was cut off (Termux swiped away, the phone switched off) runs no cleanup: its stage, with a whole copy of the
+# guest system (about 1 GB), stayed in releases/ until the next install. Called with the runtime lock held, which every install
+# holds from start to end, so every release but the current one is such a leftover (or one an install did not get to prune).
+# What prune_releases would delete is moved out of releases/ at once (a rename on the same storage) and deleted in the
+# background, so the start does not wait for it; whatever a killed deletion leaves is deleted the next time.
+prune_releases_later() {
+    local retired component trash moved=0
+    local -a nice_command=()
+    [[ -d $termux_dir/releases ]] || return 0
+    for retired in "$termux_dir"/.next.????????; do
+        [[ ! -L $retired ]] || rm -f -- "$retired" 2>/dev/null || true
+    done
+    for retired in "$termux_dir/releases"/runtime.*; do
+        [[ -d $retired && ! -L $retired && ! $retired -ef $release ]] || continue
+        trash=$(mktemp -d "$termux_dir/releases/.trash.XXXXXXXX" 2>/dev/null) || return 0
+        if [[ $retired/system -ef $release/system && ! -L $retired/system ]]; then
+            for component in server builder runtime rish Mods setup.sh version; do
+                [[ ! -e $retired/$component && ! -L $retired/$component ]] || mv -- "$retired/$component" "$trash/" 2>/dev/null || true
+            done
+        else
+            mv -T -- "$retired" "$trash/release" 2>/dev/null || true
+        fi
+        moved=$((moved + 1))
+        trace runtime "${retired##*/} is not the installed release (an install cut off, or not pruned): deleting it in the background"
+    done
+    for trash in "$termux_dir/releases"/.trash.????????; do
+        [[ -d $trash && ! -L $trash ]] || continue
+        (( moved )) || trace runtime "deleting what an earlier deletion of old releases left (${trash##*/})"
+        command -v nice >/dev/null && nice_command=(nice -n 19)
+        # Holds no lock and no output of this command: the launcher's answer and the next runtime command never wait for it.
+        (
+            exec 9>>"$termux_dir/releases/.trash.lock" && flock -n 9 || exit 0
+            for trash in "$termux_dir/releases"/.trash.????????; do
+                [[ -d $trash && ! -L $trash ]] || continue
+                # A copied guest system has read-only folders, whose files cannot be deleted until they are writable.
+                "${nice_command[@]}" rm -rf -- "$trash" 2>/dev/null \
+                    || { chmod -R u+rwX -- "$trash"; "${nice_command[@]}" rm -rf -- "$trash"; } 2>/dev/null || true
+            done
+        ) </dev/null >/dev/null 2>&1 5>&- 6>&- 7>&- 8>&- &
+        return 0
+    done
+}
 
 case ${1:-} in
     install)
@@ -2439,6 +2511,7 @@ case ${1:-} in
         command -v proot-distro >/dev/null || die 'Run install first.'
         [[ $# == 1 || ( $1 == start && $# == 2 ) || ( $1 == relay-only && ( $# == 2 || $# == 3 ) ) ]] || die 'Invalid runtime arguments.'
         mkdir -p "$control"
+        prune_releases_later
         log_dir=/sdcard/Download/InfiniteLoop
         if ! mkdir -p "$log_dir" 2>/dev/null || ! probe=$(mktemp "$log_dir/.write.XXXXXXXX" 2>/dev/null); then
             log_dir=$HOME/.cache/infinite-loop-logs

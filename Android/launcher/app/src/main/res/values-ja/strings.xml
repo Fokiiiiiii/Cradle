@@ -327,6 +327,7 @@
     <string name="un_mod_needs_shizuku">Shizuku が必要です</string>
     <string name="un_data">サーバーのデータを削除</string>
     <string name="un_data_hint">プレイヤーのデータも消えます</string>
+    <string name="un_data_mods_first">先に MOD を元に戻してください</string>
     <string name="un_files">ログと一時ファイルを削除</string>
     <string name="un_app">アプリを削除</string>
     <string name="un_app_hint">Android の削除画面を開きます</string>
@@ -337,7 +338,9 @@
     <string name="un_open">開く</string>
     <string name="un_note">Termux と Shizuku は別のアプリです。不要な場合は Android の設定から削除してください。</string>
     <string name="un_confirm_title">サーバーのデータを削除</string>
-    <string name="un_confirm_body">アカウントと進行状況が消えます。元に戻せません。</string>
+    <string name="un_confirm_body">アカウント、進行状況、自分の MOD が消えます。元に戻せません。</string>
+    <string name="un_confirm_mods_left">MOD はゲームを入れ直すまで残ります。</string>
+    <string name="un_delete_anyway">このまま削除</string>
     <string name="un_confirm_files">Download/InfiniteLoop のログと MOD の作業ファイルを削除します。</string>
     <string name="un_failed">削除に失敗しました。ログを書き出してファイルを送ってください。</string>
     <string name="cancel">キャンセル</string>

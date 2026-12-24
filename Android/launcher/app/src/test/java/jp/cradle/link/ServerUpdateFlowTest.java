@@ -78,4 +78,35 @@ public final class ServerUpdateFlowTest {
             asked + ServerUpdateFlow.PLAY_START_WINDOW_MS + 1));
         assertFalse("started before the tap", ServerUpdateFlow.playAfterUpdate(true, true, asked, asked - 1));
     }
+
+    @Test
+    public void aForwardClockJumpDoesNotEndTheServerUpdate() {
+        long timeout = 50 * 60_000L;
+        long started = 1_000_000L;
+        long wallStarted = 1_700_000_000_000L;
+        long deadline = started + timeout;
+        long expires = wallStarted + timeout;
+        // One minute in, the phone's clock jumps a day ahead (an automatic time correction): the wait goes on.
+        assertFalse(ServerUpdateFlow.updateTimedOut(deadline, started + 60_000, expires, wallStarted + 86_400_000L, timeout));
+        // ... and the clock set back does not stretch it either.
+        assertTrue(ServerUpdateFlow.updateTimedOut(deadline, started + timeout, expires, wallStarted - 86_400_000L, timeout));
+        assertFalse(ServerUpdateFlow.updateTimedOut(deadline, started + timeout - 1, expires, wallStarted, timeout));
+        // After a reboot the monotonic clock starts again: a deadline further ahead than the whole timeout has passed.
+        assertTrue(ServerUpdateFlow.updateTimedOut(deadline, 5_000, expires, wallStarted + 120_000, timeout));
+        // An update an older launcher started kept only the wall-clock time.
+        assertFalse(ServerUpdateFlow.updateTimedOut(0, started, expires, expires - 1, timeout));
+        assertTrue(ServerUpdateFlow.updateTimedOut(0, started, expires, expires, timeout));
+    }
+
+    @Test
+    public void aResumedServerUpdateCountsItsTimeFromTheMonotonicDeadline() {
+        long timeout = 50 * 60_000L;
+        long deadline = 1_000_000L + timeout;
+        // Ten minutes in, whatever the wall clock says.
+        assertEquals(1_000_000L, ServerUpdateFlow.updateStartedAt(deadline, 1_600_000L, 0, 9_999_999_999L, timeout));
+        // Without a monotonic deadline (or after a reboot), from the wall-clock one as before.
+        long wall = 1_700_000_000_000L;
+        assertEquals(1_600_000L - 600_000L, ServerUpdateFlow.updateStartedAt(0, 1_600_000L, wall + timeout - 600_000L, wall, timeout));
+        assertEquals(5_000L - 600_000L, ServerUpdateFlow.updateStartedAt(deadline, 5_000L, wall + timeout - 600_000L, wall, timeout));
+    }
 }

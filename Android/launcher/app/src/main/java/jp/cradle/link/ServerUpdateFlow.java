@@ -63,4 +63,21 @@ final class ServerUpdateFlow {
         long delay = updateStartedAt - askedAt;
         return delay >= 0 && delay <= PLAY_START_WINDOW_MS;
     }
+
+    /**
+     * Whether the server update's wait has run out. {@code deadline} is on the monotonic clock (elapsedRealtime), so a clock
+     * change on the phone neither ends the wait early nor stretches it; after a reboot that clock starts again, and a
+     * deadline further ahead than the whole timeout counts as passed (as BusyDeadline does). An update started by an older
+     * launcher kept only the wall-clock {@code expires} (deadline 0): that one goes by the wall clock as before.
+     */
+    static boolean updateTimedOut(long deadline, long elapsedNow, long expires, long wallNow, long timeout) {
+        if (deadline > 0) return BusyDeadline.expired(deadline, elapsedNow, timeout);
+        return expires <= wallNow;
+    }
+
+    /** When a resumed update began, on the monotonic clock: from its deadline, or from the wall-clock one without it. */
+    static long updateStartedAt(long deadline, long elapsedNow, long expires, long wallNow, long timeout) {
+        if (deadline > 0 && deadline - elapsedNow <= timeout) return deadline - timeout;
+        return elapsedNow - Math.max(0, timeout - (expires - wallNow));
+    }
 }

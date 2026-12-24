@@ -27,6 +27,7 @@ using AscNet.Table.V2.share.photomode;
 using MessagePack;
 using AscNet.Table.V2.share.passport;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Newtonsoft.Json.Linq;
 
 namespace AscNet.GameServer.Handlers
@@ -302,6 +303,7 @@ namespace AscNet.GameServer.Handlers
         public static void LoginRequestHandler(Session session, Packet.Request packet)
         {
             LoginRequest request = packet.Deserialize<LoginRequest>();
+            long readStarted = Stopwatch.GetTimestamp();
             Player? player = Player.FromToken(request.Token);
 
             if (player is null)
@@ -319,7 +321,7 @@ namespace AscNet.GameServer.Handlers
                 Monitor.Enter(opLock);
             try
             {
-                if (contended)
+                if (contended || Session.SavedByDisconnectSince(player.PlayerData.Id, readStarted))
                 {
                     player = Player.FromToken(request.Token);
                     if (player is null)
@@ -364,6 +366,7 @@ namespace AscNet.GameServer.Handlers
                 (Character character, Stage stage, Inventory inventory) = LoadPlayerCollections(player.PlayerData.Id, player.GatherRewards);
                 player.NormalizeEquipReferences(character.Equips.Select(equip => equip.Id).ToHashSet());
                 session.Authenticate(player, character, stage, inventory, guildIdentityReady: false);
+                session.SkipSaveOnDisconnect = false;
 
                 // BeginLogin performs a checked save, persisting the login header updates above as well.
                 GuildModule.BeginLogin(session);
@@ -426,6 +429,7 @@ namespace AscNet.GameServer.Handlers
             if (existingSession?.player is { } existingPlayer && existingPlayer.Token == request.Token)
                 existingSession.MarkSupersededByReconnect();
 
+            long readStarted = Stopwatch.GetTimestamp();
             Player? candidate = session.player ?? Player.FromToken(request.Token);
             if (candidate?.PlayerData.Id != request.PlayerId)
             {
@@ -447,7 +451,8 @@ namespace AscNet.GameServer.Handlers
                 Player? player = session.player;
                 if (player is null)
                 {
-                    player = contended ? Player.FromToken(request.Token) : candidate;
+                    player = contended || Session.SavedByDisconnectSince(candidate.PlayerData.Id, readStarted)
+                        ? Player.FromToken(request.Token) : candidate;
                     if (player?.PlayerData.Id != request.PlayerId)
                     {
                         session.SendResponse(new ReconnectResponse
@@ -498,12 +503,12 @@ namespace AscNet.GameServer.Handlers
                     RequestNo = Session.LastClientPacketNo(player.PlayerData.Id, request.LastMsgSeqNo)
                 }, packet.Id);
                 session.GuildIdentityReady = true;
-                BossModule.ReconcileReconnect(session);
-                PartnerModule.SyncArchive(session);
+                LoginStep(session, () => BossModule.ReconcileReconnect(session));
+                LoginStep(session, () => PartnerModule.SyncArchive(session));
                 P2P.P2PBridge.SyncLocalProfile(session);
                 GuildModule.SyncSessionGuildToP2P(session);
                 RepublishP2PScoresSafe(session);
-                TaskModule.SeedTaskSnapshot(session);
+                LoginStep(session, () => TaskModule.SeedTaskSnapshot(session));
                 session.MarkCleanReconnectState();
             }
             finally
@@ -932,44 +937,56 @@ namespace AscNet.GameServer.Handlers
 
         private static NotifyLogin BuildNotifyLogin(Session session, long now)
         {
-            ItemModule.ResumePendingItemUse(session);
-            ItemModule.ResumePendingBuyAsset(session);
-            ItemModule.ReconcileDailyAssetPurchaseCounts(session.inventory);
-            PayModule.ResumePendingPurchase(session, out _);
-            DrawModule.ResumePendingDraw(session);
-            GachaManager.RecoverPending(session);
-            MineSweepingModule.RecoverPending(session);
-            StudyProgressModule.ResumePartialTreasureClaims(session);
-            PartnerModule.ResumePendingPartnerDecompose(session);
-            BiancaTheatreModule.PrepareLogin(session);
+            // An operation that can never complete is dropped here; kept, it would refuse every later request or login.
+            LoginStep(session, () => ItemModule.ResumePendingItemUse(session), () => session.player.PendingItemUse = null);
+            LoginStep(session, () => ItemModule.ResumePendingBuyAsset(session), () => session.player.PendingBuyAsset = null);
+            LoginStep(session, () => ItemModule.ReconcileDailyAssetPurchaseCounts(session.inventory));
+            LoginStep(session, () => PayModule.ResumePendingPurchase(session, out _), () => session.player.PendingPurchase = null);
+            LoginStep(session, () => DrawModule.ResumePendingDraw(session), () =>
+            {
+                if (session.player.DrawState is { } draw)
+                    draw.PendingDraw = null;
+            });
+            LoginStep(session, () => GachaManager.RecoverPending(session));
+            if (!MineSweepingModule.RecoverPending(session))
+                LoginStep(session, () => MineSweepingModule.DropUnpayablePending(session));
+            LoginStep(session, () => StudyProgressModule.ResumePartialTreasureClaims(session));
+            LoginStep(session, () => PartnerModule.ResumePendingPartnerDecompose(session), () => session.player.PendingPartnerDecompose = null);
+            LoginStep(session, () => BiancaTheatreModule.PrepareLogin(session), () => session.player.BiancaTheatre.PendingMutation = null);
             GuildModule.PrepareLogin(session);
             GuildBossModule.PrepareLogin(session);
             GuildWarModule.PrepareLogin(session);
             GuildDormModule.PrepareLogin(session);
-            WheelchairManualModule.RefreshProgress(session);
-            BossModule.PrepareLoginAt(session, now);
-            BossInshotModule.PrepareLogin(session.player, DateTimeOffset.UtcNow);
-            FashionStoryModule.PrepareLogin(session.player, DateTimeOffset.UtcNow);
-            TransfiniteModule.PrepareLogin(session, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            if (Common.Common.config.SkipCommonGuides)
-                GuideModule.SkipCommonGuides(session.player);
-            GuideModule.ReconcileStageCompletedGuides(session.player, session.stage);
-            if (session.inventory.ReconcileBatchItems(now))
-                session.inventory.Save();
-            MainUiSkinModule.BackfillFromOwnedBackgrounds(session.player);
+            LoginStep(session, () => WheelchairManualModule.RefreshProgress(session));
+            LoginStep(session, () => BossModule.PrepareLoginAt(session, now));
+            LoginStep(session, () => BossInshotModule.PrepareLogin(session.player, DateTimeOffset.UtcNow));
+            LoginStep(session, () => FashionStoryModule.PrepareLogin(session.player, DateTimeOffset.UtcNow));
+            LoginStep(session, () => TransfiniteModule.PrepareLogin(session, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            LoginStep(session, () =>
+            {
+                if (Common.Common.config.SkipCommonGuides)
+                    GuideModule.SkipCommonGuides(session.player);
+                GuideModule.ReconcileStageCompletedGuides(session.player, session.stage);
+            });
+            LoginStep(session, () =>
+            {
+                if (session.inventory.ReconcileBatchItems(now))
+                    session.inventory.Save();
+            });
+            LoginStep(session, () => MainUiSkinModule.BackfillFromOwnedBackgrounds(session.player));
             string? clientRegion = session.player.ClientRegion;
             List<Item> loginItems = Inventory.FilterClientItems(session.inventory.Items, clientRegion);
-            List<TimeLimitCtrlConfigList> timeLimitControls = BuildTimeLimitControlConfigList();
+            List<TimeLimitCtrlConfigList> timeLimitControls = LoginPart(session, () => BuildTimeLimitControlConfigList());
             NotifyLogin notifyLogin = new()
             {
                 PlayerData = session.player.PlayerData,
                 TimeLimitCtrlConfigList = timeLimitControls,
                 ItemList = loginItems,
-                ItemRecycleDict = session.inventory.BuildItemRecycleDict(loginItems, now, region: clientRegion),
+                ItemRecycleDict = LoginPart(session, () => session.inventory.BuildItemRecycleDict(loginItems, now, region: clientRegion)),
                 CharacterList = session.character.Characters.Select(ToLoginCharacter).ToList(),
                 EquipList = session.character.Equips,
                 // The client computes construct power from these garrisons before any Border Pact request.
-                AssignChapterRecord = AssignModule.BuildLoginChapterRecords(session),
+                AssignChapterRecord = LoginPart(session, () => AssignModule.BuildLoginChapterRecords(session)),
                 FashionList = session.character.Fashions,
                 WeaponFashionList = session.character.WeaponFashions
                     .Select(fashion => new WeaponFashionData
@@ -980,8 +997,8 @@ namespace AscNet.GameServer.Handlers
                     })
                     .ToList(),
                 PartnerList = session.character.Partners,
-                FashionSuitList = FashionModule.BuildClaimedFashionSuits(session),
-                FashionColors = BuildOwnedFashionColors(session.character),
+                FashionSuitList = LoginPart(session, () => FashionModule.BuildClaimedFashionSuits(session)),
+                FashionColors = LoginPart(session, () => BuildOwnedFashionColors(session.character)),
                 HeadPortraitList = session.player.HeadPortraits,
                 TeamGroupData = session.player.TeamGroups,
                 TeamPrefabData = (session.player.TeamPrefabs ?? [])
@@ -992,36 +1009,36 @@ namespace AscNet.GameServer.Handlers
                 {
                     StageData = BuildLoginStageData(session),
                     FubenBaseData = new(),
-                    UnlockHideStages = FightModule.BuildUnlockedHideStages(session.stage)
+                    UnlockHideStages = LoginPart(session, () => FightModule.BuildUnlockedHideStages(session.stage))
                 },
                 IsSetFightCgEnable = true,
                 FubenMainLineData = session.player.FubenMainLineData,
                 FubenEventData = new(),
-                FubenMainLine2Data = MainLine2Module.BuildLoginData(session),
-                FubenMainLineLuosaitaData = MainLineLuosaitaPayloadFactory.BuildLoginData(session.stage),
+                FubenMainLine2Data = LoginPart(session, () => MainLine2Module.BuildLoginData(session)),
+                FubenMainLineLuosaitaData = LoginPart(session, () => MainLineLuosaitaPayloadFactory.BuildLoginData(session.stage)),
                 FubenChapterExtraLoginData = new() { TreasureData = session.player.ExtraChapterTreasures.Select(id => (object)id).ToList() },
                 FubenUrgentEventData = new(),
-                AutoFightRecords = MiscPlayerModule.BuildLoginRecords(session.player).Cast<dynamic>().ToList(),
+                AutoFightRecords = LoginPart(session, () => MiscPlayerModule.BuildLoginRecords(session.player).Cast<dynamic>().ToList()),
                 FubenShortStoryLoginData = new() { TreasureData = session.player.ShortStoryTreasures.Select(id => (object)id).ToList() },
-                SignInfos = SignInModule.BuildLoginSignInfos(session.player),
+                SignInfos = LoginPart(session, () => SignInModule.BuildLoginSignInfos(session.player)),
                 UseBackgroundId = session.player.UseBackgroundId,
-                HaveBackgroundIds = BuildHaveBackgroundIds(session.player),
-                RandomBackgroundLoginData = WardrobePhotoModule.BuildRandomBackgroundLoginData(session.player),
-                PurchaseClientInfoLoginData = BuildPurchaseClientInfoLoginData(session.player),
-                FunctionOpenTimeConfigList = BuildFunctionOpenTimeConfigList(timeLimitControls),
+                HaveBackgroundIds = LoginPart(session, () => BuildHaveBackgroundIds(session.player)),
+                RandomBackgroundLoginData = LoginPart(session, () => WardrobePhotoModule.BuildRandomBackgroundLoginData(session.player)),
+                PurchaseClientInfoLoginData = LoginPart(session, () => BuildPurchaseClientInfoLoginData(session.player)),
+                FunctionOpenTimeConfigList = LoginPart(session, () => BuildFunctionOpenTimeConfigList(timeLimitControls)),
                 DlcPlayerData = new(),
                 DlcCharacterList = session.character.Characters.Select(ToDlcCharacter).ToList(),
                 RedPointRecords = session.player.RedPointRecords ?? new(),
-                AudioPlayerLoginData = AudioPlayerModule.BuildLoginData(session.player),
+                AudioPlayerLoginData = LoginPart(session, () => AudioPlayerModule.BuildLoginData(session.player)),
                 KeyPadSetting = session.player.KeyPadSetting,
-                HaveMainUiSkinIds = MainUiSkinModule.BuildHaveMainUiSkinIds(session.player),
+                HaveMainUiSkinIds = LoginPart(session, () => MainUiSkinModule.BuildHaveMainUiSkinIds(session.player)),
                 UseMainUiSkinId = MainUiSkinModule.ResolveUseMainUiSkinId(session.player),
-                EvolutionHeadPortraitData = EvolutionHeadPortraitModule.BuildLoginData(session.player),
+                EvolutionHeadPortraitData = LoginPart(session, () => EvolutionHeadPortraitModule.BuildLoginData(session.player)),
                 UrlContigDictionary = new(),
                 FashionActionCounts = new(),
-                BigWorldStageDataList = BigWorld.BigWorldMainlineModule.BuildLoginStageDataList(session.player),
-                BigWorldMainlineMainDataList = BigWorld.BigWorldMainlineModule.BuildLoginMainDataList(session.player),
-                BigWorldMainlineMessageState = BigWorld.BigWorldMainlineModule.BuildLoginMessageState(session.player)
+                BigWorldStageDataList = LoginPart(session, () => BigWorld.BigWorldMainlineModule.BuildLoginStageDataList(session.player)),
+                BigWorldMainlineMainDataList = LoginPart(session, () => BigWorld.BigWorldMainlineModule.BuildLoginMainDataList(session.player)),
+                BigWorldMainlineMessageState = LoginPart(session, () => BigWorld.BigWorldMainlineModule.BuildLoginMessageState(session.player))
             };
             if (notifyLogin.PlayerData.DisplayCharIdList.Count < 1)
                 notifyLogin.PlayerData.DisplayCharIdList.Add(notifyLogin.PlayerData.DisplayCharId);
@@ -1522,6 +1539,47 @@ namespace AscNet.GameServer.Handlers
             ChipRecycleSite = player.EquipChipAutoRecycleSite
         };
 
+        // A database failure still ends the login: the player's saved state is unknown then, and a retry can succeed.
+        private static bool IsOneModeFailure(Exception exception) =>
+            exception is not (MongoDB.Driver.MongoException or TimeoutException or OutOfMemoryException);
+
+        /// <summary>One mode's part of the login. A mode whose saved state cannot be processed is logged and skipped, so it never keeps the player out of the whole game.</summary>
+        private static void LoginStep(Session session, Action step, Action? onFailure = null,
+            [CallerArgumentExpression(nameof(step))] string name = "")
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception exception) when (IsOneModeFailure(exception))
+            {
+                session.log.Error($"Login goes on without: {name}", exception);
+                try
+                {
+                    onFailure?.Invoke();
+                }
+                catch (Exception cleanup) when (IsOneModeFailure(cleanup))
+                {
+                    session.log.Error($"Login could not clean up after: {name}", cleanup);
+                }
+            }
+        }
+
+        /// <summary>As <see cref="LoginStep"/> for a part of the login payload; an empty value stands in for one that cannot be built.</summary>
+        private static T LoginPart<T>(Session session, Func<T> part, [CallerArgumentExpression(nameof(part))] string name = "")
+            where T : new()
+        {
+            try
+            {
+                return part();
+            }
+            catch (Exception exception) when (IsOneModeFailure(exception))
+            {
+                session.log.Error($"Login goes on without: {name}", exception);
+                return new T();
+            }
+        }
+
         // TODO: Move somewhere else, also split.
         static void DoLogin(Session session)
         {
@@ -1551,34 +1609,37 @@ namespace AscNet.GameServer.Handlers
             using (session.player.BeginDeferredSave())
             {
             // Recover the frozen outcome before login accounting can save the player's document.
-            Theatre6Module.ResumePending(session, forLogin: true);
+            LoginStep(session, () => Theatre6Module.ResumePending(session, forLogin: true), () => session.player.Theatre6.PendingMutation = null);
             long currentTime = DateTimeOffset.Now.ToUnixTimeSeconds();
             long previousLastLoginTime = session.player.PlayerData.LastLoginTime;
             if (updateLoginAccounting)
-                TaskModule.RecordLoginDay(session, currentTime);
-            ReconcileGatherRewardBaselines(session);
-            RepairProfileCosmeticRewards(session);
+                LoginStep(session, () => TaskModule.RecordLoginDay(session, currentTime));
+            LoginStep(session, () => ReconcileGatherRewardBaselines(session));
+            LoginStep(session, () => RepairProfileCosmeticRewards(session));
             session.player.NormalizeTeamPrefabs();
-            session.ClampPlayerLevelToConfiguredMaximum();
-            (ActivityResultNotify? arenaResult, NotifyArenaActivity arenaActivity) = ArenaModule.ReconcileLogin(session);
+            LoginStep(session, () => session.ClampPlayerLevelToConfiguredMaximum());
+            ActivityResultNotify? arenaResult = null;
+            NotifyArenaActivity? arenaActivity = null;
+            LoginStep(session, () => (arenaResult, arenaActivity) = ArenaModule.ReconcileLogin(session));
             // The login payload below carries the settled state, so no ChangeDay push here.
-            StrongholdModule.Reconcile(session, DateTimeOffset.UtcNow, push: false);
-            StrongholdModule.PrepareLogin(session.player);
-            requireCheckedSave = PartnerModule.RefreshArchive(session.player, session.character);
-            ArchiveCgModule.Reconcile(session, notify: false);
-            ArchiveModule.ReconcileEquipment(session);
+            LoginStep(session, () => StrongholdModule.Reconcile(session, DateTimeOffset.UtcNow, push: false));
+            LoginStep(session, () => StrongholdModule.PrepareLogin(session.player));
+            LoginStep(session, () => requireCheckedSave = PartnerModule.RefreshArchive(session.player, session.character));
+            LoginStep(session, () => ArchiveCgModule.Reconcile(session, notify: false));
+            LoginStep(session, () => ArchiveModule.ReconcileEquipment(session));
 
 
             // Reconcile before NotifyLogin so repaired equipped head ids are present in the login
             // payload; the returned timeout state is pushed AFTER NotifyLogin (retail order).
-            NotifyHeadTimeout? headTimeout = PlayerModule.ReconcileHeadTimeouts(session, DateTimeOffset.UtcNow);
+            NotifyHeadTimeout? headTimeout = null;
+            LoginStep(session, () => headTimeout = PlayerModule.ReconcileHeadTimeouts(session, DateTimeOffset.UtcNow));
 
-            TheatreModule.PrepareLogin(session);
-            Theatre3Module.PrepareLogin(session);
-            Theatre4Module.PrepareLogin(session);
-            Theatre5Module.PrepareLogin(session);
-            Theatre6Module.PrepareLogin(session);
-            Theatre6PvpModule.RecoverPendingDefense(session);
+            LoginStep(session, () => TheatreModule.PrepareLogin(session), () => session.player.Theatre.PendingMutation = null);
+            LoginStep(session, () => Theatre3Module.PrepareLogin(session), () => session.player.Theatre3.PendingMutation = null);
+            LoginStep(session, () => Theatre4Module.PrepareLogin(session), () => session.player.Theatre4.PendingMutation = null);
+            LoginStep(session, () => Theatre5Module.PrepareLogin(session), () => session.player.Theatre5.PendingMutation = null);
+            LoginStep(session, () => Theatre6Module.PrepareLogin(session));
+            LoginStep(session, () => Theatre6PvpModule.RecoverPendingDefense(session));
             NotifyLogin notifyLogin = BuildNotifyLogin(session, currentTime);
 
 
@@ -1593,11 +1654,11 @@ namespace AscNet.GameServer.Handlers
             NotifyChatLoginData notifyChatLoginData = new()
             {
                 RefreshTime = ProcessStartUnixSeconds,
-                UnlockEmojis = session.character.GetUnlockedEmojis(DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                UnlockEmojis = LoginPart(session, () => session.character.GetUnlockedEmojis(DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
             };
 
-            PassportModule.PrepareLogin(session);
-            BfrtModule.ReconcileTaskStages(session);
+            LoginStep(session, () => PassportModule.PrepareLogin(session));
+            LoginStep(session, () => BfrtModule.ReconcileTaskStages(session));
             NotifyTaskData notifyTaskData = new()
             {
                 TaskData = new()
@@ -1605,11 +1666,11 @@ namespace AscNet.GameServer.Handlers
                     NewbieHonorReward = session.player.MissionProgress.NewbieHonorReward,
                     NewbieUnlockPeriod = 7,
                     Course = session.stage.Course,
-                    FinishedTasks = TaskModule.BuildFinishedTaskIds(session),
+                    FinishedTasks = LoginPart(session, () => TaskModule.BuildFinishedTaskIds(session)),
                     NewPlayerRewardRecord = session.player.MissionProgress.NewPlayerRewardRecords,
                     NewbieRecvProgress = session.player.MissionProgress.NewbieRewardRecords,
                     WeeklyTaskActivenessProgress = session.player.MissionProgress.WeeklyTaskActivenessProgress,
-                    Tasks = TaskModule.BuildLoginTasks(session),
+                    Tasks = LoginPart(session, () => TaskModule.BuildLoginTasks(session)),
                 }
             };
             NotifyGatherRewardList notifyGatherRewardList = new()
@@ -1620,7 +1681,7 @@ namespace AscNet.GameServer.Handlers
             NotifyBirthdayPlot notifyBirthdayPlot = new()
             {
                 IsChange = session.player.PlayerData.Birthday is null ? 0 : 1,
-                SingleStoryIds = FavorMemoryModule.BirthdayStoryIds(session.player)
+                SingleStoryIds = LoginPart(session, () => FavorMemoryModule.BirthdayStoryIds(session.player))
             };
 
             NotifyNewPlayerTaskStatus notifyNewPlayerTaskStatus = new()
@@ -1628,30 +1689,37 @@ namespace AscNet.GameServer.Handlers
                 NewPlayerTaskActiveDay = session.player.PlayerData.NewPlayerTaskActiveDay,
                 NewPlayerTaskActiveUi = session.player.PlayerData.NewPlayerTaskActiveUi
             };
-            NotifyPayInfo notifyPayInfo = PayModule.BuildNotifyPayInfo(session.player,
-                session.ClientApplicationVersion, session.ClientDocumentVersion);
-            PayModule.GrantMailDailyRewards(session, sendPush: false);
+            NotifyPayInfo notifyPayInfo = LoginPart(session, () => PayModule.BuildNotifyPayInfo(session.player,
+                session.ClientApplicationVersion, session.ClientDocumentVersion));
+            LoginStep(session, () => PayModule.GrantMailDailyRewards(session, sendPush: false));
             long mailNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            bool mailStateChanged = MailModule.EnsureSystemMails(session.player, mailNow, session.IsHosted)
-                | MailModule.ReconcileExpiry(session.player, mailNow);
-            NotifyMails notifyMails = MailModule.BuildNotifyMails(session.player, mailNow);
+            bool mailStateChanged = false;
+            LoginStep(session, () => mailStateChanged = MailModule.EnsureSystemMails(session.player, mailNow, session.IsHosted));
+            LoginStep(session, () => mailStateChanged |= MailModule.ReconcileExpiry(session.player, mailNow));
+            NotifyMails notifyMails = LoginPart(session, () => MailModule.BuildNotifyMails(session.player, mailNow));
             requireCheckedSave |= mailStateChanged;
             NotifyFunctionalEntranceData notifyFunctionalEntranceData = BuildFunctionalEntranceData(session.player);
-            PurchaseDailyNotify purchaseDailyNotify = BuildPurchaseDailyNotify(session.player, mailNow);
-            PayModule.AddSignInNotifications(purchaseDailyNotify, session.player);
-            foreach (uint id in session.player.PurchaseDailyPasses.Keys)
-                if (PayModule.RemainingDays(session.player, id) > 0
-                    && session.player.PurchaseDailyPasses[id].LastClaimDay < PayModule.PurchaseDay())
-                    purchaseDailyNotify.DailyRewardInfoList.Add(new Dictionary<string, object> { ["Id"] = id });
+            PurchaseDailyNotify purchaseDailyNotify = LoginPart(session, () => BuildPurchaseDailyNotify(session.player, mailNow));
+            LoginStep(session, () =>
+            {
+                PayModule.AddSignInNotifications(purchaseDailyNotify, session.player);
+                foreach (uint id in session.player.PurchaseDailyPasses.Keys)
+                    if (PayModule.RemainingDays(session.player, id) > 0
+                        && session.player.PurchaseDailyPasses[id].LastClaimDay < PayModule.PurchaseDay())
+                        purchaseDailyNotify.DailyRewardInfoList.Add(new Dictionary<string, object> { ["Id"] = id });
+            });
             NotifyPurchaseRecommendConfig purchaseRecommendConfig = BuildPurchaseRecommendConfig();
             // Seed the manual before NotifyLogin fires login-complete; the late full push refreshes Lotto/Purchase after cache initialization.
-            session.SendPush(WheelchairManualModule.BuildPayload(session, DateTimeOffset.UtcNow));
+            LoginStep(session, () => session.SendPush(WheelchairManualModule.BuildPayload(session, DateTimeOffset.UtcNow)));
             SendNotifyLogin(session, notifyLogin);
             if (headTimeout is not null)
             {
                 session.SendPush(headTimeout);
-                if (PlayerModule.BuildRestoredGroupHeadInfos(session, headTimeout, DateTimeOffset.UtcNow) is { } restoredGroupHeads)
-                    session.SendPush(restoredGroupHeads);
+                LoginStep(session, () =>
+                {
+                    if (PlayerModule.BuildRestoredGroupHeadInfos(session, headTimeout, DateTimeOffset.UtcNow) is { } restoredGroupHeads)
+                        session.SendPush(restoredGroupHeads);
+                });
             }
             session.SendPush(notifyPayInfo);
             session.SendPush(notifyMails);
@@ -1659,170 +1727,194 @@ namespace AscNet.GameServer.Handlers
             {
                 ChipGroupDataList = session.player.EquipChipGroups
             });
-            session.SendPush(BuildEquipChipAutoRecycleNotify(session.player));
+            LoginStep(session, () => session.SendPush(BuildEquipChipAutoRecycleNotify(session.player)));
             session.SendPush(new NotifyEquipGuideData()
             {
                 EquipGuideData = session.player.EquipGuideData ?? new()
             });
-            session.SendPush(BuildNotifyArchiveLoginData(session));
-            session.SendPush(AwarenessModule.BuildLoginData(session.player));
+            LoginStep(session, () => session.SendPush(BuildNotifyArchiveLoginData(session)));
+            LoginStep(session, () => session.SendPush(AwarenessModule.BuildLoginData(session.player)));
             session.SendPush(notifyChatLoginData);
-            session.SendPush(SocialModule.BuildLoginData(session.player));
+            LoginStep(session, () => session.SendPush(SocialModule.BuildLoginData(session.player)));
             session.SendPush(notifyTaskData);
-            session.SendPush(TaskModule.BuildActivenessStatus(session));
+            LoginStep(session, () => session.SendPush(TaskModule.BuildActivenessStatus(session)));
             session.SendPush(notifyNewPlayerTaskStatus);
             if (IsNewBusinessDay(previousLastLoginTime, currentTime))
                 SignInModule.SendSignInResetPush(session, DateTimeOffset.UtcNow);
-            session.SendPush(BuildRegressionLoginData());
+            LoginStep(session, () => session.SendPush(BuildRegressionLoginData()));
             session.SendPush(new NotifyAllRedEnvelope());
-            session.SendPush(ProfileShowcaseModule.LoginData(session));
-            session.SendPush(BuildBfrtLoginData(session.player));
-            session.SendPush(BiancaTheatreModule.BuildLoginData(session, DateTimeOffset.UtcNow));
-            BiancaTheatreModule.SendRecoveredSettlement(session);
-            session.SendPush(Theatre3Module.BuildLoginData(session));
-            Theatre3Module.SendRecoveredSettlement(session);
-            FangKuaiModule.SendLoginData(session);
-            PunishaarModule.SendLoginData(session);
-            TransfiniteTowerModule.SendLoginData(session);
-            TransfiniteTowerModule.ResumeRankReward(session);
-            MineSweepingModule.Resume(session);
-            TeamRecommendModule.SendLoginState(session);
+            LoginStep(session, () => session.SendPush(ProfileShowcaseModule.LoginData(session)));
+            LoginStep(session, () => session.SendPush(BuildBfrtLoginData(session.player)));
+            LoginStep(session, () => session.SendPush(BiancaTheatreModule.BuildLoginData(session, DateTimeOffset.UtcNow)));
+            LoginStep(session, () => BiancaTheatreModule.SendRecoveredSettlement(session));
+            LoginStep(session, () => session.SendPush(Theatre3Module.BuildLoginData(session)));
+            LoginStep(session, () => Theatre3Module.SendRecoveredSettlement(session));
+            LoginStep(session, () => FangKuaiModule.SendLoginData(session));
+            LoginStep(session, () => PunishaarModule.SendLoginData(session));
+            LoginStep(session, () => TransfiniteTowerModule.SendLoginData(session));
+            LoginStep(session, () => TransfiniteTowerModule.ResumeRankReward(session));
+            LoginStep(session, () => MineSweepingModule.Resume(session));
+            LoginStep(session, () => TeamRecommendModule.SendLoginState(session));
             session.SendPush(new NotifyWorkNextRefreshTime()
             {
                 NextRefreshTime = NextDailyRefreshTime()
             });
-            session.SendPush(DormModule.BuildLoginData(session));
-            session.SendPush(TRPGModule.BuildLoginData(session));
-            session.SendPush(BuildMedalLoginData(session.player));
-            session.SendPush(ExploreModule.BuildLoginData(session.player));
+            LoginStep(session, () => session.SendPush(DormModule.BuildLoginData(session)));
+            LoginStep(session, () => session.SendPush(TRPGModule.BuildLoginData(session)));
+            LoginStep(session, () => session.SendPush(BuildMedalLoginData(session.player)));
+            LoginStep(session, () => session.SendPush(ExploreModule.BuildLoginData(session.player)));
             session.SendPush(notifyGatherRewardList);
-            SendEmptyStartupPush(session, "NotifyNewActivityCalendarData");
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyNewActivityCalendarData"));
             session.SendPush(notifyAssistData);
-            SendEmptyStartupPush(session, "NotifyDlcFightCharacterId");
-            SendEmptyStartupPush(session, "NotifyDlcChipFormDataList");
-            SendEmptyStartupPush(session, "NotifyDlcChipAssistChipId");
-            session.SendPush(Theatre5Module.BuildLoginData(session));
-            NotifyTheatre6ActivityData? theatre6Data = Theatre6Module.BuildNotify(session.player);
-            if (theatre6Data is not null)
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyDlcFightCharacterId"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyDlcChipFormDataList"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyDlcChipAssistChipId"));
+            LoginStep(session, () => session.SendPush(Theatre5Module.BuildLoginData(session)));
+            LoginStep(session, () =>
             {
-                session.SendPush(theatre6Data);
-                Theatre6Module.PushLoginExtras(session);
-            }
-            session.SendPush(session.character.BuildNameplateLoginData());
+                if (Theatre6Module.BuildNotify(session.player) is { } theatre6Data)
+                {
+                    session.SendPush(theatre6Data);
+                    Theatre6Module.PushLoginExtras(session);
+                }
+            });
+            LoginStep(session, () => session.SendPush(session.character.BuildNameplateLoginData()));
             SendEmptyStartupPush(session, "NotifyGuildDormPlayerData");
-            session.SendPush(BuildChatBoardLoginData(session.player));
-            SendEmptyStartupPush(session, "NotifyHoldRegressionData");
-            SendEmptyStartupPush(session, "NotifyHoldRegressionIgnoreChannel");
-            SendEmptyStartupPush(session, "NotifyBountyTaskInfo");
-            SendCurrentEventTaskBatch(session, CurrentEventTaskBatchBounty);
+            LoginStep(session, () => session.SendPush(BuildChatBoardLoginData(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyHoldRegressionData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyHoldRegressionIgnoreChannel"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyBountyTaskInfo"));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, CurrentEventTaskBatchBounty));
             session.SendPush(new NotifyFiveTwentyRecord());
             session.SendPush(purchaseDailyNotify);
             session.SendPush(purchaseRecommendConfig);
-            session.SendPush(DrawTicketManager.BuildNotify(session.player));
-            SendEmptyStartupPush(session, "NotifyLoginItemCollectionData");
-            session.SendPush(BigWorld.BigWorldModule.BuildMainRedPoint(session.player));
-            session.SendPush(BigWorld.BigWorldModule.BuildExternalRequiredPlayerData(session.player));
-            session.SendPush(PayModule.BuildAccumulatedPayData(session.player));
-            SendEmptyStartupPush(session, "NotifyAccumulateExpendData");
+            LoginStep(session, () => session.SendPush(DrawTicketManager.BuildNotify(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyLoginItemCollectionData"));
+            LoginStep(session, () => session.SendPush(BigWorld.BigWorldModule.BuildMainRedPoint(session.player)));
+            LoginStep(session, () => session.SendPush(BigWorld.BigWorldModule.BuildExternalRequiredPlayerData(session.player)));
+            LoginStep(session, () => session.SendPush(PayModule.BuildAccumulatedPayData(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyAccumulateExpendData"));
             if (arenaResult is not null)
                 session.SendPush(arenaResult);
-            session.SendPush(arenaActivity);
-            SendCurrentEventTaskBatch(session, ArenaModule.CurrentTaskIds(session.player));
-            session.SendPush(new NotifyFubenPrequelData() { FubenPrequelData = new() { RewardedStages = session.stage.PrequelRewardedStages } });
-            session.SendPush(new NotifyPrequelChallengeRefreshTime() { NextRefreshTime = NextDailyRefreshTime() });
-            session.SendPush(new NotifyDailyFubenLoginData() { RefreshTime = NextDailyRefreshTime(), Records = BuildDailyFubenRecords(session) });
+            if (arenaActivity is not null)
+                session.SendPush(arenaActivity);
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, ArenaModule.CurrentTaskIds(session.player)));
+            LoginStep(session, () => session.SendPush(new NotifyFubenPrequelData() { FubenPrequelData = new() { RewardedStages = session.stage.PrequelRewardedStages } }));
+            LoginStep(session, () => session.SendPush(new NotifyPrequelChallengeRefreshTime() { NextRefreshTime = NextDailyRefreshTime() }));
+            LoginStep(session, () => session.SendPush(new NotifyDailyFubenLoginData() { RefreshTime = NextDailyRefreshTime(), Records = BuildDailyFubenRecords(session) }));
             session.SendPush(notifyBirthdayPlot);
-            FavorMemoryModule.SendLoginPushes(session);
-            BountyChallengeModule.SendStartupPushes(session);
-            session.SendPush(BuildNotifyBriefStoryData(session.player));
-            session.SendPush(CerberusGameModule.BuildNotify(session));
-            if (MaintainerActionModule.BuildNotify(session) is { } maintainerAction)
-                session.SendPush(maintainerAction);
-            SkyTowerModule.SendLoginPushes(session);
-            TowerModule.PrepareLogin(session);
-            SendEmptyStartupPush(session, "NotifyClickClearData");
-            SendEmptyStartupPush(session, "NotifyClientVersion");
-            SendEmptyStartupPush(session, "NotifyColorTableActivityData");
-            SendEmptyStartupPush(session, "NotifyCommunityData");
-            Version47EventModule.SendLoginPushes(session, Version47EventModule.Clock());
-            AnniversaryPreHeatingModule.SendLoginPush(session, AnniversaryPreHeatingModule.Clock());
-            SendEmptyStartupPush(session, "NotifyCoupletData");
-            session.SendPush(CourseModule.BuildLoginData(session.player));
-            SendEmptyStartupPush(session, "NotifyDoomsdayDbChange");
-            session.SendPush(BuildActivityDrawListPayload(session.player));
-            session.SendPush(BuildActivityDrawGroupCountPayload(session.player));
-            SendEmptyStartupPush(session, "NotifyEscapeData");
-            SendEmptyStartupPush(session, "NotifyExperimentData");
-            NotifyFashionStoryData fashionStoryData = FashionStoryModule.BuildNotify(session);
-            if (fashionStoryData.ActivityId > 0)
-                session.SendPush(fashionStoryData);
-            session.SendPush(HitMouseModule.BuildNotifyHitMouseData(session.player));
-            session.SendPush(PacMan2Module.BuildLoginData(session.player, DateTimeOffset.UtcNow));
-            if (ReformModule.BuildLoginData(session.player, DateTimeOffset.UtcNow) is { } reformData)
-                session.SendPush(reformData);
-            if (SmallRewardsModule.BuildVersionGiftNotify(session.player, DateTimeOffset.UtcNow) is { } versionGiftData)
-                session.SendPush(versionGiftData);
-            session.SendPush(SmallRewardsModule.BuildShopNotify(session, DateTimeOffset.UtcNow));
-            DyeMergeStagesRecordNotify dyeMergeData = DyeMergeModule.BuildNotify(session.player);
-            if (dyeMergeData.ActivityId > 0)
-                session.SendPush(dyeMergeData);
-            session.SendPush(BossInshotModule.BuildNotifyBossInshotData(session.player));
-            session.SendPush(BossInshotModule.BuildNotifyBossInshotPlayback(session.player));
-            session.SendPush(BossModule.BuildLoginData(session.player, currentTime));
-            NotifyBossActivityData? bossActivityData = BossModule.BuildActivityLoginData(session);
-            if (bossActivityData is not null)
-                session.SendPush(bossActivityData);
-            SendEmptyStartupPush(session, "NotifyFestivalData");
-            SendEmptyStartupPush(session, "NotifyKotodamaData");
-            SendEmptyStartupPush(session, "NotifyMazeData");
-            SendEmptyStartupPush(session, "NotifyMechanismDataDb");
-            StudyProgressModule.SendLoginState(session);
-            session.SendPush(TrialModule.BuildLoginData(session.player));
+            LoginStep(session, () => FavorMemoryModule.SendLoginPushes(session));
+            LoginStep(session, () => BountyChallengeModule.SendStartupPushes(session));
+            LoginStep(session, () => session.SendPush(BuildNotifyBriefStoryData(session.player)));
+            LoginStep(session, () => session.SendPush(CerberusGameModule.BuildNotify(session)));
+            LoginStep(session, () =>
+            {
+                if (MaintainerActionModule.BuildNotify(session) is { } maintainerAction)
+                    session.SendPush(maintainerAction);
+            });
+            LoginStep(session, () => SkyTowerModule.SendLoginPushes(session));
+            LoginStep(session, () => TowerModule.PrepareLogin(session));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyClickClearData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyClientVersion"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyColorTableActivityData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyCommunityData"));
+            LoginStep(session, () => Version47EventModule.SendLoginPushes(session, Version47EventModule.Clock()));
+            LoginStep(session, () => AnniversaryPreHeatingModule.SendLoginPush(session, AnniversaryPreHeatingModule.Clock()));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyCoupletData"));
+            LoginStep(session, () => session.SendPush(CourseModule.BuildLoginData(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyDoomsdayDbChange"));
+            LoginStep(session, () => session.SendPush(BuildActivityDrawListPayload(session.player)));
+            LoginStep(session, () => session.SendPush(BuildActivityDrawGroupCountPayload(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyEscapeData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyExperimentData"));
+            LoginStep(session, () =>
+            {
+                NotifyFashionStoryData fashionStoryData = FashionStoryModule.BuildNotify(session);
+                if (fashionStoryData.ActivityId > 0)
+                    session.SendPush(fashionStoryData);
+            });
+            LoginStep(session, () => session.SendPush(HitMouseModule.BuildNotifyHitMouseData(session.player)));
+            LoginStep(session, () => session.SendPush(PacMan2Module.BuildLoginData(session.player, DateTimeOffset.UtcNow)));
+            LoginStep(session, () =>
+            {
+                if (ReformModule.BuildLoginData(session.player, DateTimeOffset.UtcNow) is { } reformData)
+                    session.SendPush(reformData);
+            });
+            LoginStep(session, () =>
+            {
+                if (SmallRewardsModule.BuildVersionGiftNotify(session.player, DateTimeOffset.UtcNow) is { } versionGiftData)
+                    session.SendPush(versionGiftData);
+            });
+            LoginStep(session, () => session.SendPush(SmallRewardsModule.BuildShopNotify(session, DateTimeOffset.UtcNow)));
+            LoginStep(session, () =>
+            {
+                DyeMergeStagesRecordNotify dyeMergeData = DyeMergeModule.BuildNotify(session.player);
+                if (dyeMergeData.ActivityId > 0)
+                    session.SendPush(dyeMergeData);
+            });
+            LoginStep(session, () => session.SendPush(BossInshotModule.BuildNotifyBossInshotData(session.player)));
+            LoginStep(session, () => session.SendPush(BossInshotModule.BuildNotifyBossInshotPlayback(session.player)));
+            LoginStep(session, () => session.SendPush(BossModule.BuildLoginData(session.player, currentTime)));
+            LoginStep(session, () =>
+            {
+                NotifyBossActivityData? bossActivityData = BossModule.BuildActivityLoginData(session);
+                if (bossActivityData is not null)
+                    session.SendPush(bossActivityData);
+            });
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyFestivalData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyKotodamaData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyMazeData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyMechanismDataDb"));
+            LoginStep(session, () => StudyProgressModule.SendLoginState(session));
+            LoginStep(session, () => session.SendPush(TrialModule.BuildLoginData(session.player)));
             session.SendPush(notifyFunctionalEntranceData);
-            session.SendPush(DrawModule.BuildNotifyDrawCanLiverData(session.player));
-            session.SendPush(DrawModule.BuildNotifyDateALiveDraw());
-            SendEmptyStartupPush(session, "NotifyGame2048DataDb");
-            session.SendPush(SmallRewardsModule.BuildGameCollectionNotify());
-            SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchEntry);
-            SendEmptyStartupPush(session, "NotifyGoldenMinerGameInfo");
+            LoginStep(session, () => session.SendPush(DrawModule.BuildNotifyDrawCanLiverData(session.player)));
+            LoginStep(session, () => session.SendPush(DrawModule.BuildNotifyDateALiveDraw()));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyGame2048DataDb"));
+            LoginStep(session, () => session.SendPush(SmallRewardsModule.BuildGameCollectionNotify()));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchEntry));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyGoldenMinerGameInfo"));
             SendEmptyStartupPush(session, "NotifyGuildSignPlayerData");
-            SendEmptyStartupPush(session, "NotifyItemRestrictLoginData");
-            session.SendPush(LifeTreeModule.BuildNotifyLifeTreeData(session.player));
-            session.SendPush(GachaManager.BuildSelfChoicePayload(session.player));
-            SendEmptyStartupPush(session, "NotifySelfChoiceLottoData");
-            session.SendPush(CollectionMiscModule.BuildLoginData(session.player, DateTimeOffset.UtcNow));
-            SendEmptyStartupPush(session, "NotifyNonogramData");
-            SendEmptyStartupPush(session, "NotifyPivotCombatData");
-            session.SendPush(LoadingModule.BuildLoginData(session.player));
-            session.SendPush(RepeatChallengeModule.BuildLoginData(session.player));
-            session.SendPush(ChatSocialModule.BuildReportData(session.player));
-            session.SendPush(SameColorGameModule.BuildLoginData(session.player));
-            session.SendPush(StrongholdModule.BuildLoginData(session.player));
-            SendEmptyStartupPush(session, "NotifySucceedBossData");
-            SendEmptyStartupPush(session, "NotifyTaikoMasterData");
-            session.SendPush(TheatreModule.BuildLoginData(session));
-            TheatreModule.SendRecoveredSettlement(session);
-            SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostTaikoA);
-            SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostTaikoB);
-            NotifyTransfiniteData transfiniteData = TransfiniteModule.BuildNotify(session.player);
-            if (transfiniteData.TransfiniteData is not null)
-                session.SendPush(transfiniteData);
-            SendEmptyStartupPush(session, "NotifyTurntableData");
-            session.SendPush(new NotifyVoteData { VoteAlarmDic = session.player.VoteAlarmData });
-            SendEmptyStartupPush(session, "NotifyWheelchairManualActivity");
-            session.SendPush(Theatre4Module.BuildLoginData(session));
-            Theatre4Module.SendRecoveredSettlement(session);
-            SendEmptyStartupPush(session, "NotifyRestaurantData");
-            SendEmptyStartupPush(session, "NotifyBlackRockChessData");
-            SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostSubModesA);
-            SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostSubModesB);
-            SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostSubModesC);
-            SendEmptyStartupPush(session, "NotifyReviewConfig");
-            PassportModule.ReconcileAndPushLogin(session);
-            MentorModule.SendLoginPushes(session);
-            DlcRelinkModule.SendLoginNotify(session);
-            RaceModule.SendLoginNotifies(session);
-            CommanderModule.SendLoginNotify(session);
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyItemRestrictLoginData"));
+            LoginStep(session, () => session.SendPush(LifeTreeModule.BuildNotifyLifeTreeData(session.player)));
+            LoginStep(session, () => session.SendPush(GachaManager.BuildSelfChoicePayload(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifySelfChoiceLottoData"));
+            LoginStep(session, () => session.SendPush(CollectionMiscModule.BuildLoginData(session.player, DateTimeOffset.UtcNow)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyNonogramData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyPivotCombatData"));
+            LoginStep(session, () => session.SendPush(LoadingModule.BuildLoginData(session.player)));
+            LoginStep(session, () => session.SendPush(RepeatChallengeModule.BuildLoginData(session.player)));
+            LoginStep(session, () => session.SendPush(ChatSocialModule.BuildReportData(session.player)));
+            LoginStep(session, () => session.SendPush(SameColorGameModule.BuildLoginData(session.player)));
+            LoginStep(session, () => session.SendPush(StrongholdModule.BuildLoginData(session.player)));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifySucceedBossData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyTaikoMasterData"));
+            LoginStep(session, () => session.SendPush(TheatreModule.BuildLoginData(session)));
+            LoginStep(session, () => TheatreModule.SendRecoveredSettlement(session));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostTaikoA));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostTaikoB));
+            LoginStep(session, () =>
+            {
+                NotifyTransfiniteData transfiniteData = TransfiniteModule.BuildNotify(session.player);
+                if (transfiniteData.TransfiniteData is not null)
+                    session.SendPush(transfiniteData);
+            });
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyTurntableData"));
+            LoginStep(session, () => session.SendPush(new NotifyVoteData { VoteAlarmDic = session.player.VoteAlarmData }));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyWheelchairManualActivity"));
+            LoginStep(session, () => session.SendPush(Theatre4Module.BuildLoginData(session)));
+            LoginStep(session, () => Theatre4Module.SendRecoveredSettlement(session));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyRestaurantData"));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyBlackRockChessData"));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostSubModesA));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostSubModesB));
+            LoginStep(session, () => SendCurrentEventTaskBatch(session, RetroArcadeTaskBatchPostSubModesC));
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyReviewConfig"));
+            LoginStep(session, () => PassportModule.ReconcileAndPushLogin(session));
+            LoginStep(session, () => MentorModule.SendLoginPushes(session));
+            LoginStep(session, () => DlcRelinkModule.SendLoginNotify(session));
+            LoginStep(session, () => RaceModule.SendLoginNotifies(session));
+            LoginStep(session, () => CommanderModule.SendLoginNotify(session));
             SendEmptyStartupPush(session, "NotifyGuildData");
             session.SendPush(notifyMails);
             // Seed the home world-chat marquee during the login push stream (before the home
@@ -1830,11 +1922,11 @@ namespace AscNet.GameServer.Handlers
             // single-player private server never has; without a message present at home-build
             // time the client never creates the marquee component. (Regressed when the payload
             // integration moved world-chat delivery to the EnterWorldChatRequest response.)
-            session.SendPush(BuildLoginWorldChat(session));
+            LoginStep(session, () => session.SendPush(BuildLoginWorldChat(session)));
             SendEmptyStartupPush(session, "NotifyGuildWarActivityData");
-            SendEmptyStartupPush(session, "NotifyWheelchairManualActivityUpdate");
+            LoginStep(session, () => SendEmptyStartupPush(session, "NotifyWheelchairManualActivityUpdate"));
 
-            ChatModule.FlushPendingLoginChat(session);
+            LoginStep(session, () => ChatModule.FlushPendingLoginChat(session));
             mutationsCompleted = true;
             }
             if (requireCheckedSave)
@@ -1846,7 +1938,10 @@ namespace AscNet.GameServer.Handlers
             {
                 // Never flush partially-reconciled mutations on mid-login failure; leave durable DB state intact.
                 if (!mutationsCompleted)
+                {
                     session.player.DiscardDeferredSave();
+                    session.SkipSaveOnDisconnect = true;
+                }
                 throw;
             }
         }

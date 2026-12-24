@@ -399,6 +399,9 @@ public final class MainActivity extends Activity {
     private long playAfterRestartAt;
     private RuntimeState runtimeState = RuntimeState.read("");
     private long runtimeProbeAt = -1;
+    /** When the port check last saw another answer (elapsedRealtime; 0: not since the screen showed), for stateInterval. */
+    private long portsChangedAt;
+    private boolean stateSteady;
     private volatile boolean visible;
     private boolean probing;
     private long lastServiceCheckAt;
@@ -4688,7 +4691,17 @@ public final class MainActivity extends Activity {
         // Once every port answers during a start, the runtime state is the last thing to confirm: ask sooner.
         boolean confirming = startDeadline != 0 && !stopping && onlineServices == SERVICE_PORTS.length
             && !runtimeState.matches(customServer(), customAddress());
-        if (RuntimeState.probeDue(now, runtimeProbeAt, pending, confirming ? ACTIVE_PROBE_INTERVAL_MS : PROBE_INTERVAL_MS)) {
+        boolean busy = startDeadline != 0 || stopping || maintenanceRequested || playStep != 0 || updatePhase != Phase.IDLE
+            || accountChanging || accountDeleting || playerSyncing;
+        long stateInterval = RuntimeState.stateInterval(confirming ? ACTIVE_PROBE_INTERVAL_MS : PROBE_INTERVAL_MS, busy,
+            runtimeState.mode, onlineServices, SERVICE_PORTS.length, now, portsChangedAt);
+        boolean steady = stateInterval >= RuntimeState.STEADY_INTERVAL_MS;
+        if (steady != stateSteady) {
+            stateSteady = steady;
+            LauncherLog.event("probe", steady ? "Ports and runtime state settled (" + runtimeState.mode + ", " + onlineServices
+                + " services): the state is asked from Termux every " + seconds(stateInterval) : "Runtime state asked at every port check again");
+        }
+        if (RuntimeState.probeDue(now, runtimeProbeAt, pending, stateInterval)) {
             runtimeProbeAt = now;
             queryRuntimeState();
         }
@@ -4723,6 +4736,7 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(probe);
         ui.postDelayed(probe, startDeadline != 0 || maintenanceRequested ? ACTIVE_PROBE_INTERVAL_MS : IDLE_PROBE_INTERVAL_MS);
         if (onlineServices != online) record("Services: " + online + "/" + SERVICE_PORTS.length + " online");
+        if (portsChangedAt == 0 || !details.equals(probeSeen)) portsChangedAt = lastServiceCheckAt;
         if (!details.equals(probeSeen)) {
             LauncherLog.event("probe", details + " (was " + (probeSeen == null ? "unknown" : probeSeen) + ", probe took "
                 + probeMillis + " ms, runtime " + runtimeState.mode + ")");
@@ -9413,6 +9427,8 @@ public final class MainActivity extends Activity {
         visible = false;
         windowFocused = false;
         lastServiceCheckAt = 0;
+        // Back in front, the state is asked at the usual pace until the ports have been steady again (see stateInterval).
+        portsChangedAt = 0;
         foreground = false;
         TermuxResultReceiver.detach(this);
         BackgroundJobs.unwatch(jobWatcher);

@@ -444,9 +444,9 @@ namespace AscNet.Test
                 }
                 if (args.Contains("--p2p-only")) { ValidateP2P(); return; }
                 if (args.Contains("--dbtool-demo-seed")) { SeedDbToolDemo(); return; }
-                if (args.Contains("--dbtool-only"))
+                if (args.FirstOrDefault(arg => arg == "--dbtool-only" || arg.StartsWith("--dbtool-only=")) is { } dbTool)
                 {
-                    ValidateDbTool();
+                    ValidateDbTool(dbTool == "--dbtool-only" ? null : dbTool["--dbtool-only=".Length..]);
                     return;
                 }
                 if (args.Contains("--public-hosting-only"))

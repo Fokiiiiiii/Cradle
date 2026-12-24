@@ -16,7 +16,7 @@ namespace AscNet.Test
 {
     internal partial class Program
     {
-        private static void ValidateDbTool()
+        private static void ValidateDbTool(string? part = null)
         {
             string scratch = Path.Combine(Path.GetTempPath(), "ascnet-dbtool-" + Guid.NewGuid().ToString("N"));
             string? previousToolDir = Environment.GetEnvironmentVariable("ASCNET_DB_TOOL_DIR");
@@ -25,31 +25,50 @@ namespace AscNet.Test
             try
             {
                 db.Client.DropDatabase(db.DatabaseNamespace.DatabaseName);
-                ValidateDbToolWriteGate().GetAwaiter().GetResult();
-                ValidateDbArchiveRoundTrip(db, scratch).GetAwaiter().GetResult();
-                ValidateDbArchiveRejectsDamage(db, scratch).GetAwaiter().GetResult();
-                ValidateDbDocumentEditor(db);
-                ValidateDbToolRecovery(db, scratch).GetAwaiter().GetResult();
-                ValidateDbToolGameCaches().GetAwaiter().GetResult();
-                ValidateDbPlayerEditor().GetAwaiter().GetResult();
-                ValidateDbPlayerBuild().GetAwaiter().GetResult();
-                ValidateDbStagesAndAccounts().GetAwaiter().GetResult();
-                ValidateDbToolTree().GetAwaiter().GetResult();
-                ValidateDbToolGrants().GetAwaiter().GetResult();
-                ValidateDbToolCharacter().GetAwaiter().GetResult();
-                ValidateDbToolRecommend().GetAwaiter().GetResult();
-                ValidateDbToolBulk().GetAwaiter().GetResult();
-                ValidateDbToolMore().GetAwaiter().GetResult();
-                ValidateDbToolGear().GetAwaiter().GetResult();
-                ValidateDbToolRest().GetAwaiter().GetResult();
-                ValidateDbToolLighter().GetAwaiter().GetResult();
-                ValidateDbToolContent().GetAwaiter().GetResult();
-                ValidateDbToolModesA().GetAwaiter().GetResult();
-                ValidateDbToolModesB().GetAwaiter().GetResult();
-                ValidateDbToolReview(scratch).GetAwaiter().GetResult();
-                ValidateDbToolConveniences(scratch).GetAwaiter().GetResult();
-                ValidateDbToolAuditB().GetAwaiter().GetResult();
-                ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
+                (string Name, Func<Task> Run)[] steps =
+                [
+                    (nameof(ValidateDbToolWriteGate), () => ValidateDbToolWriteGate()),
+                    (nameof(ValidateDbArchiveRoundTrip), () => ValidateDbArchiveRoundTrip(db, scratch)),
+                    (nameof(ValidateDbArchiveRejectsDamage), () => ValidateDbArchiveRejectsDamage(db, scratch)),
+                    (nameof(ValidateDbDocumentEditor), () => { ValidateDbDocumentEditor(db); return Task.CompletedTask; }),
+                    (nameof(ValidateDbToolRecovery), () => ValidateDbToolRecovery(db, scratch)),
+                    (nameof(ValidateDbToolGameCaches), () => ValidateDbToolGameCaches()),
+                    (nameof(ValidateDbPlayerEditor), () => ValidateDbPlayerEditor()),
+                    (nameof(ValidateDbPlayerBuild), () => ValidateDbPlayerBuild()),
+                    (nameof(ValidateDbStagesAndAccounts), () => ValidateDbStagesAndAccounts()),
+                    (nameof(ValidateDbToolTree), () => ValidateDbToolTree()),
+                    (nameof(ValidateDbToolGrants), () => ValidateDbToolGrants()),
+                    (nameof(ValidateDbToolCharacter), () => ValidateDbToolCharacter()),
+                    (nameof(ValidateDbToolRecommend), () => ValidateDbToolRecommend()),
+                    (nameof(ValidateDbToolBulk), () => ValidateDbToolBulk()),
+                    (nameof(ValidateDbToolMore), () => ValidateDbToolMore()),
+                    (nameof(ValidateDbToolGear), () => ValidateDbToolGear()),
+                    (nameof(ValidateDbToolRest), () => ValidateDbToolRest()),
+                    (nameof(ValidateDbToolLighter), () => ValidateDbToolLighter()),
+                    (nameof(ValidateDbToolContent), () => ValidateDbToolContent()),
+                    (nameof(ValidateDbToolModesA), () => ValidateDbToolModesA()),
+                    (nameof(ValidateDbToolModesB), () => ValidateDbToolModesB()),
+                    (nameof(ValidateDbToolReview), () => ValidateDbToolReview(scratch)),
+                    (nameof(ValidateDbToolConveniences), () => ValidateDbToolConveniences(scratch)),
+                    (nameof(ValidateDbToolAuditB), () => ValidateDbToolAuditB()),
+                    (nameof(ValidateDbToolHttp), () => ValidateDbToolHttp(scratch)),
+                ];
+                // "--dbtool-only=2/3" runs the second of three shares of the steps, so CI can run the shares side by side.
+                // No step uses what an earlier one left behind.
+                int share = 1, shares = 1;
+                if (part is not null)
+                {
+                    string[] numbers = part.Split('/');
+                    share = int.Parse(numbers[0]);
+                    shares = int.Parse(numbers[1]);
+                    if (share < 1 || share > shares) throw new ArgumentException($"Invalid share {part}");
+                }
+                for (int i = share - 1; i < steps.Length; i += shares)
+                {
+                    var time = System.Diagnostics.Stopwatch.StartNew();
+                    steps[i].Run().GetAwaiter().GetResult();
+                    Console.WriteLine($"[step] {steps[i].Name} {time.Elapsed.TotalSeconds:0.0}s");
+                }
                 Console.WriteLine("Database tool checks passed.");
             }
             finally

@@ -290,6 +290,8 @@ public final class MainActivity extends Activity {
     private boolean runtimeStatusInstalled;
     /** termuxStatusReady came from the last answer, kept in the setup prefs, and this Activity has not heard Termux yet. */
     private boolean termuxStatusAssumed;
+    /** When Termux last answered the status check in this screen (elapsedRealtime, 0: not yet; see PollPlan). */
+    private long termuxStatusAt;
     private String dependencyStatus = "";
     private SetupFlow.Step wizardStep = SetupFlow.Step.BUSY;
     private SetupFlow.Step wizardBase = SetupFlow.Step.BUSY;
@@ -6011,6 +6013,22 @@ public final class MainActivity extends Activity {
         return screen == Screen.REGION && renderedScreen == Screen.REGION && addressField != null && addressField.hasFocus();
     }
 
+    /** Whether coming back to the launcher asks Termux for the status again (see PollPlan.statusCheckDue). */
+    private boolean termuxStatusDueOnReturn(SharedPreferences setup) {
+        long now = SystemClock.elapsedRealtime();
+        boolean answeredHere = termuxStatusReady && !termuxStatusAssumed;
+        boolean setupPending = setup.getBoolean("bootstrapOpened", false) || installAfterStatus || installWhenTermuxAnswers
+            || updatePhase != Phase.IDLE;
+        boolean sameTermux = setup.getLong("termuxReadyInstall", -2) == termuxInstallTime();
+        // The uninstall screen's server-data step clears the kept answer: that asks again too.
+        boolean installed = runtimeStatusInstalled && setup.getBoolean("runtimeInstalled", false)
+            && !setup.getBoolean("serverDataDeleted", false);
+        if (PollPlan.statusCheckDue(answeredHere, installed, setupPending, sameTermux, now, termuxStatusAt)) return true;
+        LauncherLog.event("termux", "Back in front: Termux's status from " + seconds(now - termuxStatusAt)
+            + " ago is kept (server installed, same Termux); asked again after " + seconds(PollPlan.STATUS_FRESH_MS));
+        return false;
+    }
+
     /** Asks Termux for the server's status (answered as STATUS_ACTION); false when the question could not be sent. */
     private boolean checkTermuxStatus() {
         if (!installed(TERMUX_PACKAGE) || packageDisabled(TERMUX_PACKAGE)
@@ -7593,6 +7611,7 @@ public final class MainActivity extends Activity {
                 org.json.JSONObject status = new org.json.JSONObject(output);
                 termuxStatusReady = true;
                 answered = true;
+                termuxStatusAt = SystemClock.elapsedRealtime();
                 runtimeStatusInstalled = status.getBoolean("installed");
                 if (!status.optBoolean("verified", true))
                     LauncherLog.event("termux", "Status: the server check ran out of time; the installed release still counts as installed");
@@ -9380,7 +9399,7 @@ public final class MainActivity extends Activity {
         // as "I pasted it" would have started it, and the wizard says "Checking…" meanwhile. If it does not answer yet,
         // nothing is said; the "I pasted it" button comes back.
         assumeLastTermuxStatus(setupState);
-        boolean statusSent = checkTermuxStatus();
+        boolean statusSent = termuxStatusDueOnReturn(setupState) && checkTermuxStatus();
         installWhenTermuxAnswers = SetupFlow.checkPasteOnReturn(setupState.getBoolean("bootstrapOpened", false),
             setupState.getBoolean("termuxReady", false), statusSent);
         ui.removeCallbacks(pasteReturnTimeout);

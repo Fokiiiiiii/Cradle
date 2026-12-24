@@ -78,7 +78,6 @@ internal partial class GuildModule
     {
         string nodeId = P2PBridge.NodeId ?? string.Empty;
         uint syntheticUid = P2PBridge.SyntheticUid;
-        // The roster of a full guild has to fit the 64 KiB a message may carry: no signatures, and no guild name per member.
         List<P2PGuildMemberSummary> members = [];
 
         Dictionary<long, Player> localPlayers = FetchPlayersByIds(guild.MemberIds);
@@ -105,7 +104,9 @@ internal partial class GuildModule
                     HeadPortraitId = (uint)player.PlayerData.CurrHeadPortraitId,
                     HeadFrameId = (uint)player.PlayerData.CurrHeadFrameId,
                     MedalId = (uint)player.PlayerData.CurrMedalId,
-                    Likes = (int)player.PlayerData.Likes
+                    Sign = player.PlayerData.Sign ?? string.Empty,
+                    Likes = (int)player.PlayerData.Likes,
+                    GuildName = guild.Name
                 }
             });
         }
@@ -125,7 +126,8 @@ internal partial class GuildModule
                     Name = remote.Name,
                     Level = remote.Level,
                     HeadPortraitId = remote.HeadPortraitId,
-                    HeadFrameId = remote.HeadFrameId
+                    HeadFrameId = remote.HeadFrameId,
+                    GuildName = guild.Name
                 }
             });
         }
@@ -170,7 +172,6 @@ internal partial class GuildModule
     {
         if (!P2PBridge.IsEnabled || string.IsNullOrEmpty(P2PBridge.NodeId))
             return;
-        GuildDormRoomWorld.OnP2PReady();
         HashSet<uint> synced = [];
         foreach (Session session in Server.Instance.Sessions.Values)
         {
@@ -328,15 +329,15 @@ internal partial class GuildModule
     {
         if (!P2PBridge.ConsumeOutboundGuildApply(fromPeer, guildKey, out long applicantUid))
             return;
-        P2PBridge.RemoveInboundGuildInvite(guildKey);
         if (!approved || snapshot is null)
             return;
-        bool applied;
         bool failedCollision;
         lock (MembershipLock)
-            applied = ApplyP2PShadowGuildLocked(applicantUid, fromPeer, guildKey, snapshot, out failedCollision);
-        // The host already counts this player as a member, for example of the second of two guilds applied to.
-        if (!applied || failedCollision)
+        {
+            if (!ApplyP2PShadowGuildLocked(applicantUid, fromPeer, guildKey, snapshot, out failedCollision))
+                return;
+        }
+        if (failedCollision)
         {
             P2PBridge.SendGuildLeave(fromPeer, guildKey);
             return;

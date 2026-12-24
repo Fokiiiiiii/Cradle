@@ -1,6 +1,5 @@
-use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
 use iroh::EndpointId;
@@ -12,91 +11,7 @@ use tracing::{info, warn};
 use crate::node::P2PNode;
 use crate::protocol::{BridgeCommand, BridgeEvent, MAX_WIRE_BYTES};
 
-/// Peers talked to at once. An offline one keeps its place until the connection attempt times out.
-const MAX_CONCURRENT_PEERS: usize = 32;
-const MAX_QUEUED_PER_PEER: usize = 64;
-const MAX_QUEUED_IN_ORDER: usize = 1_024;
-/// Beyond this many waiting commands a movement update is dropped: the next one replaces it anyway.
-const MAX_QUEUED_BEFORE_DROPPING_MOVEMENT: usize = 256;
-
-/// The peer a command opens a connection to, or `None` for one that is done locally or over gossip.
-fn target_peer(cmd: &BridgeCommand) -> Option<&str> {
-    match cmd {
-        BridgeCommand::SendDm { peer_id, .. }
-        | BridgeCommand::AddPeer { peer_id }
-        | BridgeCommand::RemovePeer { peer_id }
-        | BridgeCommand::GetProfile { peer_id }
-        | BridgeCommand::SendFriendApply { peer_id }
-        | BridgeCommand::SendFriendAccept { peer_id }
-        | BridgeCommand::SendFriendRefuse { peer_id }
-        | BridgeCommand::SendFriendDelete { peer_id }
-        | BridgeCommand::SendMentorApply { peer_id, .. }
-        | BridgeCommand::SendMentorAccept { peer_id, .. }
-        | BridgeCommand::SendMentorRefuse { peer_id }
-        | BridgeCommand::SendMentorDismiss { peer_id }
-        | BridgeCommand::SendMentorChat { peer_id, .. }
-        | BridgeCommand::SendGuildApply { peer_id, .. }
-        | BridgeCommand::SendGuildApplyAck { peer_id, .. }
-        | BridgeCommand::SendGuildLeave { peer_id, .. }
-        | BridgeCommand::SendGuildKick { peer_id, .. }
-        | BridgeCommand::SendGuildInvite { peer_id, .. }
-        | BridgeCommand::SendGuildInviteAck { peer_id, .. } => Some(peer_id),
-        _ => None,
-    }
-}
-
-fn is_movement(cmd: &BridgeCommand) -> bool {
-    matches!(
-        cmd,
-        BridgeCommand::PublishDormSync { .. } | BridgeCommand::PublishBigWorldSync { .. }
-    )
-}
-
-/// Runs the commands for one peer in the order they came, and different peers side by side, so that one that is
-/// offline holds up nobody else.
-struct PeerLanes {
-    node: Arc<P2PNode>,
-    replies: mpsc::Sender<BridgeEvent>,
-    waiting: Mutex<HashMap<String, VecDeque<BridgeCommand>>>,
-    slots: Semaphore,
-}
-
-impl PeerLanes {
-    fn submit(self: &Arc<Self>, peer: String, cmd: BridgeCommand) -> bool {
-        let mut waiting = self.waiting.lock().unwrap();
-        if let Some(queue) = waiting.get_mut(&peer) {
-            if queue.len() >= MAX_QUEUED_PER_PEER {
-                return false;
-            }
-            queue.push_back(cmd);
-            return true;
-        }
-        waiting.insert(peer.clone(), VecDeque::from([cmd]));
-        drop(waiting);
-        let lanes = Arc::clone(self);
-        tokio::spawn(async move {
-            while let Some(cmd) = lanes.next(&peer) {
-                let Ok(_slot) = lanes.slots.acquire().await else {
-                    break;
-                };
-                if let Some(reply) = dispatch_command(&lanes.node, cmd).await {
-                    let _ = lanes.replies.send(reply).await;
-                }
-            }
-        });
-        true
-    }
-
-    /// The next command for this peer. Its lane is removed once none is left.
-    fn next(&self, peer: &str) -> Option<BridgeCommand> {
-        let mut waiting = self.waiting.lock().unwrap();
-        let cmd = waiting.get_mut(peer).and_then(VecDeque::pop_front);
-        if cmd.is_none() {
-            waiting.remove(peer);
-        }
-        cmd
-    }
-}
+const MAX_CONCURRENT_COMMANDS: usize = 16;
 
 /// Runs the local loopback NDJSON TCP bridge for `AscNet.GameServer`.
 pub async fn serve_bridge(node: Arc<P2PNode>, bind_addr: SocketAddr) -> Result<()> {
@@ -131,23 +46,7 @@ async fn handle_client(node: Arc<P2PNode>, stream: TcpStream) -> Result<()> {
     let mut lines = BufReader::new(read_half).lines();
     let mut events = node.subscribe_events();
     let (reply_tx, mut reply_rx) = mpsc::channel::<BridgeEvent>(256);
-    let peer_lanes = Arc::new(PeerLanes {
-        node: Arc::clone(&node),
-        replies: reply_tx.clone(),
-        waiting: Mutex::new(HashMap::new()),
-        slots: Semaphore::new(MAX_CONCURRENT_PEERS),
-    });
-    // Everything else runs one after another: a join has to come before what is published there, a leave after it.
-    let (ordered_tx, mut ordered_rx) = mpsc::channel::<BridgeCommand>(MAX_QUEUED_IN_ORDER);
-    let ordered_node = Arc::clone(&node);
-    let ordered_replies = reply_tx.clone();
-    tokio::spawn(async move {
-        while let Some(cmd) = ordered_rx.recv().await {
-            if let Some(reply) = dispatch_command(&ordered_node, cmd).await {
-                let _ = ordered_replies.send(reply).await;
-            }
-        }
-    });
+    let cmd_slots = Arc::new(Semaphore::new(MAX_CONCURRENT_COMMANDS));
     let showcase_slots = Arc::new(Semaphore::new(8));
 
     write_event(
@@ -237,26 +136,20 @@ async fn handle_client(node: Arc<P2PNode>, stream: TcpStream) -> Result<()> {
                         });
                     }
                     Ok(cmd) => {
-                        let accepted = if let Some(peer) = target_peer(&cmd).map(str::to_owned) {
-                            if let BridgeCommand::SendGuildLeave { guild_key, .. } = &cmd {
-                                // The members hear it over the guild's topic, which the next command leaves.
-                                let _ = ordered_tx.try_send(BridgeCommand::AnnounceGuildLeave {
-                                    guild_key: guild_key.clone(),
-                                });
-                            }
-                            peer_lanes.submit(peer, cmd)
-                        } else {
-                            let waiting = ordered_tx.max_capacity() - ordered_tx.capacity();
-                            if is_movement(&cmd) && waiting >= MAX_QUEUED_BEFORE_DROPPING_MOVEMENT {
-                                continue;
-                            }
-                            ordered_tx.try_send(cmd).is_ok()
-                        };
-                        if !accepted {
+                        let Ok(permit) = Arc::clone(&cmd_slots).try_acquire_owned() else {
                             let _ = reply_tx.try_send(BridgeEvent::Error {
-                                message: "too many waiting P2P commands".into(),
+                                message: "too many concurrent P2P commands".into(),
                             });
-                        }
+                            continue;
+                        };
+                        let node_ref = Arc::clone(&node);
+                        let tx = reply_tx.clone();
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Some(reply) = dispatch_command(&node_ref, cmd).await {
+                                let _ = tx.send(reply).await;
+                            }
+                        });
                     }
                     Err(err) => {
                         write_event(
@@ -624,10 +517,6 @@ async fn dispatch_command(node: &P2PNode, cmd: BridgeCommand) -> Option<BridgeEv
         }
         BridgeCommand::LeaveGuild { guild_key } => {
             node.leave_guild(guild_key).await;
-            None
-        }
-        BridgeCommand::AnnounceGuildLeave { guild_key } => {
-            node.announce_guild_leave(guild_key).await;
             None
         }
         BridgeCommand::PublishGuildState { snapshot } => {

@@ -2118,14 +2118,17 @@ internal partial class Program
             }
 
             // 3. Subsequent pose update with same avatar sends native XRpcNpcPositionAndRotation (header 10, 15 inline values), not a re-spawn.
-            P2PBridge.HandleEventLine($$"""
+            string moved = $$"""
                 {"event":"bigworld_sync","from_peer":"{{verifiedGmNodeId}}","from_uid":{{peerUid}},"state":{
                     "level_id":4001,"player_name":"reiserFS","npc_id":{{validNpcId}},"character_id":1001,"fashion_id":100101,
                     "is_player_self":true,"gender":1,"parts":[[101,1],[102,2]],
                     "x":580.0,"y":145.2,"z":1345.0,"qx":0.0,"qy":0.707,"qz":0.0,"qw":0.707,
                     "pos_sync_type":1,"rot_sync_type":1,"move_type":8,"on_air_type":1,"is_on_move_platform":false
                 } }
-                """);
+                """;
+            // Peers' movements must not wait for a request of the player, which may itself be waiting for the bridge reader.
+            lock (AscNet.GameServer.Session.GetPlayerOperationLock(localPlayer.PlayerData.Id))
+                AssertEqual(true, Task.Run(() => P2PBridge.HandleEventLine(moved, asyncStateEvents: true)).Wait(5_000), "movement is applied during a request");
             byte[] movePushRaw = ReadRawPush(harness, "XRpcComponentAction", "remote player move sync", maxPacketsToRead: 4);
             AssertEqual(true, BigWorldXRpc.TryRead(movePushRaw, out string moveRpcName, out byte[] moveArgs, out int moveLevelId, out int moveActorUuid), "move push parses cleanly");
             AssertEqual("XRpcNpcPositionAndRotation", moveRpcName, "native XRpcNpcPositionAndRotation RPC name");
@@ -2337,6 +2340,8 @@ internal partial class Program
                     } }
                     """);
             }
+            // Who counts as a friend is read on the maintenance tick, not for every movement.
+            BigWorldP2PHub.TickForTests();
             DrainPushes(harness, "drain 24 spawns");
 
             // Farther friend (distance 500m) must evict the farthest stranger and spawn.

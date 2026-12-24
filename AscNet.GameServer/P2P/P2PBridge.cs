@@ -1889,7 +1889,7 @@ internal static class P2PBridge
                         break;
                     CachePeerProfile(fromPeer, fromUid, true, ExtractChatProfile(msgObj), now);
                     NotifyChatMessage chat = BuildIncomingNotify(ChatChannelType.Room, fromPeer, fromUid, 0, msgObj, now);
-                    Handlers.BigWorld.BigWorldP2PHub.OnRemoteChat(levelId, chat);
+                    DispatchStateEvent(() => Handlers.BigWorld.BigWorldP2PHub.OnRemoteChat(levelId, chat), asyncStateEvents);
                     break;
                 }
 

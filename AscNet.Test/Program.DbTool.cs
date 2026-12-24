@@ -29,6 +29,8 @@ namespace AscNet.Test
                 ValidateDbArchiveRoundTrip(db, scratch).GetAwaiter().GetResult();
                 ValidateDbArchiveRejectsDamage(db, scratch).GetAwaiter().GetResult();
                 ValidateDbDocumentEditor(db);
+                ValidateDbToolRecovery(db, scratch).GetAwaiter().GetResult();
+                ValidateDbToolGameCaches().GetAwaiter().GetResult();
                 ValidateDbPlayerEditor().GetAwaiter().GetResult();
                 ValidateDbPlayerBuild().GetAwaiter().GetResult();
                 ValidateDbStagesAndAccounts().GetAwaiter().GetResult();
@@ -45,6 +47,7 @@ namespace AscNet.Test
                 ValidateDbToolModesB().GetAwaiter().GetResult();
                 ValidateDbToolReview(scratch).GetAwaiter().GetResult();
                 ValidateDbToolConveniences(scratch).GetAwaiter().GetResult();
+                ValidateDbToolAuditB().GetAwaiter().GetResult();
                 ValidateDbToolHttp(scratch).GetAwaiter().GetResult();
                 Console.WriteLine("Database tool checks passed.");
             }
@@ -396,6 +399,7 @@ namespace AscNet.Test
                     AssertEqual(true, asset.Headers.CacheControl?.ToString().Contains("immutable") == true, file + " is kept by the browser: " + asset.Headers.CacheControl);
                 }
                 await CheckPageCaching(anonymous, pageHtml, page);
+                await CheckPageErrorTexts(anonymous);
                 AssertEqual(HttpStatusCode.Forbidden, (await anonymous.GetAsync("/dbtool/api/status")).StatusCode, "the API needs the token");
                 using (HttpClient wrong = new() { BaseAddress = new Uri(BoundAddress(app)) })
                 {

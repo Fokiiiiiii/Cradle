@@ -247,7 +247,16 @@ namespace AscNet.SDKServer.Controllers
                 // Everything this request journals is one change group: undoing it puts all its documents back together.
                 using IDisposable group = DocumentEditor.BeginGroup();
                 ReportGroup(ctx);
-                await work();
+                try
+                {
+                    await work();
+                }
+                finally
+                {
+                    // Still under the gate with the game closed: the next login reads what the tool wrote.
+                    if (refuseAfterImport)
+                        AscNet.GameServer.Game.DatabaseToolCaches.Forget();
+                }
             }
             finally
             {

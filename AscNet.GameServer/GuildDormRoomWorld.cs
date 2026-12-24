@@ -69,14 +69,8 @@ public static class GuildDormRoomWorld
         public int ControlId;
         public long ControlPeriod;
         public long NextRefresh;
-        public long NextP2PSync;
         public bool Reloading;
     }
-
-    // A remote player leaves the room when nothing comes from them for this long, so one who stands still is sent again
-    // well before that.
-    private const long RemotePlayerTimeoutMs = 90_000;
-    private const long P2PSyncIntervalMs = 30_000;
 
     // ponytail: one transient-world gate; partition by room if room traffic becomes material.
     // Never acquire a guild/player/database lock while holding this gate.
@@ -321,31 +315,6 @@ public static class GuildDormRoomWorld
         }
     }
 
-    /// <summary>
-    /// A room opened before this server knew its own online id has no online name yet: gives it one and joins it.
-    /// </summary>
-    internal static void OnP2PReady()
-    {
-        long[] unnamed;
-        lock (Gate)
-            unnamed = Rooms.Where(pair => string.IsNullOrEmpty(pair.Value.GuildKey)).Select(pair => pair.Key.Guild).Distinct().ToArray();
-        foreach (long guildId in unnamed)
-        {
-            if (Guild.FindById((uint)guildId) is not { Active: true } guild) continue;
-            string guildKey = GuildModule.GetP2PGuildKey(guild);
-            List<(int ThemeId, int ChannelId)> joins = [];
-            lock (Gate)
-                foreach (var pair in Rooms)
-                    if (pair.Key.Guild == guildId && string.IsNullOrEmpty(pair.Value.GuildKey))
-                    {
-                        pair.Value.GuildKey = guildKey;
-                        joins.Add((pair.Value.Data.ThemeId, pair.Value.Data.ChannelId));
-                    }
-            foreach ((int themeId, int channelId) in joins)
-                P2PBridge.JoinDorm(guildKey, themeId, channelId);
-        }
-    }
-
     internal static void OnP2PDormSync(
         string guildKey,
         uint peerUid,
@@ -379,11 +348,7 @@ public static class GuildDormRoomWorld
             foreach (RoomState room in Rooms.Values)
             {
                 if (!string.Equals(room.GuildKey, guildKey, StringComparison.Ordinal) || room.Data.ThemeId != themeId || room.Data.ChannelId != channelId) continue;
-                if (!room.RemotePlayers.ContainsKey(peerUid))
-                {
-                    if (room.RemotePlayers.Count >= 64) continue;
-                    room.NextP2PSync = nowTick; // Whoever just came in does not know yet who is here.
-                }
+                if (!room.RemotePlayers.ContainsKey(peerUid) && room.RemotePlayers.Count >= 64) continue;
                 room.RemotePlayers[peerUid] = (data, nowTick);
                 Send(room, new NotifyGuildDormSyncEntities { PlayerDatas = new() { Delta(data) } });
             }
@@ -793,18 +758,11 @@ public static class GuildDormRoomWorld
                     foreach (Npc npc in room.Npcs.Values)
                         if (AdvanceNpc(npc, now)) (changed ??= new()).Add(Delta(npc.Data));
                     if (changed is not null) Send(room, new NotifyGuildDormSyncEntities { NpcDatas = changed });
-                    if (P2PBridge.IsConnected && now >= room.NextP2PSync)
-                    {
-                        room.NextP2PSync = now + P2PSyncIntervalMs;
-                        foreach (Presence player in room.Players.Values)
-                            if (player.Joined)
-                                P2PBridge.PublishDormSync(room.GuildKey, room.Data.ThemeId, room.Data.ChannelId, player.Data);
-                    }
                     if (room.RemotePlayers.Count > 0)
                     {
                         List<long>? expired = null;
                         foreach (var pair in room.RemotePlayers)
-                            if (now - pair.Value.LastSeen > RemotePlayerTimeoutMs) (expired ??= new()).Add(pair.Key);
+                            if (now - pair.Value.LastSeen > 90_000) (expired ??= new()).Add(pair.Key);
                         if (expired is not null)
                         {
                             foreach (long peerId in expired)

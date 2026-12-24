@@ -338,9 +338,6 @@ internal partial class Program
             // 18. P2P guild invites/recruit E2E & Mentor P2P apply/recommend/push fixes.
             ValidateP2PGuildInvitesAndMentorRecommend(harness, localPlayer, verifiedGmNodeId);
 
-            // 18b. Events that arrive during a request, late, or from a peer that missed the answer.
-            ValidateP2PLateAndConcurrentEvents(harness, localPlayer);
-
             // 19. Offline persisted peer profiles survive null/empty updates and backfill from history.
             ValidateOfflinePersistedPeerProfiles();
 
@@ -1740,9 +1737,9 @@ internal partial class Program
                         var j = Newtonsoft.Json.Linq.JObject.Parse(cmd);
                         if (j.Value<string>("op") == "send_guild_invite_ack" && j.Value<bool>("accepted"))
                         {
-                            // Interleave an unrelated guild_member_left on the reader path (asyncStateEvents: true) ahead of guild_apply_ack to prove no deadlock.
-                            P2PBridge.HandleEventLine($$"""{"event":"guild_member_left","from_peer":"{{verifiedGmNodeId}}","from_uid":{{remoteLeaderUid}},"guild_key":"{{remoteGuildKey}}"}""", asyncStateEvents: true);
-                            P2PBridge.HandleEventLine($$"""{"event":"guild_apply_ack","from_peer":"{{verifiedGmNodeId}}","guild_key":"{{remoteGuildKey}}","approved":true,"snapshot":{"summary":{"guild_key":"{{remoteGuildKey}}","host_peer_id":"{{verifiedGmNodeId}}","guild_id":{{remoteFedGuildId}},"source_guild_id":{{remoteSrcGuildId}},"name":"RemoteSquad","icon_id":1,"level":3,"option":2,"min_level":1,"member_count":2,"max_members":40,"leader_name":"reiserFS","active":true},"members":[{"peer_id":"{{verifiedGmNodeId}}","uid":{{remoteLeaderUid}},"rank":1,"profile":{"name":"reiserFS","level":120} },{"peer_id":"{{localNode}}","uid":1200000700,"rank":4,"profile":{"name":"LocalTest","level":120} }] } }""", asyncStateEvents: true);
+                            // Interleave an unrelated guild_member_left on the reader path (asyncGuildEvents: true) ahead of guild_apply_ack to prove no deadlock.
+                            P2PBridge.HandleEventLine($$"""{"event":"guild_member_left","from_peer":"{{verifiedGmNodeId}}","from_uid":{{remoteLeaderUid}},"guild_key":"{{remoteGuildKey}}"}""", asyncGuildEvents: true);
+                            P2PBridge.HandleEventLine($$"""{"event":"guild_apply_ack","from_peer":"{{verifiedGmNodeId}}","guild_key":"{{remoteGuildKey}}","approved":true,"snapshot":{"summary":{"guild_key":"{{remoteGuildKey}}","host_peer_id":"{{verifiedGmNodeId}}","guild_id":{{remoteFedGuildId}},"source_guild_id":{{remoteSrcGuildId}},"name":"RemoteSquad","icon_id":1,"level":3,"option":2,"min_level":1,"member_count":2,"max_members":40,"leader_name":"reiserFS","active":true},"members":[{"peer_id":"{{verifiedGmNodeId}}","uid":{{remoteLeaderUid}},"rank":1,"profile":{"name":"reiserFS","level":120} },{"peer_id":"{{localNode}}","uid":1200000700,"rank":4,"profile":{"name":"LocalTest","level":120} }] } }""", asyncGuildEvents: true);
                         }
                     }
                     else
@@ -1821,127 +1818,6 @@ internal partial class Program
             AscNet.Common.Database.Inventory.collection = origInventoryCollection;
             AscNet.Common.Database.Character.collection = origCharacterCollection;
             AscNet.Common.Database.Stage.collection = origStageCollection;
-            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", origP2PEnv);
-            client.DropDatabase(testDbName);
-        }
-    }
-
-    private static void ValidateP2PLateAndConcurrentEvents(
-        LoopbackSessionHarness harness,
-        AscNet.Common.Database.Player localPlayer)
-    {
-        string? origP2PEnv = Environment.GetEnvironmentVariable("ASCNET_P2P_ENABLED");
-        var origGuildCollection = AscNet.Common.Database.Guild.collection;
-        var origPlayerCollection = AscNet.Common.Database.Player.collection;
-        var origSessions = AscNet.GameServer.Server.Instance.Sessions;
-        var origMentor = localPlayer.Mentor;
-        var origGuildState = localPlayer.GuildState;
-        long origLevel = localPlayer.PlayerData.Level;
-        long uid = localPlayer.PlayerData.Id;
-        string sessionKey = $"p2p-late-test-{Guid.NewGuid():N}";
-        string testDbName = $"asc_net_test_p2p_late_{Guid.NewGuid():N}";
-        var client = origGuildCollection.Database.Client;
-        var testDb = client.GetDatabase(testDbName);
-        AscNet.Common.Database.Guild.collection = testDb.GetCollection<AscNet.Common.Database.Guild>("guilds");
-        AscNet.Common.Database.Player.collection = testDb.GetCollection<AscNet.Common.Database.Player>("players");
-
-        static List<string> TakeCommands()
-        {
-            List<string> taken = [];
-            while (P2PBridge.TryDequeueOutboundCommandForTests(out string line)) taken.Add(line);
-            return taken;
-        }
-        static bool Sent(List<string> commands, string op, string peer) =>
-            commands.Any(line => line.Contains($"\"{op}\"", StringComparison.Ordinal) && line.Contains(peer, StringComparison.Ordinal));
-
-        try
-        {
-            DrainPushes(harness, "drain prior test pushes");
-            P2PBridge.ResetForTests();
-            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
-            string localNode = new('e', 64);
-            P2PBridge.HandleEventLine($$"""{"event":"ready","node_id":"{{localNode}}","synthetic_uid":1200000700}""");
-            P2PBridge.SetConnectedForTests(true);
-            origSessions[sessionKey] = harness.Session;
-            localPlayer.GuildState = new();
-            localPlayer.PlayerData.Level = 120;
-            localPlayer.Mentor = new AscNet.Common.Database.MentorState { PlayerType = MentorModule.TypeTeacher };
-            AscNet.Common.Database.Player.collection.InsertOne(localPlayer);
-            GuildModule.InvalidateMembershipCache(uid);
-
-            string peer = new('a', 64);
-            const uint peerUid = 1300000801u;
-            string apply = $$"""{"event":"friend_apply","from_peer":"{{peer}}","from_uid":{{peerUid}},"profile":{"name":"Late","level":100} }""";
-            localPlayer.Social.Friends.Remove(peerUid);
-            localPlayer.Social.Applications.Remove(peerUid);
-
-            // 1. A request holds the player: the event waits for it instead of changing and saving the same player beside it.
-            Task handled;
-            lock (Session.GetPlayerOperationLock(uid))
-            {
-                handled = Task.Run(() => P2PBridge.HandleEventLine(apply));
-                AssertEqual(false, handled.Wait(300), "friend_apply waits for the running request");
-                AssertEqual(false, localPlayer.Social.Applications.ContainsKey(peerUid), "friend_apply changes nothing meanwhile");
-                // The reader itself must not wait: the request may be waiting for an answer that only the reader can bring.
-                AssertEqual(true, Task.Run(() => P2PBridge.HandleEventLine(apply, asyncStateEvents: true)).Wait(5_000), "the reader goes on");
-            }
-            AssertEqual(true, handled.Wait(5_000), "friend_apply runs after the request");
-            AssertEqual(true, localPlayer.Social.Applications.ContainsKey(peerUid), "friend_apply recorded");
-
-            // 2. Someone already accepted applies again because the answer never reached them: they get it again.
-            localPlayer.Social.Applications.Remove(peerUid);
-            localPlayer.Social.Friends[peerUid] = 1;
-            TakeCommands();
-            P2PBridge.HandleEventLine(apply);
-            AssertEqual(true, Sent(TakeCommands(), "send_friend_accept", peer), "a friend who applies again is accepted again");
-            AssertEqual(false, localPlayer.Social.Applications.ContainsKey(peerUid), "a friend who applies again is no new application");
-            localPlayer.Mentor.Students.Add(new AscNet.Common.Database.MentorStudentRecord { PlayerId = peerUid, ReachTime = 1 });
-            P2PBridge.HandleEventLine($$"""{"event":"mentor_apply","from_peer":"{{peer}}","from_uid":{{peerUid}},"is_teacher_applying":false,"profile":{"name":"Late","level":50} }""");
-            AssertEqual(true, TakeCommands().Any(line => line.Contains("\"send_mentor_accept\"", StringComparison.Ordinal)
-                && line.Contains("\"is_teacher_accepting\":true", StringComparison.Ordinal)), "a student who applies again is accepted again");
-
-            // 3. The host answers an accepted invite after the request gave up waiting: the player is in the guild all the same.
-            string host = new('b', 64);
-            string Ack(string from, uint guildId, uint sourceId, string name) =>
-                $$"""{"event":"guild_apply_ack","from_peer":"{{from}}","guild_key":"{{from}}:{{sourceId}}","approved":true,"snapshot":{"summary":{"guild_key":"{{from}}:{{sourceId}}","host_peer_id":"{{from}}","guild_id":{{guildId}},"source_guild_id":{{sourceId}},"name":"{{name}}","icon_id":1,"level":3,"option":1,"min_level":1,"member_count":2,"max_members":40,"leader_name":"Host","active":true},"members":[{"peer_id":"{{from}}","uid":1300000802,"rank":1,"profile":{"name":"Host","level":120} },{"peer_id":"{{localNode}}","uid":1200000700,"rank":4,"profile":{"name":"Me","level":80} }] } }""";
-            string hostKey = $"{host}:10000081";
-            AssertEqual(false, P2PBridge.TryAcceptGuildInvite(uid, host, hostKey, new P2PPeerProfile { Name = "Me" }, out _, out _, timeoutMs: 50), "no answer in time");
-            P2PBridge.HandleEventLine(Ack(host, 71_000_081u, 10_000_081u, "LateGuild"));
-            AssertEqual(71_000_081u, GuildModule.FindMembership(uid)?.Id ?? 0u, "a late answer to an accepted invite still joins");
-
-            // 4. A second guild approves an application the player no longer needs: it is told, or it would keep a ghost member.
-            string otherHost = new('c', 64);
-            P2PBridge.RecordOutboundGuildApply(otherHost, $"{otherHost}:10000082", uid);
-            TakeCommands();
-            P2PBridge.HandleEventLine(Ack(otherHost, 71_000_082u, 10_000_082u, "SecondGuild"));
-            AssertEqual(true, Sent(TakeCommands(), "send_guild_leave", otherHost), "a second guild that approves is left again");
-            AssertEqual(71_000_081u, GuildModule.FindMembership(uid)?.Id ?? 0u, "the first guild stays");
-
-            // 5. The roster of a full guild with long names fits a sealed message (64 KiB).
-            var full = new AscNet.Common.Database.Guild
-            {
-                Id = 10_000_083u, Name = new string('隊', 64), Level = 10, Active = true, LeaderId = uid,
-                Declaration = new string('隊', 512), Notice = new string('隊', 512), MemberIds = [uid],
-                P2PMembers = Enumerable.Range(0, 105).Select(index => new AscNet.Common.Database.GuildP2PMember
-                {
-                    PeerId = index.ToString("x64"), Uid = 1300001000u + (uint)index, Name = new string('員', 64), Level = 120, Rank = 4, JoinedAt = 1_700_000_000
-                }).ToList()
-            };
-            string roster = Newtonsoft.Json.JsonConvert.SerializeObject(GuildModule.BuildP2PSnapshot(full));
-            AssertEqual(true, System.Text.Encoding.UTF8.GetByteCount(roster) < 60_000, "a full guild's roster fits one message");
-        }
-        finally
-        {
-            origSessions.TryRemove(sessionKey, out _);
-            AscNet.Common.Database.Guild.collection = origGuildCollection;
-            AscNet.Common.Database.Player.collection = origPlayerCollection;
-            localPlayer.Mentor = origMentor;
-            localPlayer.GuildState = origGuildState;
-            localPlayer.PlayerData.Level = origLevel;
-            localPlayer.Social.Friends.Remove(1300000801u);
-            localPlayer.Social.Applications.Remove(1300000801u);
-            GuildModule.InvalidateMembershipCache(uid);
-            P2PBridge.ResetForTests();
             Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", origP2PEnv);
             client.DropDatabase(testDbName);
         }

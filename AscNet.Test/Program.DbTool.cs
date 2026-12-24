@@ -29,6 +29,8 @@ namespace AscNet.Test
                 ValidateDbArchiveRoundTrip(db, scratch).GetAwaiter().GetResult();
                 ValidateDbArchiveRejectsDamage(db, scratch).GetAwaiter().GetResult();
                 ValidateDbDocumentEditor(db);
+                ValidateDbToolRecovery(db, scratch).GetAwaiter().GetResult();
+                ValidateDbToolGameCaches().GetAwaiter().GetResult();
                 ValidateDbPlayerEditor().GetAwaiter().GetResult();
                 ValidateDbPlayerBuild().GetAwaiter().GetResult();
                 ValidateDbStagesAndAccounts().GetAwaiter().GetResult();

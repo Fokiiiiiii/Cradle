@@ -106,5 +106,80 @@ class StaleCommandPipeTests(unittest.TestCase):
             self.assertEqual(0, result.returncode, "nothing left to remove: " + result.stderr)
 
 
+class LeftoverReleaseTests(unittest.TestCase):
+    def _function(self):
+        setup = (ANDROID / "setup.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        return setup, re.search(r"^prune_releases_later\(\) \{\n.*?^\}\n", setup, re.S | re.M).group(0)
+
+    def test_a_start_removes_the_stage_of_an_install_that_was_cut_off(self):
+        # An install killed half-way runs no cleanup: its stage (a copy of the guest system, about 1 GB) stayed in releases/
+        # until the next install, which may never come.
+        setup, function = self._function()
+        branch = setup[setup.index("    start|relay-only|maintenance)\n        command -v proot-distro"):]
+        branch = branch[:branch.index("\n        ;;\n")]
+        self.assertLess(branch.index("prune_releases_later\n"), branch.index("proot-distro login"))
+        lock = setup[setup.index("lock_waits=\ncase ${1:-} in"):]
+        self.assertIn("    install|start|relay-only|maintenance)\n", lock[:lock.index("esac")])
+        self.assertIn("flock -w", lock[:lock.index("esac")])
+        with tempfile.TemporaryDirectory() as directory:
+            termux = Path(directory) / "infinite-loop"
+            releases = termux / "releases"
+            current, dead, old = releases / "runtime.Cur12345", releases / "runtime.Dead1234", releases / "runtime.Old12345"
+            for release in (current, dead, old):
+                for part in ("server/AscNet.dll", "runtime/modctl.py", "setup.sh", "version"):
+                    (release / part).parent.mkdir(parents=True, exist_ok=True)
+                    (release / part).write_text("x")
+            # The current release reuses the system of the one before it (an install that found the system current).
+            for name in ("usr/bin/sh", "etc/passwd"):
+                (old / "system" / name).parent.mkdir(parents=True, exist_ok=True)
+                (old / "system" / name).write_text("x")
+            (current / "system").symlink_to(old / "system")
+            readonly = dead / "system/usr/share/doc"
+            readonly.mkdir(parents=True)
+            (readonly / "copyright").write_text("x")
+            readonly.chmod(0o555)
+            (termux / "current").symlink_to("releases/runtime.Cur12345")
+            (termux / ".next.Dead1234").symlink_to("releases/runtime.Dead1234")
+            (termux / "Mods").mkdir()
+            script = "set -Eeuo pipefail\n" + diagnostics(setup) + function + 'release=$termux_dir/current\nprune_releases_later\n'
+            started = time.monotonic()
+            result = subprocess.run(["bash", "-c", script], env=dict(os.environ, termux_dir=str(termux)),
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertLess(time.monotonic() - started, 5, "the deletion does not hold the start up")
+            # Out of releases/ at once, so no install takes it for a release.
+            self.assertEqual(["runtime.Cur12345", "runtime.Old12345"], sorted(p.name for p in releases.glob("runtime.*")))
+            deadline = time.monotonic() + 10
+            while list(releases.glob(".trash.????????")) and time.monotonic() < deadline:
+                time.sleep(.05)
+            self.assertEqual([], [p.name for p in releases.glob(".trash.????????")])
+            self.assertFalse(dead.exists())
+            self.assertFalse((termux / ".next.Dead1234").is_symlink())
+            self.assertEqual(["system"], sorted(p.name for p in old.iterdir()), "the system the current release uses stays")
+            self.assertTrue((current / "system/usr/bin/sh").is_file())
+            self.assertTrue((current / "server/AscNet.dll").is_file())
+            self.assertTrue((termux / "Mods").is_dir())
+            result = subprocess.run(["bash", "-c", script], env=dict(os.environ, termux_dir=str(termux)),
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(0, result.returncode, "nothing left to do: " + result.stderr)
+            self.assertTrue((current / "server/AscNet.dll").is_file())
+
+    def test_what_an_interrupted_deletion_left_is_deleted_the_next_time(self):
+        setup, function = self._function()
+        with tempfile.TemporaryDirectory() as directory:
+            termux = Path(directory) / "infinite-loop"
+            left = termux / "releases/.trash.Ab12Cd34/release/system/usr"
+            left.mkdir(parents=True)
+            (left / "file").write_text("x")
+            script = "set -Eeuo pipefail\n" + diagnostics(setup) + function + 'release=$termux_dir/current\nprune_releases_later\n'
+            result = subprocess.run(["bash", "-c", script], env=dict(os.environ, termux_dir=str(termux)),
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(0, result.returncode, result.stderr)
+            deadline = time.monotonic() + 10
+            while (termux / "releases/.trash.Ab12Cd34").exists() and time.monotonic() < deadline:
+                time.sleep(.05)
+            self.assertFalse((termux / "releases/.trash.Ab12Cd34").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

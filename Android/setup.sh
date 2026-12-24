@@ -2250,6 +2250,48 @@ prune_releases() {
         fi
     done
 }
+# An install that was cut off (Termux swiped away, the phone switched off) runs no cleanup: its stage, with a whole copy of the
+# guest system (about 1 GB), stayed in releases/ until the next install. Called with the runtime lock held, which every install
+# holds from start to end, so every release but the current one is such a leftover (or one an install did not get to prune).
+# What prune_releases would delete is moved out of releases/ at once (a rename on the same storage) and deleted in the
+# background, so the start does not wait for it; whatever a killed deletion leaves is deleted the next time.
+prune_releases_later() {
+    local retired component trash moved=0
+    local -a nice_command=()
+    [[ -d $termux_dir/releases ]] || return 0
+    for retired in "$termux_dir"/.next.????????; do
+        [[ ! -L $retired ]] || rm -f -- "$retired" 2>/dev/null || true
+    done
+    for retired in "$termux_dir/releases"/runtime.*; do
+        [[ -d $retired && ! -L $retired && ! $retired -ef $release ]] || continue
+        trash=$(mktemp -d "$termux_dir/releases/.trash.XXXXXXXX" 2>/dev/null) || return 0
+        if [[ $retired/system -ef $release/system && ! -L $retired/system ]]; then
+            for component in server builder runtime rish Mods setup.sh version; do
+                [[ ! -e $retired/$component && ! -L $retired/$component ]] || mv -- "$retired/$component" "$trash/" 2>/dev/null || true
+            done
+        else
+            mv -T -- "$retired" "$trash/release" 2>/dev/null || true
+        fi
+        moved=$((moved + 1))
+        trace runtime "${retired##*/} is not the installed release (an install cut off, or not pruned): deleting it in the background"
+    done
+    for trash in "$termux_dir/releases"/.trash.????????; do
+        [[ -d $trash && ! -L $trash ]] || continue
+        (( moved )) || trace runtime "deleting what an earlier deletion of old releases left (${trash##*/})"
+        command -v nice >/dev/null && nice_command=(nice -n 19)
+        # Holds no lock and no output of this command: the launcher's answer and the next runtime command never wait for it.
+        (
+            exec 9>>"$termux_dir/releases/.trash.lock" && flock -n 9 || exit 0
+            for trash in "$termux_dir/releases"/.trash.????????; do
+                [[ -d $trash && ! -L $trash ]] || continue
+                # A copied guest system has read-only folders, whose files cannot be deleted until they are writable.
+                "${nice_command[@]}" rm -rf -- "$trash" 2>/dev/null \
+                    || { chmod -R u+rwX -- "$trash"; "${nice_command[@]}" rm -rf -- "$trash"; } 2>/dev/null || true
+            done
+        ) </dev/null >/dev/null 2>&1 5>&- 6>&- 7>&- 8>&- &
+        return 0
+    done
+}
 
 case ${1:-} in
     install)
@@ -2400,6 +2442,7 @@ case ${1:-} in
         command -v proot-distro >/dev/null || die 'Run install first.'
         [[ $# == 1 || ( $1 == start && $# == 2 ) || ( $1 == relay-only && ( $# == 2 || $# == 3 ) ) ]] || die 'Invalid runtime arguments.'
         mkdir -p "$control"
+        prune_releases_later
         log_dir=/sdcard/Download/InfiniteLoop
         if ! mkdir -p "$log_dir" 2>/dev/null || ! probe=$(mktemp "$log_dir/.write.XXXXXXXX" 2>/dev/null); then
             log_dir=$HOME/.cache/infinite-loop-logs

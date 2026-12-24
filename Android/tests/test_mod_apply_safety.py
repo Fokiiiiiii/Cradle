@@ -237,6 +237,8 @@ python3() {
             printf 'installed %s\n' "$(cat "$mod_staging/bundles/e6b53fac297abd1a.uab")" >> "$TRACE" ;;
     esac
 }
+# The build's time limit (timeout -k G N command...): the guest stubs here are shell functions, which timeout(1) cannot start.
+timeout() { [[ $1 != -k ]] || shift 2; shift; "$@"; }
 proot-distro() {
     printf 'proot\n' >> "$TRACE"
     case $BUILD in
@@ -389,6 +391,25 @@ system_bind=()
         self.assertNotIn(" install ", calls)
         self.assertFalse((self.staging / "bundles").exists())
         self.assertFalse((self.staging / "source").exists())
+
+    def test_a_build_that_hangs_is_stopped_at_its_time_limit_and_leaves_nothing(self):
+        # Without a limit a hung build kept the MOD lock (and the launcher's "Building") until Termux was restarted.
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        guest = self.root / "guest-pid"
+        (bin_dir / "proot-distro").write_text('#!/bin/sh\nprintf partial > "$MOD_STAGING/bundles/e6b53fac297abd1a.uab"\n'
+                                              f'sleep 30 & echo $! > {shlex.quote(str(guest))}\nwait\n')
+        (bin_dir / "proot-distro").chmod(0o755)
+        began = time.monotonic()
+        result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "1", "0"], before="unset -f timeout proot-distro\n",
+                                       env={"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"], "MOD_STAGING": str(self.staging),
+                                            "INFINITE_LOOP_MOD_BUILD_SECONDS": "1"})
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertFailedWith(result, "Building the selected MODs failed (exit 124 (timed out)).")
+        self.assertIn("phase=Building selected MODs status=failed", result.stderr)
+        self.assertNotIn(" install ", calls)
+        self.assertFalse((self.staging / "bundles").exists())
+        self.assertFalse(running(int(guest.read_text())), "the hung guest process still runs")
 
     def test_a_build_that_writes_nothing_installs_nothing(self):
         result, calls = self.run_apply(["com.kurogame.gplay.punishing.grayraven.en", "1", "0"], build="nothing",

@@ -194,6 +194,8 @@ python3() {
     esac
 }
 proot-distro() { printf 'proot %s\n' "$*" >> "$TRACE"; }
+# The build's time limit (timeout -k G N command...): timeout(1) cannot start the proot-distro function above.
+timeout() { [[ $1 != -k ]] || shift 2; shift; "$@"; }
 active=/test/runtime
 termux_dir=/test/runtime
 guest_app=/test/app

@@ -2057,6 +2057,9 @@ apply_mods() {
     local package=$1 gm=0 lua=0 selected= selection=legacy mod_id bundle detect_output in_package=() stop_args=()
     [[ ${4:-} != keep-game ]] || stop_args=(--keep-running)
     local staging=${mod_staging:-/sdcard/Download/InfiniteLoop/mod-staging} source_kb build_code=0
+    # The build's time limit: a hung one would keep the MOD lock and the launcher's wait. Well within the launcher's wait
+    # (BusyDeadline.MOD_MS) and far beyond any build seen (a few minutes).
+    local build_seconds=${INFINITE_LOOP_MOD_BUILD_SECONDS:-1200} build_began
     # Every argument is checked before anything changes: the game is not stopped for a request that cannot run.
     [[ $package =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || die 'Invalid game package name.'
     if [[ ${2:-} == mods ]]; then
@@ -2140,7 +2143,9 @@ apply_mods() {
             managed+=(--bind "$mod_dir:/mnt/mods/$name")
         done
     fi
-    proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" \
+    build_began=$SECONDS
+    # timeout stops the whole guest (its own process group), with SIGKILL if SIGTERM is not enough within 30 s.
+    timeout -k 30 "$build_seconds" proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" \
         --bind "$active/builder:/mnt/mod-builder" \
         --bind "$termux_dir/Mods:/mnt/mods" "${managed[@]}" \
         --bind "$staging:/mnt/mod-staging" \
@@ -2164,7 +2169,10 @@ apply_mods() {
     if (( build_code != 0 )); then
         # A build that failed or was killed half-way leaves a partial bundle: it goes, and nothing is installed.
         rm -f -- "$staging/bundles/$bundle" || true
+        # Killed after the grace of its time limit: still the time limit, not Android stopping it.
+        (( build_code != 137 || SECONDS - build_began < build_seconds )) || build_code=124
         describe_exit "$build_code"
+        (( build_code != 124 )) || trace mod "the MOD build did not end within its limit of $build_seconds s"
         die "Building the selected MODs failed ($exit_text)."
     fi
     [[ -s $staging/bundles/$bundle ]] || die 'Building the selected MODs produced no bundle.'

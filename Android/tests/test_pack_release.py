@@ -145,7 +145,8 @@ class ReleasePackagingTest(unittest.TestCase):
             package = root / 'package'
             files = {'setup.sh': b'setup', 'server-arm64.tar.gz': b'server', 'runtime/modctl.py': b'modctl', 'runtime/outbound_proxy.py': b'proxy',
                      'runtime/debs/Packages': b'packages', 'runtime/debs/a.deb': b'deb',
-                     'runtime/wheels/one.whl': b'wheel', 'runtime/requirements.lock': b'lock', 'SHA256SUMS': b'sums'}
+                     'runtime/wheels/one.whl': b'wheel', 'runtime/requirements.lock': b'lock', 'SHA256SUMS': b'sums',
+                     'Infinite-Loop.apk': b'apk'}
             for name, body in files.items():
                 path = package / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -182,6 +183,7 @@ class ReleasePackagingTest(unittest.TestCase):
                 setup = set(archive.namelist())
             with zipfile.ZipFile(root / 'first' / 'Infinite-Loop-Runtime.zip') as archive:
                 runtime = set(archive.namelist())
+            # The phone already has the app: it is not downloaded again with every server update.
             self.assertEqual({'setup.sh', 'server-arm64.tar.gz', 'runtime/modctl.py', 'runtime/outbound_proxy.py'}, server)
             self.assertEqual({'setup.sh', 'runtime/modctl.py', 'runtime/outbound_proxy.py'}, setup)
             self.assertEqual({'runtime/debs/Packages', 'runtime/debs/a.deb', 'runtime/wheels/one.whl', 'runtime/requirements.lock'}, runtime)

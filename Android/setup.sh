@@ -1934,7 +1934,9 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             publish() { cap_command_log; cp -f -- "$work_log" "$share/$1" 2>/dev/null || true; }
             rm -f -- "$share/$log_name.log.tmp" 2>/dev/null || true
             # An idle server writes nothing: copying an unchanged log to shared storage every 15 seconds only wears the flash.
-            ( while sleep 15; do [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 5>&- 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
+            # Android can kill this wrapper on its own (SIGKILL, so no kill below): once it is gone, so is the loop. Its parent
+            # (field 4 of /proc/PID/stat) is then no longer this shell, whose PID may meanwhile belong to another process.
+            ( while sleep 15; do { read -r syncer_stat < "/proc/$BASHPID/stat"; } 2>/dev/null && [[ ${syncer_stat##*) } =~ ^[A-Za-z]\ $$\  ]] || exit 0; [[ $work_log -nt $share/$log_name.log.tmp ]] && publish "$log_name.log.tmp"; done ) 5>&- 6>&- 7>&- 8>&- >/dev/null 2>&1 </dev/null &
             syncer=$!
             # The inner run reports its own failure. Without this, the ERR trap would report the pipeline's last command
             # (tee) as the one that failed, whichever side of the pipe really did.

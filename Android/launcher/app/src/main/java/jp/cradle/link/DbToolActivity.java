@@ -565,6 +565,8 @@ public final class DbToolActivity extends Activity {
         private volatile HttpURLConnection connection;
         /** An export refusal's reply, so the page can say why. */
         private volatile String lastReply;
+        /** The export file was opened for writing: what it held before is gone. */
+        private volatile boolean opened;
 
         Transfer(boolean upload, Uri file) {
             this(upload, file, upload ? DbToolLink.IMPORT : DbToolLink.EXPORT, false);
@@ -599,7 +601,10 @@ public final class DbToolActivity extends Activity {
                 HttpURLConnection open = connection;
                 if (open != null) open.disconnect();
             }
-            if (!upload && (failure != null || cancelled)) deletePartial();
+            if (!upload && (failure != null || cancelled)) {
+                if (ExportTarget.removeAfterFailure(opened, opened ? -1 : sizeOf(file))) deletePartial();
+                else LogDetail.event("dbtool", "export stopped before writing: the chosen file was left as it was");
+            }
             LogDetail.event("dbtool", (upload ? "import" : "export") + (cancelled ? " cancelled" : failure == null ? " done" : " failed: " + failure)
                 + " in " + (LogDetail.now() - started) + " ms");
             DbToolLink.Failure result = failure;
@@ -646,6 +651,7 @@ public final class DbToolActivity extends Activity {
                 return DbToolLink.Failure.FILE;
             }
             if (out == null) return DbToolLink.Failure.FILE;
+            opened = true;
             InputStream reply;
             try {
                 reply = http.getInputStream();

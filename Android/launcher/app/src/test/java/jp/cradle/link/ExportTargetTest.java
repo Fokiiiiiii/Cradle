@@ -1,8 +1,10 @@
 package jp.cradle.link;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.ByteArrayOutputStream;
@@ -87,5 +89,22 @@ public class ExportTargetTest {
     @Test
     public void aProviderWithNoStreamGivesNull() throws IOException {
         assertNull(ExportTarget.open(mode -> null));
+    }
+
+    @Test
+    public void aSaveThatFailedBeforeWritingKeepsThePlayersEarlierFile() {
+        // Picked "overwrite" on last week's save, then the game was still open or the server stopped: that save stays.
+        assertFalse(ExportTarget.removeAfterFailure(false, 48_000_000L));
+        // The provider did not say how big it is: it may be a save, so it stays too.
+        assertFalse(ExportTarget.removeAfterFailure(false, -1));
+        // The empty file the picker just made goes, so no empty "backup" is left behind.
+        assertTrue(ExportTarget.removeAfterFailure(false, 0));
+    }
+
+    @Test
+    public void aCutOffSaveIsRemoved() {
+        assertTrue(ExportTarget.removeAfterFailure(true, -1));
+        assertTrue(ExportTarget.removeAfterFailure(true, 0));
+        assertTrue(ExportTarget.removeAfterFailure(true, 1234));
     }
 }

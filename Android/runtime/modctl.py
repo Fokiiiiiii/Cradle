@@ -1085,6 +1085,31 @@ def mod_list(bundled: Path | None, own: Path | None, builder: Path | None = None
     return "\n".join(lines) + "\n"
 
 
+# The commands setup.sh runs under its MOD lock that may use clientcdn.SHARE (directly or through a preload or the classic lobby).
+STAGE_USERS = ("install", "remove", "stage", "classic-lobby", "cdn-apply", "cdn-audit")
+
+
+def clear_stale_stage() -> None:
+    """Removes what earlier runs left in clientcdn.SHARE. Its only users run one at a time under setup.sh's MOD lock and
+    remove their own folder when they end, so anything there now was left by a run that was killed (with Termux): a
+    client-files download batch can be hundreds of MB. Never fails the command; links are removed, never followed."""
+    import clientcdn
+
+    try:
+        entries = list(clientcdn.SHARE.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            trace("stage", f"removed {entry.name}, left in {clientcdn.SHARE} by an earlier run that was stopped")
+        except OSError as error:
+            trace("stage", f"could not remove {entry.name}: {error.strerror or error}")
+
+
 def connected_client(executable: str, verified: bool = False) -> RishClient:
     """The check costs a rish start (over a second): a caller that has just run one passes verified=True to skip it."""
     client = RishClient(executable)
@@ -1155,6 +1180,8 @@ def main() -> int:
         sys.stdout.write(mod_list(args.bundled, args.own, args.builder))
         return 0
     try:
+        if args.command in STAGE_USERS:
+            clear_stale_stage()
         if args.command == "ping":
             connected_client(args.rish)
             print(json.dumps({"ok": True}))

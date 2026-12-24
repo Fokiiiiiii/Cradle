@@ -252,6 +252,33 @@ system_bind=()
         copyfile.assert_not_called()
         self.assertIn("CRADLE_AUDIT_SHIZUKU_UNAVAILABLE", output.getvalue())
 
+    def test_locked_commands_clear_what_a_killed_run_left_in_the_cdn_stage(self):
+        # A run killed with Termux never leaves its TemporaryDirectory: a client-files download batch stayed for good.
+        with tempfile.TemporaryDirectory() as temporary:
+            share = Path(temporary) / "cdn-stage"
+            batch = share / "jp-1829549-abc" / "batch"
+            batch.mkdir(parents=True)
+            (batch / "0123456789abcdef.uab").write_bytes(b"x" * 4096)
+            (share / "classic-lobby-xyz").mkdir()
+            (share / "stray.tmp").write_bytes(b"x")
+            outside = Path(temporary) / "keep"
+            outside.mkdir()
+            (share / "link").symlink_to(outside)
+            argv = ["modctl", "--verified", "cdn-audit", "com.herogame.gplay.punishing.grayraven.jp", "jp", "4.9.1"]
+            import clientcdn
+            with patch.object(sys, "argv", argv), patch.object(clientcdn, "SHARE", share), \
+                    patch.object(modctl, "connected_client", side_effect=ShizukuUnavailable("unavailable")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                modctl.main()
+            self.assertEqual([], list(share.iterdir()))
+            self.assertTrue(outside.is_dir())
+            # Commands that run without the MOD lock never touch it.
+            (share / "live").mkdir()
+            with patch.object(sys, "argv", ["modctl", "mod-list"]), patch.object(clientcdn, "SHARE", share), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                modctl.main()
+            self.assertTrue((share / "live").is_dir())
+
     def test_logcat_follows_the_game_process_or_filters_by_package(self):
         script = logcat_script("com.kurogame.punishing.grayraven.en")
         self.assertIn('package=com.kurogame.punishing.grayraven.en', script)

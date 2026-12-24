@@ -1,9 +1,11 @@
+import re
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 MANIFEST = Path(__file__).parents[1] / "launcher/app/src/main/AndroidManifest.xml"
+MAIN_ACTIVITY = Path(__file__).parents[1] / "launcher/app/src/main/java/jp/cradle/link/MainActivity.java"
 
 
 class VpnServiceManifestTests(unittest.TestCase):
@@ -15,6 +17,22 @@ class VpnServiceManifestTests(unittest.TestCase):
         self.assertEqual(1, len(services))
         values = {item.get(ANDROID_NS + "name"): item.get(ANDROID_NS + "value") for item in services[0].iter("meta-data")}
         self.assertEqual("false", values.get("android.net.VpnService.SUPPORTS_ALWAYS_ON"))
+
+
+
+class PlayStateRestoreTests(unittest.TestCase):
+    def test_a_relay_start_waiting_for_the_launcher_survives_process_death(self):
+        # Android refuses the relay start while the launcher is in the background; PLAY (step 2) then waits for the launcher
+        # to come back and starts it there. When Android also ended the launcher's process meanwhile, step 2 came back
+        # without that mark: nothing started the relay and PLAY stayed on Cancel for good.
+        source = MAIN_ACTIVITY.read_text(encoding="utf-8")
+        saved = set(re.findall(r'outState\.put\w+\("(\w+)"', source))
+        restored = set(re.findall(r'savedInstanceState\.get\w+\("(\w+)"', source))
+        for key in ("playStep", "vpnStartDeadline", "relayStartPending"):
+            with self.subTest(key=key):
+                self.assertIn(key, saved)
+                self.assertIn(key, restored)
+        self.assertRegex(source, r'relayStartPending = savedInstanceState\.getBoolean\("relayStartPending"\)')
 
 
 if __name__ == "__main__":

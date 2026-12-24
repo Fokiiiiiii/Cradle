@@ -53,11 +53,26 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run Python bridge and proxy tests
-        run: python3 -m unittest -v test_run_steam.py test_proxy.py
+        run: python3 -m unittest -v test_run_steam.py test_proxy.py test_activity_schedule.py test_protocol_gap.py
 
+  # Each machine builds the server and the harness itself (that takes less time than handing the build over) and runs its
+  # share of the tests.
   server-test:
-    name: .NET 8 server build & tests
+    name: .NET 8 server build & tests (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: database tool 1
+            switches: --dbtool-only=1/2 --login-account-compat-only --android-compat-only --public-hosting-only
+          - name: database tool 2
+            switches: --dbtool-only=2/2 --login-resilience-only --table-reader-concurrency-only --p2p-bridge-only
+          - name: guild
+            switches: >-
+              --guild-core-compat-only --structural-invariants-only --security-validation-only --hot-path-perf-only
+              --character-progression-compat-only --inventory-equip-compat-only --p2p-only --region-tables-only
+              --mentor-only --shop-compat-only
     env:
       DOTNET_NOLOGO: "1"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -77,11 +92,39 @@ jobs:
           key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
+      # AscNet.Common holds the code generated from every table: a third of the build, and it seldom changes. The key is
+      # the exact content of all it is built from, so a build found here is the one these sources give.
+      - name: Cache the built AscNet.Common
+        id: common
+        uses: actions/cache@v4
+        with:
+          path: |
+            AscNet.Table/bin
+            AscNet.Table/obj
+            AscNet.Logging/bin
+            AscNet.Logging/obj
+            AscNet.Common/bin
+            AscNet.Common/obj
+          key: ${{ runner.os }}-common-debug-${{ hashFiles('AscNet.Table/**', 'AscNet.Logging/**', 'AscNet.Common/**', 'Resources/table/**/*.tsv', 'global.json', 'NuGet.Config', 'Directory.*') }}
+      # The SDK writes the commit into every library, which would make each commit rebuild this one; AscNet and
+      # AscNet.SDKServer, which report it, keep it.
+      - name: Leave the commit out of AscNet.Common
+        run: |
+          for project in AscNet.Table AscNet.Logging AscNet.Common; do
+            echo '<Project><PropertyGroup><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion><EnableSourceLink>false</EnableSourceLink></PropertyGroup></Project>' > $project/Directory.Build.props
+          done
+      # MSBuild compares times: a checkout makes every source newer than the restored build of the same content.
+      - name: Mark the restored build as current
+        if: steps.common.outputs.cache-hit == 'true'
+        run: |
+          touch "$RUNNER_TEMP/now"
+          find AscNet.Table/{bin,obj} AscNet.Logging/{bin,obj} AscNet.Common/{bin,obj} -type f -exec touch -r "$RUNNER_TEMP/now" {} +
       # The harness references AscNet, AscNet.SDKServer and AscNet.Common, so one build compiles the whole server.
       - name: Build server and test harness
-        run: |
-          dotnet restore AscNet.Test/AscNet.Test.csproj
-          dotnet build AscNet.Test/AscNet.Test.csproj --no-restore
+        env:
+          # The analyzers only print warnings; the compiled code is the same without them.
+          RunAnalyzers: "false"
+        run: dotnet build AscNet.Test/AscNet.Test.csproj
       - name: Wait for MongoDB
         run: |
           for i in $(seq 1 90); do
@@ -96,22 +139,4 @@ jobs:
       # Each switch runs in its own process with its own database (ascnet_manual_full_ci_<n>; guild tests need the
       # ascnet_manual_full prefix) and DB tool folder, four at a time. Longest first.
       - name: Run focused regression tests
-        run: |
-          AscNet.Test/run-tests.sh --jobs 4 -- \
-            --dbtool-only \
-            --guild-core-compat-only \
-            --structural-invariants-only \
-            --login-account-compat-only \
-            --login-resilience-only \
-            --android-compat-only \
-            --table-reader-concurrency-only \
-            --security-validation-only \
-            --hot-path-perf-only \
-            --character-progression-compat-only \
-            --inventory-equip-compat-only \
-            --public-hosting-only \
-            --p2p-only \
-            --p2p-bridge-only \
-            --region-tables-only \
-            --mentor-only \
-            --shop-compat-only
+        run: AscNet.Test/run-tests.sh --jobs 4 -- ${{ matrix.switches }}

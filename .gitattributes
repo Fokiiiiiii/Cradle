@@ -5,6 +5,8 @@
 Mods/**/*.lua text eol=lf
 Mods/**/*.diff text eol=lf
 Mods/**/*.tab text eol=crlf
+# Part of the runtime every phone keeps: other line ends would give it a new id, and all of it would be downloaded again.
+Android/runtime/wheels/UnityPy-LICENSE text eol=crlf
 Resources/table/share/fuben/StageFightEvent.tsv whitespace=-blank-at-eol
 
 ###############################################################################

@@ -1,10 +1,8 @@
-param([Parameter(Mandatory)][string] $OutputDirectory)
+# Builds and packs a release. The release workflow builds the slow pieces on other machines at the same time and passes them
+# in: -Apk is the signed app (pack-apk.ps1), -ServerBuild a folder with the server archive, its parts/ and their manifest
+# (pack-server.ps1). Without them they are built here.
+param([Parameter(Mandatory)][string] $OutputDirectory, [string] $Apk, [string] $ServerBuild)
 $ErrorActionPreference = 'Stop'
-
-$signingNames = @('ASCNET_KEYSTORE', 'ASCNET_KEYSTORE_PASSWORD', 'ASCNET_KEY_ALIAS', 'ASCNET_KEY_PASSWORD')
-$missing = @($signingNames | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
-if ($missing.Count -gt 0) { throw "Release signing configuration is missing: $($missing -join ', ')" }
-if (-not (Test-Path -LiteralPath $env:ASCNET_KEYSTORE -PathType Leaf)) { throw 'Release signing configuration: keystore file not found.' }
 
 function Invoke-Checked([string] $Tool, [string[]] $Arguments) {
     & $Tool @Arguments
@@ -74,11 +72,27 @@ $null = New-Item -ItemType Directory -Path $package
 
 try {
 
+# The app comes first: a missing signing key stops the run before the slow server build.
+$packagedApk = Join-Path $package 'Infinite-Loop.apk'
+if ($Apk) {
+    Copy-Item -LiteralPath $Apk -Destination $packagedApk
+    & (Join-Path $PSScriptRoot 'verify-apk.ps1') -Apk $packagedApk
+} else {
+    & (Join-Path $PSScriptRoot 'pack-apk.ps1') -Apk $packagedApk
+}
+
 # The server archive is also published as parts (server_parts.py), listed in Infinite-Loop-Server.parts: an app that has
 # the unchanged parts downloads only the others. They stay out of the package and its archives.
 $serverParts = Join-Path $stage 'server-parts'
 $serverPartsList = Join-Path $stage 'Infinite-Loop-Server.parts'
-& (Join-Path $PSScriptRoot 'pack-server.ps1') -Archive (Join-Path $package 'server-arm64.tar.gz') -PartsDirectory $serverParts -Manifest $serverPartsList
+$serverArchive = Join-Path $package 'server-arm64.tar.gz'
+if ($ServerBuild) {
+    Copy-Item -LiteralPath (Join-Path $ServerBuild 'server-arm64.tar.gz') -Destination $serverArchive
+    Copy-Item -LiteralPath (Join-Path $ServerBuild 'parts') -Destination $serverParts -Recurse
+    Copy-Item -LiteralPath (Join-Path $ServerBuild 'Infinite-Loop-Server.parts') -Destination $serverPartsList
+} else {
+    & (Join-Path $PSScriptRoot 'pack-server.ps1') -Archive $serverArchive -PartsDirectory $serverParts -Manifest $serverPartsList
+}
 
 # The ARM64 workflow prepares and tests the complete offline dependency set before signing.
 $python = if ($env:ASCNET_PYTHON) { $env:ASCNET_PYTHON } elseif (Get-Command python -ErrorAction SilentlyContinue) { 'python' } else { 'python3' }
@@ -93,12 +107,6 @@ Invoke-Checked $python @((Join-Path $PSScriptRoot 'wheelhouse.py'), 'verify', '-
 Invoke-Checked $python @((Join-Path $PSScriptRoot 'debbundle.py'), 'check', '--out', $debs)
 
 $launcher = Join-Path $PSScriptRoot 'launcher'
-Invoke-Checked (Join-Path $PSScriptRoot 'gradle.ps1') @('-p', $launcher, ':app:assembleRelease', '--console=plain', '--no-daemon')
-Copy-Item -LiteralPath (Join-Path $launcher 'app/build/outputs/apk/release/app-release.apk') -Destination (Join-Path $package 'Infinite-Loop.apk')
-$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
-$signer = Get-ChildItem -LiteralPath (Join-Path $sdk 'build-tools') -Directory | Sort-Object { [version]($_.Name -replace '-.*$','') } -Descending | ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $signer) { throw 'Android SDK apksigner not found.' }
-Invoke-Checked $signer @('verify', '--verbose', (Join-Path $package 'Infinite-Loop.apk'))
 $setup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'setup.sh')).Replace("`r`n", "`n")
 [IO.File]::WriteAllText((Join-Path $package 'setup.sh'), $setup, [Text.UTF8Encoding]::new($false))
 $appConfig = Get-Content -LiteralPath (Join-Path $launcher 'app/build.gradle.kts') -Raw
@@ -124,13 +132,13 @@ $apkPath = Join-Path $stage $shizukuApk
 Invoke-WebRequest -Uri "https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/$shizukuApk" -OutFile $apkPath
 if ((Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $shizukuSha256) { throw 'Shizuku release APK does not match its pinned hash.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$apk = [IO.Compression.ZipFile]::OpenRead($apkPath)
+$shizukuZip = [IO.Compression.ZipFile]::OpenRead($apkPath)
 try {
     $dexPath = Join-Path $packageRuntime 'rish/rish_shizuku.dex'
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $dexPath -Parent)
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($apk.GetEntry('assets/rish_shizuku.dex'), $dexPath, $true)
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($shizukuZip.GetEntry('assets/rish_shizuku.dex'), $dexPath, $true)
 } finally {
-    $apk.Dispose()
+    $shizukuZip.Dispose()
 }
 if ((Get-FileHash -LiteralPath $dexPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $rishDexSha256) { throw 'rish_shizuku.dex does not match its pinned hash.' }
 # What was copied must still be complete: the lock is satisfiable from the bundled wheels alone and every bundled package is intact.

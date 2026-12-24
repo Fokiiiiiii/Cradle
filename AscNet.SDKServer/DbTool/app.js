@@ -80,7 +80,23 @@
   Element.prototype.fill = function (...list) { this.replaceChildren(...kids(list)); return this; };
   const fmt = n => n == null ? '—' : Number(n).toLocaleString(T.locale);
   const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-  const dateTime = d => d ? new Date(d).toLocaleString(T.locale, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  // The page's two languages are written out by hand, as the browser writes them ("2026/12/24 09:04", "12/24/2026,
+  // 09:04 AM"): the browser's own date formatting loads its locale data on first use, a noticeable pause when the page
+  // opens on a phone. Other languages and odd years go through the browser, one formatter per language.
+  const dateFormats = new Map();
+  const two = n => (n < 10 ? '0' : '') + n;
+  const dateTime = d => {
+    if (!d) return '—';
+    const x = new Date(d);
+    const y = x.getFullYear(), mo = x.getMonth() + 1, day = x.getDate(), h = x.getHours(), mi = two(x.getMinutes());
+    if (y >= 1000 && y <= 9999) {
+      if (T.locale === 'ja-JP') return `${y}/${mo}/${day} ${two(h)}:${mi}`;
+      if (T.locale === 'en-US') return `${mo}/${day}/${y}, ${two(h % 12 || 12)}:${mi} ${h < 12 ? 'AM' : 'PM'}`;
+    }
+    let f = dateFormats.get(T.locale);
+    if (!f) dateFormats.set(T.locale, f = new Intl.DateTimeFormat(T.locale, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+    return f.format(x);
+  };
   const unixTime = s => s ? dateTime(s * 1000) : '—';
 
   // ---- API ----
@@ -122,6 +138,10 @@
     }
     return data;
   }
+
+  // A request the first screen will make, started together with the status check instead of after it.
+  const early = new Map();
+  const takeEarly = path => { const p = early.get(path); early.delete(path); return p; };
 
   // ---- feedback ----
   // The change group of the write that just finished, for the undo button on its toast.
@@ -514,14 +534,20 @@
   const matches = (q, x) => !q || String(x.id) === q || nameOf(x).toLowerCase().includes(q.toLowerCase());
 
   window.App = {
-    T, t, el, icon, $, fmt, bytes, dateTime, unixTime, api, toast, fail, busy, sheet, closeSheets, confirm, row, list, section, empty, skeleton,
+    T, t, el, icon, $, fmt, bytes, dateTime, unixTime, api, takeEarly, toast, fail, busy, sheet, closeSheets, confirm, row, list, section, empty, skeleton,
     searchField, stepper, linkLevelCap, segmented, chips, menu, stars, route, go, back, render, screen, setBar, refreshStatus, status: () => status, catalog, nameOf, matches,
     current, guard, leave, dirty, once, markGone,
   };
 
   async function start() {
     if (!token) { showLogin(); return; }
+    if (pathNow() === '/players') {
+      const players = api('GET', '/players');
+      players.catch(() => {}); // a failure is shown by the status check, or by the screen when it takes this answer
+      early.set('/players', players);
+    }
     try { await refreshStatus(); } catch (e) {
+      early.clear();
       // Only a refused token asks for a new one; an unreachable or failing server keeps the token and offers a retry.
       if (e.code !== 'forbidden') {
         $('#nav').hidden = true; $('#actionbar').hidden = true;

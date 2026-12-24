@@ -61,7 +61,7 @@
       body: [el('div', { class: 'searchbar' }, search.node), holder] });
     let limit = PLAYER_PAGE;
     let lastQuery = '';
-    allPlayers = (await api('GET', '/players')).items;
+    allPlayers = (await (A.takeEarly('/players') || api('GET', '/players'))).items;
     draw(search.input.value.trim());
     function draw(q) {
       if (!allPlayers) return; // typed before the list arrived; drawn once it does

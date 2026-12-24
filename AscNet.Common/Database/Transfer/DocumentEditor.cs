@@ -228,7 +228,9 @@ namespace AscNet.Common.Database.Transfer
                 throw new EditRejected("before-import", "This change was made before the data was imported or restored; it cannot be undone now.");
             if (entries.Any(e => e.GetValue("undone", false).ToBoolean()))
                 throw new EditRejected("already-undone", "This change was already undone.");
-            if (entries.Count > HistoryLimit)
+            // The history keeps its newest entries; an action whose oldest entries were dropped (a long one, or one that
+            // aged out) cannot be put back whole, and putting back part of it would leave its documents disagreeing.
+            if (entries.Any(e => e.GetValue("trimmed", false).ToBoolean()))
                 throw new EditRejected("group-changed", "Part of this change is no longer in the history.");
 
             // Walk the group backwards over a picture of each document, so a document changed twice in one action is
@@ -309,7 +311,15 @@ namespace AscNet.Common.Database.Transfer
             BsonDocument? oldest = history.Find(FilterDefinition<BsonDocument>.Empty).Sort(new BsonDocument("_id", -1))
                 .Skip(HistoryLimit).Limit(1).Project(Builders<BsonDocument>.Projection.Include("_id")).FirstOrDefault();
             if (oldest is not null)
-                history.DeleteMany(new BsonDocument("_id", new BsonDocument("$lte", oldest["_id"])));
+            {
+                BsonDocument dropped = new("_id", new BsonDocument("$lte", oldest["_id"]));
+                List<BsonValue> groups = history.Distinct<BsonValue>("group", dropped).ToList().Where(g => g.IsObjectId).ToList();
+                history.DeleteMany(dropped);
+                // What is left of those actions can no longer be undone as a whole (see Undo).
+                if (groups.Count > 0)
+                    history.UpdateMany(new BsonDocument("group", new BsonDocument("$in", new BsonArray(groups))),
+                        new BsonDocument("$set", new BsonDocument("trimmed", true)));
+            }
         }
     }
 }

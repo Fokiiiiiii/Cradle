@@ -167,7 +167,6 @@ public static class GuildDormRoomWorld
 
     public static object Handle(GuildDormConnection connection, Packet.Request packet)
     {
-        GuildDormRoomService.RequireCurrent(connection);
         if (packet.Name == nameof(GuildDormChangeCharacterRequest))
         {
             int characterId = packet.Deserialize<GuildDormChangeCharacterRequest>().CharacterId;
@@ -236,7 +235,7 @@ public static class GuildDormRoomWorld
 
     public static void Message(GuildDormConnection connection, string name, byte[] content)
     {
-        GuildDormRoomService.RequireCurrent(connection);
+        GuildDormRoomService.RequireLive(connection);
         try
         {
             GuildDormPlayerData? syncData = null;

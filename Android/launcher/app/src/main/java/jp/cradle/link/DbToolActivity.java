@@ -640,8 +640,8 @@ public final class DbToolActivity extends Activity {
             long written = 0;
             OutputStream out;
             try {
-                out = getContentResolver().openOutputStream(file, "w");
-            } catch (IOException | SecurityException | IllegalArgumentException error) {
+                out = ExportTarget.open(mode -> getContentResolver().openOutputStream(file, mode));
+            } catch (IOException | SecurityException | IllegalArgumentException | UnsupportedOperationException error) {
                 LogDetail.event("dbtool", "export file could not be opened: " + LogDetail.brief(error));
                 return DbToolLink.Failure.FILE;
             }

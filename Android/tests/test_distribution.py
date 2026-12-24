@@ -310,7 +310,7 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
             self.assertNotEqual(0, stuck_result.returncode)
             self.assertIn("Already running.", stuck_result.stderr)
 
-    def run_status_json(self, verify):
+    def run_status_json(self, verify, install_running=False):
         """setup.sh status --json against an installed release, with the guest check ending as `verify` says."""
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -327,8 +327,15 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
             for tool in tools.iterdir():
                 tool.chmod(0o755)
             env = dict(os.environ, HOME=str(root / "home"), PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
-            return subprocess.run(["bash", str(ANDROID / "setup.sh"), "status", "--json"], env=env,
-                                  capture_output=True, text=True, timeout=60)
+            command = ["bash", str(ANDROID / "setup.sh"), "status", "--json"]
+            if not install_running:
+                return subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
+            # An install holds the runtime files (the components lock) for as long as it runs.
+            import fcntl
+            (root / "home/.cache").mkdir(parents=True)
+            with open(root / "home/.cache/infinite-loop-components.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                return subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
 
     def test_a_server_check_that_runs_out_of_time_does_not_call_the_server_missing(self):
         # The launcher asks this every time it comes to the front. On a busy phone (the game running) the guest check can
@@ -340,6 +347,14 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
             self.assertEqual('{"installed":true,"version":"1.8.5","verified":false}', result.stdout.strip())
         # A check that ran and failed still says so.
         self.assertEqual('{"installed":false}', self.run_status_json(1).stdout.strip())
+
+    @unittest.skipUnless(shutil.which("flock"), "flock unavailable")
+    def test_the_server_status_during_an_install_answers_with_the_release_in_place(self):
+        # Asked while an update installs (the launcher restarted meanwhile): no answer made the launcher show its first
+        # Termux steps again, as if Termux had been reset.
+        result = self.run_status_json(1, install_running=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('{"installed":true,"version":"1.8.5","verified":false}', result.stdout.strip())
 
     def test_an_install_takes_over_from_a_server_whose_termux_session_was_closed(self):
         # The update and the first install hold the Termux-side runtime lock, so a run.lock holder is a server left behind

@@ -1807,7 +1807,12 @@ case ${1:-} in
             mode=-s
             [[ $1 != install ]] || mode=-x
             trace_clock; lock_began=$trace_us
-            flock "$mode" -w 10 7 || die 'Another operation is using the runtime files.'
+            if ! flock "$mode" -w 10 7; then
+                # status --json is the launcher's question whether a server is installed. An install holds these files for
+                # minutes; no answer then reads to the launcher as a Termux whose setup is gone (its first steps come back).
+                [[ $1 == status && ${2:-} == --json ]] || die 'Another operation is using the runtime files.'
+                components_busy=1
+            fi
             elapsed_since "$lock_began"; lock_waits+=" components lock ($mode) ${elapsed_ms} ms"
         fi
         ;;
@@ -2324,6 +2329,11 @@ case ${1:-} in
                 read -r version < "$active/version"
             fi
             [[ $version =~ ^[A-Za-z0-9.-]+$ ]] || version=unknown
+            if (( ${components_busy:-0} )) && [[ $active != "$termux_dir" ]]; then
+                # An install is replacing the release: the one in place verified itself when it was installed.
+                printf '{"installed":true,"version":"%s","verified":false}\n' "$version"
+                exit
+            fi
             verify_code=127
             if command -v proot-distro >/dev/null; then
                 verify_code=0

@@ -85,13 +85,6 @@ async fn main() -> Result<()> {
             friends.reach_saved_peers().await;
         }
     });
-    let present = Arc::clone(&node);
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            present.check_online_peers().await;
-        }
-    });
     let waiting = Arc::clone(&node);
     tokio::spawn(async move {
         let started = std::time::Instant::now();

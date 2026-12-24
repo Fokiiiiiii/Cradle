@@ -141,11 +141,9 @@ jobs:
         with:
           path: runtime
           key: arm-runtime-${{ hashFiles('Android/ci/build-runtime.sh', 'Android/moddetect/Cargo.toml', 'Android/moddetect/Cargo.lock', 'Android/moddetect/src/**', 'AscNet.Launcher/src/bundle.rs', 'Android/runtime/requirements.txt', 'Android/wheelhouse.py', 'Android/debbundle.py', 'Android/termuxbundle.py') }}
-          # One time only: the same bundle under the key this cache had before, so phones keep the runtime they have.
-          restore-keys: arm-runtime-17157aa111b057d0e8fc004a98a9ae0f84a057ac6cbd88287b1d20c3f1b62fab
 
       - name: Build the runtime bundle
-        if: steps.cache-arm-runtime.outputs.cache-hit == ''
+        if: steps.cache-arm-runtime.outputs.cache-hit != 'true'
         run: Android/ci/build-runtime.sh
 
       - uses: actions/upload-artifact@v4

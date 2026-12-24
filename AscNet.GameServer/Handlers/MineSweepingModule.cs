@@ -358,6 +358,21 @@ internal static class MineSweepingModule
         }
     }
 
+    /// <summary>
+    /// Login only: gives up an intent that can never settle. Kept, the gate above would refuse every request, including
+    /// the ones that could earn the missing currency.
+    /// </summary>
+    internal static void DropUnpayablePending(Session session)
+    {
+        try { Settle(session); }
+        catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or ArgumentException)
+        {
+            session.log.Error($"MineSweeping pending claim dropped: {exception.Message}");
+            session.player.MineSweeping!.Pending = null;
+            session.player.SaveChecked();
+        }
+    }
+
     private static RewardApplicationResult? Settle(Session session)
     {
         if (session.player.MineSweeping?.Pending is not { } pending) return null;

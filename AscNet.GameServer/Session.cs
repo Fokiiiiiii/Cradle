@@ -2086,20 +2086,31 @@ namespace AscNet.GameServer
                 return;
             }
 
+            // The save must not depend on what the room and chat services make of the departure.
+            void Leave(Action service)
+            {
+                try { service(); }
+                catch (Exception exception) { log.Error("A service failed to let go of the session.", exception); }
+            }
+
             using IDisposable metrics = MongoCommandMetrics.Begin("Disconnect");
             try
             {
                 if (previousState is SessionState.Authenticated { Context: var auth })
                 {
                     long playerId = auth.Player.PlayerData.Id;
-                    GuildDormRoomService.Revoke(playerId);
-                    Handlers.BigWorld.BigWorldP2PHub.OnLeaveHub(this, sendDespawns: false);
-                    Handlers.ChatModule.ClearChannelSelection(playerId);
-                    Handlers.DlcRoomModule.OnSessionDisconnect(playerId);
-                    Handlers.RaceModule.ClearLiveSession(playerId);
-                    Handlers.ActivityChatModule.ClearSessionSubscriptions(playerId);
-                    if (persistState)
-                        SaveContext(auth);
+                    Leave(() => GuildDormRoomService.Revoke(playerId));
+                    Leave(() => Handlers.BigWorld.BigWorldP2PHub.OnLeaveHub(this, sendDespawns: false));
+                    Leave(() => Handlers.ChatModule.ClearChannelSelection(playerId));
+                    Leave(() => Handlers.DlcRoomModule.OnSessionDisconnect(playerId));
+                    Leave(() => Handlers.RaceModule.ClearLiveSession(playerId));
+                    Leave(() => Handlers.ActivityChatModule.ClearSessionSubscriptions(playerId));
+                    if (persistState && !SkipSaveOnDisconnect)
+                    {
+                        // A login that read its documents before this moment must read them again.
+                        try { SaveContext(auth); }
+                        finally { DisconnectSaves[playerId] = Stopwatch.GetTimestamp(); }
+                    }
                 }
             }
             catch (Exception exception)
@@ -2114,6 +2125,15 @@ namespace AscNet.GameServer
                 ReleaseConnectionSlotIfHeld();
             }
         }
+
+        /// <summary>Set while a login that failed half way is still in memory; saving it would overwrite the intact documents.</summary>
+        internal bool SkipSaveOnDisconnect;
+
+        private static readonly ConcurrentDictionary<long, long> DisconnectSaves = new();
+
+        /// <summary>Whether a leaving session wrote this player's documents after <paramref name="timestamp"/> (Stopwatch ticks).</summary>
+        internal static bool SavedByDisconnectSince(long playerId, long timestamp) =>
+            DisconnectSaves.TryGetValue(playerId, out long savedAt) && savedAt >= timestamp;
 
         internal static void SaveAllParallel(params Action?[] saves)
         {

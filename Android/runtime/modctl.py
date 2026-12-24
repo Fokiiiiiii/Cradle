@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -273,6 +274,9 @@ def detector_script(package_name: str, expected_hash: str, allow_in_package: boo
         + f"if [ ! -s '{root}/index' ] && [ ! -s '{root}/InPkgIndex' ]; then " + missing_index_script(package_name, root) + "fi; "
         + f"if [ ! -f '{DETECTOR_SHARED}' ]; then echo 'DETECTOR_ERROR: detector file is missing'; exit 0; fi; "
         + "if ! command -v sha256sum >/dev/null 2>&1; then echo 'DETECTOR_ERROR: sha256sum unavailable'; exit 0; fi; "
+        # Scratch files of a detector that was killed (a reboot, Shizuku stopped): its own copy, and the head copies of
+        # bundles inside the game app (moddetect's scratch_dir, beside the executable). MOD runs come one at a time.
+        + f"rm -f '{DETECTOR_EXECUTABLE}'.???????? '{os.path.dirname(DETECTOR_EXECUTABLE)}'/cradle-detect-head-* 2>/dev/null || true; "
         + f"tmp=$(mktemp '{DETECTOR_EXECUTABLE}.XXXXXXXX') || {{ echo 'DETECTOR_ERROR: cannot create detector file'; exit 0; }}; "
         + "trap 'rm -f \"$tmp\"' EXIT; "
         + f"if ! cp -f '{DETECTOR_SHARED}' \"$tmp\" 2>/dev/null; then echo 'DETECTOR_ERROR: cannot copy detector'; exit 0; fi; "
@@ -790,6 +794,37 @@ def shizuku_reason(output: str) -> str:
 SYSTEM_SHELL = "/system/bin/sh"
 
 
+def stop_output_holders(*files) -> list[int]:
+    """Kills the processes, other than this one, that still have one of these open files: what a timed-out rish started
+    and that writes its output there. Only this user's processes can be seen; never fails."""
+    try:
+        wanted = {(stat.st_dev, stat.st_ino) for stat in (os.fstat(file.fileno()) for file in files)}
+        entries = [entry.name for entry in os.scandir("/proc") if entry.name.isdigit()]
+    except OSError:
+        return []
+    stopped = []
+    for pid in entries:
+        if int(pid) == os.getpid():
+            continue
+        try:
+            descriptors = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for descriptor in descriptors:
+            try:
+                stat = os.stat(f"/proc/{pid}/fd/{descriptor}")
+            except OSError:
+                continue
+            if (stat.st_dev, stat.st_ino) in wanted:
+                try:
+                    os.kill(int(pid), signal.SIGKILL)
+                    stopped.append(int(pid))
+                except OSError:
+                    pass
+                break
+    return stopped
+
+
 def rish_environment() -> dict:
     """Termux's environment for rish, without what must not reach Android's own programs or the shell Shizuku starts."""
     env = os.environ.copy()
@@ -833,6 +868,11 @@ class RishClient:
                 result = subprocess.run(self._command(script), check=False, stdin=subprocess.DEVNULL,
                                         stdout=stdout, stderr=stderr, env=env, timeout=timeout)
             except subprocess.TimeoutExpired as error:
+                # The timeout ends only rish's own script; its app_process child (the Shizuku client) would go on, and
+                # with it the command Shizuku runs for it, overlapping the next attempt.
+                stopped = stop_output_holders(stdout, stderr)
+                if stopped:
+                    trace("rish", f"timed out: stopped {len(stopped)} leftover rish process(es)")
                 raise subprocess.TimeoutExpired(error.cmd, error.timeout,
                                                 output=read_output(stdout) or error.stdout,
                                                 stderr=read_output(stderr) or error.stderr) from None
@@ -1048,6 +1088,31 @@ def mod_list(bundled: Path | None, own: Path | None, builder: Path | None = None
     return "\n".join(lines) + "\n"
 
 
+# The commands setup.sh runs under its MOD lock that may use clientcdn.SHARE (directly or through a preload or the classic lobby).
+STAGE_USERS = ("install", "remove", "stage", "classic-lobby", "cdn-apply", "cdn-audit")
+
+
+def clear_stale_stage() -> None:
+    """Removes what earlier runs left in clientcdn.SHARE. Its only users run one at a time under setup.sh's MOD lock and
+    remove their own folder when they end, so anything there now was left by a run that was killed (with Termux): a
+    client-files download batch can be hundreds of MB. Never fails the command; links are removed, never followed."""
+    import clientcdn
+
+    try:
+        entries = list(clientcdn.SHARE.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            trace("stage", f"removed {entry.name}, left in {clientcdn.SHARE} by an earlier run that was stopped")
+        except OSError as error:
+            trace("stage", f"could not remove {entry.name}: {error.strerror or error}")
+
+
 def connected_client(executable: str, verified: bool = False) -> RishClient:
     """The check costs a rish start (over a second): a caller that has just run one passes verified=True to skip it."""
     client = RishClient(executable)
@@ -1118,6 +1183,8 @@ def main() -> int:
         sys.stdout.write(mod_list(args.bundled, args.own, args.builder))
         return 0
     try:
+        if args.command in STAGE_USERS:
+            clear_stale_stage()
         if args.command == "ping":
             connected_client(args.rish)
             print(json.dumps({"ok": True}))

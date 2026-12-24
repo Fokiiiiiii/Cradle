@@ -161,6 +161,19 @@ class ModControlTests(unittest.TestCase):
             self.assertIn("before", str(failure.exception))
             self.assertIn("problem", str(failure.exception))
 
+    def test_rish_timeout_stops_the_rish_client_it_started(self):
+        # rish runs app_process as a child of its shell script: killing only that script left the client (and with it the
+        # command Shizuku runs for it) going, so a timed-out step kept changing the game's files under the next attempt.
+        with tempfile.TemporaryDirectory() as directory:
+            mark = Path(directory) / "still-running"
+            rish = Path(directory) / "rish"
+            rish.write_text(f'#!/bin/sh\nsh -c \'sleep 1.5; touch "{mark}"\'\n')
+            rish.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                RishClient(str(rish)).run("test", timeout=0.3)
+            time.sleep(2.5)
+            self.assertFalse(mark.exists())
+
     def test_classic_selection_keeps_regular_mods_available(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text()
         apply = setup[setup.index("apply_mods() {"):setup.index("\nprune_releases() {")]
@@ -238,6 +251,33 @@ system_bind=()
         connect.assert_called_once_with(os.path.expanduser("~/.local/share/infinite-loop/rish/rish"))
         copyfile.assert_not_called()
         self.assertIn("CRADLE_AUDIT_SHIZUKU_UNAVAILABLE", output.getvalue())
+
+    def test_locked_commands_clear_what_a_killed_run_left_in_the_cdn_stage(self):
+        # A run killed with Termux never leaves its TemporaryDirectory: a client-files download batch stayed for good.
+        with tempfile.TemporaryDirectory() as temporary:
+            share = Path(temporary) / "cdn-stage"
+            batch = share / "jp-1829549-abc" / "batch"
+            batch.mkdir(parents=True)
+            (batch / "0123456789abcdef.uab").write_bytes(b"x" * 4096)
+            (share / "classic-lobby-xyz").mkdir()
+            (share / "stray.tmp").write_bytes(b"x")
+            outside = Path(temporary) / "keep"
+            outside.mkdir()
+            (share / "link").symlink_to(outside)
+            argv = ["modctl", "--verified", "cdn-audit", "com.herogame.gplay.punishing.grayraven.jp", "jp", "4.9.1"]
+            import clientcdn
+            with patch.object(sys, "argv", argv), patch.object(clientcdn, "SHARE", share), \
+                    patch.object(modctl, "connected_client", side_effect=ShizukuUnavailable("unavailable")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                modctl.main()
+            self.assertEqual([], list(share.iterdir()))
+            self.assertTrue(outside.is_dir())
+            # Commands that run without the MOD lock never touch it.
+            (share / "live").mkdir()
+            with patch.object(sys, "argv", ["modctl", "mod-list"]), patch.object(clientcdn, "SHARE", share), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                modctl.main()
+            self.assertTrue((share / "live").is_dir())
 
     def test_logcat_follows_the_game_process_or_filters_by_package(self):
         script = logcat_script("com.kurogame.punishing.grayraven.en")
@@ -713,6 +753,33 @@ system_bind=()
             with self.assertRaisesRegex(RuntimeError, r"exit 42[\s\S]*index scan denied"):
                 detected_bundle(result.stdout)
             self.assertEqual([], list(root.glob("detector.*")))
+
+    def test_detector_script_removes_scratch_files_a_killed_detector_left(self):
+        # The detector's copy (mktemp) and its head copies of bundles inside the game app are removed by the detector itself;
+        # one killed meanwhile (a reboot, Shizuku stopped) left them in /data/local/tmp for good.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "matrix"
+            matrix.mkdir()
+            (matrix / "index").write_bytes(b"index")
+            shared = root / "detector-source"
+            shared.write_text("#!/bin/sh\necho e6b53fac297abd1a.uab\n")
+            executable = root / "infinite-loop-moddetect"
+            leftovers = [root / "infinite-loop-moddetect.Ab3dE6gH", root / "cradle-detect-head-6f1c0d3e-2a4b-4c5d-8e9f-0a1b2c3d4e5f"]
+            for leftover in leftovers:
+                leftover.write_bytes(b"x")
+            kept = root / "cradle-other"
+            kept.write_bytes(b"x")
+            package = "com.herogame.gplay.punishing.grayraven.jp"
+            with patch.object(modctl, "DETECTOR_SHARED", str(shared)), \
+                    patch.object(modctl, "DETECTOR_EXECUTABLE", str(executable)):
+                script = detector_script(package, hashlib.sha256(shared.read_bytes()).hexdigest())
+            script = script.replace(f"/sdcard/Android/data/{package}/files/document/matrix", str(matrix))
+            result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("e6b53fac297abd1a.uab", detected_bundle(result.stdout))
+            self.assertEqual([], [leftover for leftover in leftovers if leftover.exists()])
+            self.assertTrue(kept.exists())
 
     def test_detector_failure_survives_verified_rish_transport(self):
         with tempfile.TemporaryDirectory() as directory:

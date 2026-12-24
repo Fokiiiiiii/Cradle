@@ -398,6 +398,10 @@ namespace AscNet.Common.Database.Transfer
                 ?? throw new EditRejected("not-owned", $"Player {uid} has no equipment {equipId}.");
             if (equip.CharacterId != 0)
                 throw new EditRejected("equipped", "Take the equipment off its character in the game first.");
+            // A saved team or chip group that names a missing piece is what the game's own dismantling refuses to leave behind.
+            Player? owner = Player.TryFromPlayerId(uid);
+            if (owner is not null && (owner.IsEquipInTeamPrefab(equipId) || owner.IsEquipInChipGroup(equipId)))
+                throw new EditRejected("in-team", "This equipment is in a saved team or chip group; take it out of it in the game first.");
             Journaled("characters", character.Id, $"player {uid}: equipment {equipId} removed", () =>
             {
                 character.Equips.Remove(equip);
@@ -436,7 +440,23 @@ namespace AscNet.Common.Database.Transfer
                     ?? throw new EditRejected("not-found", "The document no longer exists.");
                 snapshots.Add((collection, id, before));
             }
-            change();
+            try
+            {
+                change();
+            }
+            catch
+            {
+                // A step that saved one document and then failed (a refusal after the game's own handler saved, a later save
+                // that threw) must not leave that document changed with nothing in the history: put every listed document
+                // back as it was, then report the failure.
+                foreach ((string collection, ObjectId id, BsonDocument before) in snapshots)
+                {
+                    IMongoCollection<BsonDocument> target = Db.GetCollection<BsonDocument>(collection);
+                    if (!before.Equals(target.Find(new BsonDocument("_id", id)).FirstOrDefault()))
+                        target.ReplaceOne(new BsonDocument("_id", id), before, new ReplaceOptions { IsUpsert = true });
+                }
+                throw;
+            }
             int changed = 0;
             foreach ((string collection, ObjectId id, BsonDocument before) in snapshots)
             {

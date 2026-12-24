@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -141,6 +142,39 @@ test -f "$1/control/stop"
             self.assertEqual(0, result.returncode, result.stderr)
             section = setup[setup.index("    start|relay-only|maintenance)\n        command -v proot-distro"):]
             self.assertLess(section.index('rm -f -- "$control/stop"'), section.index('proot-distro login'))
+
+    def test_a_stop_request_ends_a_service_wait_at_once(self):
+        # The launcher asks a start that did not come up in time to stop, so that Try again finds the runtime free. A start
+        # still waiting for a port (up to 180 s for MongoDB) did not see the request until its wait ran out, and the next
+        # start then failed with "Another runtime operation is active."
+        setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")
+        functions = "\n".join(re.search(r"(?ms)^" + name + r"\(\) \{\n.*?^\}", setup).group()
+                              for name in ("wait_listening", "process_alive", "nap"))
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            script = "set -Eeuo pipefail\n" + diagnostics(setup) + functions + '''
+control=$1
+listening() { return 1; }
+service_exited() { echo "exited:$1"; exit 3; }
+die() { echo "died:$*"; exit 1; }
+sleep 30 >/dev/null 2>&1 & service=$!
+trap 'echo cleanup; kill "$service" 2>/dev/null || true' EXIT
+( sleep .5; : > "$control/stop" ) >/dev/null 2>&1 &
+wait_listening MongoDB "$service" 20 27017 || die 'MongoDB did not start.'
+echo "carried on"
+'''
+            started = time.monotonic()
+            result = subprocess.run([bash, "-c", script, "_", directory], capture_output=True, text=True, timeout=30)
+            elapsed = time.monotonic() - started
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertLess(elapsed, 5)
+            self.assertNotIn("died:", result.stdout)
+            self.assertNotIn("carried on", result.stdout)
+            self.assertIn("cleanup", result.stdout)
+            # The request stays for the supervisor's exit trap, which reads it to log why it stopped and then removes it.
+            self.assertTrue((Path(directory) / "stop").exists())
 
     def test_remote_origin_is_normalized_and_paths_are_rejected(self):
         setup = (Path(__file__).parents[1] / "setup.sh").read_text(encoding="utf-8")

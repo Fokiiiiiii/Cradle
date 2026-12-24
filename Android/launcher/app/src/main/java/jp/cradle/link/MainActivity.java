@@ -712,6 +712,8 @@ public final class MainActivity extends Activity {
             }
             playStep = savedInstanceState.getInt("playStep");
             vpnStartDeadline = savedInstanceState.getLong("vpnStartDeadline");
+            // A relay start Android refused in the background runs when the launcher is in front again (onResume).
+            relayStartPending = savedInstanceState.getBoolean("relayStartPending");
             playSawStart = savedInstanceState.getBoolean("playSawStart");
             modBusy = savedInstanceState.getBoolean("modBusy");
             modRestoring = savedInstanceState.getBoolean("modRestoring");
@@ -9491,6 +9493,7 @@ public final class MainActivity extends Activity {
         }
         outState.putInt("playStep", playStep);
         outState.putLong("vpnStartDeadline", vpnStartDeadline);
+        outState.putBoolean("relayStartPending", relayStartPending);
         outState.putBoolean("playSawStart", playSawStart);
         outState.putBoolean("modBusy", modBusy);
         outState.putBoolean("modRestoring", modRestoring);

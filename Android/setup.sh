@@ -1944,6 +1944,10 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             code=${PIPESTATUS[0]}
             set -e
             describe_exit "$code"
+            # A start that failed may have met a broken runtime: the launcher's next status check runs in full.
+            case $1 in
+                start|relay-only|maintenance) (( code == 0 )) || rm -f -- "$control/status-verified" 2>/dev/null || true ;;
+            esac
             elapsed_since "$wrapper_began"
             trace end "setup.sh $1 ended: $exit_text after ${elapsed_ms} ms" 2>> "$work_log" || true
             kill "$syncer" 2>/dev/null || true
@@ -2168,6 +2172,54 @@ apply_mods() {
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         install --package "$package" --bundle "$bundle" "${classic_install[@]}" "${in_package[@]}"
+}
+
+# status --json is asked every time the launcher comes to the front, and its check of the server runtime (a proot login that
+# starts MongoDB, Python with its packages, pip and .NET) takes seconds of the phone's CPU, while the game may be running. A
+# check that passed is remembered with what it checked: the release, the server's files, the guest system and the Python
+# runtime, by device, inode, size, time and mode, read from Termux without proot. Any change there, a failed start (see the
+# logged command wrapper) or 12 hours make the next status check run in full again.
+status_cache=$control/status-verified
+status_cache_seconds=43200
+# Sets runtime_stamp to the description of the installed runtime that a passed check is remembered with; fails when it cannot
+# tell (no release, no guest system found, a link it does not recognise): the check then always runs.
+make_runtime_stamp() {
+    local rootfs venv system
+    runtime_stamp=
+    [[ $active != "$termux_dir" && -d $control ]] || return 1
+    rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/containers/$distro/rootfs
+    [[ -d $rootfs ]] || rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
+    [[ -d $rootfs/root ]] || return 1
+    # The server's Python runtime is a link to a folder in the guest's home: /root/.local/share/infinite-loop/venvs/runtime.*
+    venv=$(stat -c %N -- "$active/server/.venv" 2>/dev/null) || return 1
+    [[ $venv =~ \ -\>\ [\'\"]?(/root/\.local/share/infinite-loop/venvs/[A-Za-z0-9._-]+)[\'\"]?$ ]] || return 1
+    venv=$rootfs${BASH_REMATCH[1]}
+    system=$active/system
+    [[ -d $system/usr ]] || system=$rootfs
+    runtime_stamp=$(stat -L -c '%n %d:%i:%s:%Y:%a' -- "$release" "$active/version" "$active/setup.sh" \
+        "$active/server/.runtime-verified" "$active/server/AscNet.dll" "$active/server/relay.py" "$active/server/Configs" \
+        "$active/server/table" "$active/server/mongo/usr/bin/mongod" "$system/usr/bin" "$system/usr/lib" "$system/usr/share" \
+        2>/dev/null && stat -c '%n %d:%i:%s:%Y:%a' -- "$release" "$active/server/.venv" "$rootfs" "$venv" "$venv/bin" \
+        "$venv/bin/python" "$venv/lib" 2>/dev/null) || { runtime_stamp=; return 1; }
+}
+# Whether a passed check was remembered for exactly this runtime_stamp, less than status_cache_seconds ago.
+runtime_check_remembered() {
+    local -a lines
+    local now
+    [[ -n $runtime_stamp && -f $status_cache ]] || return 1
+    { mapfile -t lines < "$status_cache"; } 2>/dev/null || return 1
+    (( ${#lines[@]} > 1 )) && [[ ${lines[0]} =~ ^checked\ ([0-9]+)$ ]] || return 1
+    printf -v now '%(%s)T' -1
+    (( now >= BASH_REMATCH[1] && now - BASH_REMATCH[1] < status_cache_seconds )) || return 1
+    local IFS=$'\n'
+    [[ "${lines[*]:1}" == "$runtime_stamp" ]]
+}
+remember_runtime_check() {
+    local now
+    [[ -n $runtime_stamp ]] || return 0
+    printf -v now '%(%s)T' -1
+    { printf 'checked %s\n%s\n' "$now" "$runtime_stamp" > "$status_cache.$$" && mv -f -- "$status_cache.$$" "$status_cache"; } 2>/dev/null \
+        || rm -f -- "$status_cache.$$" 2>/dev/null || true
 }
 
 prune_releases() {
@@ -2401,9 +2453,14 @@ case ${1:-} in
             verify_code=127
             if command -v proot-distro >/dev/null; then
                 verify_code=0
-                timeout -k 5 25 \
-                    proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" -- env INFINITE_LOOP_APP="$guest_app" \
-                    /bin/bash -s -- --guest verify < "$0" >/dev/null 2>&1 || verify_code=$?
+                make_runtime_stamp || true
+                if ! runtime_check_remembered; then
+                    timeout -k 5 25 \
+                        proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" -- env INFINITE_LOOP_APP="$guest_app" \
+                        /bin/bash -s -- --guest verify < "$0" >/dev/null 2>&1 || verify_code=$?
+                    # What was described before the check is what it checked: a change meanwhile shows at the next one.
+                    if (( verify_code == 0 )); then remember_runtime_check; else rm -f -- "$status_cache" 2>/dev/null || true; fi
+                fi
             fi
             if (( verify_code == 0 )); then
                 printf '{"installed":true,"version":"%s"}\n' "$version"

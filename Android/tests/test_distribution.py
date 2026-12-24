@@ -475,6 +475,90 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('{"installed":true,"version":"1.8.5","verified":false}', result.stdout.strip())
 
+    def test_a_passed_server_check_is_remembered_until_the_runtime_changes(self):
+        # status --json is asked every time the launcher comes to the front; its guest check (a proot login running MongoDB,
+        # Python with its packages, pip and .NET) costs seconds of the phone's CPU each time.
+        import time
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            home = root / "home"
+            termux = home / ".local/share/infinite-loop"
+            release = termux / "releases/runtime.a1b2c3d4"
+            server = release / "server"
+            for folder in ("Configs", "table", "mongo/usr/bin"):
+                (server / folder).mkdir(parents=True)
+            (termux / "control").mkdir()
+            (server / ".runtime-verified").write_text("verified\n", encoding="utf-8")
+            (server / "AscNet.dll").write_text("x", encoding="utf-8")
+            (server / "relay.py").write_text("", encoding="utf-8")
+            (server / "mongo/usr/bin/mongod").write_text("", encoding="utf-8")
+            (release / "version").write_text("1.8.5\n", encoding="utf-8")
+            script = root / "setup.sh"
+            script.write_text((ANDROID / "setup.sh").read_text(encoding="utf-8").replace("/sdcard/Download", (root / "shared").as_posix()),
+                              encoding="utf-8")
+            (release / "setup.sh").symlink_to(script)
+            (termux / "current").symlink_to("releases/runtime.a1b2c3d4")
+            rootfs = root / "usr/var/lib/proot-distro/containers/infinite-loop/rootfs"
+            venv = rootfs / "root/.local/share/infinite-loop/venvs/runtime.x1"
+            for folder in ("bin", "lib", "usr/bin", "usr/lib", "usr/share"):
+                (venv / folder if folder in ("bin", "lib") else rootfs / folder).mkdir(parents=True, exist_ok=True)
+            (venv / "bin/python").symlink_to("/usr/bin/python3.12")
+            (server / ".venv").symlink_to("/root/.local/share/infinite-loop/venvs/runtime.x1")
+            tools = root / "bin"
+            tools.mkdir()
+            # timeout stands in for the whole guest check, as in run_status_json; each run is counted.
+            (tools / "timeout").write_text(f"#!/usr/bin/env bash\necho run >> {root}/checks\nexit $(cat {root}/verify)\n", encoding="utf-8")
+            (tools / "proot-distro").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PREFIX=str(root / "usr"), PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+            cache = termux / "control/status-verified"
+
+            def status(verify=0):
+                (root / "verify").write_text(str(verify), encoding="utf-8")
+                before = len((root / "checks").read_text().split()) if (root / "checks").exists() else 0
+                result = subprocess.run(["bash", str(script), "status", "--json"], env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stderr)
+                after = len((root / "checks").read_text().split()) if (root / "checks").exists() else 0
+                return result.stdout.strip(), after - before
+
+            installed = '{"installed":true,"version":"1.8.5"}'
+            self.assertEqual((installed, 1), status())
+            self.assertTrue(cache.is_file())
+            self.assertEqual((installed, 0), status())
+            self.assertEqual((installed, 0), status())
+            # A changed server file, Python runtime, or guest system: checked again.
+            for changed in (server / "AscNet.dll", venv / "lib", rootfs / "usr/lib"):
+                with self.subTest(changed=changed.name):
+                    stamp = changed.stat().st_mtime + 5
+                    os.utime(changed, (stamp, stamp))
+                    self.assertEqual((installed, 1), status())
+                    self.assertEqual((installed, 0), status())
+            # A check that failed is not remembered, and forgets the one before it.
+            os.utime(server / "AscNet.dll", (time.time() + 20, time.time() + 20))
+            self.assertEqual(('{"installed":false}', 1), status(1))
+            self.assertFalse(cache.exists())
+            self.assertEqual((installed, 1), status())
+            # One that ran out of time is not remembered either.
+            cache.unlink()
+            self.assertEqual(('{"installed":true,"version":"1.8.5","verified":false}', 1), status(124))
+            self.assertEqual((installed, 1), status())
+            self.assertEqual((installed, 0), status())
+            # After 12 hours the check runs again.
+            lines = cache.read_text().splitlines()
+            cache.write_text("\n".join([f"checked {int(time.time()) - 43201}"] + lines[1:]) + "\n")
+            self.assertEqual((installed, 1), status())
+            self.assertEqual((installed, 0), status())
+            # A start that failed: the next status check runs in full.
+            started = subprocess.run(["bash", str(script), "start"], env=env, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(0, started.returncode)
+            self.assertFalse(cache.exists())
+            self.assertEqual((installed, 1), status())
+            # Without a guest system to describe (proot-distro's folder elsewhere), every status check runs in full.
+            env["PREFIX"] = str(root / "elsewhere")
+            self.assertEqual((installed, 1), status())
+            self.assertEqual((installed, 1), status())
+
     def test_an_install_takes_over_from_a_server_whose_termux_session_was_closed(self):
         # The update and the first install hold the Termux-side runtime lock, so a run.lock holder is a server left behind
         # by a closed Termux session: without a takeover every update ended as "busy" until the phone restarted.

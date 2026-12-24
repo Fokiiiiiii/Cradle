@@ -385,6 +385,28 @@ find_silent_port() {
         trace port "port check of $* took $elapsed_ms ms"
     fi
 }
+# Sets busy_port to the first of the given ports that already accepts a connection, or to nothing. Checked before a start, under
+# proot, where each program start is slow: one program checks them all. Only a connection that was made counts. When that program
+# runs out of time (a connect that hangs, or a phone so slow that bash itself took that long), the ports it did not get to are
+# checked one by one.
+find_busy_port() {
+    local answered port
+    local -a seen
+    busy_port=
+    answered=$(timeout 3 bash -c 'for p; do if : </dev/tcp/127.0.0.1/$p; then printf "%s " "$p"; exit; fi; printf ". "; done; printf done' \
+        _ "$@" 2>/dev/null) || true
+    read -r -a seen <<< "$answered" || true
+    if (( ${#seen[@]} )); then
+        case ${seen[-1]} in
+            done) return 0 ;;
+            .) ;;
+            *) busy_port=${seen[-1]}; return 0 ;;
+        esac
+    fi
+    for port in "${@:${#seen[@]}+1}"; do
+        if listening "$port"; then busy_port=$port; return 0; fi
+    done
+}
 # A child that died stays a zombie until bash reaps it, and kill -0 still succeeds on it. The Ubuntu guest has no ps (procps is
 # not installed), so the state comes from /proc: without it a crashed service looked alive until its wait ran out.
 process_alive() {
@@ -413,36 +435,68 @@ service_exited() {
     trace svc "$name (pid $pid) ended after ${p_age}s, state $p_state: $exit_text$hint"
     die "$name exited unexpectedly (exit $code)."
 }
-# Waits while the service's process lives until all its ports answer, checking every 0.2 s. A service that dies is reported at
+# Sets ports_up to how many of the given ports, from the first on, accept a connection. Under proot every program start is slow
+# and takes CPU time from the services that are starting, so one program checks them every 0.05 s for up to $1 seconds, until
+# they all answer, process $2 ends or a stop is asked for. Its timeout also ends a connect that hangs (a full backlog). Without
+# the nap pipe there is no way to wait inside it without starting a program: it then checks once.
+poll_ports() {
+    local window=$1 pid=$2 answered
+    shift 2
+    [[ -n ${nap_fd:-} ]] || window=0
+    answered=$(timeout $(( window + 2 )) bash -c '
+        window=$1 pid=$2 stop=$3 fd=$4
+        shift 4
+        now=${EPOCHREALTIME/[^0-9]/}
+        end=$(( now + window * 1000000 )) up=0
+        while :; do
+            while (( up < $# )); do
+                : </dev/tcp/127.0.0.1/${@:up+1:1} || break
+                up=$((up + 1))
+                printf .
+            done
+            (( up < $# )) || exit 0
+            kill -0 "$pid" && { read -r state < "/proc/$pid/stat" || state=; } && [[ ${state##*) } != Z* ]] || exit 0
+            [[ -z $stop || ! -e $stop ]] || exit 0
+            now=${EPOCHREALTIME/[^0-9]/}
+            (( now < end )) || exit 0
+            read -r -t 0.05 -u "$fd" _
+        done' _ "$window" "$pid" "${control:+$control/stop}" "${nap_fd:-0}" "$@" 2>/dev/null) || true
+    ports_up=${#answered}
+}
+# Waits while the service's process lives until all its ports answer (see poll_ports). A service that dies is reported at
 # once, so the limit only catches one that hangs: a slow phone, or MongoDB recovering after Android killed it, is given time.
 wait_listening() {
-    local name=$1 pid=$2 limit=$3 deadline=$((SECONDS + $3)) port started checks
+    local name=$1 pid=$2 limit=$3 deadline=$((SECONDS + $3)) started checks=0 ready=0 up
     shift 3
+    local -a ports=("$@")
     trace_clock
     started=$trace_us
     trace svc "$name (pid $pid): waiting up to ${limit}s for port $*"
-    for port; do
-        checks=0
-        until listening "$port"; do
-            process_alive "$pid" || service_exited "$name" "$pid"
-            # A stop asked for meanwhile (the launcher gave up on a slow start) ends the start now, through the exit trap,
-            # instead of after the wait: until then the runtime lock stays held and the next start fails as busy.
-            if [[ -n ${control:-} && -e $control/stop ]]; then
-                trace stop "$name (pid $pid): a stop was requested while waiting for port $port: stopping the start"
-                exit 0
-            fi
-            if (( SECONDS >= deadline )); then
-                proc_info "$pid"
-                elapsed_since "$started"
-                trace svc "$name (pid $pid): port $port still silent after $elapsed_ms ms and $checks checks; state $p_state," \
-                    "rss $p_rss kB, cpu ${p_cpu}s, threads $p_threads"
-                return 1
-            fi
-            checks=$((checks + 1))
-            nap 0.2
+    while :; do
+        poll_ports 1 "$pid" "${ports[@]:ready}"
+        up=$ports_up
+        if (( up )); then elapsed_since "$started"; fi
+        for (( ; up > 0; up-- )); do
+            trace svc "$name (pid $pid): port ${ports[ready]} answered after $elapsed_ms ms ($checks checks before)"
+            ready=$((ready + 1))
         done
-        elapsed_since "$started"
-        trace svc "$name (pid $pid): port $port answered after $elapsed_ms ms ($checks silent checks before)"
+        (( ready < ${#ports[@]} )) || return 0
+        process_alive "$pid" || service_exited "$name" "$pid"
+        # A stop asked for meanwhile (the launcher gave up on a slow start) ends the start now, through the exit trap,
+        # instead of after the wait: until then the runtime lock stays held and the next start fails as busy.
+        if [[ -n ${control:-} && -e $control/stop ]]; then
+            trace stop "$name (pid $pid): a stop was requested while waiting for port ${ports[ready]}: stopping the start"
+            exit 0
+        fi
+        if (( SECONDS >= deadline )); then
+            proc_info "$pid"
+            elapsed_since "$started"
+            trace svc "$name (pid $pid): port ${ports[ready]} still silent after $elapsed_ms ms and $checks checks; state $p_state," \
+                "rss $p_rss kB, cpu ${p_cpu}s, threads $p_threads"
+            return 1
+        fi
+        checks=$((checks + 1))
+        [[ -n ${nap_fd:-} ]] || nap 0.2
     done
 }
 # Waits $1 seconds without starting a process. The supervisor checks its services twice a second for hours, and under proot
@@ -795,12 +849,14 @@ PY
 }
 
 # Sets stopped_code to the exit status of the process it waited for.
+# Waits up to $2 seconds for process $1 to end. Each check is builtins only, so with the nap pipe it looks every 0.05 s: a stop
+# (the player's, a restart's or an update's) waits for each service in turn, and most end within moments of SIGTERM.
 wait_until_stopped() {
     local pid=$1 deadline=$((SECONDS + $2))
     stopped_code=
     while process_alive "$pid"; do
         (( SECONDS < deadline )) || return 1
-        nap .2
+        if [[ -n ${nap_fd:-} ]]; then nap .05; else nap .2; fi
     done
     stopped_code=0
     wait "$pid" || stopped_code=$?
@@ -1218,21 +1274,27 @@ supervise_services() {
 # ports, and every later start would stop at "port in use" until the phone restarts. run.lock is held now, and the services
 # never inherit it, so any process still running this runtime's database, game server, relay or proxy is such an orphan:
 # it is stopped the way the supervisor would have stopped it. Nothing else is touched.
+# It runs before every start, through every process this app can see, and under proot each program start is slow: the
+# command lines are read with builtins (one NUL-separated argument per element), so the scan starts no program.
 reclaim_orphans() {
-    local entry pid command environment stat kind found=() kinds=()
+    local entry pid command environment stat kind argument found=() kinds=()
+    local -a arguments
     for entry in /proc/[0-9]*; do
         pid=${entry#/proc/}
         [[ $pid != "$$" && $pid != "$BASHPID" ]] || continue
-        command=$(tr '\0' '\n' 2>/dev/null < "$entry/cmdline") || continue
-        command=$'\n'$command$'\n'
+        { mapfile -d '' -t arguments < "$entry/cmdline"; } 2>/dev/null || continue
+        command=$'\n'
+        for argument in "${arguments[@]}"; do command+=$argument$'\n'; done
         case $command in
             *$'\n--dbpath\n'"$base/db"$'\n'*) kind=MongoDB ;;
             *$'\n--listen-port\n18084\n'*relay.py*) kind=Relay ;;
             *outbound_proxy.py$'\n'*$'\n18087'*) kind='Outbound proxy' ;;
             *ascnet-p2p-aarch64$'\n--port\n2336\n--data-dir\n'"$base/p2p"$'\n'*) kind='Online play' ;;
             *$'\n./AscNet.dll\n--urls\nhttp://127.0.0.1:8080'*)
-                environment=$(tr '\0' '\n' 2>/dev/null < "$entry/environ") || continue
-                [[ $'\n'$environment$'\n' == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue
+                { mapfile -d '' -t arguments < "$entry/environ"; } 2>/dev/null || continue
+                environment=$'\n'
+                for argument in "${arguments[@]}"; do environment+=$argument$'\n'; done
+                [[ $environment == *$'\n'ASCNET_ANDROID_LOCAL_MODE=1$'\n'* ]] || continue
                 kind=AscNet ;;
             *) continue ;;
         esac
@@ -1248,7 +1310,7 @@ reclaim_orphans() {
     for index in "${!found[@]}"; do
         pid=${found[index]}
         # A process that has exited but not been reaped yet (state Z) no longer holds anything.
-        while (( SECONDS < deadline )) && stat=$(cat 2>/dev/null < "/proc/$pid/stat") && [[ ${stat##*) } != Z* ]]; do
+        while (( SECONDS < deadline )) && { read -r stat < "/proc/$pid/stat"; } 2>/dev/null && [[ ${stat##*) } != Z* ]]; do
             sleep .2
         done
         if kill -KILL "$pid" 2>/dev/null; then
@@ -1274,9 +1336,8 @@ guest_start() {
     [[ ! -e $control/stop ]] || { trace stop "a stop was requested before the server started: nothing is started"; return 0; }
     reclaim_orphans
     need_free_space
-    for port in 27017 8080 2335 18084; do
-        if listening "$port"; then port_owner "$port"; die "Port $port is already in use."; fi
-    done
+    find_busy_port 27017 8080 2335 18084
+    if [[ -n $busy_port ]]; then port_owner "$busy_port"; die "Port $busy_port is already in use."; fi
     supervise_services
     fifo=$(mktemp -d "$base/.run.XXXXXXXX")
     mkfifo -m 600 "$fifo/commands"
@@ -1404,9 +1465,8 @@ guest_maintenance() (
     runtime_control
     reclaim_orphans
     need_free_space
-    for port in 27017 8080 2335 18084; do
-        if listening "$port"; then port_owner "$port"; die "Port $port is already in use."; fi
-    done
+    find_busy_port 27017 8080 2335 18084
+    if [[ -n $busy_port ]]; then port_owner "$busy_port"; die "Port $busy_port is already in use."; fi
     supervise_services
     [[ $logs != "$base" ]] || rotate_log "$logs/mongodb.log"
     start_database
@@ -1886,6 +1946,10 @@ if [[ ${INFINITE_LOOP_LOGGED:-0} != 1 ]]; then
             code=${PIPESTATUS[0]}
             set -e
             describe_exit "$code"
+            # A start that failed may have met a broken runtime: the launcher's next status check runs in full.
+            case $1 in
+                start|relay-only|maintenance) (( code == 0 )) || rm -f -- "$control/status-verified" 2>/dev/null || true ;;
+            esac
             elapsed_since "$wrapper_began"
             trace end "setup.sh $1 ended: $exit_text after ${elapsed_ms} ms" 2>> "$work_log" || true
             kill "$syncer" 2>/dev/null || true
@@ -2110,6 +2174,54 @@ apply_mods() {
     [[ $classic == 0 ]] || classic_install+=(--classic-verified)
     python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
         install --package "$package" --bundle "$bundle" "${classic_install[@]}" "${in_package[@]}"
+}
+
+# status --json is asked every time the launcher comes to the front, and its check of the server runtime (a proot login that
+# starts MongoDB, Python with its packages, pip and .NET) takes seconds of the phone's CPU, while the game may be running. A
+# check that passed is remembered with what it checked: the release, the server's files, the guest system and the Python
+# runtime, by device, inode, size, time and mode, read from Termux without proot. Any change there, a failed start (see the
+# logged command wrapper) or 12 hours make the next status check run in full again.
+status_cache=$control/status-verified
+status_cache_seconds=43200
+# Sets runtime_stamp to the description of the installed runtime that a passed check is remembered with; fails when it cannot
+# tell (no release, no guest system found, a link it does not recognise): the check then always runs.
+make_runtime_stamp() {
+    local rootfs venv system
+    runtime_stamp=
+    [[ $active != "$termux_dir" && -d $control ]] || return 1
+    rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/containers/$distro/rootfs
+    [[ -d $rootfs ]] || rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs/$distro
+    [[ -d $rootfs/root ]] || return 1
+    # The server's Python runtime is a link to a folder in the guest's home: /root/.local/share/infinite-loop/venvs/runtime.*
+    venv=$(stat -c %N -- "$active/server/.venv" 2>/dev/null) || return 1
+    [[ $venv =~ \ -\>\ [\'\"]?(/root/\.local/share/infinite-loop/venvs/[A-Za-z0-9._-]+)[\'\"]?$ ]] || return 1
+    venv=$rootfs${BASH_REMATCH[1]}
+    system=$active/system
+    [[ -d $system/usr ]] || system=$rootfs
+    runtime_stamp=$(stat -L -c '%n %d:%i:%s:%Y:%a' -- "$release" "$active/version" "$active/setup.sh" \
+        "$active/server/.runtime-verified" "$active/server/AscNet.dll" "$active/server/relay.py" "$active/server/Configs" \
+        "$active/server/table" "$active/server/mongo/usr/bin/mongod" "$system/usr/bin" "$system/usr/lib" "$system/usr/share" \
+        2>/dev/null && stat -c '%n %d:%i:%s:%Y:%a' -- "$release" "$active/server/.venv" "$rootfs" "$venv" "$venv/bin" \
+        "$venv/bin/python" "$venv/lib" 2>/dev/null) || { runtime_stamp=; return 1; }
+}
+# Whether a passed check was remembered for exactly this runtime_stamp, less than status_cache_seconds ago.
+runtime_check_remembered() {
+    local -a lines
+    local now
+    [[ -n $runtime_stamp && -f $status_cache ]] || return 1
+    { mapfile -t lines < "$status_cache"; } 2>/dev/null || return 1
+    (( ${#lines[@]} > 1 )) && [[ ${lines[0]} =~ ^checked\ ([0-9]+)$ ]] || return 1
+    printf -v now '%(%s)T' -1
+    (( now >= BASH_REMATCH[1] && now - BASH_REMATCH[1] < status_cache_seconds )) || return 1
+    local IFS=$'\n'
+    [[ "${lines[*]:1}" == "$runtime_stamp" ]]
+}
+remember_runtime_check() {
+    local now
+    [[ -n $runtime_stamp ]] || return 0
+    printf -v now '%(%s)T' -1
+    { printf 'checked %s\n%s\n' "$now" "$runtime_stamp" > "$status_cache.$$" && mv -f -- "$status_cache.$$" "$status_cache"; } 2>/dev/null \
+        || rm -f -- "$status_cache.$$" 2>/dev/null || true
 }
 
 prune_releases() {
@@ -2343,9 +2455,14 @@ case ${1:-} in
             verify_code=127
             if command -v proot-distro >/dev/null; then
                 verify_code=0
-                timeout -k 5 25 \
-                    proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" -- env INFINITE_LOOP_APP="$guest_app" \
-                    /bin/bash -s -- --guest verify < "$0" >/dev/null 2>&1 || verify_code=$?
+                make_runtime_stamp || true
+                if ! runtime_check_remembered; then
+                    timeout -k 5 25 \
+                        proot-distro login "$distro" "${release_bind[@]}" "${system_bind[@]}" -- env INFINITE_LOOP_APP="$guest_app" \
+                        /bin/bash -s -- --guest verify < "$0" >/dev/null 2>&1 || verify_code=$?
+                    # What was described before the check is what it checked: a change meanwhile shows at the next one.
+                    if (( verify_code == 0 )); then remember_runtime_check; else rm -f -- "$status_cache" 2>/dev/null || true; fi
+                fi
             fi
             if (( verify_code == 0 )); then
                 printf '{"installed":true,"version":"%s"}\n' "$version"

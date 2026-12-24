@@ -123,6 +123,19 @@ public class RuntimeStateTest {
     }
 
     @Test
+    public void theRuntimeStateIsAskedForAsSoonAsEveryPortAnswersDuringAStart() {
+        assertTrue(RuntimeState.confirmAtOnce(true, 3, 4, 4, false, false));
+        assertTrue(RuntimeState.confirmAtOnce(true, 0, 4, 4, false, false));
+        // Only on the probe that first finds them all: later probes follow the usual interval.
+        assertFalse(RuntimeState.confirmAtOnce(true, 4, 4, 4, false, false));
+        assertFalse(RuntimeState.confirmAtOnce(true, 2, 3, 4, false, false));
+        // Not outside a start, not once it is confirmed, not while a question is still on its way.
+        assertFalse(RuntimeState.confirmAtOnce(false, 3, 4, 4, false, false));
+        assertFalse(RuntimeState.confirmAtOnce(true, 3, 4, 4, true, false));
+        assertFalse(RuntimeState.confirmAtOnce(true, 3, 4, 4, false, true));
+    }
+
+    @Test
     public void vpnFailureReleasesOnlyTheVpnWaitStep() {
         assertEquals(0, RuntimeState.playStepAfterVpnFailure(2));
         assertEquals(1, RuntimeState.playStepAfterVpnFailure(1));

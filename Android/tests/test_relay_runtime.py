@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from setup_snippets import diagnostics
+from setup_snippets import POLL_PORTS_BY_LISTENING, diagnostics
 
 
 class RelayRuntimeTests(unittest.TestCase):
@@ -33,7 +33,7 @@ class RelayRuntimeTests(unittest.TestCase):
             executable.chmod(0o755)
             script = "set -e\n" + diagnostics(setup) + relay + "\n" + alive + '''
 listening() { sleep .1; timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1"; }
-service_exited() { wait "$2" || exit "$?"; exit 1; }
+''' + POLL_PORTS_BY_LISTENING + '''service_exited() { wait "$2" || exit "$?"; exit 1; }
 die() { exit 1; }
 phase() { echo "$1"; }
 relay_start "" local
@@ -63,7 +63,7 @@ relay_start "" local
             script = diagnostics(setup) + functions + '''
 set -eu
 listening() { timeout 1 bash -c ': </dev/tcp/127.0.0.1/$1' _ "$1" 2>/dev/null; }
-die() { echo "$1" >&2; exit 1; }
+''' + POLL_PORTS_BY_LISTENING + '''die() { echo "$1" >&2; exit 1; }
 service_exited() { die "$1 exited"; }
 trap 'if [[ -n ${outbound_pid:-} ]]; then kill "$outbound_pid"; wait "$outbound_pid" || :; fi' EXIT
 relay_spawn "" local
@@ -157,7 +157,7 @@ test -f "$1/control/stop"
             script = "set -Eeuo pipefail\n" + diagnostics(setup) + functions + '''
 control=$1
 listening() { return 1; }
-service_exited() { echo "exited:$1"; exit 3; }
+''' + POLL_PORTS_BY_LISTENING + '''service_exited() { echo "exited:$1"; exit 3; }
 die() { echo "died:$*"; exit 1; }
 sleep 30 >/dev/null 2>&1 & service=$!
 trap 'echo cleanup; kill "$service" 2>/dev/null || true' EXIT

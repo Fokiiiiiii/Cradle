@@ -28,12 +28,13 @@ FAKE_CURL = """#!/usr/bin/env bash
 out=
 url=
 head=0
+resume=0
 while [[ $# -gt 0 ]]; do
     case $1 in
         --version) [[ -z ${FAKE_CURL_BROKEN:-} || -f $FAKE_REPAIRED ]] && exit 0; echo 'CANNOT LINK EXECUTABLE "curl"' >&2; exit 127 ;;
         -o) out=$2; shift 2 ;;
         -fsSLI) head=1; shift ;;
-        -C) shift 2 ;;
+        -C) resume=1; shift 2 ;;
         --proto|--proto-redir|--max-redirs|--retry|--connect-timeout|--speed-limit|--speed-time|--max-time|--retry-max-time) shift 2 ;;
         -*) shift ;;
         *) url=$1; shift ;;
@@ -55,9 +56,30 @@ if [[ -n ${FAKE_STARTED:-} ]]; then
     fi
 fi
 [[ -f $src ]] || exit 22
+# A download that never ends (a stalled connection): its process id is noted, and it lets go of the test's output.
+if [[ -n ${FAKE_HANG:-} && ${url##*/} == "$FAKE_HANG" ]]; then
+    printf '%s\n' "$$" > "$FAKE_HANG_PID"
+    exec sleep 120 </dev/null >/dev/null 2>&1
+fi
 if [[ -n ${FAKE_DOWNLOAD_MARKER:-} && $url == */Infinite-Loop-Android.zip ]]; then
     : > "$FAKE_DOWNLOAD_MARKER"
     while [[ ! -e $FAKE_DOWNLOAD_CONTINUE ]]; do sleep .05; done
+fi
+# A connection that breaks once, after FAKE_CUT_BYTES bytes of FAKE_CUT.
+if [[ -n ${FAKE_CUT:-} && ${url##*/} == "$FAKE_CUT" && ! -e $FAKE_CUT_DONE ]]; then
+    : > "$FAKE_CUT_DONE"
+    head -c "$FAKE_CUT_BYTES" "$src" > "$out"
+    exit 18
+fi
+# -C -: the rest of a file already begun, as a server answering a range request does (or curl's "cannot resume").
+if [[ $resume == 1 && -s $out && -n ${FAKE_NO_RANGES:-} ]]; then
+    exit 33
+fi
+if [[ $resume == 1 && -s $out ]]; then
+    have=$(stat -c %s "$out")
+    printf '%s %s\n' "${url##*/}" "$have" >> "$FAKE_LOG.resumed"
+    tail -c +$(( have + 1 )) "$src" >> "$out"
+    exit 0
 fi
 cp "$src" "$out"
 """
@@ -627,6 +649,94 @@ ln -s releases/test "$root/current"
         self.assertFalse(self.marker.exists())
         self.assertFalse((self.home / ".cache/infinite-loop-runtime-cache").exists())
         self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
+
+    def test_a_download_cut_off_continues_on_the_next_try(self):
+        # A slow or broken connection ends the update part-way (each file has 15 minutes): the next try goes on from the
+        # bytes it has, and a file that did arrive whole is not downloaded again.
+        base = f"https://github.com/{REPO}/releases/download/{TAG}"
+        self.publish_split()
+        size = (self.release / RUNTIME_ARCHIVE).stat().st_size
+        cut = size // 2
+        result = self.run_script(FAKE_CUT=RUNTIME_ARCHIVE, FAKE_CUT_BYTES=str(cut), FAKE_CUT_DONE=str(self.root / "cut"))
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(f"Download failed: {RUNTIME_ARCHIVE}", result.stderr)
+        self.assertFalse(self.marker.exists())
+        (self.root / "curl.log").unlink()
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(f"{RUNTIME_ARCHIVE} {cut}\n", (self.root / "curl.log.resumed").read_text(encoding="utf-8"))
+        self.assertNotIn(f"{base}/{SERVER_ARCHIVE}", self.urls())
+        self.assertEqual("lock-1", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
+        # Nothing of the finished update stays behind.
+        self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-downloads*")))
+
+    def test_a_kept_download_starts_over_where_ranges_are_refused(self):
+        # A proxy on the way may not serve the rest of a file: the bytes kept must not stop every later try.
+        self.publish_split()
+        size = (self.release / RUNTIME_ARCHIVE).stat().st_size
+        self.assertNotEqual(0, self.run_script(FAKE_CUT=RUNTIME_ARCHIVE, FAKE_CUT_BYTES=str(size // 2),
+                                               FAKE_CUT_DONE=str(self.root / "cut")).returncode)
+        result = self.run_script(FAKE_NO_RANGES="1")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual("lock-1", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
+
+    def test_a_whole_download_that_fails_its_checksum_is_downloaded_from_the_start_next_time(self):
+        self.publish_split()
+        good = (self.release / RUNTIME_ARCHIVE).read_bytes()
+        (self.release / RUNTIME_ARCHIVE).write_bytes(bytes(len(good)))
+        result = self.run_script()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Checksum mismatch", result.stderr)
+        (self.release / RUNTIME_ARCHIVE).write_bytes(good)
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertFalse((self.root / "curl.log.resumed").exists())
+        self.assertTrue(self.marker.exists())
+
+    def test_a_kept_partial_download_of_another_file_is_not_used(self):
+        self.publish_split()
+        size = (self.release / RUNTIME_ARCHIVE).stat().st_size
+        self.assertNotEqual(0, self.run_script(FAKE_CUT=RUNTIME_ARCHIVE, FAKE_CUT_BYTES=str(size // 2),
+                                               FAKE_CUT_DONE=str(self.root / "cut")).returncode)
+        # The release is published again with another runtime: the bytes kept belong to a file it no longer has.
+        self.publish_split(runtime_id="b" * 64, lock="lock-2")
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertFalse((self.root / "curl.log.resumed").exists())
+        self.assertEqual("lock-2", (self.root / "seen-runtime").read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-downloads*")))
+
+    def test_a_failed_download_stops_the_downloads_still_running(self):
+        # The server archive is missing while the runtime archive is still coming in: the update stops, and the runtime
+        # download must stop with it rather than go on for up to 15 minutes, using data and space for nothing.
+        self.publish_split()
+        (self.release / SERVER_ARCHIVE).unlink()
+        hung = self.root / "hung-download"
+        with self.start_script(FAKE_HANG=RUNTIME_ARCHIVE, FAKE_HANG_PID=str(hung)) as process:
+            try:
+                # Not communicate(): a download left running keeps the output open, as it does Termux's.
+                process.wait(timeout=30)
+                self.assertTrue(hung.exists())
+                pid = int(hung.read_text(encoding="utf-8"))
+                deadline = time.monotonic() + 5
+                while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                alive = Path(f"/proc/{pid}").exists()
+            finally:
+                if hung.exists():
+                    try:
+                        os.kill(int(hung.read_text(encoding="utf-8")), 9)
+                    except (OSError, ValueError):
+                        pass
+                if process.poll() is None:
+                    process.kill()
+            _, stderr = process.communicate(timeout=10)
+        self.assertFalse(alive, "the runtime download outlived the update")
+        self.assertNotEqual(0, process.returncode)
+        self.assertIn(f"Download failed: {SERVER_ARCHIVE}", stderr)
+        self.assertFalse(self.marker.exists())
 
     def test_parallel_runtime_digest_matches_the_file_by_file_digest(self):
         script = SCRIPT.read_text(encoding="utf-8")

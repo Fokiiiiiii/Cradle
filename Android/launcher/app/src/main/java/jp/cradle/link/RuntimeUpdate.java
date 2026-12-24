@@ -60,13 +60,15 @@ final class RuntimeUpdate {
         // A failed update's journal has a second line, the reason it stopped: printed as "reason=..." after the code.
         // While the update runs it also prints the step it is on and the install phases (UpdateStatus), read by Termux
         // from its own files, so progress shows without the launcher being granted the shared Download folder. Phases
-        // count only when the install log is newer than the step, so a failed earlier install's log is not shown.
+        // count only when the install log is newer than the step, so a failed earlier install's log is not shown. An update
+        // whose locks are free and whose journal is over 10 s old has ended without a word (Termux closed, the phone
+        // restarted); a journal "from the future" too, since the clock was set back after it was written.
         String script = "cache=\"$HOME/.cache\"; state=\"$cache/infinite-loop-updates/$1\"; "
             + "[ -r \"$state\" ] || exit 0; reason=; "
             + "{ read -r status tick code && { IFS= read -r reason || :; }; } < \"$state\" || exit 0; "
             + "if [ \"$status\" = finished ]; then printf '%s' \"$code\"; [ -z \"$reason\" ] || printf '\\nreason=%s' \"$reason\"; exit 0; fi; "
             + "if flock -n \"$cache/infinite-loop-update-serial.lock\" true && flock -n \"$cache/infinite-loop-runtime.lock\" true && "
-            + "[ $(( $(date +%s) - tick )) -gt 10 ]; then printf interrupted; exit 0; fi; "
+            + "{ age=$(( $(date +%s) - tick )); [ \"$age\" -gt 10 ] || [ \"$age\" -lt -10 ]; }; then printf interrupted; exit 0; fi; "
             + "p=/sdcard/Download/InfiniteLoop/update-progress.txt; l=\"$cache/infinite-loop-logs/install.log\"; "
             + "[ -r \"$p\" ] && printf 'step=%s\\n' \"$(tail -n 1 \"$p\")\"; "
             + "[ -r \"$l\" ] && [ \"$l\" -nt \"$p\" ] && grep -a '^phase=' \"$l\" | tail -n 40; exit 0";

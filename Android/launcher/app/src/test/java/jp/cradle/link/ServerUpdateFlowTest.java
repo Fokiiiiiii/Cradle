@@ -30,6 +30,18 @@ public final class ServerUpdateFlowTest {
     }
 
     @Test
+    public void aGameFilesJobKeepsTheServerUpdateWaiting() {
+        assertFalse(ServerUpdateFlow.waitsForOtherWork(false, false, false, false, false, false));
+        // The game-files job holds the runtime files the install replaces: the update would fail after its whole download.
+        assertTrue(ServerUpdateFlow.waitsForOtherWork(false, false, false, false, false, true));
+        assertTrue(ServerUpdateFlow.waitsForOtherWork(true, false, false, false, false, false));
+        assertTrue(ServerUpdateFlow.waitsForOtherWork(false, true, false, false, false, false));
+        assertTrue(ServerUpdateFlow.waitsForOtherWork(false, false, true, false, false, false));
+        assertTrue(ServerUpdateFlow.waitsForOtherWork(false, false, false, true, false, false));
+        assertTrue(ServerUpdateFlow.waitsForOtherWork(false, false, false, false, true, false));
+    }
+
+    @Test
     public void playUpdatesAServerMadeForAnotherLauncherVersion() {
         assertTrue(ServerUpdateFlow.updateBeforePlay(false, true, "1.6.0", "1.6.1", null));
         assertTrue(ServerUpdateFlow.updateBeforePlay(false, true, "legacy", "1.6.1", null));

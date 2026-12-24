@@ -97,12 +97,56 @@ command -v flock >/dev/null || pkg install -y util-linux
 command -v timeout >/dev/null || pkg install -y coreutils
 cache=${HOME:?}/.cache
 operations=$cache/infinite-loop-updates
+# Downloads in progress, named by the SHA-256 the release lists for them: a try cut off (a slow or broken connection, each
+# file having 15 minutes; Termux closed; the phone restarted) leaves the bytes it got, and the next try of the same file
+# goes on from there instead of from nothing. A file that arrived whole is checked and used as it is.
+downloads=$cache/infinite-loop-downloads
+partials=()
+# After an update: a finished one keeps nothing; one that stopped part-way keeps only the files it was downloading (older
+# releases' files go). One that ended before it began downloading leaves the folder as it was.
+forget_downloads() {
+    local entry path keep
+    [[ -d $downloads ]] || return 0
+    if (( $1 == 0 )); then rm -rf -- "$downloads"; return 0; fi
+    (( ${#partials[@]} )) || return 0
+    for entry in "$downloads"/*; do
+        [[ -e $entry || -L $entry ]] || continue
+        keep=0
+        for path in "${partials[@]}"; do [[ $entry != "$path" ]] || keep=1; done
+        (( keep )) || rm -rf -- "$entry"
+    done
+    return 0
+}
 mkdir -p "$operations"
 progress=/sdcard/Download/InfiniteLoop/update-progress.txt
 owns_progress=0
 # The log goes beside the progress file, where the launcher's log export finds it.
 publish_update_log() { [[ -z ${update_log:-} ]] || cp -f -- "$update_log" "${progress%/*}/update-runtime.log" 2>/dev/null || true; }
 work=
+# Stops background jobs and every process they started. Killing a job's subshell alone leaves its timeout and curl (timeout
+# runs in a process group of its own) or python3 running after the update has ended, still downloading for up to 15 minutes
+# into a removed folder and keeping the update's output open. The tree is read from /proc before anything is killed.
+stop_jobs() {
+    (( $# )) || return 0
+    local -a tree=("$@")
+    local -A parent=()
+    local entry pid rest ppid index=0
+    for entry in /proc/[0-9]*/stat; do
+        { read -r rest < "$entry"; } 2>/dev/null || continue
+        pid=${entry#/proc/} pid=${pid%/stat}
+        rest=${rest##*) }
+        read -r _ ppid _ <<< "$rest" || continue
+        parent[$pid]=$ppid
+    done
+    while (( index < ${#tree[@]} )); do
+        for pid in "${!parent[@]}"; do
+            [[ ${parent[$pid]} != "${tree[index]}" ]] || tree+=("$pid")
+        done
+        index=$(( index + 1 ))
+    done
+    kill "${tree[@]}" 2>/dev/null || true
+    wait "$@" 2>/dev/null || true
+}
 # journal STATUS [CODE [REASON]]: "STATUS SECONDS CODE", then REASON on a second line when there is one.
 journal() {
     [[ -n $operation ]] || return 0
@@ -115,15 +159,14 @@ cleanup() {
     # work folder after it is removed.
     local running
     running=$(jobs -pr) || true
-    if [[ -n $running ]]; then
-        kill $running 2>/dev/null || true
-        wait $running 2>/dev/null || true
-    fi
+    # shellcheck disable=SC2086 # one job id per word
+    if [[ -n $running ]]; then stop_jobs $running; fi
     journal finished "$code" "$( (( code == 0 )) || printf '%s' "$die_reason")" || true
     elapsed_since "$update_began"
     trace end "the update ended with exit $code after ${elapsed_ms} ms${running:+ (stopped background jobs: ${running//$'\n'/ })}"
     space_note 'free space at the end'
     publish_update_log
+    if (( owns_progress )); then forget_downloads "$code" || true; fi
     [[ -z $work ]] || rm -rf -- "$work"
     if (( owns_progress )); then rm -f -- "$progress" 2>/dev/null || true; fi
     exit "$code"
@@ -172,8 +215,13 @@ space_note 'free space before the update'
 # space half-way ends in an unreadable tar or dpkg error: check first, before any download, and say how much is missing.
 min_free_mb=${INFINITE_LOOP_MIN_FREE_MB:-1536}
 free_mb=$(df -Pk "$cache" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }')
-trace space "${free_mb:-unknown} MB free in the cache, ${min_free_mb} MB needed"
-if [[ $free_mb =~ ^[0-9]+$ ]] && (( free_mb < min_free_mb )); then
+# What an earlier try already downloaded counts as space this one has.
+kept_mb=$(du -sm -- "$downloads" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ { print $1 }') || kept_mb=
+[[ $kept_mb =~ ^[0-9]+$ ]] || kept_mb=0
+trace space "${free_mb:-unknown} MB free in the cache, ${kept_mb} MB downloaded by an earlier try, ${min_free_mb} MB needed"
+if [[ $free_mb =~ ^[0-9]+$ ]] && (( free_mb + kept_mb < min_free_mb )); then
+    # Not enough even with them: give their space back to the phone.
+    rm -rf -- "$downloads"
     die "No space left on device: ${free_mb} MB free, ${min_free_mb} MB needed for the update."
 fi
 note() {
@@ -396,19 +444,58 @@ merge_into() {
 # Every download runs at the same time as the others, and each file is hashed as soon as it has arrived, while the rest
 # are still coming in. The size request (for the progress) runs beside it and is not waited for.
 declare -A sizes=()
-download_pids=() download_names=()
+download_pids=() download_names=() download_paths=()
+# The SHA-256 a download must have, or nothing when it is not known.
+expected_of() {
+    case $1 in
+        server-part-*.tar.gz) local sha=${1#server-part-}; printf '%s' "${sha%.tar.gz}" ;;
+        *) if [[ -n $revision && $1 == "$rolling" ]]; then printf '%s' "$digest"; else listed "$1" || true; fi ;;
+    esac
+}
 start_download() {
-    local name=$1
-    ( fetch "$name" "$work/$name" && sha256 "$work/$name" > "$work/.sum.$name" ) 5>&- 8>&- &
+    local name=$1 expected partial
+    expected=$(expected_of "$name")
+    if [[ $expected =~ ^[0-9a-f]{64}$ ]] && mkdir -p -- "$downloads"; then
+        partial=$downloads/$expected
+    else
+        partial=$work/$name.part
+    fi
+    (
+        code=0
+        if [[ -s $partial ]] && sum=$(sha256 "$partial") && [[ $sum == "$expected" ]]; then
+            trace fetch "$name: whole from an earlier try ($(stat -c %s -- "$partial") bytes): not downloaded again"
+        else
+            fetch "$name" "$partial" || code=$?
+            if (( code == 33 )) && [[ -s $partial ]]; then
+                # Something on the way (a proxy) does not let a download go on from where it stopped: start it over now.
+                rm -f -- "$partial"
+                code=0
+                fetch "$name" "$partial" || code=$?
+            fi
+            # An HTTP error (a file the release no longer has, or a range past the end of the file) makes the bytes useless.
+            if (( code == 22 )); then rm -f -- "$partial"; fi
+            (( code == 0 )) || exit "$code"
+            sum=
+        fi
+        link_or_copy "$partial" "$work/$name"
+        if [[ -z $sum ]]; then
+            sum=$(sha256 "$work/$name")
+            # The server said the file is whole and it is not the release's: never continue from these bytes.
+            [[ $sum == "$expected" ]] || rm -f -- "$partial"
+        fi
+        printf '%s\n' "$sum" > "$work/.sum.$name"
+    ) 5>&- 8>&- &
     trace fetch "$name: download job $!"
     download_pids+=("$!")
     download_names+=("$name")
+    download_paths+=("$partial")
+    partials+=("$partial")
     ( size_of "$name" > "$work/.size.$name" ) 5>&- 8>&- 2>/dev/null &
 }
 downloaded_size() {
-    local name total=0 part
-    for name in "${download_names[@]}"; do
-        part=$(stat -c %s "$work/$name" 2>/dev/null) || part=0
+    local index total=0 part
+    for index in "${!download_names[@]}"; do
+        part=$(stat -c %s "$work/${download_names[index]}" 2>/dev/null || stat -c %s "${download_paths[index]}" 2>/dev/null) || part=0
         total=$(( total + part ))
     done
     printf '%s' "$total"
@@ -471,8 +558,7 @@ if [[ -n $(listed "$server_archive") && -n $(listed "$runtime_archive") && -n $(
     fi
 else
     trace release "single-archive release"
-    kill "$early_id" 2>/dev/null || true
-    wait "$early_id" 2>/dev/null || true
+    stop_jobs "$early_id"
     rm -f -- "$work/.early.$runtime_id_file"
 fi
 use_parts=0 parts_failed=0 parts_expected= parts_target=
@@ -492,8 +578,7 @@ if [[ -n $parts_expected ]] && { [[ -z $early_parts ]] || wait "$early_parts"; }
     if [[ -z $revision ]]; then files=("$setup_archive"); fi
 elif [[ -n $early_parts ]]; then
     trace parts "no usable parts list: the whole server archive is downloaded"
-    kill "$early_parts" 2>/dev/null || true
-    wait "$early_parts" 2>/dev/null || true
+    stop_jobs "$early_parts"
 fi
 archives=("${files[@]}")
 base_archive=${archives[0]}
@@ -578,7 +663,7 @@ if (( use_parts )); then
             for index in "${!files[@]}"; do [[ ${files[$index]} != "$setup_archive" ]] || files[index]=$server_archive; done
         fi
         [[ -n $(listed "$fallback") || -n $revision ]] || die "Release has no checksum for $fallback."
-        download_pids=() download_names=()
+        download_pids=() download_names=() download_paths=()
         last_note=
         start_download "$fallback"
         while kill -0 "${download_pids[0]}" 2>/dev/null; do download_note; sleep .25; done

@@ -109,6 +109,11 @@ namespace AscNet.Test
                     ValidateConditionsAndTasksCompatibility();
                     return;
                 }
+                if (args.Contains("--login-resilience-only"))
+                {
+                    ValidateLoginResilience();
+                    return;
+                }
                 if (args.Contains("--sky-tower-only"))
                 {
                     ValidateSkyTowerCompatibility();
@@ -1902,6 +1907,7 @@ namespace AscNet.Test
                 Step("ValidateSdkAndCoreRpcCompatibility", () => ValidateSdkAndCoreRpcCompatibility());
                 Step("ValidateRelogPersistenceCompatibility", () => ValidateRelogPersistenceCompatibility());
                 Step("ValidateStructuralInvariants", () => ValidateStructuralInvariants());
+                Step("ValidateLoginResilience", () => ValidateLoginResilience());
                 if (keepGoingFailures > 0)
                     Environment.ExitCode = 1;
             }
@@ -13959,6 +13965,11 @@ namespace AscNet.Test
             AssertEqual(0, repeatedResponse.Code, $"{responseName} repeated Code");
             AssertEqual(2, characterCollection.ReplaceOneCalls, $"{requestName} repeated switch saves once");
 
+            InvokeRequestHandler(harness, requestName, packetId + 3, new CharacterSwitchLiberateMagicIdRequest { MagicId = -1, CharacterId = ownedCharacterId });
+            AssertEqual(20009011, ReadResponsePayload<CharacterSwitchLiberateMagicIdResponse>(
+                harness.ReadPacket($"{responseName} negative magic id packet"), responseName).Code, $"{requestName} negative magic id");
+            AssertEqual(2, characterCollection.ReplaceOneCalls, $"{requestName} negative magic id is not saved");
+
             int missingCharacterId = checked(TableReaderV2.Parse<CharacterTable>().Max(row => row.Id) + 1);
             uint[] rosterBeforeMissing = harness.Session.character.Characters.Select(data => data.Id).ToArray();
             uint magicBeforeMissing = harness.Session.character.Characters
@@ -16237,6 +16248,22 @@ namespace AscNet.Test
                 return new MongoCollectionOverride(
                 [
                     (RequiredCollectionField(typeof(AscNet.Common.Database.Stage)), CreateNoOpMongoCollection<AscNet.Common.Database.Stage>())
+                ]);
+            }
+
+            /// <summary>Real MongoDB collections in a database of their own, for flows that save and read back all four documents.</summary>
+            public static MongoCollectionOverride InstallScratchDatabase(out Action drop)
+            {
+                string name = "ascnet_scratch_" + Guid.NewGuid().ToString("N");
+                IMongoClient client = AscNet.Common.Common.db.Client;
+                IMongoDatabase database = client.GetDatabase(name);
+                drop = () => client.DropDatabase(name);
+                return new MongoCollectionOverride(
+                [
+                    (RequiredCollectionField(typeof(AscNet.Common.Database.Player)), database.GetCollection<AscNet.Common.Database.Player>("players")),
+                    (RequiredCollectionField(typeof(AscNet.Common.Database.Character)), database.GetCollection<AscNet.Common.Database.Character>("characters")),
+                    (RequiredCollectionField(typeof(AscNet.Common.Database.Stage)), database.GetCollection<AscNet.Common.Database.Stage>("stages")),
+                    (RequiredCollectionField(typeof(AscNet.Common.Database.Inventory)), database.GetCollection<AscNet.Common.Database.Inventory>("inventory"))
                 ]);
             }
 

@@ -151,7 +151,7 @@ internal static partial class Program
             AssertEqual(20026006, retry.Code, "Claimed Passport retry rejected after reload");
             AssertEqual(awardedExp, inventory.Items.Single(item => item.Id == Inventory.PassportExp).Count, "Passport retry does not duplicate EXP");
 
-            player.MissionProgress.DailyResetDay = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 86_400 - 1;
+            player.MissionProgress.DailyResetDay = TaskModule.CurrentDailyResetPeriod(DateTimeOffset.UtcNow.ToUnixTimeSeconds()) - 1;
             GetActivenessRewardResponse staleActivity = Dispatch<GetActivenessRewardRequest, GetActivenessRewardResponse>(
                 harness, nameof(GetActivenessRewardRequest), new() { RewardType = 1 }).Response;
             AssertEqual(20026010, staleActivity.Code, "Daily reset precedes activeness reward eligibility");

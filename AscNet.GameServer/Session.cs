@@ -1522,7 +1522,7 @@ namespace AscNet.GameServer
                                 {
                                     // Never log ex.Message (may contain client payload/secrets); include sanitized request name + id + error type.
                                     string safeName = IsSafeRpcIdentifier(dispatchRequestName) ? dispatchRequestName! : "<invalid>";
-                                    log.Error($"Failed to invoke handler: name={safeName}, id={dispatchRequestId}, type={(int)packet.Type}, contentBytes={packet.Content?.Length ?? 0}, error={ex.GetType().Name}");
+                                    log.Error($"Failed to invoke handler: name={safeName}, id={dispatchRequestId}, type={(int)packet.Type}, contentBytes={packet.Content?.Length ?? 0}, error={ex.GetType().Name}, at={ErrorSite(ex)}");
                                     if (!IsAuthenticated)
                                     {
                                         disconnectAfterBatch = true;
@@ -1613,6 +1613,23 @@ namespace AscNet.GameServer
                 Buffer.BlockCopy(buffer, 0, grown, 0, validBytes);
             ArrayPool<byte>.Shared.Return(buffer);
             buffer = grown;
+        }
+
+        /// <summary>Where an exception was thrown and the nearest server frame, without the message (which may quote client data).</summary>
+        internal static string ErrorSite(Exception exception)
+        {
+            static string Describe(System.Diagnostics.StackFrame frame)
+            {
+                System.Reflection.MethodBase? method = frame.GetMethod();
+                string site = $"{method?.DeclaringType?.Name}.{method?.Name}";
+                return frame.GetFileLineNumber() is > 0 and int line ? $"{site}:{line}" : $"{site}+{frame.GetILOffset()}";
+            }
+            System.Diagnostics.StackFrame[] frames = new System.Diagnostics.StackTrace(exception.GetBaseException(), true).GetFrames();
+            if (frames.Length == 0)
+                return "unknown";
+            System.Diagnostics.StackFrame? server = frames.FirstOrDefault(frame =>
+                frame.GetMethod()?.DeclaringType?.FullName?.StartsWith("AscNet.", StringComparison.Ordinal) == true);
+            return server is null || server == frames[0] ? Describe(frames[0]) : $"{Describe(frames[0])} < {Describe(server)}";
         }
 
         private static bool IsSafeRpcIdentifier(string? name) =>

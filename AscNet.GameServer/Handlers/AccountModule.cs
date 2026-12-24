@@ -1554,7 +1554,14 @@ namespace AscNet.GameServer.Handlers
             catch (Exception exception) when (IsOneModeFailure(exception))
             {
                 session.log.Error($"Login goes on without: {name}", exception);
-                onFailure?.Invoke();
+                try
+                {
+                    onFailure?.Invoke();
+                }
+                catch (Exception cleanup) when (IsOneModeFailure(cleanup))
+                {
+                    session.log.Error($"Login could not clean up after: {name}", cleanup);
+                }
             }
         }
 

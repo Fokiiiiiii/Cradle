@@ -136,17 +136,3 @@ The built app updates from the repository that publishes it, so a fork or upstre
 Prepare the ARM64 runtime dependencies using the steps in `.github/workflows/android-release.yml`. On Linux ARM64 with Python 3.12, build the static mod detector, build and check the wheelhouse, and build the signed-index Ubuntu/MongoDB DEB set. Copy the detector, `wheels/`, `requirements.lock`, and `debs/` into `Android/runtime/`.
 
 On Windows, install the .NET SDK, Android SDK 35, JDK 17+, and PowerShell. Set `ASCNET_KEYSTORE`, `ASCNET_KEYSTORE_PASSWORD`, `ASCNET_KEY_ALIAS`, and `ASCNET_KEY_PASSWORD` in the environment. Run `pwsh Android/pack.ps1 -OutputDirectory <empty-directory>`. The output contains a signed release APK, ZIP, and SHA-256 manifest. Keep the signing key private.
-
-## CN HTTPS relay (requires root)
-
-The unmodified CN client (`com.kurogame.haru.hero` 7.0.0) fetches `config.tab` over HTTPS (`prod-zspns-txcdn.kurogame.com:443`, falling back to `prod-zspns-volccdn.kurogame.com:443` when port `443` is blocked) and calls KuroSDK (`sdkapi.kurogame.com:443`). Because its release `network_security_config.xml` restricts `src="user"` certificates to `debug-overrides`, intercepting those HTTPS endpoints **requires a rooted Android device (or rooted emulator) with the mitmproxy CA installed in the system trust store**.
-
-By default, `setup.sh` runs `mitmdump` with `--ignore-hosts '.*'` and `relay.py` ignores HTTPS so non-root devices keep working normally. On a rooted device with the mitmproxy system CA installed, opt in by setting `CRADLE_RELAY_HTTPS=1` before starting the server:
-
-```sh
-CRADLE_RELAY_HTTPS=1 bash setup.sh start
-```
-
-When `CRADLE_RELAY_HTTPS=1`, `mitmdump` TLS-intercepts only `prod-zspns-txcdn.kurogame.com`, `prod-zspns-volccdn.kurogame.com`, `prod-zspnsalicdn.kurogame.com`, `sdkapi.kurogame.com`, and `sdkapi.kurogame.xyz`, while `relay.py` rewrites CN `config.tab` `ServerListStr` URLs and forwards allowed CN SDK paths to `http://127.0.0.1:8080`.
-
-> Note: End-to-end device verification on a rooted Android device with a system CA has not yet been performed (no rooted Android device is currently available); code-level certificate pinning in the CN client is also unverified.

@@ -146,8 +146,9 @@ public final class MainActivity extends Activity {
         new RegionProfile("EN", "com.kurogame.punishing.grayraven.en"),
         new RegionProfile("JP", "com.herogame.gplay.punishing.grayraven.jp"),
         new RegionProfile("TW", "com.kurogame.punishing.grayraven.tw"),
-        new RegionProfile("KR", "com.kurogame.punishing.grayraven.kr"),
-        new RegionProfile("CN", "com.kurogame.haru.hero")
+        new RegionProfile("KR", "com.kurogame.punishing.grayraven.kr")
+        // CN は未対応。
+        // new RegionProfile("CN", "com.kurogame.haru.hero")
     };
 
     static volatile boolean foreground;
@@ -660,7 +661,8 @@ public final class MainActivity extends Activity {
         pal = Palette.of(this);
         w = new Widgets(this, pal);
         if (savedInstanceState != null) {
-            selectedRegionIndex = savedInstanceState.containsKey("region") ? savedInstanceState.getInt("region") : startupRegion(-1);
+            int restoredRegion = savedInstanceState.getInt("region", -1);
+            selectedRegionIndex = restoredRegion >= 0 && restoredRegion < REGIONS.length ? restoredRegion : startupRegion(-1);
             pendingCdnApply = savedInstanceState.getString("pendingCdnApply");
             clientCdnApplying = savedInstanceState.getString("clientCdnApplying");
             clientCdnJob = savedInstanceState.getString("clientCdnJob");

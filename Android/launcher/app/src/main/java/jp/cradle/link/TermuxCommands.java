@@ -43,7 +43,7 @@ final class TermuxCommands {
      * online play does not read it and starts offline, where an extra argument would stop it.
      */
     static String[] start(boolean online, String... args) {
-        return command(online ? "export INFINITE_LOOP_ONLINE=1; " : "", args);
+        return command("export INFINITE_LOOP_ONLINE=" + (online ? "1; " : "0; "), args);
     }
 
     private static String[] command(String before, String... args) {

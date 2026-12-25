@@ -1,20 +1,25 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use futures_util::{SinkExt, StreamExt};
+use reqwest::multipart::{Form, Part};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, RwLock};
 use tokio::time::MissedTickBehavior;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, error, info, warn};
 
+use crate::avatars::AvatarStore;
 use crate::config::BridgeConfig;
 use crate::format::{
-    format_discord_author, format_discord_message, format_pgr_content, sanitize_webhook_username,
+    format_discord_author, format_discord_message, format_pgr_content, format_pgr_title_line,
+    parse_sticker_id, prepend_title_line, sanitize_webhook_username,
 };
 use crate::p2p_client::{InboundPgrChat, OutboundPgrChat};
 
@@ -31,6 +36,29 @@ const WEBHOOK_RETRY_COOLDOWN: Duration = Duration::from_secs(300);
 const RATE_WINDOW: Duration = Duration::from_secs(10);
 const MAX_MSGS_PER_PEER_PER_WINDOW: usize = 6;
 const MAX_RATE_TRACKED_PEERS: usize = 2_048;
+const MAX_STICKER_BYTES: usize = 2 * 1024 * 1024;
+const TITLE_GROUP_WINDOW: Duration = Duration::from_secs(300);
+const MAX_GROUPED_MESSAGES: usize = 8;
+
+#[derive(Debug, Clone)]
+struct LastWebhookHeader {
+    webhook_id: Option<String>,
+    username: String,
+    avatar_url: Option<String>,
+    title_line: Option<String>,
+    group_started: Instant,
+    grouped_count: usize,
+}
+
+fn extract_webhook_id(webhook_url: &str) -> Option<String> {
+    let rest = webhook_url.split("/webhooks/").nth(1)?;
+    let id = rest.split('/').next()?;
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct GatewayBotResponse {
@@ -89,6 +117,8 @@ pub struct DiscordRest {
     webhooks: RwLock<HashMap<String, String>>,
     /// Cooldown for retrying auto-webhook discovery after transient failures
     webhook_retry_at: RwLock<HashMap<String, Instant>>,
+    /// Last successful webhook header per Discord channel for grouped title dedup
+    last_webhook_headers: std::sync::Mutex<HashMap<String, LastWebhookHeader>>,
 }
 
 impl DiscordRest {
@@ -120,7 +150,120 @@ impl DiscordRest {
             config,
             webhooks: RwLock::new(initial_webhooks),
             webhook_retry_at: RwLock::new(HashMap::new()),
+            last_webhook_headers: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    fn should_omit_title(
+        &self,
+        channel_id: &str,
+        webhook_url: &str,
+        username: &str,
+        avatar_url: Option<&str>,
+        title_line: Option<&str>,
+    ) -> bool {
+        let Some(title) = title_line else {
+            return false;
+        };
+        let Some(wh_id) = extract_webhook_id(webhook_url) else {
+            return false;
+        };
+        let Ok(guard) = self.last_webhook_headers.lock() else {
+            return false;
+        };
+        let Some(last) = guard.get(channel_id) else {
+            return false;
+        };
+        last.webhook_id.as_deref() == Some(wh_id.as_str())
+            && last.username == username
+            && last.avatar_url.as_deref() == avatar_url
+            && last.title_line.as_deref() == Some(title)
+            && last.group_started.elapsed() < TITLE_GROUP_WINDOW
+            && last.grouped_count < MAX_GROUPED_MESSAGES
+    }
+
+    fn record_webhook_post(
+        &self,
+        channel_id: &str,
+        webhook_url: &str,
+        username: &str,
+        avatar_url: Option<&str>,
+        title_line: Option<&str>,
+        title_omitted: bool,
+    ) {
+        let Ok(mut guard) = self.last_webhook_headers.lock() else {
+            return;
+        };
+        let webhook_id = extract_webhook_id(webhook_url);
+        let now = Instant::now();
+        if let Some(last) = guard.get_mut(channel_id) {
+            if last.webhook_id.is_some()
+                && last.webhook_id == webhook_id
+                && last.username == username
+                && last.avatar_url.as_deref() == avatar_url
+                && last.title_line.as_deref() == title_line
+                && last.group_started.elapsed() < TITLE_GROUP_WINDOW
+                && last.grouped_count < MAX_GROUPED_MESSAGES
+            {
+                last.grouped_count += 1;
+                return;
+            }
+        }
+        if title_omitted {
+            // The message just sent omitted the title, but the group was interrupted or expired
+            // while in flight — do not start a fresh title-suppression group.
+            guard.remove(channel_id);
+            return;
+        }
+        guard.insert(
+            channel_id.to_string(),
+            LastWebhookHeader {
+                webhook_id,
+                username: username.to_string(),
+                avatar_url: avatar_url.map(str::to_string),
+                title_line: title_line.map(str::to_string),
+                group_started: now,
+                grouped_count: 1,
+            },
+        );
+    }
+
+    fn clear_webhook_header(&self, channel_id: &str) {
+        if let Ok(mut guard) = self.last_webhook_headers.lock() {
+            guard.remove(channel_id);
+        }
+    }
+
+    pub fn clear_all_webhook_headers(&self) {
+        if let Ok(mut guard) = self.last_webhook_headers.lock() {
+            guard.clear();
+        }
+    }
+
+    pub fn on_gateway_message(&self, msg: &Value) {
+        let Some(channel_id) = msg.get("channel_id").and_then(Value::as_str) else {
+            return;
+        };
+        if !self.config.discord_to_pgr.contains_key(channel_id) {
+            return;
+        }
+        let Ok(mut guard) = self.last_webhook_headers.lock() else {
+            return;
+        };
+        let Some(last) = guard.get(channel_id) else {
+            return;
+        };
+        let incoming_wh = msg.get("webhook_id").and_then(Value::as_str);
+        let incoming_author = msg
+            .pointer("/author/username")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let is_same_webhook_echo = incoming_wh.is_some()
+            && incoming_wh == last.webhook_id.as_deref()
+            && incoming_author == last.username;
+        if !is_same_webhook_echo {
+            guard.remove(channel_id);
+        }
     }
 
     fn auth_header(&self) -> String {
@@ -296,32 +439,60 @@ impl DiscordRest {
         &self,
         channel_id: &str,
         username: &str,
+        avatar_url: Option<&str>,
+        title_line: Option<&str>,
         content: &str,
     ) -> Result<()> {
         if let Some(wh_url) = self.maybe_resolve_webhook(channel_id).await {
-            let payload = json!({
+            let omit_title =
+                self.should_omit_title(channel_id, &wh_url, username, avatar_url, title_line);
+            let effective_title = if omit_title { None } else { title_line };
+            let webhook_content = prepend_title_line(content.to_string(), effective_title);
+            let mut payload = json!({
                 "username": username,
-                "content": content,
+                "content": webhook_content,
                 "allowed_mentions": { "parse": [] }
             });
+            if let Some(url) = avatar_url {
+                payload["avatar_url"] = json!(url);
+            }
             let label = format!("webhook(channel={channel_id})");
             let status = self
                 .post_with_rate_limit(&wh_url, &label, false, &payload)
                 .await?;
             if status.is_success() {
+                self.record_webhook_post(
+                    channel_id,
+                    &wh_url,
+                    username,
+                    avatar_url,
+                    title_line,
+                    omit_title,
+                );
                 return Ok(());
             }
             if status == StatusCode::NOT_FOUND || status == StatusCode::UNAUTHORIZED {
+                self.clear_webhook_header(channel_id);
                 self.webhooks.write().await.remove(channel_id);
                 if let Ok(new_url) = self.ensure_webhook(channel_id).await {
                     self.webhooks
                         .write()
                         .await
                         .insert(channel_id.to_string(), new_url.clone());
+                    let retry_content = prepend_title_line(content.to_string(), title_line);
+                    payload["content"] = json!(retry_content);
                     let retry_status = self
                         .post_with_rate_limit(&new_url, &label, false, &payload)
                         .await?;
                     if retry_status.is_success() {
+                        self.record_webhook_post(
+                            channel_id,
+                            &new_url,
+                            username,
+                            avatar_url,
+                            title_line,
+                            false,
+                        );
                         return Ok(());
                     }
                 } else {
@@ -334,10 +505,17 @@ impl DiscordRest {
         }
 
         // Fallback to plain bot message if webhook unavailable or failed.
+        self.clear_webhook_header(channel_id);
         let msg_url = format!("{DISCORD_API_BASE}/channels/{channel_id}/messages");
         let label = format!("channel_message(channel={channel_id})");
+        let fallback_body = prepend_title_line(content.to_string(), title_line);
+        let fallback_text = if fallback_body.starts_with("-# ") {
+            format!("**{username}**:\n{fallback_body}")
+        } else {
+            format!("**{username}**: {fallback_body}")
+        };
         let fallback_payload = json!({
-            "content": format!("**{username}**: {content}"),
+            "content": fallback_text,
             "allowed_mentions": { "parse": [] }
         });
         let _ = self
@@ -345,6 +523,200 @@ impl DiscordRest {
             .await?;
         Ok(())
     }
+
+    async fn post_multipart_with_rate_limit(
+        &self,
+        url: &str,
+        target_label: &str,
+        use_bot_auth: bool,
+        payload_json: &str,
+        bytes: &[u8],
+        filename: &str,
+        mime: &str,
+    ) -> Result<StatusCode> {
+        for attempt in 0..2 {
+            let json_part = Part::text(payload_json.to_string()).mime_str("application/json")?;
+            let file_part = Part::bytes(bytes.to_vec())
+                .file_name(filename.to_string())
+                .mime_str(mime)?;
+            let form = Form::new()
+                .part("payload_json", json_part)
+                .part("files[0]", file_part);
+            let mut req = self.client.post(url).multipart(form);
+            if use_bot_auth {
+                req = req.header("Authorization", self.auth_header());
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| anyhow!("{}", e.without_url()))?;
+            let status = resp.status();
+            if status == StatusCode::TOO_MANY_REQUESTS && attempt == 0 {
+                let wait_secs = extract_retry_after(resp).await;
+                debug!("Discord rate limited ({target_label}); waiting {wait_secs:.2}s");
+                tokio::time::sleep(Duration::from_secs_f64(wait_secs)).await;
+                continue;
+            }
+            if !status.is_success() {
+                let text = resp.text().await.unwrap_or_default();
+                warn!("Discord multipart POST {target_label} returned {status}: {text}");
+            }
+            return Ok(status);
+        }
+        Ok(StatusCode::TOO_MANY_REQUESTS)
+    }
+
+    pub async fn send_player_sticker(
+        &self,
+        channel_id: &str,
+        username: &str,
+        avatar_url: Option<&str>,
+        title_line: Option<&str>,
+        file_path: &Path,
+        mime: &str,
+        filename: &str,
+    ) -> Result<bool> {
+        let Some(bytes) = read_bounded_sticker(file_path).await? else {
+            return Ok(false);
+        };
+
+        if let Some(wh_url) = self.maybe_resolve_webhook(channel_id).await {
+            let omit_title =
+                self.should_omit_title(channel_id, &wh_url, username, avatar_url, title_line);
+            let effective_title = if omit_title { None } else { title_line };
+            let mut payload = json!({
+                "username": username,
+                "allowed_mentions": { "parse": [] }
+            });
+            if let Some(url) = avatar_url {
+                payload["avatar_url"] = json!(url);
+            }
+            if let Some(line) = effective_title {
+                payload["content"] = json!(line);
+            }
+            let payload_json = serde_json::to_string(&payload)?;
+            let label = format!("webhook_sticker(channel={channel_id})");
+            let status = self
+                .post_multipart_with_rate_limit(
+                    &wh_url,
+                    &label,
+                    false,
+                    &payload_json,
+                    &bytes,
+                    filename,
+                    mime,
+                )
+                .await?;
+            if status.is_success() {
+                self.record_webhook_post(
+                    channel_id,
+                    &wh_url,
+                    username,
+                    avatar_url,
+                    title_line,
+                    omit_title,
+                );
+                return Ok(true);
+            }
+            if status == StatusCode::NOT_FOUND || status == StatusCode::UNAUTHORIZED {
+                self.clear_webhook_header(channel_id);
+                self.webhooks.write().await.remove(channel_id);
+                if let Ok(new_url) = self.ensure_webhook(channel_id).await {
+                    self.webhooks
+                        .write()
+                        .await
+                        .insert(channel_id.to_string(), new_url.clone());
+                    if let Some(line) = title_line {
+                        payload["content"] = json!(line);
+                    }
+                    let retry_json = serde_json::to_string(&payload)?;
+                    let retry_status = self
+                        .post_multipart_with_rate_limit(
+                            &new_url,
+                            &label,
+                            false,
+                            &retry_json,
+                            &bytes,
+                            filename,
+                            mime,
+                        )
+                        .await?;
+                    if retry_status.is_success() {
+                        self.record_webhook_post(
+                            channel_id,
+                            &new_url,
+                            username,
+                            avatar_url,
+                            title_line,
+                            false,
+                        );
+                        return Ok(true);
+                    }
+                } else {
+                    self.webhook_retry_at
+                        .write()
+                        .await
+                        .insert(channel_id.to_string(), Instant::now() + WEBHOOK_RETRY_COOLDOWN);
+                }
+            }
+        }
+
+        self.clear_webhook_header(channel_id);
+        let msg_url = format!("{DISCORD_API_BASE}/channels/{channel_id}/messages");
+        let label = format!("channel_sticker(channel={channel_id})");
+        let fallback_content = match title_line {
+            Some(line) if !line.is_empty() => format!("**{username}**:\n{line}"),
+            _ => format!("**{username}**:"),
+        };
+        let fallback_json = serde_json::to_string(&json!({
+            "content": fallback_content,
+            "allowed_mentions": { "parse": [] }
+        }))?;
+        let status = self
+            .post_multipart_with_rate_limit(
+                &msg_url,
+                &label,
+                true,
+                &fallback_json,
+                &bytes,
+                filename,
+                mime,
+            )
+            .await?;
+        Ok(status.is_success())
+    }
+}
+
+async fn read_bounded_sticker(file_path: &Path) -> Result<Option<Vec<u8>>> {
+    let file = tokio::fs::File::open(file_path).await?;
+    let mut bytes = Vec::new();
+    file.take((MAX_STICKER_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.is_empty() || bytes.len() > MAX_STICKER_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
+async fn resolve_sticker_file(
+    stickers_dir: &Path,
+    emoji_id: u32,
+) -> Option<(PathBuf, &'static str, String)> {
+    for (ext, mime) in [
+        ("png", "image/png"),
+        ("webp", "image/webp"),
+        ("gif", "image/gif"),
+    ] {
+        let filename = format!("{emoji_id}.{ext}");
+        let path = stickers_dir.join(&filename);
+        if let Ok(meta) = tokio::fs::metadata(&path).await {
+            if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_STICKER_BYTES as u64 {
+                return Some((path, mime, filename));
+            }
+        }
+    }
+    None
 }
 
 async fn extract_retry_after(resp: reqwest::Response) -> f64 {
@@ -376,6 +748,7 @@ fn append_gateway_query(base: &str) -> String {
 pub async fn run_pgr_to_discord_worker(
     config: Arc<BridgeConfig>,
     rest: Arc<DiscordRest>,
+    avatars: Arc<AvatarStore>,
     mut rx: mpsc::Receiver<InboundPgrChat>,
 ) {
     let mut limiter = PeerRateLimiter::new();
@@ -383,6 +756,82 @@ pub async fn run_pgr_to_discord_worker(
         let Some(target) = config.pgr_to_discord.get(&msg.channel) else {
             continue;
         };
+        let show_tag = config.show_channel_tag
+            && config
+                .discord_to_pgr
+                .get(&target.channel_id)
+                .is_some_and(|chs| chs.len() > 1);
+        let guild_opt = config
+            .show_guild_tag
+            .then_some(msg.guild_name.as_str());
+        let title_line = config
+            .show_title
+            .then(|| avatars.title_for(msg.nameplate_id))
+            .flatten()
+            .and_then(format_pgr_title_line);
+
+        if msg.msg_type == 2 {
+            if !config.relay_stickers {
+                continue;
+            }
+            if !limiter.allow(&msg.from_peer) {
+                debug!("rate-limited PGR peer {} on CH{}", msg.from_peer, msg.channel);
+                continue;
+            }
+            let username = sanitize_webhook_username(
+                &msg.nick_name,
+                &msg.from_peer,
+                config.is_gm_peer(&msg.from_peer),
+                show_tag.then_some(msg.channel),
+                guild_opt,
+            );
+            let avatar_url = avatars.avatar_url(msg.icon, msg.head_frame_id).await;
+            if let (Some(dir), Some(emoji_id)) =
+                (config.stickers_dir.as_deref(), parse_sticker_id(&msg.content))
+            {
+                if let Some((path, mime, filename)) = resolve_sticker_file(dir, emoji_id).await {
+                    match rest
+                        .send_player_sticker(
+                            &target.channel_id,
+                            &username,
+                            avatar_url.as_deref(),
+                            title_line.as_deref(),
+                            &path,
+                            mime,
+                            &filename,
+                        )
+                        .await
+                    {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(err) => {
+                            warn!(
+                                "failed to relay PGR CH{} sticker {emoji_id} to Discord channel {}: {err:#}",
+                                msg.channel, target.channel_id
+                            );
+                            continue;
+                        }
+                    }
+                }
+            }
+            if let Err(err) = rest
+                .send_player_message(
+                    &target.channel_id,
+                    &username,
+                    avatar_url.as_deref(),
+                    title_line.as_deref(),
+                    "*[Sticker]*",
+                )
+                .await
+            {
+                warn!(
+                    "failed to relay PGR CH{} sticker fallback to Discord channel {}: {err:#}",
+                    msg.channel, target.channel_id
+                );
+            }
+            continue;
+        }
+
         let Some(content) = format_pgr_content(msg.msg_type, &msg.content, config.relay_stickers)
         else {
             continue;
@@ -391,19 +840,22 @@ pub async fn run_pgr_to_discord_worker(
             debug!("rate-limited PGR peer {} on CH{}", msg.from_peer, msg.channel);
             continue;
         }
-        let show_tag = config.show_channel_tag
-            && config
-                .discord_to_pgr
-                .get(&target.channel_id)
-                .is_some_and(|chs| chs.len() > 1);
         let username = sanitize_webhook_username(
             &msg.nick_name,
             &msg.from_peer,
             config.is_gm_peer(&msg.from_peer),
             show_tag.then_some(msg.channel),
+            guild_opt,
         );
+        let avatar_url = avatars.avatar_url(msg.icon, msg.head_frame_id).await;
         if let Err(err) = rest
-            .send_player_message(&target.channel_id, &username, &content)
+            .send_player_message(
+                &target.channel_id,
+                &username,
+                avatar_url.as_deref(),
+                title_line.as_deref(),
+                &content,
+            )
             .await
         {
             warn!(
@@ -447,7 +899,7 @@ pub async fn run_gateway_loop(
         session.established = false;
 
         info!("connecting to Discord Gateway: {url}");
-        match run_gateway_session(&config, &url, &mut session, &to_p2p).await {
+        match run_gateway_session(&config, &rest, &url, &mut session, &to_p2p).await {
             Ok(SessionEnd::Resume) => {
                 if session.established {
                     backoff = Duration::from_secs(2);
@@ -507,6 +959,7 @@ pub async fn run_gateway_loop(
 
 async fn run_gateway_session(
     config: &BridgeConfig,
+    rest: &DiscordRest,
     url: &str,
     session: &mut GatewaySession,
     to_p2p: &mpsc::Sender<OutboundPgrChat>,
@@ -615,7 +1068,7 @@ async fn run_gateway_session(
                         }
                         match payload.get("op").and_then(Value::as_u64) {
                             Some(0) => {
-                                handle_dispatch(config, &payload, session, to_p2p);
+                                handle_dispatch(config, rest, &payload, session, to_p2p);
                             }
                             Some(1) => {
                                 let hb = json!({ "op": 1, "d": session.seq });
@@ -671,6 +1124,7 @@ fn classify_close(close: Option<(u16, String)>) -> SessionEnd {
 
 fn handle_dispatch(
     config: &BridgeConfig,
+    rest: &DiscordRest,
     payload: &Value,
     session: &mut GatewaySession,
     to_p2p: &mpsc::Sender<OutboundPgrChat>,
@@ -680,6 +1134,7 @@ fn handle_dispatch(
 
     match event_type {
         "READY" => {
+            rest.clear_all_webhook_headers();
             session.session_id = d.get("session_id").and_then(Value::as_str).map(str::to_string);
             session.resume_url = d
                 .get("resume_gateway_url")
@@ -700,6 +1155,7 @@ fn handle_dispatch(
             info!("Discord Gateway session resumed");
         }
         "MESSAGE_CREATE" => {
+            rest.on_gateway_message(d);
             if let Some(out) = parse_discord_message(config, d) {
                 if to_p2p.try_send(out).is_err() {
                     warn!("dropping Discord->PGR chat message: outbound queue full");
@@ -835,6 +1291,8 @@ mod tests {
             p2p_addr: "127.0.0.1:2336".into(),
             bot_token: "test".into(),
             show_channel_tag: true,
+            show_guild_tag: true,
+            show_title: true,
             bridge_name: "Discord".into(),
             bridge_level: 120,
             bridge_icon: 9000001,
@@ -842,6 +1300,11 @@ mod tests {
             bridge_sign: String::new(),
             gm_peer_ids: HashSet::new(),
             relay_stickers: true,
+            stickers_dir: None,
+            avatars_dir: None,
+            avatar_listen_addr: None,
+            avatar_base_url: None,
+            cloudflared_metrics_url: None,
             pgr_to_discord,
             discord_to_pgr: HashMap::from([("999".into(), vec![1, 2, 3, 4, 5, 6, 7])]),
         }
@@ -897,5 +1360,101 @@ mod tests {
         }
         assert!(!limiter.allow("peerA"));
         assert!(limiter.allow("peerB"));
+    }
+
+    #[tokio::test]
+    async fn sticker_resolution_and_bounded_read_enforce_size_limits() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ascnet-discord-sticker-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::create_dir_all(&temp_dir).await.unwrap();
+
+        let png_path = temp_dir.join("11000001.png");
+        tokio::fs::write(&png_path, b"\x89PNG\r\n\x1a\n1234").await.unwrap();
+        let resolved = resolve_sticker_file(&temp_dir, 11000001).await.expect("resolve png");
+        assert_eq!(resolved.1, "image/png");
+        assert_eq!(resolved.2, "11000001.png");
+        assert_eq!(
+            read_bounded_sticker(&resolved.0).await.unwrap().unwrap().len(),
+            12
+        );
+
+        let webp_path = temp_dir.join("11000002.webp");
+        tokio::fs::write(&webp_path, b"RIFF1234WEBP").await.unwrap();
+        let resolved_webp = resolve_sticker_file(&temp_dir, 11000002).await.expect("resolve webp");
+        assert_eq!(resolved_webp.1, "image/webp");
+
+        // 0-byte and oversized (> 2 MiB) files must be rejected by both resolve and bounded read.
+        let empty_path = temp_dir.join("11000003.png");
+        tokio::fs::write(&empty_path, b"").await.unwrap();
+        assert!(resolve_sticker_file(&temp_dir, 11000003).await.is_none());
+        assert!(read_bounded_sticker(&empty_path).await.unwrap().is_none());
+
+        let huge_path = temp_dir.join("11000004.png");
+        tokio::fs::write(&huge_path, vec![0u8; MAX_STICKER_BYTES + 16])
+            .await
+            .unwrap();
+        assert!(resolve_sticker_file(&temp_dir, 11000004).await.is_none());
+        assert!(read_bounded_sticker(&huge_path).await.unwrap().is_none());
+
+        let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+    }
+
+    #[test]
+    fn grouped_title_dedup_omits_duplicates_and_resets_on_interruption() {
+        let rest = DiscordRest::new(Arc::new(test_config())).unwrap();
+        let wh_url = "https://discord.com/api/webhooks/777/secret";
+        let wh_url_new = "https://discord.com/api/webhooks/888/secret";
+        let av1 = Some("https://avatars.example.com/avatar/9010103/9090008.png?v=2");
+        let av2 = Some("https://avatars.example.com/avatar/9000001.png");
+        let title = Some("-# Night Sovereign");
+
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+        rest.record_webhook_post("999", wh_url, "[CH1] reiserFS", av1, title, false);
+        assert!(rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+
+        // Own webhook echo on gateway must NOT clear grouping
+        rest.on_gateway_message(&json!({
+            "channel_id": "999",
+            "webhook_id": "777",
+            "author": { "username": "[CH1] reiserFS" }
+        }));
+        assert!(rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+
+        // Different player, title, webhook ID, or avatar_url does NOT omit
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] Lucia", av1, title));
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, Some("-# Overlord")));
+        assert!(!rest.should_omit_title("999", wh_url_new, "[CH1] reiserFS", av1, title));
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av2, title));
+
+        // Discord user posting in the same channel resets grouping
+        rest.on_gateway_message(&json!({
+            "channel_id": "999",
+            "author": { "username": "Yami", "bot": false }
+        }));
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+
+        // An in-flight omitted-title POST finishing after interruption must NOT fabricate a new group
+        rest.record_webhook_post("999", wh_url, "[CH1] reiserFS", av1, title, true);
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+
+        // Untitled message resets a prior titled group
+        rest.record_webhook_post("999", wh_url, "[CH1] reiserFS", av1, title, false);
+        assert!(rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+        rest.record_webhook_post("999", wh_url, "[CH1] reiserFS", av1, None, false);
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+
+        // Consecutive cap re-shows title after MAX_GROUPED_MESSAGES
+        rest.record_webhook_post("999", wh_url, "[CH1] reiserFS", av1, title, false);
+        for _ in 1..MAX_GROUPED_MESSAGES {
+            assert!(rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
+            rest.record_webhook_post("999", wh_url, "[CH1] reiserFS", av1, title, true);
+        }
+        assert!(!rest.should_omit_title("999", wh_url, "[CH1] reiserFS", av1, title));
     }
 }

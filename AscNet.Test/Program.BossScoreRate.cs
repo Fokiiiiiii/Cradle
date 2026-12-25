@@ -43,7 +43,9 @@ internal partial class Program
         _ = buildLoginData.Invoke(null, [player, null]); // reconciles BossActivityNo
         state.BossLevelType = grades.Where(row => row.GradeType >= challengeGrade.NeedGradeType).OrderBy(row => row.GradeType).First().LevelType;
         state.BossList = groups.Single(row => row.Id == grades.Single(value => value.LevelType == state.BossLevelType).GroupId.First()).SectionId.ToList();
-        state.BossStageRecords = [new() { StageId = stages.First().StageId, Score = challengeGrade.NeedScore, MaxScore = challengeGrade.NeedScore }];
+        int normalStageId = sections.Where(row => state.BossList.Contains(row.SectionId))
+            .OrderByDescending(row => row.AfreshId).First().StageId.First();
+        state.BossStageRecords = [new() { StageId = normalStageId, Score = challengeGrade.NeedScore, MaxScore = challengeGrade.NeedScore }];
         state.BossChallengeSelectedFeatureGroup = group.Id;
         state.BossTotalScore = state.BossMaxScore = state.BossCurrentTotalScore = challengeGrade.NeedScore;
         NotifyFubenBossSingleData login = (NotifyFubenBossSingleData)buildLoginData.Invoke(null, [player, null])!;

@@ -75,6 +75,9 @@ namespace AscNet.Common.Database
 
         [BsonElement("partners")]
         public List<int> Partners { get; set; } = new();
+
+        [BsonElement("is_tainted")]
+        public bool IsTainted { get; set; }
     }
 
     public class BossSingleChallengeHistoryRecordState
@@ -221,6 +224,9 @@ namespace AscNet.Common.Database
 
         [BsonElement("boss_rank_platform")]
         public int BossRankPlatform { get; set; }
+
+        [BsonElement("boss_normal_tainted_activity_no")]
+        public int BossNormalTaintedActivityNo { get; set; }
 
         [BsonElement("boss_challenge_tainted_activity_no")]
         public int BossChallengeTaintedActivityNo { get; set; }

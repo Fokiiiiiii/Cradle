@@ -1,6 +1,8 @@
+using AscNet.Common.Database;
 using AscNet.Common.MsgPack;
 using AscNet.GameServer;
 using AscNet.GameServer.Commands;
+using AscNet.GameServer.Game;
 using AscNet.GameServer.Handlers;
 using AscNet.GameServer.Handlers.BigWorld;
 using AscNet.GameServer.P2P;
@@ -705,17 +707,20 @@ internal partial class Program
             AscNet.Common.Database.Stage.collection.InsertOne(harness.Session.stage);
 
             // Feed current-week and stale previous-week scores, plus >3 character_ids, tie-break timestamp, and duplicate local UID.
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"currWeekPeer","from_uid":1300000210,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":1500000,"character_ids":[1021001,1021002,0,1021003,1021004],"timestamp":1700000100,"profile":{"name":"CurrentWeek","level":120} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"currWeekPeer","from_uid":1300000210,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":1050000,"character_ids":[1021001,1021002,0,1021003,1021004],"timestamp":1700000100,"profile":{"name":"CurrentWeek","level":120} } }""");
             // Equal score with NEWER timestamp must NOT overwrite earlier tie-break timestamp or team.
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"currWeekPeer","from_uid":1300000210,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":1500000,"character_ids":[1021999],"timestamp":1700000999,"profile":{"name":"CurrentWeek","level":120} } }""");
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"oldWeekPeer","from_uid":1300000211,"entry":{"board":"ppc:{{activityNo - 1}}","bracket":7,"sub_key":0,"score":9999999,"character_ids":[1021001],"timestamp":1700000050,"profile":{"name":"OldWeek","level":120} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"currWeekPeer","from_uid":1300000210,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":1050000,"character_ids":[1021999],"timestamp":1700000999,"profile":{"name":"CurrentWeek","level":120} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"oldWeekPeer","from_uid":1300000211,"entry":{"board":"ppc:{{activityNo - 1}}","bracket":7,"sub_key":0,"score":1050000,"character_ids":[1021001],"timestamp":1700000050,"profile":{"name":"OldWeek","level":120} } }""");
+            // Impossible PPC score above authoritative grade ceiling (e.g. cross-tier inflation / tampering) must be rejected.
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"spoofPpcPeer","from_uid":1300000219,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":2024830,"character_ids":[1021001],"timestamp":1700000060,"profile":{"name":"SpoofPpc","level":120} } }""");
 
             P2PScoreRecord cachedCurr = P2PBridge.GetLeaderboardScores($"ppc:{activityNo}", 7, 0).Single(s => s.Uid == 1300000210u);
             AssertEqual(1700000100L, cachedCurr.Timestamp, "equal-score newer score_update preserves earlier tie-break timestamp");
             AssertEqual(1021001, cachedCurr.CharacterIds[0], "equal-score newer score_update preserves PB character_ids");
+            AssertEqual(false, P2PBridge.GetLeaderboardScores($"ppc:{activityNo}", 7, 0).Any(s => s.Uid == 1300000219u), "over-ceiling PPC score rejected at ingestion");
 
             // Earlier timestamp with equal score wins tie-break and updates.
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"tiePeer","from_uid":1300000215,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":1500000,"character_ids":[1021005],"timestamp":1700000080,"profile":{"name":"TieWinner","level":120} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"tiePeer","from_uid":1300000215,"entry":{"board":"ppc:{{activityNo}}","bracket":7,"sub_key":0,"score":1050000,"character_ids":[1021005],"timestamp":1700000080,"profile":{"name":"TieWinner","level":120} } }""");
 
             InvokeRegisteredRequestHandler(nameof(BossSingleGetRankRequest), harness.Session, 88_101,
                 new BossSingleGetRankRequest { Level = 7, SectionId = 0 });
@@ -725,6 +730,7 @@ internal partial class Program
             var rankRows = ppcRankRsp.RankList.Select(r => Newtonsoft.Json.Linq.JObject.FromObject(r)).ToList();
             AssertEqual(true, rankRows.Any(r => r.Value<string>("Name") == "CurrentWeek"), "PPC GetRank includes current week peer");
             AssertEqual(false, rankRows.Any(r => r.Value<string>("Name") == "OldWeek"), "PPC GetRank excludes previous week peer");
+            AssertEqual(false, rankRows.Any(r => r.Value<string>("Name") == "SpoofPpc"), "PPC GetRank excludes over-ceiling spoofed peer");
             int tieWinnerIdx = rankRows.FindIndex(r => r.Value<string>("Name") == "TieWinner");
             int currWeekIdx = rankRows.FindIndex(r => r.Value<string>("Name") == "CurrentWeek");
             AssertEqual(true, tieWinnerIdx >= 0 && currWeekIdx > tieWinnerIdx, "PPC GetRank tie-breaks equal scores by earlier timestamp");
@@ -739,8 +745,9 @@ internal partial class Program
             AssertEqual(rankRows.Count, ppcInfoRsp.TotalRank, "PPC RankInfo TotalRank includes current week P2P peer only");
 
             // Intensive Battle weekly-scoped P2P rank merge (including client-required HeadPortraitId, HeadFrameId, CharacterList capped at 3).
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"chalPeer","from_uid":1300000212,"entry":{"board":"ppc_challenge:{{activityNo}}","bracket":9,"sub_key":0,"score":2200000,"character_ids":[1021001,1021002,1021003,1021004,0],"timestamp":1700000120,"profile":{"name":"IntensivePeer","level":120,"head_portrait_id":9000001,"head_frame_id":9000002} } }""");
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"oldChalPeer","from_uid":1300000213,"entry":{"board":"ppc_challenge:{{activityNo - 1}}","bracket":9,"sub_key":0,"score":8888888,"character_ids":[1021001],"timestamp":1700000050,"profile":{"name":"OldIntensive","level":120} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"chalPeer","from_uid":1300000212,"entry":{"board":"ppc_challenge:{{activityNo}}","bracket":9,"sub_key":0,"score":810000,"character_ids":[1021001,1021002,1021003,1021004,0],"timestamp":1700000120,"profile":{"name":"IntensivePeer","level":120,"head_portrait_id":9000001,"head_frame_id":9000002} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"oldChalPeer","from_uid":1300000213,"entry":{"board":"ppc_challenge:{{activityNo - 1}}","bracket":9,"sub_key":0,"score":810000,"character_ids":[1021001],"timestamp":1700000050,"profile":{"name":"OldIntensive","level":120} } }""");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"spoofChalPeer","from_uid":1300000218,"entry":{"board":"ppc_challenge:{{activityNo}}","bracket":9,"sub_key":0,"score":2200000,"character_ids":[1021001],"timestamp":1700000055,"profile":{"name":"SpoofIntensive","level":120} } }""");
 
             InvokeRegisteredRequestHandler(nameof(BossSingleGetChallengeRankRequest), harness.Session, 88_103,
                 new BossSingleGetChallengeRankRequest { StageId = 0 });
@@ -748,6 +755,7 @@ internal partial class Program
             var chalRows = chalRankRsp.RankList.Select(r => Newtonsoft.Json.Linq.JObject.FromObject(r)).ToList();
             AssertEqual(true, chalRows.Any(r => r.Value<string>("Name") == "IntensivePeer"), "PPC ChallengeGetRank includes current week peer");
             AssertEqual(false, chalRows.Any(r => r.Value<string>("Name") == "OldIntensive"), "PPC ChallengeGetRank excludes previous week peer");
+            AssertEqual(false, chalRows.Any(r => r.Value<string>("Name") == "SpoofIntensive"), "PPC ChallengeGetRank excludes over-ceiling spoofed peer");
             AssertEqual(0, chalRankRsp.RankNum, "PPC ChallengeGetRank RankNum is 0 when local score is 0");
             var chalPeerRow = chalRows.Single(r => r.Value<string>("Name") == "IntensivePeer");
             AssertEqual(9000001L, chalPeerRow.Value<long>("HeadPortraitId"), "ChallengeGetRank row includes HeadPortraitId");
@@ -797,8 +805,8 @@ internal partial class Program
             AssertEqual(defaultSection, ppcState.BossChallengeSelectedSection, "weekly default section stable");
 
             // Historical score_update populates WZ & PPC boards and backfills profile WITHOUT marking offline peer online.
-            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"offlineLegendPeer","from_uid":1300000220,"historical":true,"entry":{"board":"warzone","bracket":106,"sub_key":{{activityNo}},"score":3100000,"character_ids":[1021001],"timestamp":1700000090,"profile":{"name":"OfflineLegend","level":120} } }""");
-            AssertEqual(1, P2PBridge.GetLeaderboardScores("warzone", 106, activityNo).Count(s => s.Uid == 1300000220u), "historical score_update populates WZ leaderboard");
+            P2PBridge.HandleEventLine($$"""{"event":"score_update","from_peer":"offlineLegendPeer","from_uid":1300000220,"historical":true,"entry":{"board":"warzone","bracket":16,"sub_key":{{activityNo}},"score":3100000,"character_ids":[1021001],"timestamp":1700000090,"profile":{"name":"OfflineLegend","level":120} } }""");
+            AssertEqual(1, P2PBridge.GetLeaderboardScores("warzone", 16, activityNo).Count(s => s.Uid == 1300000220u), "historical score_update populates WZ leaderboard");
             AssertEqual(true, P2PBridge.TryGetRemotePlayerInfo(1300000220u, out var offlineLegendInfo), "historical score_update backfills peer profile");
             AssertEqual("OfflineLegend", offlineLegendInfo.Name, "historical score_update peer name");
             AssertEqual(false, offlineLegendInfo.IsOnline, "historical score_update does not mark offline peer online");
@@ -821,6 +829,8 @@ internal partial class Program
             ppcState.ArenaFluctuationLevel = 0;
             ppcState.ArenaLevel = arenaChallenges[0].ArenaLv;
             ppcState.ArenaChallengeId = arenaChallenges[0].ChallengeId;
+            var tier0Areas = ArenaModule.SelectedAreas(currentArenaActivity, localPlayer.PlayerData.Id, arenaChallenges[0], 0);
+            ppcState.ArenaAreaMaxPoints = new Dictionary<int, int> { [tier0Areas[0]] = 1_450_000 };
             ppcState.ArenaPoint = 1_450_000;
             ppcState.ArenaLastPointTime = 1_766_400_111;
             ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
@@ -832,11 +842,19 @@ internal partial class Program
 
             ppcState.ArenaLevel = arenaChallenges[1].ArenaLv;
             ppcState.ArenaChallengeId = arenaChallenges[1].ChallengeId;
+            var tier1Areas = ArenaModule.SelectedAreas(currentArenaActivity, localPlayer.PlayerData.Id, arenaChallenges[1], 0);
+            ppcState.ArenaAreaMaxPoints = new Dictionary<int, int> { [tier1Areas[0]] = 2_650_000 };
             ppcState.ArenaPoint = 2_650_000;
             ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
             AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string wzRepublish2), "WZ auto-republish emits tier 2 score");
             AssertEqual(true, wzRepublish2.Contains($"\"bracket\":{arenaChallenges[1].ChallengeId}", StringComparison.Ordinal)
                 && wzRepublish2.Contains("\"score\":2650000", StringComparison.Ordinal), "WZ tier 2 republish payload matches");
+
+            // Tampered local ArenaPoint (e.g. hand-edited MongoDB above Mark.tsv ceiling or mismatched with ArenaAreaMaxPoints) must NOT publish.
+            ppcState.ArenaPoint = 1_145_141_919;
+            ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
+            AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "tampered local WZ score skipped on auto-republish");
+            ppcState.ArenaPoint = 2_650_000;
 
             // Tainted or stale WZ cycle must NOT auto-republish.
             ppcState.ArenaTaintedActivityNo = currentArenaActivity;
@@ -849,27 +867,37 @@ internal partial class Program
 
             // Auto-republish on login/reconnect: PPC Normal (total + section) & Intensive Battle (total + stage), skipping tainted/stale.
             var allBossSections = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.fuben.bosssingle.BossSingleSectionTable>();
-            var bossSectionRow = allBossSections.First(s => s.AfreshId == grade8.AfreshId && s.StageId.Count > 0);
-            int ppcSectionId = bossSectionRow.SectionId;
-            int ppcStageId = bossSectionRow.StageId[0];
+            var grade8GroupIds = grade8.GroupId.Where(id => id > 0).ToHashSet();
+            var grade8SectionIds = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.fuben.bosssingle.BossSingleGroupTable>()
+                .Where(g => grade8GroupIds.Contains(g.Id))
+                .SelectMany(g => g.SectionId)
+                .ToHashSet();
+            var bossSectionRows = allBossSections
+                .Where(s => s.AfreshId == grade8.AfreshId && grade8SectionIds.Contains(s.SectionId) && s.StageId.Count > 0)
+                .Take(3)
+                .ToList();
+            int ppcSectionId = bossSectionRows[0].SectionId;
             var challengeSectionRow = allBossSections.First(s => s.Id == defaultSection && s.AfreshId == grade8.AfreshId && s.StageId.Count > 0);
             int challengeStageId = challengeSectionRow.StageId[0];
             ppcState.BossActivityNo = activityNo;
             ppcState.BossLevelType = 8;
-            ppcState.BossTotalScore = 1_850_000;
+            ppcState.BossTotalScore = 1_860_000;
             ppcState.BossLastScoreTime = 1_766_400_222;
-            ppcState.BossList = [ppcSectionId];
-            ppcState.BossStageRecords = [new AscNet.Common.Database.BossSingleStageRecordState { StageId = ppcStageId, Score = 620_000, MaxScore = 620_000 }];
+            ppcState.BossList = bossSectionRows.Select(s => s.SectionId).ToList();
+            ppcState.BossStageRecords = bossSectionRows
+                .Select(s => new AscNet.Common.Database.BossSingleStageRecordState { StageId = s.StageId[0], Score = 620_000, MaxScore = 620_000 })
+                .ToList();
             ppcState.BossChallengeTaintedActivityNo = 0;
             ppcState.BossChallengeSelectedSection = defaultSection;
             ppcState.BossChallengeSelectedFeatureGroup = defaultFeatureGroup;
+            int ownedCharId = checked((int)harness.Session.character.Characters[0].Id);
             ppcState.BossChallengeHistory =
             [
                 new AscNet.Common.Database.BossSingleChallengeHistoryRecordState
                 {
                     StageId = challengeStageId,
-                    Score = 910_000,
-                    Characters = [1021001, 1021002, 1021003]
+                    Score = 405_000,
+                    Characters = [ownedCharId]
                 }
             ];
 
@@ -877,13 +905,13 @@ internal partial class Program
             List<string> ppcCmds = [];
             while (P2PBridge.TryDequeueOutboundCommandForTests(out string cmd))
                 ppcCmds.Add(cmd);
-            AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc:{activityNo}\"", StringComparison.Ordinal) && c.Contains("\"bracket\":8", StringComparison.Ordinal) && c.Contains("\"sub_key\":0", StringComparison.Ordinal) && c.Contains("\"score\":1850000", StringComparison.Ordinal)),
+            AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc:{activityNo}\"", StringComparison.Ordinal) && c.Contains("\"bracket\":8", StringComparison.Ordinal) && c.Contains("\"sub_key\":0", StringComparison.Ordinal) && c.Contains("\"score\":1860000", StringComparison.Ordinal)),
                 "PPC auto-republish emits normal total score");
             AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc:{activityNo}\"", StringComparison.Ordinal) && c.Contains($"\"sub_key\":{ppcSectionId}", StringComparison.Ordinal) && c.Contains("\"score\":620000", StringComparison.Ordinal)),
                 "PPC auto-republish emits active section score");
-            AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc_challenge:{activityNo}\"", StringComparison.Ordinal) && c.Contains("\"sub_key\":0", StringComparison.Ordinal) && c.Contains("\"score\":910000", StringComparison.Ordinal)),
+            AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc_challenge:{activityNo}\"", StringComparison.Ordinal) && c.Contains("\"sub_key\":0", StringComparison.Ordinal) && c.Contains("\"score\":405000", StringComparison.Ordinal)),
                 "PPC auto-republish emits intensive total score");
-            AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc_challenge:{activityNo}\"", StringComparison.Ordinal) && c.Contains($"\"sub_key\":{challengeStageId}", StringComparison.Ordinal) && c.Contains("\"score\":910000", StringComparison.Ordinal)),
+            AssertEqual(true, ppcCmds.Any(c => c.Contains($"\"board\":\"ppc_challenge:{activityNo}\"", StringComparison.Ordinal) && c.Contains($"\"sub_key\":{challengeStageId}", StringComparison.Ordinal) && c.Contains("\"score\":405000", StringComparison.Ordinal)),
                 "PPC auto-republish emits intensive stage score");
 
             // Tainted Intensive Battle skips ppc_challenge while still publishing untainted normal PPC.
@@ -901,6 +929,274 @@ internal partial class Program
             ppcState.BossActivityNo = activityNo - 1;
             BossModule.PublishCurrentScoresIfEligible(harness.Session);
             AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "previous-week PPC scores skipped on auto-republish");
+
+            // Offline-to-P2P loophole closures (non-vacuous with positive controls):
+            // 1. Offline WZ commands (/warzone tier, zone auto, reset, fluctuation) taint the current cycle and never clear taint.
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "0");
+            var wzChal = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.fuben.arena.ChallengeAreaTable>()
+                .Where(c => localPlayer.PlayerData.Level >= c.MinLv && localPlayer.PlayerData.Level <= c.MaxLv)
+                .OrderByDescending(c => c.ArenaLv)
+                .First();
+            ppcState.ArenaActivityNo = currentArenaActivity;
+            ppcState.ArenaTaintedActivityNo = 0;
+            ppcState.ArenaFluctuationLevel = 0;
+            ArenaModule.SetTierFromCommand(harness.Session, "Legend");
+            AssertEqual(currentArenaActivity, ppcState.ArenaTaintedActivityNo, "offline /warzone tier taints current WZ cycle");
+            ArenaModule.SetZoneFromCommand(harness.Session, 0);
+            AssertEqual(currentArenaActivity, ppcState.ArenaTaintedActivityNo, "/warzone zone auto cannot clear WZ taint");
+            try { ArenaModule.ResetFromCommand(harness.Session); } catch (CommandMessageCallbackException) { }
+            AssertEqual(currentArenaActivity, ppcState.ArenaTaintedActivityNo, "/warzone reset cannot clear WZ taint");
+            ppcState.ArenaTaintedActivityNo = 0;
+            ArenaModule.SetFluctuationFromCommand(harness.Session, 1);
+            AssertEqual(currentArenaActivity, ppcState.ArenaTaintedActivityNo, "offline /warzone fluctuation taints current WZ cycle");
+            ArenaModule.SetFluctuationFromCommand(harness.Session, 0);
+            AssertEqual(currentArenaActivity, ppcState.ArenaTaintedActivityNo, "turning fluctuation back off does not clear WZ taint");
+
+            // Non-vacuous WZ publish suppression + positive control: populate valid seed-1 area score, verify tainted blocks publish and untainted publishes.
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
+            int seed1AreaId = ArenaModule.SelectedAreas(currentArenaActivity, localPlayer.PlayerData.Id, wzChal, 0)[0];
+            ppcState.ArenaChallengeId = wzChal.ChallengeId;
+            ppcState.ArenaLevel = wzChal.ArenaLv;
+            ppcState.ArenaZoneOverrideAreaId = 0;
+            ppcState.ArenaAreaMaxPoints.Clear();
+            ppcState.ArenaAreaMaxPoints[seed1AreaId] = 500_000;
+            ppcState.ArenaPoint = 500_000;
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
+            AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "tainted WZ cycle after offline commands cannot publish on P2P");
+            ppcState.ArenaTaintedActivityNo = 0;
+            ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
+            AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string wzPosCmd) && wzPosCmd.Contains("\"board\":\"warzone\"", StringComparison.Ordinal),
+                "positive control: same WZ state publishes when untainted");
+
+            // 2. Offline PPC commands (/ppc tier, /ppc attempts, /ppc intensive boss & weakness) taint BOTH Normal and Intensive where applicable,
+            //    and /ppc intensive reset does not clear Intensive taint.
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "0");
+            ppcState.BossActivityNo = activityNo;
+            ppcState.BossLevelType = 8;
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            int altPpcTier = BossModule.GetTierTypesForCommand(harness.Session).First(t => t != ppcState.BossLevelType);
+            BossModule.SetTierFromCommand(harness.Session, altPpcTier);
+            AssertEqual(activityNo, ppcState.BossNormalTaintedActivityNo, "offline /ppc tier taints current Normal PPC cycle");
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "offline /ppc tier also taints current Intensive PPC cycle");
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            try { BossModule.SetChallengeAttemptsFromCommand(harness.Session, 0); } catch (CommandMessageCallbackException) { }
+            AssertEqual(activityNo, ppcState.BossNormalTaintedActivityNo, "offline /ppc attempts/reset taints current Normal PPC cycle");
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "offline /ppc attempts/reset also taints current Intensive PPC cycle");
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            try { BossModule.SetIntensiveBossFromCommand(harness.Session, challengeSectionRow.SectionId.ToString()); } catch (CommandMessageCallbackException) { }
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "offline /ppc intensive boss taints current Intensive PPC cycle");
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            try { BossModule.SetIntensiveWeaknessFromCommand(harness.Session, defaultFeatureGroup); } catch (CommandMessageCallbackException) { }
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "offline /ppc intensive weakness taints current Intensive PPC cycle");
+            try { BossModule.ResetIntensiveFromCommand(harness.Session); } catch (CommandMessageCallbackException) { }
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "/ppc intensive reset cannot clear Intensive PPC taint");
+
+            // Non-vacuous PPC publish suppression + positive control: restore full valid Ultimate + Intensive state while tainted.
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
+            ppcState.BossLevelType = 8;
+            ppcState.BossList = bossSectionRows.Select(s => s.SectionId).ToList();
+            ppcState.BossStageRecords = bossSectionRows
+                .Select(s => new AscNet.Common.Database.BossSingleStageRecordState { StageId = s.StageId[0], Score = 620_000, MaxScore = 620_000, Characters = [ownedCharId], MaxCharacters = [ownedCharId] })
+                .ToList();
+            ppcState.BossTotalScore = 1_860_000;
+            ppcState.BossChallengeSelectedSection = defaultSection;
+            ppcState.BossChallengeSelectedFeatureGroup = defaultFeatureGroup;
+            ppcState.BossChallengeHistory = [new AscNet.Common.Database.BossSingleChallengeHistoryRecordState { StageId = challengeStageId, Score = 405_000, Characters = [ownedCharId] }];
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            BossModule.PublishCurrentScoresIfEligible(harness.Session);
+            AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "tainted PPC cycles after offline commands cannot publish on P2P");
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            BossModule.PublishCurrentScoresIfEligible(harness.Session);
+            List<string> ppcPosCmds = [];
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out string cmd)) ppcPosCmds.Add(cmd);
+            AssertEqual(true, ppcPosCmds.Any(c => c.Contains($"\"board\":\"ppc:{activityNo}\"", StringComparison.Ordinal)), "positive control: untainted Normal PPC publishes");
+            AssertEqual(true, ppcPosCmds.Any(c => c.Contains($"\"board\":\"ppc_challenge:{activityNo}\"", StringComparison.Ordinal)), "positive control: untainted Intensive PPC publishes");
+
+            // 3. Offline fights (recorded while ASCNET_P2P_ENABLED=0) taint WZ, Normal PPC, and Intensive PPC cycles,
+            //    and archived tainted Normal PPC records carry IsTainted through rollover so next-week Auto Clear stays tainted.
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "0");
+            ppcState.ArenaActivityNo = currentArenaActivity;
+            ppcState.ArenaJoined = true;
+            ppcState.ArenaJoinActivity = currentArenaActivity;
+            ppcState.ArenaChallengeId = wzChal.ChallengeId;
+            ppcState.ArenaLevel = wzChal.ArenaLv;
+            ppcState.ArenaTaintedActivityNo = 0;
+            ppcState.ArenaZoneOverrideAreaId = 0;
+            ppcState.ArenaFluctuationLevel = 0;
+            ppcState.ArenaPoint = 0;
+            ppcState.ArenaAreaMaxPoints.Clear();
+            ppcState.ArenaStageMaxPoints.Clear();
+            int offlineAreaId = ArenaModule.SelectedAreas(currentArenaActivity, localPlayer.PlayerData.Id, wzChal, 0)[0];
+            var offlineAreaStage = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.fuben.arena.AreaStageTable>().Single(a => a.Id == offlineAreaId);
+            uint offlineStageId = checked((uint)offlineAreaStage.StageId[0]);
+            harness.Session.fight = new Fight(new PreFightRequest
+            {
+                PreFightData = new PreFightRequest.PreFightRequestPreFightData
+                {
+                    ChallengeCount = 1, StageId = offlineStageId, SelectAreaId = offlineAreaId,
+                    ArenaSelectIndex = 0, CardIds = [harness.Session.character.Characters[0].Id, 0u, 0u], RobotIds = []
+                }
+            }, 1);
+            ArenaResult? offlineArenaResult = ArenaModule.RecordFightResult(harness.Session, new FightSettleResult
+            {
+                IsWin = true, StageId = offlineStageId, StartFrame = 1, SettleFrame = 3825, PauseFrame = 1423,
+                LeftTime = 179, DeathTotalEnemy = 5, TotalDamage = 5_000_000L,
+                StringToIntRecord = new Dictionary<string, int> { ["NpcGroup"] = 5 },
+                NpcHpInfo = new() { [1] = new NpcHp { Type = 1, AttrTable = new() { [1] = new Dictionary<object, object> { ["Value"] = 100, ["MaxValue"] = 100 } }, BuffIds = [] } }
+            });
+            AssertEqual(true, offlineArenaResult is not null && ppcState.ArenaPoint > 0, "offline WZ fight settles locally");
+            AssertEqual(currentArenaActivity, ppcState.ArenaTaintedActivityNo, "WZ fight recorded while P2P is disabled taints current cycle");
+
+            // Offline Normal PPC & Intensive PPC commits via BossSingleSaveScoreRequest taint their cycles.
+            int normalStageId = bossSectionRows[0].StageId[0];
+            ppcState.BossActivityNo = activityNo;
+            ppcState.BossLevelType = 8;
+            ppcState.BossList = bossSectionRows.Select(s => s.SectionId).ToList();
+            ppcState.BossStageRecords.Clear();
+            ppcState.BossHistory.Clear();
+            ppcState.BossCharacterPoints.Clear();
+            ppcState.BossChallengeCount = 0;
+            ppcState.BossAutoFightCount = 0;
+            ppcState.BossTotalScore = 0;
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            harness.Session.PendingBossSingleScore = new BossSinglePendingScore
+            {
+                StageId = normalStageId, StageType = 1, IsWin = true, SectionId = ppcSectionId,
+                Characters = [ownedCharId], Partners = [],
+                Result = new BossSingleFightResult { TotalScore = 25_000, StageStatus = 1 }
+            };
+            while (harness.TryReadAvailablePacket("drain before offline Normal PPC save", out _)) { }
+            InvokeRegisteredRequestHandler(nameof(BossSingleSaveScoreRequest), harness.Session, 77_301, new BossSingleSaveScoreRequest { StageId = normalStageId });
+            AssertEqual(0, ReadResponsePayload<BossSingleSaveScoreResponse>(harness, 77_301, nameof(BossSingleSaveScoreResponse), "offline Normal PPC save", maxPacketsToRead: 8).Code, "offline Normal PPC save commits locally");
+            AssertEqual(activityNo, ppcState.BossNormalTaintedActivityNo, "offline Normal PPC commit taints Normal cycle");
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "offline Normal PPC commit also taints Intensive cycle");
+
+            // Unlock Intensive Battle (1.8M+ Normal PPC score in Ultimate) before saving Intensive score offline.
+            ppcState.BossStageRecords = bossSectionRows
+                .Select(s => new AscNet.Common.Database.BossSingleStageRecordState { StageId = s.StageId[0], Score = 620_000, MaxScore = 620_000, Characters = [ownedCharId], MaxCharacters = [ownedCharId] })
+                .ToList();
+            ppcState.BossTotalScore = 1_860_000;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            ppcState.BossChallengeHistory.Clear();
+            harness.Session.PendingBossSingleScore = new BossSinglePendingScore
+            {
+                StageId = challengeStageId, StageType = 3, IsWin = true, SectionId = defaultSection,
+                Characters = [ownedCharId], Partners = [],
+                Result = new BossSingleFightResult { TotalScore = 300_000, StageStatus = 1 }
+            };
+            while (harness.TryReadAvailablePacket("drain before offline Intensive PPC save", out _)) { }
+            InvokeRegisteredRequestHandler(nameof(BossSingleSaveScoreRequest), harness.Session, 77_302, new BossSingleSaveScoreRequest { StageId = challengeStageId });
+            AssertEqual(0, ReadResponsePayload<BossSingleSaveScoreResponse>(harness, 77_302, nameof(BossSingleSaveScoreResponse), "offline Intensive PPC save", maxPacketsToRead: 8).Code, "offline Intensive PPC save commits locally");
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "offline Intensive PPC commit taints Intensive cycle");
+
+            // Archive tainted Normal PPC record (simulating weekly rollover via SetTierFromCommand -> ArchiveCurrentRecords),
+            // then switch to clean untainted P2P week and run BossSingleAutoFightRequest -> must carry taint and NOT publish!
+            BossModule.SetTierFromCommand(harness.Session, altPpcTier);
+            var archivedTainted = ppcState.BossHistory.Single(h => h.StageId == normalStageId);
+            AssertEqual(true, archivedTainted.IsTainted, "archived record from tainted Normal PPC cycle preserves IsTainted=true");
+
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
+            ppcState.BossLevelType = 8;
+            ppcState.BossList = bossSectionRows.Select(s => s.SectionId).ToList();
+            ppcState.BossStageRecords.Clear();
+            ppcState.BossCharacterPoints.Clear();
+            ppcState.BossChallengeCount = 0;
+            ppcState.BossAutoFightCount = 0;
+            ppcState.BossTotalScore = 0;
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            while (harness.TryReadAvailablePacket("drain before tainted auto-clear", out _)) { }
+            InvokeRegisteredRequestHandler(nameof(BossSingleAutoFightRequest), harness.Session, 77_303, new BossSingleAutoFightRequest { StageId = normalStageId });
+            AssertEqual(0, ReadResponsePayload<BossSingleAutoFightResponse>(harness, 77_303, nameof(BossSingleAutoFightResponse), "auto-clear tainted history", maxPacketsToRead: 8).Code, "auto-clear from tainted history still works locally");
+            AssertEqual(activityNo, ppcState.BossNormalTaintedActivityNo, "auto-clear from tainted BossHistory taints current Normal PPC cycle");
+            AssertEqual(activityNo, ppcState.BossChallengeTaintedActivityNo, "auto-clear from tainted BossHistory before Intensive unlock also taints Intensive cycle");
+            AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "auto-clear from tainted BossHistory publishes nothing to P2P");
+
+            // 4. Non-regression: transient P2P sidecar disconnect (ASCNET_P2P_ENABLED=1, IsConnected=false) does NOT taint clean fights,
+            //    and scores publish normally once the sidecar reconnects.
+            P2PBridge.SetConnectedForTests(false);
+            ppcState.ArenaActivityNo = currentArenaActivity;
+            ppcState.ArenaJoined = true;
+            ppcState.ArenaJoinActivity = currentArenaActivity;
+            ppcState.ArenaChallengeId = wzChal.ChallengeId;
+            ppcState.ArenaLevel = wzChal.ArenaLv;
+            ppcState.ArenaTaintedActivityNo = 0;
+            ppcState.ArenaZoneOverrideAreaId = 0;
+            ppcState.ArenaFluctuationLevel = 0;
+            ppcState.ArenaPoint = 0;
+            ppcState.ArenaAreaMaxPoints.Clear();
+            ppcState.ArenaStageMaxPoints.Clear();
+            var seed1AreaStage = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.fuben.arena.AreaStageTable>().Single(a => a.Id == seed1AreaId);
+            uint seed1StageId = checked((uint)seed1AreaStage.StageId[0]);
+            harness.Session.fight = new Fight(new PreFightRequest
+            {
+                PreFightData = new PreFightRequest.PreFightRequestPreFightData
+                {
+                    ChallengeCount = 1, StageId = seed1StageId, SelectAreaId = seed1AreaId,
+                    ArenaSelectIndex = 0, CardIds = [harness.Session.character.Characters[0].Id, 0u, 0u], RobotIds = []
+                }
+            }, 1);
+            ArenaModule.RecordFightResult(harness.Session, new FightSettleResult
+            {
+                IsWin = true, StageId = seed1StageId, StartFrame = 1, SettleFrame = 3825, PauseFrame = 1423,
+                LeftTime = 179, DeathTotalEnemy = 5, TotalDamage = 5_000_000L,
+                StringToIntRecord = new Dictionary<string, int> { ["NpcGroup"] = 5 },
+                NpcHpInfo = new() { [1] = new NpcHp { Type = 1, AttrTable = new() { [1] = new Dictionary<object, object> { ["Value"] = 100, ["MaxValue"] = 100 } }, BuffIds = [] } }
+            });
+            AssertEqual(0, ppcState.ArenaTaintedActivityNo, "transient sidecar disconnect does NOT taint clean online WZ fight");
+
+            ppcState.BossStageRecords.Clear();
+            ppcState.BossCharacterPoints.Clear();
+            ppcState.BossChallengeCount = 0;
+            ppcState.BossTotalScore = 0;
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossChallengeTaintedActivityNo = 0;
+            ppcState.BossChallengeSelectedSection = defaultSection;
+            ppcState.BossChallengeSelectedFeatureGroup = defaultFeatureGroup;
+            ppcState.BossChallengeHistory.Clear();
+            harness.Session.PendingBossSingleScore = new BossSinglePendingScore
+            {
+                StageId = normalStageId, StageType = 1, IsWin = true, SectionId = ppcSectionId,
+                Characters = [ownedCharId], Partners = [],
+                Result = new BossSingleFightResult { TotalScore = 25_000, StageStatus = 1 }
+            };
+            while (harness.TryReadAvailablePacket("drain before online disconnected Normal PPC save", out _)) { }
+            InvokeRegisteredRequestHandler(nameof(BossSingleSaveScoreRequest), harness.Session, 77_304, new BossSingleSaveScoreRequest { StageId = normalStageId });
+            AssertEqual(0, ReadResponsePayload<BossSingleSaveScoreResponse>(harness, 77_304, nameof(BossSingleSaveScoreResponse), "online disconnected Normal PPC save", maxPacketsToRead: 8).Code, "online disconnected Normal PPC save succeeds");
+            AssertEqual(0, ppcState.BossNormalTaintedActivityNo, "transient sidecar disconnect does NOT taint clean online Normal PPC fight");
+
+            // Restore 1.8M+ Normal PPC score for Intensive unlock before testing online disconnected Intensive save.
+            ppcState.BossStageRecords = bossSectionRows
+                .Select(s => new AscNet.Common.Database.BossSingleStageRecordState { StageId = s.StageId[0], Score = 620_000, MaxScore = 620_000, Characters = [ownedCharId], MaxCharacters = [ownedCharId] })
+                .ToList();
+            ppcState.BossTotalScore = 1_860_000;
+            harness.Session.PendingBossSingleScore = new BossSinglePendingScore
+            {
+                StageId = challengeStageId, StageType = 3, IsWin = true, SectionId = defaultSection,
+                Characters = [ownedCharId], Partners = [],
+                Result = new BossSingleFightResult { TotalScore = 300_000, StageStatus = 1 }
+            };
+            while (harness.TryReadAvailablePacket("drain before online disconnected Intensive PPC save", out _)) { }
+            InvokeRegisteredRequestHandler(nameof(BossSingleSaveScoreRequest), harness.Session, 77_305, new BossSingleSaveScoreRequest { StageId = challengeStageId });
+            AssertEqual(0, ReadResponsePayload<BossSingleSaveScoreResponse>(harness, 77_305, nameof(BossSingleSaveScoreResponse), "online disconnected Intensive PPC save", maxPacketsToRead: 8).Code, "online disconnected Intensive PPC save succeeds");
+            AssertEqual(0, ppcState.BossChallengeTaintedActivityNo, "transient sidecar disconnect does NOT taint clean online Intensive PPC fight");
+
+            // Once sidecar reconnects, all three clean scores auto-republish!
+            P2PBridge.SetConnectedForTests(true);
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
+            BossModule.PublishCurrentScoresIfEligible(harness.Session);
+            List<string> reconnCmds = [];
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out string cmd)) reconnCmds.Add(cmd);
+            AssertEqual(true, reconnCmds.Any(c => c.Contains("\"board\":\"warzone\"", StringComparison.Ordinal)), "clean WZ fight during transient disconnect publishes after reconnect");
+            AssertEqual(true, reconnCmds.Any(c => c.Contains($"\"board\":\"ppc:{activityNo}\"", StringComparison.Ordinal)), "clean Normal PPC fight during transient disconnect publishes after reconnect");
+            AssertEqual(true, reconnCmds.Any(c => c.Contains($"\"board\":\"ppc_challenge:{activityNo}\"", StringComparison.Ordinal)), "clean Intensive PPC fight during transient disconnect publishes after reconnect");
             P2PBridge.SetConnectedForTests(false);
         }
         finally
@@ -1278,15 +1574,301 @@ internal partial class Program
             P2PBridge.HandleEventLine($$"""
                 {"event":"score_update","from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"entry":{
                     "board":"warzone","bracket":{{challenge.ChallengeId}},"sub_key":{{liveActivityNo}},"score":888000,"timestamp":1700000100,
-                    "arena_records":[{"area_id":{{areaId}},"point":888000,"select_environment":2,"character_list":[1021001,1031001,0],"head_fashion_ids":[111,222,0],"head_fashion_types":[1,2,0],"ability_list":[7800,7400,0],"partner_list":[8001,0,0],"quality_list":[6,5,0]}],
+                    "arena_records":[{"area_id":{{areaId}},"point":888000,"select_environment":2,"character_list":[1021001,1031001,0],"head_fashion_ids":[111,222,0],"head_fashion_types":[1,2,0],"ability_list":[7800,7400,0],"partner_list":[16010000,0,0],"quality_list":[6,5,0]}],
                     "profile":{"name":"reiserFS","level":120}
                 } }
                 """);
+            // Spoofed/impossible WZ scores (above Mark.tsv ceiling, duplicate area, wrong area, malformed arena_records, or unrecorded remainder > MaxPoint) must be rejected.
+            P2PBridge.HandleEventLine($$"""
+                {"event":"score_update","from_peer":"spoofWzTotal","from_uid":1300000901,"entry":{
+                    "board":"warzone","bracket":{{challenge.ChallengeId}},"sub_key":{{liveActivityNo}},"score":1145141919,"timestamp":1700000050,
+                    "profile":{"name":"OracleSpoof","level":120}
+                } }
+                """);
+            P2PBridge.HandleEventLine($$"""
+                {"event":"score_update","from_peer":"spoofWzArea","from_uid":1300000902,"entry":{
+                    "board":"warzone","bracket":{{challenge.ChallengeId}},"sub_key":{{liveActivityNo}},"score":120000000,"timestamp":1700000051,
+                    "arena_records":[{"area_id":{{areaId}},"point":120000000,"select_environment":0,"character_list":[1021001,0,0]}],
+                    "profile":{"name":"AreaOverflow","level":120}
+                } }
+                """);
+            P2PBridge.HandleEventLine($$"""
+                {"event":"score_update","from_peer":"spoofWzDup","from_uid":1300000903,"entry":{
+                    "board":"warzone","bracket":{{challenge.ChallengeId}},"sub_key":{{liveActivityNo}},"score":1000000,"timestamp":1700000052,
+                    "arena_records":[{"area_id":{{areaId}},"point":500000,"select_environment":0,"character_list":[1021001,0,0]},{"area_id":{{areaId}},"point":500000,"select_environment":0,"character_list":[1021001,0,0]}],
+                    "profile":{"name":"DupArea","level":120}
+                } }
+                """);
+            P2PBridge.HandleEventLine($$"""
+                {"event":"score_update","from_peer":"spoofWzBadRec","from_uid":1300000904,"entry":{
+                    "board":"warzone","bracket":{{challenge.ChallengeId}},"sub_key":{{liveActivityNo}},"score":500000,"timestamp":1700000053,
+                    "arena_records":[{"area_id":-1,"point":500000}],
+                    "profile":{"name":"BadArenaRec","level":120}
+                } }
+                """);
+            // Exact boundary checks for War Zone & PPC (normal + intensive) ceilings and non-canonical board keys.
+            long wzMaxTotal = activeAreas.Count * 99_999_999L;
+            AssertEqual(true, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, wzMaxTotal, null), "WZ exact Mark.tsv ceiling accepted");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, wzMaxTotal + 1, null), "WZ ceiling + 1 rejected");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, 500_000, [new P2PArenaAreaRecord { AreaId = 999_999, Point = 500_000 }]), "WZ inactive area rejected");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, 400_000, [new P2PArenaAreaRecord { AreaId = areaId, Point = 500_000 }]), "WZ recordedSum > score rejected");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, (activeAreas.Count - 1) * 99_999_999L + 100_000L, [new P2PArenaAreaRecord { AreaId = areaId, Point = 50_000 }]), "WZ unrecorded remainder > unrecordedMax rejected");
+            AssertEqual(true, BossModule.IsValidP2PNormalScore(8, 2023, 651_000), "PPC Ultimate exact section max accepted");
+            AssertEqual(false, BossModule.IsValidP2PNormalScore(8, 2023, 651_001), "PPC Ultimate section max + 1 rejected");
+            AssertEqual(false, BossModule.IsValidP2PNormalScore(8, 103, 300_000), "PPC wrong-grade section rejected");
+            AssertEqual(false, BossModule.IsValidP2PNormalScore(4, 0, 100_000), "PPC legacy AfreshId=0 grade rejected");
+            AssertEqual(true, BossModule.IsValidP2PChallengeScore(9, 0, 840_000), "PPC Intensive exact total max (840k) accepted");
+            AssertEqual(false, BossModule.IsValidP2PChallengeScore(9, 0, 840_001), "PPC Intensive total max + 1 (840,001) rejected");
+            AssertEqual(true, BossModule.IsValidP2PChallengeScore(9, 30303213, 420_000), "PPC Intensive exact stage max (420k) accepted");
+            AssertEqual(false, BossModule.IsValidP2PChallengeScore(9, 30303213, 420_001), "PPC Intensive stage max + 1 (420,001) rejected");
+            AssertEqual(false, BossModule.IsValidP2PChallengeScore(9, 30000101, 100_000), "PPC Intensive non-challenge stage rejected");
+            AssertEqual(false, P2PBridge.IsValidLeaderboardScore("ppc:+2973", 8, 0, 100_000, null), "non-canonical PPC board key rejected");
+
+            // Remote lineup & character_id legitimacy checks: impossible BP, invalid quality, unknown char/partner rejected.
+            long maxCharBp = CharacterPower.MaxPossibleAbility((uint)firstCharId);
+            long actualCharBp = CharacterPower.Calculate(harness.Session, firstChar);
+            AssertEqual(true, maxCharBp > 0 && actualCharBp <= maxCharBp, "MaxPossibleAbility bounds actual CharacterPower.Calculate");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, 888_000, [
+                new P2PArenaAreaRecord { AreaId = areaId, Point = 888_000, CharacterList = [firstCharId, 0, 0], AbilityList = [(int)Math.Min(int.MaxValue, maxCharBp + 1), 0, 0] }
+            ]), "remote WZ lineup with BP above MaxPossibleAbility rejected");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, 888_000, [
+                new P2PArenaAreaRecord { AreaId = areaId, Point = 888_000, CharacterList = [firstCharId, 0, 0], QualityList = [99, 0, 0] }
+            ]), "remote WZ lineup with invalid Quality rejected");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, 888_000, [
+                new P2PArenaAreaRecord { AreaId = areaId, Point = 888_000, CharacterList = [firstCharId, firstCharId, 0] }
+            ]), "remote WZ lineup with duplicate character rejected");
+            AssertEqual(false, ArenaModule.IsValidP2PScore(challenge.ChallengeId, liveActivityNo, 888_000, [
+                new P2PArenaAreaRecord { AreaId = areaId, Point = 888_000, CharacterList = [firstCharId, 0, 0], PartnerList = [8001, 0, 0] }
+            ]), "remote WZ lineup with invalid partner template rejected");
+            AssertEqual(false, P2PBridge.IsValidLeaderboardScore($"ppc:{liveActivityNo}", 8, 0, 500_000, null, [99999999]),
+                "remote PPC score with unknown character_id rejected");
+
+            // Local team legitimacy validator (soft gate): catches over-cap skills / level / quality / resonance / CUB,
+            // suppresses P2P publish, and /p2p sanitize clamps everything back into valid limits.
+            int origCharLevel = firstChar.Level;
+            int origSkillLevel = firstChar.SkillList[0].Level;
+            int origQuality = firstChar.Quality;
+            firstChar.Level = 999;
+            firstChar.SkillList[0].Level = 30; // DbTool-style over normal upgrade terminal (18)
+            firstChar.Quality = 99;
+            List<string> localViolations = CompetitiveLegitimacy.ValidateDeployedTeam(harness.Session, [firstChar.Id]);
+            AssertEqual(true, localViolations.Count >= 3, "ValidateDeployedTeam flags over-cap level, skill, and quality");
+
+            // Over-cap deployed construct suppresses WZ republish without throwing or hard-blocking.
+            P2PBridge.SetConnectedForTests(true);
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            ArenaModule.PublishCurrentScoreIfEligible(harness.Session);
+            AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "over-cap deployed WZ team suppresses P2P publish");
+
+            // /p2p check & /p2p sanitize command flow (works even when P2P is disabled).
+            string checkDirtyMsg = string.Empty;
+            try { new P2PCommand(harness.Session, ["check"]).Execute(); }
+            catch (CommandMessageCallbackException ex) { checkDirtyMsg = ex.Message; }
+            AssertEqual(true, checkDirtyMsg.Contains("over-cap", StringComparison.OrdinalIgnoreCase), "/p2p check reports over-cap fields");
+
+            // Also corrupt an equipped weapon/memory and an equipped CUB, then verify ValidateDeployedTeam + /p2p sanitize.
+            EquipData? testEquip = harness.Session.character.Equips.FirstOrDefault(e => e.CharacterId == firstChar.Id);
+            if (testEquip is null)
+            {
+                testEquip = new EquipData { Id = 990_001, TemplateId = 2011001, Level = 1, Breakthrough = 0, CharacterId = firstCharId };
+                harness.Session.character.Equips.Add(testEquip);
+            }
+            int origEquipLevel = testEquip.Level;
+            int origEquipBt = testEquip.Breakthrough;
+            testEquip.Breakthrough = 99;
+            testEquip.Level = 999;
+            testEquip.ResonanceInfo ??= [];
+            testEquip.ResonanceInfo.Add(new ResonanceInfo { Slot = 99, Type = EquipResonanceType.Attrib, CharacterId = 0, TemplateId = 999_999 });
+
+            PartnerData testCub = new PartnerData
+            {
+                Id = 990_001,
+                TemplateId = 16010000,
+                CharacterId = firstCharId,
+                Level = 999,
+                BreakThrough = 99,
+                Quality = 99,
+                SkillList =
+                [
+                    new PartnerSkillData { Id = 999_999, Level = 99, Type = 1, IsWear = true },
+                    new PartnerSkillData { Id = 999_998, Level = 99, Type = 2, IsWear = true }
+                ]
+            };
+            harness.Session.character.Partners.Add(testCub);
+
+            List<string> fullViolations = CompetitiveLegitimacy.ValidateDeployedTeam(harness.Session, [firstChar.Id]);
+            AssertEqual(true, fullViolations.Any(v => v.Contains("equip", StringComparison.OrdinalIgnoreCase)), "ValidateDeployedTeam flags over-cap equip");
+            AssertEqual(true, fullViolations.Any(v => v.Contains("CUB", StringComparison.OrdinalIgnoreCase)), "ValidateDeployedTeam flags over-cap CUB");
+
+            // PPC soft-gate: multi-stage validation suppresses total publish even when the over-cap construct
+            // is only on a lower-scoring stage (not in the top-3 display thumbnail), and publishes once sanitized.
+            var ppcState = localPlayer.SimulatedBattlefield;
+            int savedBossAct = ppcState.BossActivityNo;
+            int savedBossLv = ppcState.BossLevelType;
+            int savedBossTotal = ppcState.BossTotalScore;
+            int savedBossNormalTaint = ppcState.BossNormalTaintedActivityNo;
+            var savedBossList = ppcState.BossList.ToList();
+            var savedBossStages = ppcState.BossStageRecords.ToList();
+            var bossLogin = BossModule.BuildLoginData(localPlayer);
+            int liveBossAct = bossLogin.FubenBossSingleData.ActivityNo;
+            var ppcSections = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.fuben.bosssingle.BossSingleSectionTable>();
+            var activePpcSection = ppcSections.First(s => s.SectionId == ppcState.BossList[0] && s.AfreshId == bossLogin.FubenBossSingleData.AfreshId);
+            int ppcStageHigh = activePpcSection.StageId[0];
+            int ppcStageLow = activePpcSection.StageId[1];
+            // Add 3 clean constructs on the higher-scoring stage so the top-3 display thumbnail is entirely clean,
+            // proving CollectAllRankCharacterIds still catches over-cap firstChar on the lower-scoring stage.
+            var allCharRows = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.character.CharacterTable>();
+            var allQualRows = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.character.quality.CharacterQualityTable>();
+            List<CharacterData> tempCleanChars = [];
+            foreach (var cr in allCharRows.Where(c => c.Id != firstCharId && Character.IsOwnableCharacter((uint)c.Id) && !harness.Session.character.Characters.Any(x => x.Id == (uint)c.Id)).Take(3))
+            {
+                int q = allQualRows.First(r => r.CharacterId == cr.Id).Quality;
+                var ch = new CharacterData { Id = (uint)cr.Id, Level = 80, Quality = q, Grade = 1, SkillList = [] };
+                harness.Session.character.Characters.Add(ch);
+                tempCleanChars.Add(ch);
+            }
+            List<int> cleanIds = tempCleanChars.Select(c => checked((int)c.Id)).ToList();
+            ppcState.BossActivityNo = liveBossAct;
+            ppcState.BossNormalTaintedActivityNo = 0;
+            ppcState.BossStageRecords =
+            [
+                new BossSingleStageRecordState { StageId = ppcStageHigh, Score = 120_000, MaxScore = 120_000, Characters = cleanIds, MaxCharacters = cleanIds },
+                new BossSingleStageRecordState { StageId = ppcStageLow, Score = 80_000, MaxScore = 80_000, Characters = [firstCharId], MaxCharacters = [firstCharId] }
+            ];
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            BossModule.PublishCurrentScoresIfEligible(harness.Session);
+            AssertEqual(false, P2PBridge.TryDequeueOutboundCommandForTests(out _), "over-cap construct on lower-scoring PPC stage suppresses total P2P publish");
+
+            // /p2p sanitize clamps over-cap character, equip, and CUB back within authoritative limits.
+            string sanitizeMsg = string.Empty;
+            try { new P2PCommand(harness.Session, ["sanitize"]).Execute(); }
+            catch (CommandMessageCallbackException ex) { sanitizeMsg = ex.Message; }
+            AssertEqual(true, sanitizeMsg.Contains("Sanitized", StringComparison.OrdinalIgnoreCase), "/p2p sanitize reports clamped fields");
+            AssertEqual(0, CompetitiveLegitimacy.ValidateDeployedTeam(harness.Session, [firstChar.Id]).Count, "sanitized construct/equip/CUB passes ValidateDeployedTeam");
+            string checkCleanMsg = string.Empty;
+            try { new P2PCommand(harness.Session, ["check"]).Execute(); }
+            catch (CommandMessageCallbackException ex) { checkCleanMsg = ex.Message; }
+            AssertEqual(true, checkCleanMsg.Contains("within authoritative game limits", StringComparison.OrdinalIgnoreCase), "/p2p check reports clean after sanitize");
+
+            // Positive control: once sanitized, the exact same PPC state now publishes to P2P!
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+            BossModule.PublishCurrentScoresIfEligible(harness.Session);
+            AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string? ppcPubCmd) && ppcPubCmd!.Contains("publish_score"), "sanitized PPC state publishes to P2P (positive control)");
+
+            // Regression checks:
+            // 1) Low out-of-range Grade / CUB Quality / CUB BreakThrough clamp to minimum valid entry (never upgraded to max).
+            int origGrade = firstChar.Grade;
+            firstChar.Grade = 0;
+            testCub.Quality = 0;
+            testCub.BreakThrough = -1;
+            CompetitiveLegitimacy.SanitizeAccount(harness.Session, out _, out _, out _);
+            AssertEqual(PlayerBuild.Grades(firstChar)[0], firstChar.Grade, "invalid-low character Grade clamps to min");
+            AssertEqual(PartnerBuild.Qualities(testCub.TemplateId)[0].Quality, testCub.Quality, "invalid-low CUB Quality clamps to min");
+            AssertEqual(PartnerBuild.BreakThroughs(testCub.TemplateId)[0].BreakTimes, testCub.BreakThrough, "invalid-low CUB BreakThrough clamps to min");
+            firstChar.Grade = origGrade;
+
+            // 2) Legitimate 5-star weapon resonance from any AttribPoolId ([5, 8, 9]) and borrowed Lv 7 harmonized weapon are NOT flagged or stripped.
+            var allEquipRows = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.equip.EquipTable>();
+            var allResRows = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.equip.EquipResonanceTable>();
+            var allAttribPools = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.attrib.AttribPoolTable>();
+            var firstCharRow = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.character.CharacterTable>().Single(c => c.Id == firstCharId);
+            var fiveStarWeapon = allEquipRows.First(e => e.Site == 0 && e.Quality == 5 && e.Type == firstCharRow.EquipType && (e.CharacterType == 0 || e.CharacterType == firstCharRow.Type));
+            var fiveStarRes = allResRows.First(r => r.Id == fiveStarWeapon.Id);
+            int pool2Entry = allAttribPools.First(p => p.PoolId == fiveStarRes.AttribPoolId[1]).Id;
+            var savedEquipsForChar = harness.Session.character.Equips.Where(e => e.CharacterId == firstCharId).ToList();
+            foreach (var eq in savedEquipsForChar) eq.CharacterId = 0;
+            EquipData legit5Weapon = new EquipData
+            {
+                Id = 990_002,
+                TemplateId = (uint)fiveStarWeapon.Id,
+                CharacterId = firstCharId,
+                Level = 1,
+                Breakthrough = 0,
+                ResonanceInfo = [new ResonanceInfo { Slot = 1, Type = EquipResonanceType.Attrib, CharacterId = 0, TemplateId = pool2Entry }]
+            };
+            harness.Session.character.Equips.Add(legit5Weapon);
+            AssertEqual(0, CompetitiveLegitimacy.ValidateDeployedTeam(harness.Session, [firstChar.Id]).Count, "legit 5* weapon union-pool resonance has 0 violations");
+            CompetitiveLegitimacy.SanitizeAccount(harness.Session, out _, out _, out _);
+            AssertEqual(1, legit5Weapon.ResonanceInfo.Count, "/p2p sanitize preserves legit 5* weapon resonance");
+            harness.Session.character.Equips.Remove(legit5Weapon);
+
+            // Harmonized Lv 7 weapon (CharacterId-gated rows 2..7): MaxWeaponOverrunLevel returns full Lv 7 regardless of wearer,
+            // and validator + /p2p sanitize accept and preserve Lv 7 without downgrading.
+            var allOverrunRows = AscNet.Common.Util.TableReaderV2.Parse<AscNet.Table.V2.share.equip.WeaponOverrunTable>();
+            var lv7Overrun = allOverrunRows.Where(r => r.Level >= 2 && r.CharacterId > 0).OrderByDescending(r => r.Level).First();
+            AssertEqual(lv7Overrun.Level, PlayerBuild.MaxWeaponOverrunLevel((uint)lv7Overrun.WeaponId), "MaxWeaponOverrunLevel returns full harmonized level regardless of wearer");
+            var lv7EquipRow = allEquipRows.Single(e => e.Id == lv7Overrun.WeaponId);
+            var sigCharRow = allCharRows.Single(c => c.Id == lv7Overrun.CharacterId);
+            var sigChar = harness.Session.character.Characters.FirstOrDefault(c => c.Id == (uint)sigCharRow.Id);
+            bool addedSigChar = false;
+            if (sigChar is null)
+            {
+                int sigQuality = allQualRows.First(q => q.CharacterId == sigCharRow.Id).Quality;
+                sigChar = new CharacterData
+                {
+                    Id = (uint)sigCharRow.Id,
+                    Level = 80,
+                    Quality = sigQuality,
+                    Grade = 1,
+                    SkillList = []
+                };
+                harness.Session.character.Characters.Add(sigChar);
+                addedSigChar = true;
+            }
+            int lv7MaxBt = PlayerBuild.MaxBreakthrough((uint)lv7EquipRow.Id);
+            int lv7MaxLv = Character.ResolveEquipBreakThrough((uint)lv7EquipRow.Id, lv7MaxBt)!.LevelLimit;
+            EquipData harmonizedWeapon = new EquipData
+            {
+                Id = 990_003,
+                TemplateId = (uint)lv7EquipRow.Id,
+                CharacterId = sigCharRow.Id,
+                Level = lv7MaxLv,
+                Breakthrough = lv7MaxBt,
+                WeaponOverrunData = new WeaponOverrunData { Level = lv7Overrun.Level, ChoseSuit = 1 }
+            };
+            var sigOldWeapons = harness.Session.character.Equips.Where(e => e.CharacterId == sigCharRow.Id).ToList();
+            foreach (var eq in sigOldWeapons) eq.CharacterId = 0;
+            harness.Session.character.Equips.Add(harmonizedWeapon);
+            AssertEqual(0, CompetitiveLegitimacy.ValidateDeployedTeam(harness.Session, [sigChar.Id]).Count, "Lv7 harmonized weapon has 0 violations");
+            CompetitiveLegitimacy.SanitizeAccount(harness.Session, out _, out _, out _);
+            AssertEqual(lv7Overrun.Level, harmonizedWeapon.WeaponOverrunData.Level, "/p2p sanitize preserves Lv7 harmonized weapon level");
+            harness.Session.character.Equips.Remove(harmonizedWeapon);
+            foreach (var eq in sigOldWeapons) eq.CharacterId = sigCharRow.Id;
+            if (addedSigChar) harness.Session.character.Characters.Remove(sigChar);
+            foreach (var eq in savedEquipsForChar) eq.CharacterId = firstCharId;
+
+            ppcState.BossActivityNo = savedBossAct;
+            ppcState.BossLevelType = savedBossLv;
+            ppcState.BossTotalScore = savedBossTotal;
+            ppcState.BossNormalTaintedActivityNo = savedBossNormalTaint;
+            ppcState.BossList = savedBossList;
+            ppcState.BossStageRecords = savedBossStages;
+
+            // Restore fixture state cleanly.
+            foreach (var tc in tempCleanChars) harness.Session.character.Characters.Remove(tc);
+            harness.Session.character.Partners.Remove(testCub);
+            if (testEquip.Id == 990_001)
+                harness.Session.character.Equips.Remove(testEquip);
+            else
+            {
+                testEquip.Level = origEquipLevel;
+                testEquip.Breakthrough = origEquipBt;
+            }
+            firstChar.Level = origCharLevel;
+            firstChar.SkillList[0].Level = origSkillLevel;
+            firstChar.Quality = origQuality;
+            P2PBridge.SetConnectedForTests(false);
 
             InvokeRegisteredRequestHandler(nameof(ArenaChallengeGetRankRequest), harness.Session, 79_001,
                 new ArenaChallengeGetRankRequest { ChallengeId = challenge.ChallengeId });
             ArenaChallengeGetRankResponse wzRank = ReadResponsePayload<ArenaChallengeGetRankResponse>(
                 harness, 79_001, nameof(ArenaChallengeGetRankResponse), "WZ rank with lineups", maxPacketsToRead: 8);
+            AssertEqual(false, wzRank.Rank.RankPlayer.Any(p => p.PlayerId is 1300000901L or 1300000902L or 1300000903L or 1300000904L), "spoofed WZ scores excluded from ChallengeGetRank");
+            AssertEqual(1, wzRank.Rank.RankPlayer.FindIndex(p => p.PlayerId == remoteUid) + 1, "legit peer ranks #1 when spoofed #1 is rejected");
+            InvokeRegisteredRequestHandler("GroupMemberRequest", harness.Session, 79_002, new Dictionary<string, object>());
+            GroupMemberResponse wzGroup = ReadResponsePayload<GroupMemberResponse>(
+                harness, 79_002, nameof(GroupMemberResponse), "WZ group filters spoofed scores", maxPacketsToRead: 8);
+            AssertEqual(false, wzGroup.GroupPlayerList.Select(r => Newtonsoft.Json.Linq.JObject.FromObject(r)).Any(r => r.Value<long>("Id") is 1300000901L or 1300000902L or 1300000903L or 1300000904L), "spoofed WZ scores excluded from GroupMemberList");
             var remoteRow = wzRank.Rank.RankPlayer.Single(p => p.PlayerId == remoteUid);
             AssertEqual($"{P2PBridge.GmTagPrefix}reiserFS", remoteRow.Name, "WZ remote row keeps verified GM tag");
             AssertEqual(1, remoteRow.CharacterRecords.Count, "WZ remote row has CharacterRecords");
@@ -1294,7 +1876,7 @@ internal partial class Program
             AssertEqual(2, remoteRow.CharacterRecords[0].SelectEnvironment, "WZ remote lineup environment");
             AssertEqual(1021001, remoteRow.CharacterRecords[0].CharacterList[0], "WZ remote lineup char 0");
             AssertEqual(7800, remoteRow.CharacterRecords[0].AbilityList[0], "WZ remote lineup ability 0");
-            AssertEqual(8001, remoteRow.CharacterRecords[0].PartnerList[0], "WZ remote lineup partner 0");
+            AssertEqual(16010000, remoteRow.CharacterRecords[0].PartnerList[0], "WZ remote lineup partner 0");
             AssertEqual(111, remoteRow.CharacterRecords[0].CharacterHeadInfoList[0].HeadFashionId, "WZ remote lineup head fashion");
             var localRow = wzRank.Rank.RankPlayer.Single(p => p.PlayerId == localPlayer.PlayerData.Id);
             AssertEqual(1, localRow.CharacterRecords.Count, "WZ local row has CharacterRecords");

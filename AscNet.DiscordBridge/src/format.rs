@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
 const MAX_WEBHOOK_USERNAME_CHARS: usize = 80;
+const MAX_GUILD_TAG_CHARS: usize = 20;
+const MAX_TITLE_CHARS: usize = 60;
 const MAX_DISCORD_CONTENT_CHARS: usize = 1900;
 const MAX_PGR_NICKNAME_CHARS: usize = 32;
 const MAX_PGR_CONTENT_CHARS: usize = 200;
@@ -155,6 +157,26 @@ fn break_banned_word_ci(input: &str, needle_lower: &str) -> String {
     out
 }
 
+/// Sanitizes a guild name for bracketed display inside a webhook username.
+fn sanitize_guild_tag(raw_guild: &str) -> Option<String> {
+    let cleaned = strip_spoofed_gm_prefix(&strip_tags_and_controls(raw_guild, false))
+        .replace("```", "")
+        .replace(['[', ']', '［', '］', '【', '】', '〔', '〕'], "")
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let clamped = clamp_chars(&cleaned, MAX_GUILD_TAG_CHARS)
+        .trim()
+        .to_string();
+    if clamped.is_empty() || strip_spoofed_gm_prefix(&format!("[{clamped}]")).is_empty() {
+        None
+    } else {
+        Some(clamped)
+    }
+}
+
 /// Formats a PGR player's display name for a Discord Webhook `username`.
 /// Enforces Discord webhook rules (2..=80 chars, no `clyde`/`discord`, no ```` ``` ````).
 pub fn sanitize_webhook_username(
@@ -162,6 +184,7 @@ pub fn sanitize_webhook_username(
     peer_id: &str,
     is_gm: bool,
     channel_tag: Option<i32>,
+    guild_name: Option<&str>,
 ) -> String {
     let clean = strip_spoofed_gm_prefix(&strip_tags_and_controls(raw_name, false))
         .replace("```", "")
@@ -179,25 +202,69 @@ pub fn sanitize_webhook_username(
         clean
     };
 
-    let tagged = match (channel_tag, is_gm) {
-        (Some(ch), true) => format!("[CH{ch}] [GM] {base}"),
-        (Some(ch), false) => format!("[CH{ch}] {base}"),
-        (None, true) => format!("[GM] {base}"),
-        (None, false) => base,
+    let mut prefix_parts: Vec<String> = Vec::with_capacity(3);
+    if let Some(ch) = channel_tag {
+        prefix_parts.push(format!("[CH{ch}]"));
+    }
+    if let Some(guild) = guild_name.and_then(sanitize_guild_tag) {
+        prefix_parts.push(format!("[{guild}]"));
+    }
+    if is_gm {
+        prefix_parts.push("[GM]".to_string());
+    }
+    let tagged = if prefix_parts.is_empty() {
+        base
+    } else {
+        format!("{} {base}", prefix_parts.join(" "))
     };
 
     let mut safe = break_banned_word_ci(&tagged, "discord");
     safe = break_banned_word_ci(&safe, "clyde");
-    if safe.eq_ignore_ascii_case("everyone") || safe.eq_ignore_ascii_case("here") {
-        safe = format!("{safe}_");
-    }
     safe = clamp_chars(&safe, MAX_WEBHOOK_USERNAME_CHARS)
         .trim()
         .to_string();
+    if safe.eq_ignore_ascii_case("everyone") || safe.eq_ignore_ascii_case("here") {
+        safe.push('_');
+    }
     if safe.chars().count() < 2 {
         safe.push('_');
     }
     safe
+}
+
+/// Formats a PGR nameplate title as a subtle Discord subtext line (`-# Title`).
+pub fn format_pgr_title_line(raw_title: &str) -> Option<String> {
+    let cleaned = strip_tags_and_controls(raw_title, false).trim().to_string();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let mut safe = break_banned_word_ci(&cleaned, "@everyone");
+    safe = break_banned_word_ci(&safe, "@here");
+    let clamped = clamp_chars(&safe, MAX_TITLE_CHARS).trim().to_string();
+    if clamped.is_empty() {
+        None
+    } else {
+        Some(format!("-# {clamped}"))
+    }
+}
+
+/// Prepends an optional Discord subtext title line above a message body while respecting Discord's limit.
+pub fn prepend_title_line(content: String, title_line: Option<&str>) -> String {
+    match title_line {
+        Some(line) if !line.is_empty() => {
+            clamp_chars(&format!("{line}\n{content}"), MAX_DISCORD_CONTENT_CHARS)
+        }
+        _ => content,
+    }
+}
+
+/// Parses a numeric PGR chat sticker/emoji ID (`msg_type == 2`).
+pub fn parse_sticker_id(content: &str) -> Option<u32> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<u32>().ok().filter(|&id| id > 0)
 }
 
 /// Formats an incoming PGR world chat payload for Discord. Returns `None` if it should not be relayed.
@@ -305,6 +372,81 @@ fn expand_discord_tokens(input: &str, mentions: &HashMap<String, String>) -> Str
     out
 }
 
+/// Returns true when a whitespace-delimited token is a GIF URL (Tenor/Giphy/Klipy or direct `.gif`/`.gifv`).
+fn is_gif_url(token: &str) -> bool {
+    let rest = if token
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        &token[8..]
+    } else if token
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        &token[7..]
+    } else {
+        return false;
+    };
+
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..auth_end];
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, hp)| hp);
+
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        let Some((ipv6, port_part)) = after_open.split_once(']') else {
+            return false;
+        };
+        if ipv6.is_empty() {
+            return false;
+        }
+        if !port_part.is_empty() {
+            let Some(port) = port_part.strip_prefix(':') else {
+                return false;
+            };
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+        }
+        ipv6.to_ascii_lowercase()
+    } else {
+        let (raw_host, port_opt) = match host_port.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (host_port, None),
+        };
+        if let Some(port) = port_opt {
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+        }
+        let normalized = raw_host.trim_end_matches('.').to_ascii_lowercase();
+        if normalized.is_empty() || normalized.starts_with('.') || normalized.contains("..") {
+            return false;
+        }
+        normalized
+    };
+
+    let tail = &rest[auth_end..];
+    let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
+    let path = &tail[..path_end];
+    let has_path = path.starts_with('/') && !path.trim_matches('/').is_empty();
+
+    if has_path
+        && (host == "tenor.com"
+            || host.ends_with(".tenor.com")
+            || host == "giphy.com"
+            || host.ends_with(".giphy.com")
+            || host == "klipy.com"
+            || host.ends_with(".klipy.com"))
+    {
+        return true;
+    }
+
+    let path_lower = path.to_ascii_lowercase();
+    path_lower.ends_with(".gif") || path_lower.ends_with(".gifv")
+}
+
 /// Formats a Discord message for PGR World Chat. Returns `None` if nothing renderable remains.
 pub fn format_discord_message(
     content: &str,
@@ -316,19 +458,35 @@ pub fn format_discord_message(
     let expanded = expand_discord_tokens(content, mentions);
     let mut body = strip_tags_and_controls(&expanded, false)
         .split_whitespace()
+        .map(|tok| if is_gif_url(tok) { "[GIF]" } else { tok })
         .collect::<Vec<_>>()
         .join(" ");
 
     let mut extras: Vec<String> = Vec::new();
     for (filename, content_type) in attachments {
-        let is_image = content_type
-            .as_deref()
-            .is_some_and(|ct| ct.starts_with("image/"))
-            || matches!(
-                filename.rsplit('.').next().map(|s| s.to_ascii_lowercase()).as_deref(),
-                Some("png" | "jpg" | "jpeg" | "gif" | "webp")
-            );
-        extras.push(if is_image { "[Image]" } else { "[Attachment]" }.to_string());
+        let mime = content_type.as_deref().map(|ct| {
+            ct.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        });
+        let ext = filename
+            .rsplit_once('.')
+            .filter(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+            .map(|(_, ext)| ext.to_ascii_lowercase());
+        let is_gif = mime.as_deref() == Some("image/gif")
+            || matches!(ext.as_deref(), Some("gif" | "gifv"));
+        let is_image = mime.as_deref().is_some_and(|m| m.starts_with("image/"))
+            || matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"));
+        let tag = if is_gif {
+            "[GIF]"
+        } else if is_image {
+            "[Image]"
+        } else {
+            "[Attachment]"
+        };
+        extras.push(tag.to_string());
     }
     for sticker in stickers {
         let clean = strip_tags_and_controls(sticker, false).trim().to_string();
@@ -380,30 +538,75 @@ mod tests {
 
     #[test]
     fn webhook_username_sanitizes_gm_spoof_tags_format_chars_and_banned_words() {
-        assert_eq!(sanitize_webhook_username("[GM] Sneaky", "abcd1234", false, None), "Sneaky");
-        assert_eq!(sanitize_webhook_username("[ GM ] Admin", "abcd1234", false, Some(3)), "[CH3] Admin");
+        assert_eq!(sanitize_webhook_username("[GM] Sneaky", "abcd1234", false, None, None), "Sneaky");
+        assert_eq!(sanitize_webhook_username("[ GM ] Admin", "abcd1234", false, Some(3), None), "[CH3] Admin");
         assert_eq!(
-            sanitize_webhook_username("[G\u{200B}M] Fake", "abcd1234", false, None),
+            sanitize_webhook_username("[G\u{200B}M] Fake", "abcd1234", false, None, None),
             "Fake"
         );
         assert_eq!(
-            sanitize_webhook_username("\u{200B}\u{202E}", "1234567890", false, None),
+            sanitize_webhook_username("\u{200B}\u{202E}", "1234567890", false, None, None),
             "Peer-12345678"
         );
         assert_eq!(
-            sanitize_webhook_username("<color=red>Lucia</color>", "abcd1234", true, Some(1)),
-            "[CH1] [GM] Lucia"
+            sanitize_webhook_username("<color=red>Lucia</color>", "abcd1234", true, Some(1), Some("Infiniteloop")),
+            "[CH1] [Infiniteloop] [GM] Lucia"
         );
-        let clyde = sanitize_webhook_username("ClydeDiscord", "abcd1234", false, None);
+        assert_eq!(
+            sanitize_webhook_username("Lucia", "abcd1234", false, Some(1), Some("[GM]")),
+            "[CH1] Lucia"
+        );
+        for spoof in ["ＧＭ", "GМ", "GΜ", "[[ＧＭ]]", "G M", "G\u{00A0}M"] {
+            assert_eq!(
+                sanitize_webhook_username("Lucia", "abcd1234", false, Some(1), Some(spoof)),
+                "[CH1] Lucia",
+                "guild spoof should be rejected: {spoof:?}"
+            );
+        }
+        assert_eq!(
+            sanitize_webhook_username("Lucia", "abcd1234", false, None, Some("Gray[Raven]【1】")),
+            "[GrayRaven1] Lucia"
+        );
+        let long_name = "X".repeat(90);
+        let clamped = sanitize_webhook_username(&long_name, "abcd1234", true, Some(1), Some("Infiniteloop"));
+        assert_eq!(clamped.chars().count(), MAX_WEBHOOK_USERNAME_CHARS);
+        assert!(clamped.starts_with("[CH1] [Infiniteloop] [GM] "));
+        let everyone_padded = format!("everyone{}x", " ".repeat(72));
+        assert_eq!(
+            sanitize_webhook_username(&everyone_padded, "abcd1234", false, None, None),
+            "everyone_"
+        );
+        let clyde = sanitize_webhook_username("ClydeDiscord", "abcd1234", false, None, None);
         assert!(!clyde.to_ascii_lowercase().contains("clyde"));
         assert!(!clyde.to_ascii_lowercase().contains("discord"));
-        assert_eq!(sanitize_webhook_username("a", "abcd1234", false, None), "a_");
+        assert_eq!(sanitize_webhook_username("a", "abcd1234", false, None, None), "a_");
         let padded = format!("A{}B", " ".repeat(79));
-        assert_eq!(sanitize_webhook_username(&padded, "abcd1234", false, None), "A_");
+        assert_eq!(sanitize_webhook_username(&padded, "abcd1234", false, None, None), "A_");
+    }
+
+    #[test]
+    fn pgr_title_line_sanitizes_and_prepends() {
+        assert_eq!(
+            format_pgr_title_line("Night Sovereign"),
+            Some("-# Night Sovereign".into())
+        );
+        assert_eq!(format_pgr_title_line("   "), None);
+        let ping = format_pgr_title_line("Lord @everyone").unwrap();
+        assert!(ping.starts_with("-# "));
+        assert!(!ping.contains("@everyone"));
+        assert_eq!(
+            prepend_title_line("Hello".into(), Some("-# Night Sovereign")),
+            "-# Night Sovereign\nHello"
+        );
+        assert_eq!(prepend_title_line("Hello".into(), None), "Hello");
     }
 
     #[test]
     fn pgr_content_skips_slash_handles_stickers_and_neutralizes_pings() {
+        assert_eq!(parse_sticker_id("11000001"), Some(11000001));
+        assert_eq!(parse_sticker_id("  11000365\n"), Some(11000365));
+        assert_eq!(parse_sticker_id("../etc/passwd"), None);
+        assert_eq!(parse_sticker_id("0"), None);
         assert_eq!(format_pgr_content(1, "/help", true), None);
         assert_eq!(format_pgr_content(2, "5001", true), Some("*[Sticker]*".into()));
         assert_eq!(format_pgr_content(2, "5001", false), None);
@@ -431,5 +634,105 @@ mod tests {
         let slash = format_discord_message("/shrug", &mentions, &[], &[], None).unwrap();
         assert_eq!(slash, " /shrug");
         assert!(!slash.starts_with('/'));
+    }
+
+    #[test]
+    fn discord_message_collapses_gif_urls_and_gif_attachments() {
+        let mentions = HashMap::new();
+
+        assert_eq!(
+            format_discord_message(
+                "https://tenor.com/view/lucia-wave-gif-12345",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "[GIF]"
+        );
+        assert_eq!(
+            format_discord_message(
+                "look https://media.giphy.com/media/abc/giphy.gif?cid=123",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "look [GIF]"
+        );
+        assert_eq!(
+            format_discord_message(
+                "https://klipy.com/gifs/cool-dance https://cdn.discordapp.com/attachments/1/2/cat.GIF?ex=abc",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "[GIF] [GIF]"
+        );
+        assert_eq!(
+            format_discord_message(
+                "https://not-tenor.com/view/abc https://example.com/pic.png",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "https://not-tenor.com/view/abc https://example.com/pic.png"
+        );
+        assert_eq!(
+            format_discord_message(
+                "https://tenor.com https://tenor.com/ https://tenor.com/// https://.tenor.com/view/abc",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "https://tenor.com https://tenor.com/ https://tenor.com/// https://.tenor.com/view/abc"
+        );
+        assert_eq!(
+            format_discord_message(
+                "https://tenor.com:pass@evil.com/page http://[/a.gif https:/猫",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "https://tenor.com:pass@evil.com/page http://[/a.gif https:/猫"
+        );
+        assert_eq!(
+            format_discord_message(
+                "HTTPS://TENOR.COM.:443/view/abc https://user@tenor.com/view/xyz http://[::1]:8080/a.gifv https://example.com/猫.gif",
+                &mentions,
+                &[],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "[GIF] [GIF] [GIF] [GIF]"
+        );
+        assert_eq!(
+            format_discord_message(
+                "",
+                &mentions,
+                &[
+                    ("dance.gif".into(), Some("IMAGE/GIF; charset=utf-8".into())),
+                    ("clip.gifv".into(), None),
+                    ("shot.bin".into(), Some(" IMAGE/PNG ".into())),
+                    ("gif".into(), None),
+                    ("gif".into(), Some("text/plain".into())),
+                ],
+                &[],
+                None,
+            )
+            .unwrap(),
+            "[GIF] [GIF] [Image] [Attachment] [Attachment]"
+        );
     }
 }

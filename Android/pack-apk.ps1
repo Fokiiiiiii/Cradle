@@ -10,4 +10,4 @@ $arguments = @('-p', $launcher, ':app:assembleRelease', '--console=plain', '--no
 & (Join-Path $PSScriptRoot 'gradle.ps1') @arguments
 $null = New-Item -ItemType Directory -Force -Path (Split-Path ([IO.Path]::GetFullPath($Apk, $PWD.Path)) -Parent)
 Copy-Item -LiteralPath (Join-Path $launcher 'app/build/outputs/apk/release/app-release.apk') -Destination $Apk
-& (Join-Path $PSScriptRoot 'verify-apk.ps1') -Apk $Apk
+& (Join-Path $PSScriptRoot 'tools/verify-apk.ps1') -Apk $Apk

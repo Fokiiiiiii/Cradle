@@ -179,11 +179,11 @@ try {
         $javac = (Get-Command javac -CommandType Application | Select-Object -First 1 -ExpandProperty Source)
         $classes = Join-Path $work 'classes'
         New-Item -ItemType Directory -Path $classes | Out-Null
-        $javaSource = Join-Path $PSScriptRoot 'launcher/app/src/main/java/jp/cradle/link'
+        $javaSource = Join-Path $PSScriptRoot '../launcher/app/src/main/java/jp/cradle/link'
         $null = Invoke-Checked $javac @(
             '--release', '17', '-encoding', 'UTF-8', '-d', $classes,
             (Join-Path $javaSource 'RedTideSigner.java'), (Join-Path $javaSource 'RedTidePatcher.java'),
-            (Join-Path $PSScriptRoot 'tools/LocalClientApk.java')
+            (Join-Path $PSScriptRoot 'LocalClientApk.java')
         )
         $resultPath = Join-Path $work 'patched'
         $patchInputs = if ($SdkOnly) { @($source.Identity.File.FullName) } else { @($inputApks.FullName) }

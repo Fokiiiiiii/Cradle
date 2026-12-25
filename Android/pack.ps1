@@ -76,7 +76,7 @@ try {
 $packagedApk = Join-Path $package 'Infinite-Loop.apk'
 if ($Apk) {
     Copy-Item -LiteralPath $Apk -Destination $packagedApk
-    & (Join-Path $PSScriptRoot 'verify-apk.ps1') -Apk $packagedApk
+    & (Join-Path $PSScriptRoot 'tools/verify-apk.ps1') -Apk $packagedApk
 } else {
     & (Join-Path $PSScriptRoot 'pack-apk.ps1') -Apk $packagedApk
 }

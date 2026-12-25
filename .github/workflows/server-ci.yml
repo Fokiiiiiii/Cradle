@@ -72,7 +72,7 @@ jobs:
             switches: >-
               --guild-core-compat-only --structural-invariants-only --security-validation-only --hot-path-perf-only
               --character-progression-compat-only --inventory-equip-compat-only --p2p-only --region-tables-only
-              --mentor-only --shop-compat-only
+              --mentor-only --shop-compat-only --guild-dorm-compat-only
     env:
       DOTNET_NOLOGO: "1"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"

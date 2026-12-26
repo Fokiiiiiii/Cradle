@@ -92,6 +92,8 @@ public final class MainActivity extends Activity {
     /** The VPN consent asked at the PLAY tap (see {@link #askPlayQuestions}); {@link #VPN_REQUEST} is the later fallback. */
     private static final int PLAY_VPN_REQUEST = 22;
     private static final int DB_TOOL_REQUEST = 23;
+    private static final int TERMUX_BATTERY_SETUP_REQUEST = 24;
+    private static final int LAUNCHER_BATTERY_SETUP_REQUEST = 25;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
     private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
@@ -309,6 +311,9 @@ public final class MainActivity extends Activity {
      * wizard shows "Checking…" meanwhile instead of asking "Did you paste it?"; with no answer the question comes back.
      */
     private boolean installWhenTermuxAnswers;
+    /** The first install waits until the battery questions have been answered or skipped. */
+    private boolean batteryInstallPending;
+    private int batteryQuestion;
     private final Runnable pasteReturnTimeout = () -> {
         LauncherLog.event("timer", "Return check fired after " + timerAge("pasteReturn")
             + (installWhenTermuxAnswers ? ": Termux has not answered; the I pasted it button is back" : ": Termux already answered"));
@@ -664,6 +669,8 @@ public final class MainActivity extends Activity {
         if (savedInstanceState != null) {
             int restoredRegion = savedInstanceState.getInt("region", -1);
             selectedRegionIndex = restoredRegion >= 0 && restoredRegion < REGIONS.length ? restoredRegion : startupRegion(-1);
+            batteryInstallPending = savedInstanceState.getBoolean("batteryInstallPending");
+            batteryQuestion = savedInstanceState.getInt("batteryQuestion");
             pendingCdnApply = savedInstanceState.getString("pendingCdnApply");
             clientCdnApplying = savedInstanceState.getString("clientCdnApplying");
             clientCdnJob = savedInstanceState.getString("clientCdnJob");
@@ -1062,7 +1069,7 @@ public final class MainActivity extends Activity {
             .add(errorText).add(System.identityHashCode(errorText)).add(errorText != null && errorText == errorFixText)
             .add(errorFix).add(lastErrorCode).add(dependencyManualUrl).add(notice)
             .add(termuxStatusReady).add(termuxStatusAssumed).add(runtimeStatusInstalled).add(clientInstalled)
-            .add(installAfterStatus).add(runtimeMetadataChecking).add(installWhenTermuxAnswers)
+            .add(installAfterStatus).add(runtimeMetadataChecking).add(installWhenTermuxAnswers).add(batteryInstallPending)
             .add(playerSynced).add(playerSyncing).add(accountChanging).add(accountDeleting).add(maintenanceRequested)
             .add(playerNames).add(playerLabels).add(playerCurrent)
             .add(runtimeState.mode).add(runtimeState.address).add(runtimeState.databasePassword != null).add(vpnConnected)
@@ -1723,7 +1730,7 @@ public final class MainActivity extends Activity {
 
     /** Whether the server update can start now; a MOD change builds with the server's files, so it waits for its answer. */
     private boolean canRequestRuntimeUpdate() {
-        return playStep == 0 && !runtimeMetadataChecking && !runtimeUpdateWaits();
+        return playStep == 0 && !runtimeMetadataChecking && !batteryInstallPending && !runtimeUpdateWaits();
     }
 
     /** Other work that keeps the server update from starting (ServerUpdateFlow.waitsForOtherWork). */
@@ -6001,7 +6008,7 @@ public final class MainActivity extends Activity {
         wizardBase = SetupFlow.next(base);
         current.busy = updatePhase != Phase.IDLE || startDeadline != 0;
         current.playing = playStep != 0;
-        current.checking = installAfterStatus || runtimeMetadataChecking || installWhenTermuxAnswers;
+        current.checking = installAfterStatus || runtimeMetadataChecking || installWhenTermuxAnswers || batteryInstallPending;
         wizardStep = SetupFlow.next(current);
         boolean pending = SetupFlow.setupPending(current) && !setup.getBoolean("setupSkipped", false);
         boolean noClient = wizardBase == SetupFlow.Step.NO_CLIENT && !noClientDismissed && playStep == 0;
@@ -6701,7 +6708,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestRuntimeUpdate() {
-        if (updatePhase != Phase.IDLE || runtimeUpdateWaits()) {
+        if (batteryInstallPending || updatePhase != Phase.IDLE || runtimeUpdateWaits()) {
             LauncherLog.event("update", "Runtime update not started: busy" + busyFlags());
             return;
         }
@@ -6713,6 +6720,7 @@ public final class MainActivity extends Activity {
         // A phone that cannot run the server gets its answer straight away (dispatchRuntimeUpdate), not questions about a
         // download that never happens.
         boolean deviceFits = Dependencies.serverIssue(android.os.Build.SUPPORTED_ABIS) == null;
+        if (deviceFits && askBatteryBeforeFirstInstall()) return;
         // Asked before the close-the-game question, so "Continue" there carries on without asking this again.
         String meteredJob = "server files for " + currentVersion();
         if (deviceFits && askBeforeMeteredDownload(meteredJob, -1, this::requestRuntimeUpdate)) return;
@@ -6720,6 +6728,56 @@ public final class MainActivity extends Activity {
         if (deviceFits && askBeforeClosingGame(GameGuard.Action.SERVER_UPDATE, this::requestRuntimeUpdate)) return;
         meteredDownload.finished(meteredJob);
         selectRuntimeUpdate();
+    }
+
+    /** Before the first server install, ask for both exemptions once, in order, before downloading anything. */
+    private boolean askBatteryBeforeFirstInstall() {
+        if (!termuxStatusReady || runtimeStatusInstalled) return false;
+        SharedPreferences setup = getSharedPreferences("setup", MODE_PRIVATE);
+        while (true) {
+            SetupFlow.BatteryTarget target = SetupFlow.nextBatteryTarget(runtimeStatusInstalled,
+                setup.getBoolean("batteryAsked", false), TermuxBattery.limited(this),
+                setup.getBoolean("launcherBatteryAsked", false), TermuxBattery.launcherLimited(this));
+            if (target == SetupFlow.BatteryTarget.NONE) return false;
+            batteryInstallPending = true;
+            // A status answer can arrive before the launcher is in front; do not open system UI over another app.
+            if (!visible || !windowFocused) {
+                refreshWizard();
+                return true;
+            }
+            boolean termux = target == SetupFlow.BatteryTarget.TERMUX;
+            String packageName = termux ? TERMUX_PACKAGE : getPackageName();
+            String app = termux ? "Termux" : getApplicationInfo().loadLabel(getPackageManager()).toString();
+            setup.edit().putBoolean(termux ? "batteryAsked" : "launcherBatteryAsked", true).apply();
+            batteryQuestion = termux ? TERMUX_BATTERY_SETUP_REQUEST : LAUNCHER_BATTERY_SETUP_REQUEST;
+            LauncherLog.event("wizard", "Before first install: asking to let " + packageName + " run in the background");
+            refreshWizard();
+            try {
+                startActivityForResult(TermuxBattery.request(packageName), batteryQuestion);
+                return true;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                logThrowable("wizard", "Battery question unavailable for " + packageName, unavailable);
+                try {
+                    startActivityForResult(TermuxBattery.settings(), batteryQuestion);
+                    Toast.makeText(this, getString(R.string.battery_setup_settings, app), Toast.LENGTH_LONG).show();
+                    return true;
+                } catch (ActivityNotFoundException | SecurityException missing) {
+                    logThrowable("wizard", "Battery settings unavailable; continuing setup", missing);
+                }
+            }
+            // Neither screen exists on this device. Do not leave the first install stuck on Checking.
+            batteryQuestion = 0;
+            batteryInstallPending = false;
+            refreshWizard();
+        }
+    }
+
+    private void resumeBatteryInstall() {
+        if (!batteryInstallPending || batteryQuestion != 0 || !visible || !windowFocused || destroyed || isFinishing()) return;
+        batteryInstallPending = false;
+        // Recheck actual Termux readiness and eligibility after returning, rather than treating consent as success.
+        if (termuxStatusReady && !runtimeStatusInstalled) requestRuntimeUpdate();
+        refreshWizard();
     }
 
     private void dispatchRuntimeUpdate() {
@@ -8346,7 +8404,13 @@ public final class MainActivity extends Activity {
                 + (resultCode == RESULT_OK ? "OK" : resultCode == RESULT_CANCELED ? "CANCELED" : String.valueOf(resultCode))
                 + " data=" + (data != null) + " playStep=" + playStep);
         }
-        if (requestCode == OFFICIAL_APK_REQUEST) {
+        if (requestCode == TERMUX_BATTERY_SETUP_REQUEST || requestCode == LAUNCHER_BATTERY_SETUP_REQUEST) {
+            if (requestCode != batteryQuestion) return;
+            batteryQuestion = 0;
+            LauncherLog.event("wizard", "Battery setup returned: Termux limited=" + TermuxBattery.limited(this)
+                + ", launcher limited=" + TermuxBattery.launcherLimited(this));
+            ui.post(this::resumeBatteryInstall);
+        } else if (requestCode == OFFICIAL_APK_REQUEST) {
             // このクソを戻すな
             // prepareOfficialApks(resultCode == RESULT_OK ? data : null);
         } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
@@ -8900,6 +8964,8 @@ public final class MainActivity extends Activity {
             case NOTIFICATION_PERMISSION_REQUEST: return "NOTIFICATION_PERMISSION";
             case PLAY_VPN_REQUEST: return "PLAY_VPN";
             case DB_TOOL_REQUEST: return "DB_TOOL";
+            case TERMUX_BATTERY_SETUP_REQUEST: return "TERMUX_BATTERY_SETUP";
+            case LAUNCHER_BATTERY_SETUP_REQUEST: return "LAUNCHER_BATTERY_SETUP";
             default: return "request";
         }
     }
@@ -9043,6 +9109,12 @@ public final class MainActivity extends Activity {
             playQuestion = 0;
         }
         resumePendingRelayStart();
+        // A vendor may close the settings screen without delivering a result. Recorded attempts prevent a loop.
+        if (batteryInstallPending && batteryQuestion != 0) {
+            LauncherLog.event("wizard", "Battery question returned without a result; checking actual battery settings");
+            batteryQuestion = 0;
+        }
+        ui.post(this::resumeBatteryInstall);
     }
 
     /** A relay start Android refused while the launcher was in the background runs once, now that it is in front. */
@@ -9074,7 +9146,10 @@ public final class MainActivity extends Activity {
         // A PLAY from the shortcut or the tile waits for the launcher to be in front: go on now rather than at the next try.
         if (hasFocus && QuickPlay.needsArming(shortcut)) runShortcut();
         // Back in front after the system installer (or from elsewhere) with Termux now installed: the next question follows.
-        if (hasFocus) askTermuxPermissionIfJustInstalled("launcher in front");
+        if (hasFocus) {
+            askTermuxPermissionIfJustInstalled("launcher in front");
+            resumeBatteryInstall();
+        }
     }
 
     @Override
@@ -9544,6 +9619,8 @@ public final class MainActivity extends Activity {
             + " play=" + playStep + " start=" + deadline(startDeadline, SystemClock.elapsedRealtime())
             + " maintenance=" + maintenanceRequested + " mod=" + modBusy + " export=" + exportPhase);
         outState.putInt("region", selectedRegionIndex);
+        outState.putBoolean("batteryInstallPending", batteryInstallPending);
+        outState.putInt("batteryQuestion", batteryQuestion);
         outState.putString("pendingCdnApply", pendingCdnApply);
         outState.putString("clientCdnApplying", clientCdnApplying);
         outState.putString("clientCdnJob", clientCdnJob);

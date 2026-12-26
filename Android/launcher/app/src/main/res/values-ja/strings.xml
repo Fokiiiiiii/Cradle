@@ -148,6 +148,7 @@
     <string name="err_server_dropped">プレイ中にゲームサーバーが止まりました。Android が電池節約のために Termux を閉じた可能性があります。Termux をバックグラウンドで動かせるようにしてから「サーバーを起動」をタップしてください。</string>
     <string name="fix_vpn_settings">VPN設定</string>
     <string name="fix_termux_battery">Termux を動かし続ける</string>
+    <string name="battery_setup_settings">%1$s の電池最適化を解除してから戻ってください。</string>
     <string name="err_account">アカウントを切り替えられませんでした。「サーバーを再起動」をタップし、起動が終わったらもう一度試してください。</string>
     <string name="err_launch">ゲームを開けませんでした。ホーム画面から一度ゲームを開いてから戻り、もう一度「プレイ」をタップしてください。</string>
     <string name="err_mod_shizuku">Shizukuが動いていません。「Shizukuを開く」をタップして開始し、もう一度MODを適用してください。</string>

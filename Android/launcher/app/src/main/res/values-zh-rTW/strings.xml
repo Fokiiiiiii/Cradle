@@ -148,6 +148,7 @@
     <string name="err_server_dropped">遊戲時遊戲伺服器停止了。Android 可能為了省電關閉了 Termux。請允許 Termux 在背景執行，然後點按「啟動伺服器」。</string>
     <string name="fix_vpn_settings">VPN 設定</string>
     <string name="fix_termux_battery">讓 Termux 保持執行</string>
+    <string name="battery_setup_settings">請解除 %1$s 的電池最佳化限制，然後返回。</string>
     <string name="err_account">無法切換帳號。請點按「重新啟動伺服器」，等伺服器執行後重試。</string>
     <string name="err_launch">無法開啟遊戲。請先從主畫面開啟一次遊戲，返回後再點按「開始遊戲」。</string>
     <string name="err_mod_shizuku">Shizuku 未執行。請點按「開啟 Shizuku」並啟動它，然後重新套用模組。</string>

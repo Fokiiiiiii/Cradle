@@ -160,6 +160,7 @@
     <string name="err_server_dropped">The game server stopped while you played. Android likely closed Termux to save battery. Let Termux run in the background, then tap Start Server.</string>
     <string name="fix_vpn_settings">VPN settings</string>
     <string name="fix_termux_battery">Let Termux run</string>
+    <string name="battery_setup_settings">Set %1$s to unrestricted battery use, then return here.</string>
     <string name="err_account">Could not switch the account. Tap Restart Server, wait until it is running, then try again.</string>
     <string name="err_launch">The game could not be opened. Open it once from the home screen, come back, then tap PLAY again.</string>
     <string name="err_mod_shizuku">Shizuku is not running. Tap Open Shizuku, start it, then apply MODs again.</string>

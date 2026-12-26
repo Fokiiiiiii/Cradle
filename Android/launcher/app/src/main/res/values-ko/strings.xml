@@ -148,6 +148,7 @@
     <string name="err_server_dropped">플레이 중에 게임 서버가 멈췄습니다. Android가 배터리를 아끼려고 Termux를 닫았을 수 있습니다. Termux가 백그라운드에서 실행되도록 허용한 뒤 서버 시작을 탭하세요.</string>
     <string name="fix_vpn_settings">VPN 설정</string>
     <string name="fix_termux_battery">Termux 계속 실행</string>
+    <string name="battery_setup_settings">%1$s의 배터리 사용 제한을 해제한 후 돌아오세요.</string>
     <string name="err_account">계정을 전환하지 못했습니다. 서버 다시 시작을 탭하고, 서버가 실행되면 다시 시도하세요.</string>
     <string name="err_launch">게임을 열 수 없습니다. 홈 화면에서 게임을 한 번 연 뒤 돌아와 플레이를 다시 탭하세요.</string>
     <string name="err_mod_shizuku">Shizuku가 실행 중이 아닙니다. Shizuku 열기를 탭해 시작한 뒤 모드를 다시 적용하세요.</string>

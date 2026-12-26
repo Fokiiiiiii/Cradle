@@ -709,7 +709,8 @@ namespace AscNet.SDKServer.Controllers
             }
 
             // A version the packer stored once under another version's folder (its own folder, when present, wins above).
-            if (NoticeAliases(noticesRoot).TryGetValue(version, out string? aliasTarget))
+            IReadOnlyDictionary<string, string> aliases = NoticeAliases(noticesRoot);
+            if (aliases.TryGetValue(version, out string? aliasTarget))
             {
                 foreach (string candidate in topDirectories)
                 {
@@ -736,6 +737,20 @@ namespace AscNet.SDKServer.Controllers
                         bestVersion = candidateVersion;
                         bestMatch = candidate;
                     }
+                }
+                foreach ((string alias, string target) in aliases)
+                {
+                    if (!Version.TryParse(alias, out Version? aliasVersion) || aliasVersion > requestedVersion
+                        || bestVersion is not null && aliasVersion <= bestVersion)
+                        continue;
+
+                    string? targetDirectory = Array.Find(topDirectories, directory =>
+                        string.Equals(Path.GetFileName(directory), target, StringComparison.OrdinalIgnoreCase));
+                    if (targetDirectory is null)
+                        continue;
+
+                    bestVersion = aliasVersion;
+                    bestMatch = targetDirectory;
                 }
                 if (bestMatch is not null)
                 {

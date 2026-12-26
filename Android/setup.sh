@@ -2269,7 +2269,7 @@ status_cache_seconds=43200
 # Sets runtime_stamp to the description of the installed runtime that a passed check is remembered with; fails when it cannot
 # tell (no release, no guest system found, a link it does not recognise): the check then always runs.
 make_runtime_stamp() {
-    local rootfs venv system
+    local rootfs venv system dependency_stamp
     runtime_stamp=
     [[ $active != "$termux_dir" && -d $control ]] || return 1
     rootfs=${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/containers/$distro/rootfs
@@ -2286,6 +2286,11 @@ make_runtime_stamp() {
         "$active/server/table" "$active/server/mongo/usr/bin/mongod" "$system/usr/bin" "$system/usr/lib" "$system/usr/share" \
         2>/dev/null && stat -c '%n %d:%i:%s:%Y:%a' -- "$release" "$active/server/.venv" "$rootfs" "$venv" "$venv/bin" \
         "$venv/bin/python" "$venv/lib" 2>/dev/null) || { runtime_stamp=; return 1; }
+    # Metadata for nested dependencies detects removals without importing the whole runtime through proot.
+    dependency_stamp=$(LC_ALL=C find "$venv/bin" "$venv/lib" "$system/usr/bin" "$system/usr/lib" "$system/usr/share" \
+        -printf '%p\t%y\t%i\t%s\t%T@\t%m\t%l\0' 2>/dev/null | LC_ALL=C sort -z | sha256sum) \
+        || { runtime_stamp=; return 1; }
+    runtime_stamp+=$'\n'${dependency_stamp%% *}
 }
 # Whether a passed check was remembered for exactly this runtime_stamp, less than status_cache_seconds ago.
 runtime_check_remembered() {
@@ -2334,12 +2339,16 @@ prune_releases_later() {
     done
     for retired in "$termux_dir/releases"/runtime.*; do
         [[ -d $retired && ! -L $retired && ! $retired -ef $release ]] || continue
-        trash=$(mktemp -d "$termux_dir/releases/.trash.XXXXXXXX" 2>/dev/null) || return 0
         if [[ $retired/system -ef $release/system && ! -L $retired/system ]]; then
+            trash=
             for component in server builder runtime rish Mods setup.sh version; do
-                [[ ! -e $retired/$component && ! -L $retired/$component ]] || mv -- "$retired/$component" "$trash/" 2>/dev/null || true
+                [[ -e $retired/$component || -L $retired/$component ]] || continue
+                [[ -n $trash ]] || trash=$(mktemp -d "$termux_dir/releases/.trash.XXXXXXXX" 2>/dev/null) || return 0
+                mv -- "$retired/$component" "$trash/" 2>/dev/null || true
             done
+            [[ -n $trash ]] || continue
         else
+            trash=$(mktemp -d "$termux_dir/releases/.trash.XXXXXXXX" 2>/dev/null) || return 0
             mv -T -- "$retired" "$trash/release" 2>/dev/null || true
         fi
         moved=$((moved + 1))

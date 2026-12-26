@@ -432,6 +432,47 @@ ln -s releases/test "$root/current"
         self.assertFalse(self.marker.exists())
         self.assertEqual([], list((self.home / ".cache").glob("infinite-loop-update.*")))
 
+    def fake_free_storage(self, free_mb):
+        df = self.bin / "df"
+        df.write_text(f"#!/usr/bin/env bash\nprintf 'Filesystem blocks used available capacity mount\\n/dev/test 0 0 {free_mb * 1024} 0%% /\\n'\n",
+                      encoding="utf-8")
+        df.chmod(stat.S_IRWXU)
+
+    def test_unrelated_downloads_do_not_count_as_free_space(self):
+        self.publish()
+        self.fake_free_storage(100)
+        cache = self.home / ".cache/infinite-loop-downloads"
+        cache.mkdir(parents=True)
+        (cache / ("a" * 64)).write_bytes(b"x" * (2 * 1024 * 1024))
+
+        result = self.run_script(INFINITE_LOOP_MIN_FREE_MB="101")
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("No space left on device: 100 MB free, 101 MB needed", result.stderr)
+        self.assertTrue(any(url.endswith("/SHA256SUMS") for url in self.urls()))
+        self.assertFalse(any(url.endswith("/" + ARCHIVE) for url in self.urls()))
+        self.assertFalse(self.marker.exists())
+
+    def test_cached_bytes_of_the_planned_download_count_as_free_space(self):
+        self.publish()
+        self.fake_free_storage(100)
+        archive = self.release / ARCHIVE
+        with zipfile.ZipFile(archive, "a") as bundle:
+            bundle.writestr("fixture-padding", b"x" * (3 * 1024 * 1024))
+        data = archive.read_bytes()
+        checksum = hashlib.sha256(data).hexdigest()
+        (self.release / "SHA256SUMS").write_text(f"{checksum}  {ARCHIVE}\n", encoding="utf-8")
+        cache = self.home / ".cache/infinite-loop-downloads"
+        cache.mkdir(parents=True)
+        offset = 2 * 1024 * 1024
+        (cache / checksum).write_bytes(data[:offset])
+
+        result = self.run_script(INFINITE_LOOP_MIN_FREE_MB="101")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(f"{ARCHIVE} {offset}\n", (self.root / "curl.log.resumed").read_text(encoding="utf-8"))
+        self.assertTrue(self.marker.exists())
+
     def test_a_phone_that_cannot_run_the_server_downloads_nothing(self):
         self.publish()
         result = self.run_script(FAKE_MACHINE="x86_64")

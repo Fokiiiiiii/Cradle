@@ -529,6 +529,11 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
                 (venv / folder if folder in ("bin", "lib") else rootfs / folder).mkdir(parents=True, exist_ok=True)
             (venv / "bin/python").symlink_to("/usr/bin/python3.12")
             (server / ".venv").symlink_to("/root/.local/share/infinite-loop/venvs/runtime.x1")
+            nested_dependencies = (venv / "lib/python3.12/site-packages/UnityPy/__init__.py",
+                                   rootfs / "usr/share/dotnet/shared/Microsoft.AspNetCore.App/8.0.0/Microsoft.AspNetCore.dll")
+            for dependency in nested_dependencies:
+                dependency.parent.mkdir(parents=True)
+                dependency.write_text("dependency", encoding="utf-8")
             tools = root / "bin"
             tools.mkdir()
             # timeout stands in for the whole guest check, as in run_status_json; each run is counted.
@@ -557,6 +562,14 @@ INFINITE_LOOP_TAKEOVER_SECONDS=1 runtime_control
                 with self.subTest(changed=changed.name):
                     stamp = changed.stat().st_mtime + 5
                     os.utime(changed, (stamp, stamp))
+                    self.assertEqual((installed, 1), status())
+                    self.assertEqual((installed, 0), status())
+            for dependency in nested_dependencies:
+                with self.subTest(missing=dependency.name):
+                    dependency.unlink()
+                    self.assertEqual(('{"installed":false}', 1), status(1))
+                    self.assertFalse(cache.exists())
+                    dependency.write_text("dependency", encoding="utf-8")
                     self.assertEqual((installed, 1), status())
                     self.assertEqual((installed, 0), status())
             # A check that failed is not remembered, and forgets the one before it.

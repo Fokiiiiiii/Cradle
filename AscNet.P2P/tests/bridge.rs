@@ -17,6 +17,10 @@ async fn loopback_node(seed: u8, lookup: MemoryLookup) -> P2PNode {
 }
 
 async fn stored_node(seed: u8, lookup: MemoryLookup, dir: Option<std::path::PathBuf>) -> P2PNode {
+    endpoint_node(seed, lookup, dir, false).await
+}
+
+async fn endpoint_node(seed: u8, lookup: MemoryLookup, dir: Option<std::path::PathBuf>, inbox: bool) -> P2PNode {
     let secret = SecretKey::from_bytes(&[seed; 32]);
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret.clone())
@@ -24,7 +28,7 @@ async fn stored_node(seed: u8, lookup: MemoryLookup, dir: Option<std::path::Path
         .bind()
         .await
         .expect("bind loopback endpoint");
-    P2PNode::from_endpoint(endpoint, secret, dir, BTreeSet::new()).expect("build node")
+    P2PNode::from_endpoint_with_inbox(endpoint, secret, dir, BTreeSet::new(), inbox).expect("build node")
 }
 
 async fn connect_bridge(node: Arc<P2PNode>) -> TcpStream {
@@ -44,6 +48,73 @@ async fn connect_bridge(node: Arc<P2PNode>) -> TcpStream {
 fn dm(peer: &str, content: &str) -> String {
     let msg = serde_json::json!({"msg_type": 1, "content": content, "nick_name": "A"});
     serde_json::json!({"op": "send_dm", "peer_id": peer, "msg": msg}).to_string() + "\n"
+}
+
+async fn inbox_batch(bridge: &mut BufReader<TcpStream>) -> Vec<ascnet_p2p::protocol::InboundDelivery> {
+    bridge.get_mut().write_all(b"{\"op\":\"read_inbound\",\"after\":0}\n").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(bridge.read_line(&mut line).await.unwrap() > 0);
+            if let Ok(BridgeEvent::InboundPending { deliveries }) = serde_json::from_str(&line) {
+                return deliveries;
+            }
+        }
+    }).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incoming_messages_wait_on_disk_until_the_game_server_acknowledges_them() {
+    let dir = std::env::temp_dir().join(format!("ascnet-inbox-{}-{}", std::process::id(), rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lookup = MemoryLookup::new();
+    let sender = loopback_node(41, lookup.clone()).await;
+    let receiver = endpoint_node(42, MemoryLookup::new(), Some(dir.clone()), true).await;
+    lookup.add_endpoint_info(receiver.addr());
+    let payload = serde_json::from_value(serde_json::json!({"msg_type":1,"content":"while logged out","nick_name":"A"})).unwrap();
+    sender.send_dm(receiver.addr(), payload).await.unwrap();
+    sender.send_friend_apply(receiver.addr()).await.unwrap();
+    drop(receiver);
+
+    let receiver = Arc::new(endpoint_node(42, MemoryLookup::new(), Some(dir.clone()), true).await);
+    let mut bridge = BufReader::new(connect_bridge(receiver.clone()).await);
+    let first = inbox_batch(&mut bridge).await;
+    assert!(matches!(&first[0].payload, BridgeEvent::DirectChat { msg, .. } if msg.content == "while logged out"));
+    assert!(matches!(&first[1].payload, BridgeEvent::FriendApply { .. }));
+    let ids: Vec<u64> = first.iter().map(|delivery| delivery.id).collect();
+    assert_eq!(inbox_batch(&mut bridge).await.iter().map(|d| d.id).collect::<Vec<_>>(), ids);
+    let ack = serde_json::json!({"op":"ack_inbound", "ids":ids}).to_string() + "\n";
+    bridge.get_mut().write_all(ack.as_bytes()).await.unwrap();
+    assert!(inbox_batch(&mut bridge).await.is_empty());
+
+    bridge.get_mut().write_all(b"{\"op\":\"status\"}\n").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(bridge.read_line(&mut line).await.unwrap() > 0);
+            if matches!(serde_json::from_str::<BridgeEvent>(&line), Ok(BridgeEvent::Status { .. })) {
+                break;
+            }
+        }
+    }).await.unwrap();
+    lookup.add_endpoint_info(receiver.addr());
+    sender.send_friend_apply(receiver.addr()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert!(bridge.read_line(&mut line).await.unwrap() > 0);
+            if matches!(serde_json::from_str::<BridgeEvent>(&line), Ok(BridgeEvent::FriendApply { .. })) {
+                break;
+            }
+        }
+    }).await.unwrap();
+    assert!(inbox_batch(&mut bridge).await.is_empty());
+    drop(bridge);
+    drop(receiver);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// The game server fires commands without waiting, so what it sends in a burst has to arrive complete and in order.

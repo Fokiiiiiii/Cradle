@@ -127,11 +127,24 @@ jobs:
         run: dotnet build AscNet.Test/AscNet.Test.csproj
       - name: Wait for MongoDB
         run: |
-          for i in $(seq 1 90); do
-            if docker exec mongo mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' 2>/dev/null | grep -q 1; then
-              exit 0
-            fi
-            sleep 2
+          set -euo pipefail
+          for sw in \
+            --dbtool-only \
+            --security-validation-only \
+            --public-hosting-only \
+            --hot-path-perf-only \
+            --table-reader-concurrency-only \
+            --shop-compat-only \
+            --character-progression-compat-only \
+            --inventory-equip-compat-only \
+            --guild-core-compat-only \
+            --login-account-compat-only \
+            --android-compat-only \
+            --p2p-bridge-only \
+            --structural-invariants-only; do
+            echo "::group::AscNet.Test $sw"
+            dotnet AscNet.Test.dll "$sw"
+            echo "::endgroup::"
           done
           cat "$RUNNER_TEMP/mongo-start.log"
           docker logs mongo || true

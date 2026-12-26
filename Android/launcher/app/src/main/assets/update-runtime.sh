@@ -221,18 +221,19 @@ done
 work=$(mktemp -d "$cache/infinite-loop-update.XXXXXXXX")
 trace start "work folder ${work/#"$HOME"/~}"
 space_note 'free space before the update'
-# The update downloads about 0.5 GB, unpacks it and stages a second copy of the server beside the working one. Running out of
-# space half-way ends in an unreadable tar or dpkg error: check first, before any download, and say how much is missing.
+# The update downloads files, unpacks them and stages a second copy of the server beside the working one.
 min_free_mb=${INFINITE_LOOP_MIN_FREE_MB:-1536}
-free_mb=$(df -Pk "$cache" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }')
-# What an earlier try already downloaded counts as space this one has.
-kept_mb=$(du -sm -- "$downloads" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ { print $1 }') || kept_mb=
-[[ $kept_mb =~ ^[0-9]+$ ]] || kept_mb=0
-trace space "${free_mb:-unknown} MB free in the cache, ${kept_mb} MB downloaded by an earlier try, ${min_free_mb} MB needed"
-if [[ $free_mb =~ ^[0-9]+$ ]] && (( free_mb + kept_mb < min_free_mb )); then
-    # Not enough even with them: give their space back to the phone.
-    rm -rf -- "$downloads"
-    die "No space left on device: ${free_mb} MB free, ${min_free_mb} MB needed for the update."
+free_storage_kb() { df -Pk "$cache" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4 }' || true; }
+space_error() { die "No space left on device: $(( $1 / 1024 )) MB free, ${min_free_mb} MB needed for the update."; }
+free_kb=$(free_storage_kb)
+if [[ $free_kb =~ ^[0-9]+$ ]] && (( free_kb < min_free_mb * 1024 )); then
+    # Before fetching release metadata, the whole cache is only an upper bound on what can be reused.
+    cached_kb=$(du -sk -- "$downloads" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ { print $1 }') || cached_kb=
+    [[ $cached_kb =~ ^[0-9]+$ ]] || cached_kb=0
+    if (( free_kb + cached_kb < min_free_mb * 1024 )); then
+        rm -rf -- "$downloads"
+        space_error "$free_kb"
+    fi
 fi
 note() {
     trace progress "$1"
@@ -462,6 +463,40 @@ expected_of() {
         *) if [[ -n $revision && $1 == "$rolling" ]]; then printf '%s' "$digest"; else listed "$1" || true; fi ;;
     esac
 }
+part_is_kept() {
+    local index=$1 name=${part_names[$1]}
+    [[ -f $parts_cache/$name && $(stat -c %s "$parts_cache/$name") == "${part_sizes[$index]}" ]]
+}
+check_download_space() {
+    local free_kb kept_kb=0 index name digest path
+    local -a planned=()
+    local -A reusable=()
+    free_kb=$(free_storage_kb)
+    [[ $free_kb =~ ^[0-9]+$ ]] || return 0
+    (( free_kb < min_free_mb * 1024 )) || return 0
+    [[ -n $base_check ]] || planned+=("$base_archive")
+    if (( split )) && [[ -z $runtime_check ]]; then planned+=("$runtime_archive"); fi
+    if (( use_parts )); then
+        for index in "${!part_names[@]}"; do
+            part_is_kept "$index" || planned+=("${part_names[$index]}")
+        done
+    elif [[ -n $revision ]]; then
+        planned+=("$rolling")
+    fi
+    for name in "${planned[@]}"; do
+        digest=$(expected_of "$name")
+        [[ $digest =~ ^[0-9a-f]{64}$ ]] || continue
+        path=$downloads/$digest
+        [[ -f $path && ! -L $path ]] || continue
+        reusable[$path]=1
+    done
+    if (( ${#reusable[@]} )); then
+        kept_kb=$(du -ck -- "${!reusable[@]}" 2>/dev/null | awk 'END { print $1 }') || kept_kb=
+        [[ $kept_kb =~ ^[0-9]+$ ]] || kept_kb=0
+    fi
+    trace space "$(( free_kb / 1024 )) MB free, $(( kept_kb / 1024 )) MB of planned downloads cached, ${min_free_mb} MB needed"
+    (( free_kb + kept_kb >= min_free_mb * 1024 )) || space_error "$free_kb"
+}
 start_download() {
     local name=$1 expected partial
     expected=$(expected_of "$name")
@@ -601,12 +636,13 @@ if [[ -n $revision && -f $cached_base ]]; then
     ( sha256 "$cached_base" > "$work/.base-sum" ) 5>&- 8>&- 2>/dev/null &
     base_check=$!
 fi
+check_download_space
 note 'Downloading 0%'
 last_note='Downloading 0%'
 if (( use_parts )); then
     for index in "${!part_names[@]}"; do
         name=${part_names[$index]}
-        if [[ -f $parts_cache/$name && $(stat -c %s "$parts_cache/$name") == "${part_sizes[$index]}" ]]; then
+        if part_is_kept "$index"; then
             parts_kept=$(( ${parts_kept:-0} + 1 ))
         else
             start_download "$name"

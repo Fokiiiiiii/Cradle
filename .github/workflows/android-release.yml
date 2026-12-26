@@ -607,7 +607,7 @@ jobs:
           exit "$code"
 
   termux-upgrade-smoke:
-    needs: release
+    needs: [check, release]
     if: inputs.prepare_only
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
@@ -617,12 +617,59 @@ jobs:
           name: android-release-candidate
           path: dist
 
-      - name: Install the published release, then update to this build offline
+      - name: Download the preceding stable Android release
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern Infinite-Loop-Server.zip --pattern Infinite-Loop-Runtime.zip --dir published
+          previous=$(python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          def version_key(version, candidate=False):
+              match = re.fullmatch(r"([A-Za-z]{1,16})?([0-9]{1,6}(?:\.[0-9]{1,6}){0,3})(?:-([0-9]{1,6})|-[A-Za-z]{1,16}(?:[.-]?[0-9]{1,6})?)?", version)
+              if not match:
+                  return None
+              prefix, base, revision = match.groups()
+              if not candidate and (prefix or (revision is None and "-" in version)):
+                  return None
+              components = tuple(map(int, base.split(".")))
+              if revision is not None:
+                  components += (int(revision),)
+              return components + (0,) * (5 - len(components))
+
+          candidate = version_key(os.environ["CANDIDATE_VERSION"], candidate=True)
+          if candidate is None:
+              raise SystemExit("Invalid Android candidate version")
+          releases = subprocess.check_output([
+              "gh", "api", "--paginate",
+              f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100",
+              "--jq", ".[] | {tag_name, draft, prerelease, assets: [.assets[].name]}",
+          ], text=True)
+          archives = {"Infinite-Loop-Server.zip", "Infinite-Loop-Runtime.zip"}
+          previous = []
+          for line in releases.splitlines():
+              release = json.loads(line)
+              tag = release["tag_name"]
+              if release["draft"] or release["prerelease"] or not tag.startswith("android-v"):
+                  continue
+              version = version_key(tag.removeprefix("android-v"))
+              if version is not None and version < candidate and archives <= set(release["assets"]):
+                  previous.append((version, tag))
+          if not previous:
+              raise SystemExit("No preceding stable Android release with both runtime archives")
+          print(max(previous)[1])
+          PY
+          )
+          echo "Testing upgrade from $previous to android-v${CANDIDATE_VERSION}"
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern Infinite-Loop-Server.zip --pattern Infinite-Loop-Runtime.zip --dir published
+
+      - name: Install the published release, then update to this build offline
+        run: |
+          set -euo pipefail
           for name in published dist; do
             mkdir "$name-pkg"
             unzip -q "$name/Infinite-Loop-Server.zip" -d "$name-pkg"
@@ -644,8 +691,8 @@ jobs:
             bash "$il" stop
             wait || true
           '; then
-            echo "::warning::The published release does not install on current Termux, so the update path was not checked."
-            exit 0
+            echo "::error::The published Android release could not install and start on Termux, so the upgrade path could not be verified."
+            exit 1
           fi
           # The same phone updates to this build with no network at all.
           docker run --rm --network none --privileged -v termux-data:/data -v "$PWD/dist-pkg:/pkg:ro" termux/termux-docker:aarch64 bash -ec '

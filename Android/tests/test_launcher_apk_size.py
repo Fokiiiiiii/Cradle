@@ -1,5 +1,4 @@
-"""The launcher APK stays small to download: the packaging settings that keep its large entries compressed, and the
-assumptions they rest on."""
+"""The launcher APK keeps its dex compressed and does not ship native libraries."""
 
 import re
 import unittest
@@ -19,10 +18,6 @@ class LauncherApkSizeTest(unittest.TestCase):
     def setUp(self):
         self.gradle = GRADLE.read_text(encoding="utf-8")
         self.packaging = packaging_block(self.gradle)
-
-    def test_shared_libraries_under_assets_are_compressed(self):
-        # Without this the packager stores every "*.so" uncompressed, the local-router libraries under assets/ included.
-        self.assertRegex(self.packaging, r"jniLibs \{\s*useLegacyPackaging = true\s*\}")
 
     def test_dex_is_compressed(self):
         # minSdk 29 would otherwise store classes.dex uncompressed: most of the APK's download size.

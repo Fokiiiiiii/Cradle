@@ -1,4 +1,8 @@
+import json
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -30,6 +34,57 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
             self.assertFalse(any(step.get("name") == name for step in steps), f"{name} belongs to the publish job")
             step = next(step for step in publish["steps"] if step.get("name") == name)
             self.assertIn("!inputs.prepare_only", step["if"])
+
+    def test_upgrade_download_uses_the_preceding_stable_android_release(self):
+        step = next(step for step in self.workflow["jobs"]["termux-upgrade-smoke"]["steps"]
+                    if step.get("name") == "Download the preceding stable Android release")
+
+        def release(tag, *, draft=False, prerelease=False, complete=True):
+            assets = ["Infinite-Loop-Server.zip"]
+            if complete:
+                assets.append("Infinite-Loop-Runtime.zip")
+            return {"tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": assets}
+
+        excluded = [release("1.2.7"), release("android-server-latest"), release("android-v1.1.2"),
+                    release("android-v1.1.1.1"), release("android-v1.1.1.0", complete=False),
+                    release("android-v1.1.1", draft=True), release("android-v1.1.1-rc.1", prerelease=True)]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            mock = root / "gh"
+            mock.write_text('''#!/bin/bash
+case "$1" in
+    api) cat "$RELEASES_JSON" ;;
+    release) printf '%s\n' "$@" > "$DOWNLOAD_ARGS" ;;
+    *) exit 1 ;;
+esac
+''', encoding="utf-8")
+            mock.chmod(0o755)
+            catalog = root / "releases.json"
+            download = root / "download-args"
+            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", CANDIDATE_VERSION="1.1.1.1",
+                       GITHUB_REPOSITORY="test/project", RELEASES_JSON=str(catalog), DOWNLOAD_ARGS=str(download))
+            catalog.write_text("\n".join(map(json.dumps, excluded)), encoding="utf-8")
+            missing = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(0, missing.returncode)
+            self.assertIn("No preceding stable Android release", missing.stderr)
+            self.assertFalse(download.exists())
+
+            catalog.write_text("\n".join(map(json.dumps, excluded + [release("android-v1.1.0-9"),
+                               release("android-v1.1.1"), release("android-v1.1.0")])), encoding="utf-8")
+            selected = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(0, selected.returncode, selected.stderr)
+            self.assertEqual(["release", "download", "android-v1.1.1", "--repo", "test/project",
+                              "--pattern", "Infinite-Loop-Server.zip", "--pattern", "Infinite-Loop-Runtime.zip",
+                              "--dir", "published"], download.read_text(encoding="utf-8").splitlines())
+
+    def test_upgrade_fails_when_the_published_server_does_not_start(self):
+        step = next(step for step in self.workflow["jobs"]["termux-upgrade-smoke"]["steps"]
+                    if step.get("name") == "Install the published release, then update to this build offline")
+        mocks = 'unzip() { :; }\ndocker() { [[ "$1" == volume ]] && return 0; return 1; }\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(["bash", "-c", mocks + step["run"]], cwd=temporary, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("upgrade path could not be verified", result.stdout)
 
     def test_publish_gets_exactly_the_signed_files(self):
         steps = self.workflow["jobs"]["release"]["steps"]
@@ -105,8 +160,8 @@ class AndroidReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn(name, self.text.split("gh release create")[0])
                 self.assertIn(name, self.text.split("gh release create")[1].split("gh release create")[-1])
 
-    def test_only_this_fork_marks_the_release_latest(self):
-        self.assertIn("--notes \"$notes\" \"${extra[@]}\" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' && needs.check.outputs.prerelease != 'true' }}", self.text)
+    def test_android_release_does_not_replace_the_desktop_latest(self):
+        self.assertIn('--notes "$notes" --latest=false "${extra[@]}"', self.text)
 
     def test_only_the_publish_job_can_write_and_only_the_apk_job_has_the_signing_key(self):
         self.assertEqual({"contents": "read"}, self.workflow["permissions"])

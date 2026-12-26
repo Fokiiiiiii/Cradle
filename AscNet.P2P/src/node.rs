@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use bytes::Bytes;
 use futures_lite::StreamExt;
-use iroh::endpoint::{presets, Connection};
+use iroh::endpoint::{presets, Connection, ReadToEndError};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use iroh_gossip::{Event as GossipEvent, Gossip, GossipSender};
@@ -46,6 +46,17 @@ const ONLINE_CHECKS_AT_ONCE: usize = 8;
 const MAX_ONLINE_CHECK_GROUPS: usize = 8;
 const PROFILE_UPDATED_AT_PERSIST_INTERVAL_SECS: i64 = 300;
 const PROFILE_DUPLICATE_BROADCAST_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Debug)]
+pub(crate) struct RetryableDirectError(pub anyhow::Error);
+
+impl std::fmt::Display for RetryableDirectError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for RetryableDirectError {}
 
 fn unix_now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -467,6 +478,8 @@ struct ActiveChannel {
 }
 
 struct SharedState {
+    inbox: Option<crate::inbox::Inbox>,
+    legacy_bridge_clients: AtomicUsize,
     data_dir: Option<PathBuf>,
     crypto: Arc<CryptoEngine>,
     peer_kem_keys: RwLock<HashMap<EndpointId, (EncapsulationKey<MlKem1024>, Instant)>>,
@@ -495,6 +508,14 @@ struct SharedState {
     pending_showcase_replies: RwLock<HashMap<String, tokio::sync::oneshot::Sender<(i32, String)>>>,
     showcase_seq: AtomicU64,
     events: broadcast::Sender<BridgeEvent>,
+}
+
+struct LegacyBridge<'a>(&'a AtomicUsize);
+
+impl Drop for LegacyBridge<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl SharedState {
@@ -1001,13 +1022,42 @@ impl SharedState {
         self.save_pending_applies().await;
     }
 
-    async fn consume_pending(&self, map: &RwLock<HashMap<EndpointId, i64>>, id: &EndpointId) -> bool {
-        let now = crate::outbox::unix_now();
-        let asked_at = map.write().await.remove(id);
-        if asked_at.is_some() {
-            self.save_pending_applies().await;
+    fn receive_delivery(&self, event: BridgeEvent) -> DirectWireMessage {
+        if self.legacy_bridge_clients.load(Ordering::Relaxed) != 0 {
+            match self.events.send(event) {
+                Ok(_) => return DirectWireMessage::Ack,
+                Err(err) => return self.store_delivery(err.0),
+            }
         }
-        asked_at.is_some_and(|at| now - at <= PENDING_APPLY_TTL_SECS)
+        self.store_delivery(event)
+    }
+
+    fn store_delivery(&self, event: BridgeEvent) -> DirectWireMessage {
+        match &self.inbox {
+            Some(inbox) => if let Err(err) = inbox.push(event) {
+                warn!("could not store inbound P2P delivery: {err:#}");
+                return DirectWireMessage::RetryLater;
+            },
+            None => { let _ = self.events.send(event); }
+        }
+        DirectWireMessage::Ack
+    }
+
+    async fn receive_application_reply(
+        &self, map: &RwLock<HashMap<EndpointId, i64>>, id: &EndpointId, event: BridgeEvent,
+    ) -> (DirectWireMessage, bool) {
+        let now = crate::outbox::unix_now();
+        let mut pending = map.write().await;
+        let Some(&asked_at) = pending.get(id) else { return (DirectWireMessage::Ack, false); };
+        let valid = now - asked_at <= PENDING_APPLY_TTL_SECS;
+        let reply = if valid { self.receive_delivery(event) } else { DirectWireMessage::Ack };
+        if !matches!(reply, DirectWireMessage::Ack) {
+            return (reply, false);
+        }
+        pending.remove(id);
+        drop(pending);
+        self.save_pending_applies().await;
+        (reply, valid)
     }
 
     async fn save_pending_applies(&self) {
@@ -1146,12 +1196,11 @@ impl DirectProtocol {
                 if let Some(ref prof) = msg.profile {
                     self.state.insert_profile(remote_id, prof.clone()).await;
                 }
-                let _ = self.state.events.send(BridgeEvent::DirectChat {
+                self.state.receive_delivery(BridgeEvent::DirectChat {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     msg,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::Profile { profile } => {
                 self.state.insert_profile(remote_id, profile.clone()).await;
@@ -1165,15 +1214,22 @@ impl DirectProtocol {
             }
             DirectWireMessage::FriendApply { profile } => {
                 self.state.insert_profile(remote_id, profile.clone()).await;
-                let _ = self.state.events.send(BridgeEvent::FriendApply {
+                self.state.receive_delivery(BridgeEvent::FriendApply {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     profile,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::FriendAccept { profile } => {
-                if self.state.consume_pending(&self.state.pending_friend_applies, &remote_id).await {
+                let (reply, applied) = self.state.receive_application_reply(
+                    &self.state.pending_friend_applies, &remote_id,
+                    BridgeEvent::FriendAccepted {
+                        from_peer: remote_id.to_string(),
+                        from_uid: synthetic_uid(&remote_id),
+                        profile: profile.clone(),
+                    },
+                ).await;
+                if applied {
                     self.state.insert_profile(remote_id, profile.clone()).await;
                     let mut peers = self.state.saved_peers.write().await;
                     peers.insert(remote_id);
@@ -1181,46 +1237,47 @@ impl DirectProtocol {
                         let _ = identity::save_peers(dir, &peers);
                     }
                     drop(peers);
-                    let _ = self.state.events.send(BridgeEvent::FriendAccepted {
-                        from_peer: remote_id.to_string(),
-                        from_uid: synthetic_uid(&remote_id),
-                        profile,
-                    });
                 }
-                DirectWireMessage::Ack
+                reply
             }
             DirectWireMessage::FriendRefuse => {
-                let _ = self.state.events.send(BridgeEvent::FriendRefused {
+                self.state.receive_delivery(BridgeEvent::FriendRefused {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::FriendDelete => {
-                let _ = self.state.events.send(BridgeEvent::FriendDeleted {
+                self.state.receive_delivery(BridgeEvent::FriendDeleted {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::MentorApply {
                 profile,
                 is_teacher_applying,
             } => {
                 self.state.insert_profile(remote_id, profile.clone()).await;
-                let _ = self.state.events.send(BridgeEvent::MentorApply {
+                self.state.receive_delivery(BridgeEvent::MentorApply {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     is_teacher_applying,
                     profile,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::MentorAccept {
                 profile,
                 is_teacher_accepting,
             } => {
-                if self.state.consume_pending(&self.state.pending_mentor_applies, &remote_id).await {
+                let (reply, applied) = self.state.receive_application_reply(
+                    &self.state.pending_mentor_applies, &remote_id,
+                    BridgeEvent::MentorAccepted {
+                        from_peer: remote_id.to_string(),
+                        from_uid: synthetic_uid(&remote_id),
+                        is_teacher_accepting,
+                        profile: profile.clone(),
+                    },
+                ).await;
+                if applied {
                     self.state.insert_profile(remote_id, profile.clone()).await;
                     let mut peers = self.state.saved_peers.write().await;
                     peers.insert(remote_id);
@@ -1228,49 +1285,39 @@ impl DirectProtocol {
                         let _ = identity::save_peers(dir, &peers);
                     }
                     drop(peers);
-                    let _ = self.state.events.send(BridgeEvent::MentorAccepted {
-                        from_peer: remote_id.to_string(),
-                        from_uid: synthetic_uid(&remote_id),
-                        is_teacher_accepting,
-                        profile,
-                    });
                 }
-                DirectWireMessage::Ack
+                reply
             }
             DirectWireMessage::MentorRefuse => {
-                let _ = self.state.events.send(BridgeEvent::MentorRefused {
+                self.state.receive_delivery(BridgeEvent::MentorRefused {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::MentorDismiss => {
-                let _ = self.state.events.send(BridgeEvent::MentorDismissed {
+                self.state.receive_delivery(BridgeEvent::MentorDismissed {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::MentorChat { msg } => {
                 if let Some(ref prof) = msg.profile {
                     self.state.insert_profile(remote_id, prof.clone()).await;
                 }
-                let _ = self.state.events.send(BridgeEvent::MentorChat {
+                self.state.receive_delivery(BridgeEvent::MentorChat {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     msg,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::GuildApply { guild_key, profile } => {
                 self.state.insert_profile(remote_id, profile.clone()).await;
-                let _ = self.state.events.send(BridgeEvent::GuildApply {
+                self.state.receive_delivery(BridgeEvent::GuildApply {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     guild_key,
                     profile,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::GuildApplyAck {
                 guild_key,
@@ -1285,7 +1332,7 @@ impl DirectProtocol {
                             && validate_guild_summary(&remote_id, &s.summary)
                     });
                 if valid_key && valid_snap {
-                    let _ = self.state.events.send(BridgeEvent::GuildApplyAck {
+                    return self.state.receive_delivery(BridgeEvent::GuildApplyAck {
                         from_peer: remote_id.to_string(),
                         guild_key,
                         approved,
@@ -1295,16 +1342,15 @@ impl DirectProtocol {
                 DirectWireMessage::Ack
             }
             DirectWireMessage::GuildMemberLeave { guild_key } => {
-                let _ = self.state.events.send(BridgeEvent::GuildMemberLeft {
+                self.state.receive_delivery(BridgeEvent::GuildMemberLeft {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     guild_key,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::GuildMemberKick { guild_key } => {
                 if guild_key_owned_by(&guild_key, &remote_id) {
-                    let _ = self.state.events.send(BridgeEvent::GuildMemberKicked {
+                    return self.state.receive_delivery(BridgeEvent::GuildMemberKicked {
                         from_peer: remote_id.to_string(),
                         guild_key,
                     });
@@ -1315,7 +1361,7 @@ impl DirectProtocol {
                 if summary.active && validate_guild_summary(&remote_id, &summary) {
                     self.state.insert_profile(remote_id, inviter.clone()).await;
                     self.state.update_known_guild(summary.clone()).await;
-                    let _ = self.state.events.send(BridgeEvent::GuildInvite {
+                    return self.state.receive_delivery(BridgeEvent::GuildInvite {
                         from_peer: remote_id.to_string(),
                         from_uid: synthetic_uid(&remote_id),
                         summary,
@@ -1330,14 +1376,13 @@ impl DirectProtocol {
                 profile,
             } => {
                 self.state.insert_profile(remote_id, profile.clone()).await;
-                let _ = self.state.events.send(BridgeEvent::GuildInviteAck {
+                self.state.receive_delivery(BridgeEvent::GuildInviteAck {
                     from_peer: remote_id.to_string(),
                     from_uid: synthetic_uid(&remote_id),
                     guild_key,
                     accepted,
                     profile,
-                });
-                DirectWireMessage::Ack
+                })
             }
             DirectWireMessage::GuildStateSync { snapshot } => {
                 if validate_guild_summary(&remote_id, &snapshot.summary) {
@@ -1457,7 +1502,7 @@ impl DirectProtocol {
             | DirectWireMessage::ChannelHistory { .. }
             | DirectWireMessage::LeaderboardSnapshot { .. }
             | DirectWireMessage::LeaderboardSnapshotPage { .. }
-            | DirectWireMessage::Ack => DirectWireMessage::Ack,
+            | DirectWireMessage::Ack | DirectWireMessage::RetryLater => DirectWireMessage::Ack,
         }
     }
 }
@@ -1496,7 +1541,7 @@ impl P2PNode {
             .context("failed to bind iroh endpoint")?;
 
         info!("P2P loading saved state");
-        Self::from_endpoint(endpoint, secret_key, data_dir, saved_peers)
+        Self::from_endpoint_with_inbox(endpoint, secret_key, data_dir, saved_peers, true)
     }
 
     pub fn from_endpoint(
@@ -1505,6 +1550,21 @@ impl P2PNode {
         data_dir: Option<PathBuf>,
         saved_peers: BTreeSet<EndpointId>,
     ) -> Result<Self> {
+        Self::from_endpoint_with_inbox(endpoint, secret_key, data_dir, saved_peers, false)
+    }
+
+    pub fn from_endpoint_with_inbox(
+        endpoint: Endpoint,
+        secret_key: SecretKey,
+        data_dir: Option<PathBuf>,
+        saved_peers: BTreeSet<EndpointId>,
+        store_inbound: bool,
+    ) -> Result<Self> {
+        let inbox = if store_inbound {
+            data_dir.as_deref().map(crate::inbox::Inbox::load).transpose()?
+        } else {
+            None
+        };
         let (events, _) = broadcast::channel(256);
         let crypto = Arc::new(CryptoEngine::new(secret_key));
         let mut initial_history: BTreeMap<i32, Vec<StoredChatEntry>> = BTreeMap::new();
@@ -1766,6 +1826,8 @@ impl P2PNode {
             data_dir.as_deref().map(identity::load_pending_applies).unwrap_or_default();
         let outbox = crate::outbox::Outbox::load(data_dir.clone());
         let state = Arc::new(SharedState {
+            inbox,
+            legacy_bridge_clients: AtomicUsize::new(0),
             data_dir,
             crypto,
             peer_kem_keys: RwLock::new(HashMap::new()),
@@ -1850,6 +1912,27 @@ impl P2PNode {
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<BridgeEvent> {
         self.state.events.subscribe()
+    }
+
+    pub fn read_inbound(&self, after: u64) -> BridgeEvent {
+        let deliveries = self.state.inbox.as_ref().map_or_else(Vec::new, |inbox| inbox.read(after));
+        BridgeEvent::InboundPending { deliveries }
+    }
+
+    pub fn has_inbound_queue(&self) -> bool {
+        self.state.inbox.is_some()
+    }
+
+    pub(crate) fn legacy_bridge(&self) -> impl Drop + '_ {
+        let clients = &self.state.legacy_bridge_clients;
+        clients.fetch_add(1, Ordering::Relaxed);
+        LegacyBridge(clients)
+    }
+
+    pub fn ack_inbound(&self, ids: &[u64]) {
+        if let Some(inbox) = &self.state.inbox {
+            inbox.ack(ids);
+        }
     }
 
     pub async fn reply_profile_showcase(&self, request_id: String, code: i32, payload_json: String) {
@@ -2742,7 +2825,10 @@ impl P2PNode {
         target: impl Into<EndpointAddr>,
         req: &DirectWireMessage,
     ) -> Result<DirectWireMessage> {
-        direct_rpc_with(&self.endpoint, &self.state, target.into(), req).await
+        match direct_rpc_with(&self.endpoint, &self.state, target.into(), req).await? {
+            DirectWireMessage::RetryLater => Err(RetryableDirectError(anyhow!("peer asked to retry later")).into()),
+            reply => Ok(reply),
+        }
     }
 
     pub async fn status(&self) -> BridgeEvent {
@@ -3720,22 +3806,31 @@ async fn direct_frame_rpc_with(
     frame: &DirectFrame,
 ) -> Result<DirectFrame> {
     let encoded = frame.to_wire_bytes()?;
-    let conn = tokio::time::timeout(DIRECT_RPC_TIMEOUT, endpoint.connect(target, DIRECT_ALPN))
-        .await
-        .context("direct_frame_rpc connect timeout")??;
-    let (mut send, mut recv) = tokio::time::timeout(DIRECT_RPC_TIMEOUT, conn.open_bi())
-        .await
-        .context("direct_frame_rpc open_bi timeout")??;
-    tokio::time::timeout(DIRECT_RPC_TIMEOUT, send.write_all(&encoded))
-        .await
-        .context("direct_frame_rpc write timeout")??;
-    send.finish()?;
+    ensure_direct_frame_size(&encoded)?;
+    let (conn, mut recv) = async {
+        let conn = tokio::time::timeout(DIRECT_RPC_TIMEOUT, endpoint.connect(target, DIRECT_ALPN))
+            .await.context("direct_frame_rpc connect timeout")??;
+        let (mut send, recv) = tokio::time::timeout(DIRECT_RPC_TIMEOUT, conn.open_bi())
+            .await.context("direct_frame_rpc open_bi timeout")??;
+        tokio::time::timeout(DIRECT_RPC_TIMEOUT, send.write_all(&encoded))
+            .await.context("direct_frame_rpc write timeout")??;
+        send.finish()?;
+        Ok((conn, recv))
+    }.await.map_err(RetryableDirectError)?;
     let raw = tokio::time::timeout(DIRECT_RPC_TIMEOUT, recv.read_to_end(MAX_WIRE_BYTES))
-        .await
-        .context("direct_frame_rpc read timeout")??;
+        .await.context("direct_frame_rpc read timeout").map_err(RetryableDirectError)?
+        .map_err(|err| match err {
+            ReadToEndError::TooLong => anyhow::Error::from(err),
+            ReadToEndError::Read(_) => RetryableDirectError(err.into()).into(),
+        })?;
     let reply = DirectFrame::from_wire_bytes(&raw)?;
     conn.close(0u32.into(), b"done");
     Ok(reply)
+}
+
+fn ensure_direct_frame_size(encoded: &[u8]) -> Result<()> {
+    anyhow::ensure!(encoded.len() <= MAX_WIRE_BYTES, "direct frame exceeds wire size limit");
+    Ok(())
 }
 
 async fn ensure_peer_kem_key_with(
@@ -4262,6 +4357,8 @@ mod tests {
         let crypto = Arc::new(CryptoEngine::new(key));
         let (events, _) = broadcast::channel(64);
         let state = SharedState {
+            inbox: None,
+            legacy_bridge_clients: AtomicUsize::new(0),
             data_dir: Some(temp_dir.clone()),
             crypto: Arc::clone(&crypto),
             peer_kem_keys: RwLock::new(HashMap::new()),
@@ -4408,6 +4505,8 @@ mod tests {
         let crypto = Arc::new(CryptoEngine::new(key));
         let (events, _) = broadcast::channel(64);
         let state = SharedState {
+            inbox: None,
+            legacy_bridge_clients: AtomicUsize::new(0),
             data_dir: Some(temp_dir.clone()),
             crypto,
             peer_kem_keys: RwLock::new(HashMap::new()),
@@ -4669,6 +4768,8 @@ mod tests {
         let crypto = Arc::new(CryptoEngine::new(key));
         let (events, _) = broadcast::channel(16);
         let state = SharedState {
+            inbox: None,
+            legacy_bridge_clients: AtomicUsize::new(0),
             data_dir: None,
             crypto: Arc::clone(&crypto),
             peer_kem_keys: RwLock::new(HashMap::new()),
@@ -4765,6 +4866,8 @@ mod tests {
         let crypto_peer = CryptoEngine::new(key_peer);
         let (events, _) = broadcast::channel(64);
         let state = SharedState {
+            inbox: None,
+            legacy_bridge_clients: AtomicUsize::new(0),
             data_dir: Some(temp_dir.clone()),
             crypto: Arc::clone(&crypto_self),
             peer_kem_keys: RwLock::new(HashMap::new()),

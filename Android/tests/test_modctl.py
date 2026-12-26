@@ -151,6 +151,32 @@ class ModControlTests(unittest.TestCase):
             self.assertEqual("done", client.run("test", timeout=4))
             self.assertLess(time.monotonic() - start, 5)
 
+    def test_rish_reassembles_marker_split_between_output_descriptors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rish = Path(directory) / "rish"
+            rish.write_text('''#!/usr/bin/env python3
+import re, sys
+marker = re.search(r"__ASCNET_EXIT_[0-9a-f]+__", sys.argv[2]).group()
+sys.stdout.write("result\\n" + marker[:12]); sys.stdout.flush()
+sys.stderr.write(marker[12:30]); sys.stderr.flush()
+sys.stdout.write(marker[30:] + ":0\\n"); sys.stdout.flush()
+''')
+            rish.chmod(0o755)
+            self.assertEqual("result", RishClient(str(rish)).run("ignored", verify_exit=True))
+
+    def test_rish_split_marker_keeps_real_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rish = Path(directory) / "rish"
+            rish.write_text('''#!/usr/bin/env python3
+import re, sys
+marker = re.search(r"__ASCNET_EXIT_[0-9a-f]+__", sys.argv[2]).group()
+sys.stderr.write("detector failed\\n" + marker[:15]); sys.stderr.flush()
+sys.stdout.write(marker[15:] + ":7\\n"); sys.stdout.flush()
+''')
+            rish.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, "exit 7"):
+                RishClient(str(rish)).run("ignored", verify_exit=True)
+
     def test_rish_timeout_preserves_partial_file_output(self):
         with tempfile.TemporaryDirectory() as directory:
             rish = Path(directory) / "rish"
@@ -2106,8 +2132,10 @@ mkfifo "$pipes/out" "$pipes/err"
 setsid "$DEVICE_SH" -c "$2" > "$pipes/out" 2> "$pipes/err" &
 remote=$!
 cat "$pipes/err" >&2 &
+err_reader=$!
 cat "$pipes/out"
 wait "$remote"; status=$?
+wait "$err_reader" || true
 rm -rf "$pipes"
 exit $status
 """
@@ -2199,10 +2227,18 @@ class DeviceGuardTests(unittest.TestCase):
                     self.assertEqual("second", client.run(f"echo second >> '{self.log}'; echo second", verify_exit=True,
                                                           timeout=30))
                 self.assertEqual(["start", "second"], self.log.read_text().split())
-                with self.assertRaises(OSError):
-                    for _ in range(20):
-                        os.kill(int(self.leftover.read_text()), 0)
-                        time.sleep(0.1)
+                pid = int(self.leftover.read_text())
+                for _ in range(20):
+                    try:
+                        os.kill(pid, 0)
+                    except OSError:
+                        break
+                    stat = Path(f"/proc/{pid}/stat")
+                    if stat.exists() and stat.read_text().split(") ", 1)[1].startswith("Z "):
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail("the timed-out device command is still running")
 
     def test_a_read_only_command_does_not_wait(self):
         client = self.client(self.SHELLS[0])

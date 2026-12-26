@@ -63,10 +63,11 @@ internal partial class Program
                 {
                     AssertEqual($"kept-{tag}", await MenuId(en, "4.9.0", form), $"notice alias: 4.9.0 {form} from its own folder");
                     AssertEqual($"kept-{tag}", await MenuId(en, "7.0.0", form), $"notice alias: 7.0.0 {form} from the kept 4.9.0 folder");
+                    AssertEqual($"kept-{tag}", await MenuId(en, "7.1.0", form), $"notice alias: 7.1.0 {form} uses nearest version 7.0.0");
                     AssertEqual($"kept-region-{tag}", await MenuId(region, "7.0.0", form), $"notice alias: 7.0.0 {form} region set from the kept folder");
                 }
                 AssertEqual($"lower-{tag}", await MenuId(en, "6.0.0", "config"), "notice alias: an alias leaving Configs/Notices is ignored");
-                AssertEqual($"lower-{tag}", await MenuId(en, "8.0.0", "config"), "notice alias: an alias naming no folder is ignored");
+                AssertEqual($"kept-{tag}", await MenuId(en, "8.0.0", "config"), "notice alias: a missing target is skipped, leaving 7.0.0 as the nearest version");
 
                 JArray games = JArray.Parse(await client.GetStringAsync($"/prod/client/notice/config/{gamePackage}/7.0.0/GameNotice.json"));
                 AssertEqual($"kept game {tag}", games.Last!.Value<string>("Title"), "notice alias: 7.0.0 GameNotice from the kept folder");
@@ -77,6 +78,7 @@ internal partial class Program
                 // The day 7.0.0 differs again it is packed as its own folder, which wins over a stale alias.
                 Write(Path.Combine(notices, "7.0.0", "SecondMenuNotice.json"), Menu($"own-{tag}"));
                 AssertEqual($"own-{tag}", await MenuId(en, "7.0.0", "config"), "notice alias: 7.0.0 from its own folder once it has one");
+                AssertEqual($"own-{tag}", await MenuId(en, "7.1.0", "config"), "notice alias: the real folder also wins when used as a fallback");
                 AssertEqual($"kept-{tag}", await MenuId(en, "4.9.0", "config"), "notice alias: 4.9.0 unchanged when 7.0.0 has its own folder");
 
                 using HttpResponseMessage missing = await client.GetAsync($"/prod/client/notice/pic/missing-{tag}.png");

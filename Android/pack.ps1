@@ -125,6 +125,13 @@ $onlinePlay = Join-Path $packageRuntime 'ascnet-p2p-aarch64'
 foreach ($built in $detector, $wheel, $onlinePlay) {
     if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "Missing $(Split-Path $built -Leaf): build it first (see .github/workflows/android-release.yml)." }
 }
+$p2pLicenses = Join-Path $packageRuntime 'licenses/netwatch'
+$null = New-Item -ItemType Directory -Force -Path $p2pLicenses
+foreach ($name in 'LICENSE-APACHE', 'LICENSE-MIT') {
+    if (-not (Test-Path -LiteralPath (Join-Path $p2pLicenses $name) -PathType Leaf)) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../AscNet.P2P/vendor/netwatch/$name") -Destination $p2pLicenses
+    }
+}
 $shizukuApk = 'shizuku-v13.6.0.r1086.2650830c-release.apk'
 $shizukuSha256 = '6e273ab0e991c4e79bc8b1bbb9b9dd739ccac1a8712a541a214078886b7b790f'
 $rishDexSha256 = '1953c1fd9708904f8fc1f67774843b4cc3d03e5f2a578ff4d654d0625456bc28'

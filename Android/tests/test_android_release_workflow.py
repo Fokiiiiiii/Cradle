@@ -161,7 +161,7 @@ esac
                 self.assertIn(name, self.text.split("gh release create")[1].split("gh release create")[-1])
 
     def test_android_release_does_not_replace_the_desktop_latest(self):
-        self.assertIn('--notes "$notes" --latest=false "${extra[@]}"', self.text)
+        self.assertIn("github.repository == 'Fokiiiiiii/Cradle' && needs.check.outputs.prerelease != 'true'", self.text)
 
     def test_only_the_publish_job_can_write_and_only_the_apk_job_has_the_signing_key(self):
         self.assertEqual({"contents": "read"}, self.workflow["permissions"])

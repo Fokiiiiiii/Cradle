@@ -2184,6 +2184,7 @@ apply_mods() {
     [[ $bundle =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die 'Could not identify the client Lua bundle.'
     (( ${#in_package[@]} == 0 )) || trace mod "Lua bundle $bundle is not in the game data folder: its original comes from the game app"
     if [[ $gm == 0 && $lua == 0 ]]; then
+        phase 'Restoring original Lua bundle' running
         python3 "$active/runtime/modctl.py" --rish "$active/rish/rish" --verified \
             remove --package "$package" --bundle "$bundle" "${in_package[@]}"
         return

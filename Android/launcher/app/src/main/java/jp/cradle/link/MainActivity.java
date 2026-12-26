@@ -485,6 +485,7 @@ public final class MainActivity extends Activity {
     private boolean shizukuRecheck;
     private boolean modRestoring;
     private int modLabelRes = R.string.apply_mods;
+    private int modProgressPhase;
     private boolean collectingClientLog;
     private byte[] inAppLogcat;
     private boolean freshClientLog;
@@ -1781,7 +1782,8 @@ public final class MainActivity extends Activity {
             updatesProgress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             lines.addView(updatesProgress, w.params(Widgets.MATCH, w.dp(6), 12, 0));
         }
-        if (updatePhase == Phase.IDLE && modBusy && modAuto) w.statusDetail(lines, getString(R.string.mods_updating), pal.sub);
+        if (updatePhase == Phase.IDLE && modBusy && modAuto) w.statusDetail(lines, modProgressPhase == 0 ? getString(R.string.mods_updating)
+            : getString(R.string.mod_progress_phase, getString(modProgressPhase)), pal.sub);
         long lastSuccess = getSharedPreferences("app-update", MODE_PRIVATE).getLong("lastSuccess", 0);
         if (lastSuccess > 0) w.statusDetail(lines, getString(R.string.update_last_success,
             java.text.DateFormat.getDateTimeInstance().format(new Date(lastSuccess))), pal.sub);
@@ -2806,11 +2808,19 @@ public final class MainActivity extends Activity {
         setClientCdnNotice(region.name, null, false);
         executeIfActive(updateExecutor, () -> {
             try {
-                ClientCdn.Result result = ClientCdn.fetchMetadata(region.name, installed.versionName);
+                java.util.ArrayList<String> apkPaths = new java.util.ArrayList<>();
+                if (installed.applicationInfo != null) {
+                    apkPaths.add(installed.applicationInfo.sourceDir);
+                    if (installed.applicationInfo.splitSourceDirs != null)
+                        java.util.Collections.addAll(apkPaths, installed.applicationInfo.splitSourceDirs);
+                }
+                ClientCdn.Result result = ClientCdn.fetchMetadata(region.name, installed.versionName, gamePackage,
+                    apkPaths.toArray(new String[0]));
                 String prefix = region.name + ".";
                 clientCdnPrefs().edit()
                     .putString(prefix + "live", result.liveBuild)
                     .putString(prefix + "applicationVersion", result.applicationVersion)
+                    .putString(prefix + "configKey", result.configKey)
                     .putString(prefix + "matrixHash", result.matrixHash)
                     .putString(prefix + "preload", result.preloadBuild)
                     .putString(prefix + "launch", result.launchBuild)
@@ -2900,6 +2910,13 @@ public final class MainActivity extends Activity {
             clientAuditPlan = null;
             clientAuditRegion = null;
             args = new String[] {"quick".equals(operation) ? "quick" : "audit", gamePackage, regionKey, version};
+        }
+        String cachedKey = prefs.getString(prefix + "configKey", "");
+        if (cachedKey.matches("[A-Za-z0-9_-]{16}")) {
+            String[] withKey = java.util.Arrays.copyOf(args, args.length + 2);
+            withKey[args.length] = "--config-key";
+            withKey[args.length + 1] = cachedKey;
+            args = withKey;
         }
         String job = java.util.UUID.randomUUID().toString().replace("-", "");
         Intent result = new Intent(CLIENT_CDN_APPLY_RESULT).putExtra("cdnRegion", region.name)
@@ -3641,6 +3658,11 @@ public final class MainActivity extends Activity {
             segStates, new float[] {-1f, -1f, -1f});
         card.addView(chain, w.params(Widgets.MATCH, Widgets.WRAP, 12, 0));
         addModStatus(card, view, shizukuSub, shizukuColor);
+        if (modBusy && modProgressPhase != 0) {
+            TextView progress = w.paragraph(getString(R.string.mod_progress_phase, getString(modProgressPhase)), pal.sub);
+            progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            card.addView(progress, w.params(Widgets.MATCH, Widgets.WRAP, 8, 0));
+        }
         content.addView(card, w.cardParams());
 
         LinearLayout actions = w.actions();
@@ -5330,6 +5352,11 @@ public final class MainActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         ModLiveness before = ModLiveness.restore(deadlines.getString(BUSY_MOD + BUSY_LIVENESS, null), now);
         ModLiveness live = before.answered(answer.run);
+        int oldPhase = modProgressPhase;
+        if (answer.run == ModLiveness.Run.RUNNING && answer.phase != null) {
+            int phase = ErrorHints.modPhase(answer.phase);
+            if (phase != 0) modProgressPhase = phase;
+        }
         deadlines.edit().putString(BUSY_MOD + BUSY_LIVENESS, live.save()).apply();
         LauncherLog.event("mod", "MOD check answered " + answer.describe() + (before.lastProbeAt == 0 ? ""
             : " in " + (now - before.lastProbeAt) + " ms") + " -> " + live
@@ -5339,7 +5366,7 @@ public final class MainActivity extends Activity {
             endModInterrupted(answer.describe());
             return;
         }
-        if (before.termuxSilent() != live.termuxSilent()) render();
+        if (before.termuxSilent() != live.termuxSilent() || oldPhase != modProgressPhase) render();
         checkModLiveness();
     }
 
@@ -6896,6 +6923,7 @@ public final class MainActivity extends Activity {
                 + "; MOD state before: " + (previousState == null ? "none" : ModSelection.PENDING.equals(previousState) ? "pending"
                     : ModSelection.leftoverConnection(previousState) ? "applied, with an older server connection MOD" : "applied"));
             modBusy = true;
+            modProgressPhase = R.string.mod_phase_detect;
             modRestoring = restoring;
             modAuto = auto;
             // A new command starts its checks afresh: what an earlier one counted, or asked, is not about it.

@@ -573,4 +573,22 @@
     <string name="online_copy_uid">Copy UID</string>
     <string name="online_copied">Copied</string>
     <string name="online_ok">OK</string>
+    <string name="mod_phase_original_check">checking the Lua original</string>
+    <string name="mod_phase_original_cache">checking saved Lua originals</string>
+    <string name="mod_phase_cdn_resolve">resolving the official CDN</string>
+    <string name="mod_phase_original_download">downloading the original Lua bundle</string>
+    <string name="mod_phase_original_verify">verifying the recovered Lua original</string>
+    <string name="mod_phase_original_restore">restoring the verified Lua original</string>
+    <string name="mod_phase_original_recheck">rechecking the repaired Lua bundle</string>
+    <string name="mod_phase_restore">restoring the original Lua bundle</string>
+    <string name="err_mod_client_version">The game version could not be read. Confirm the game is installed, then try again.</string>
+    <string name="err_mod_index_invalid">The game resource index is missing or invalid. Finish the game data update, then try again.</string>
+    <string name="err_mod_index_changed">The resource index changed during repair. Close the game and try again.</string>
+    <string name="err_mod_index_unadvertised">The current resource generation is no longer listed by the official CDN. Update the game data before trying again.</string>
+    <string name="err_mod_cdn_config">Could not find verified CDN configuration for this game version. Check the connection and try again.</string>
+    <string name="err_mod_cdn_download">Could not download the original Lua bundle. Check the connection and try again.</string>
+    <string name="err_mod_original_hash">The retrieved Lua original did not match the game index. No unverified original was installed.</string>
+    <string name="err_mod_original_publish">Could not safely restore the verified Lua file. Check storage and Shizuku, then try again.</string>
+    <string name="err_mod_original_id">The Lua original could not be identified safely, or storage is insufficient. Export logs if this persists.</string>
+    <string name="mod_progress_phase">Current step: %1$s</string>
 </resources>

@@ -98,6 +98,8 @@ Running step 4 again updates the server. It keeps the database and your own mods
 
 Stop the game, keep the server and the relay running, switch each MOD on or off, and tap **Apply Mods**. Turning every MOD off restores the original game files. Restart the game afterwards. Put your own MODs in Termux's `~/.local/share/infinite-loop/Mods` folder, one folder with a `mod.json` per MOD.
 
+When a game resource update invalidates the Lua backup, Apply Mods checks the active matrix index and repairs the original automatically before rebuilding. Verified originals are also cached independently in Termux (up to two per client) so that cleaning the game data directory does not erase every saved copy. If no saved copy matches, Cradle resolves the official Android CDN configuration from the installed APK when readable, tries known compatible routes, and retrieves only the exact indexed original. Unverified files are never installed; corrupt backups are kept as preserved copies. A fully unreadable Lua bundle can be repaired if a previously verified name can be matched to a valid original in the active index. The MOD screen shows the current repair/build/install step and specific recovery errors.
+
 Mods need Shizuku to be installed and running. The app shows **Install Shizuku** when it is missing. The server also sends the game its debug setting every time it starts; without it the game ignores the mods.
 
 By hand, with the server and the relay running (use the package name of your region's client):

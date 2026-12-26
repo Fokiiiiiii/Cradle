@@ -572,4 +572,22 @@
     <string name="online_copy_uid">UID をコピー</string>
     <string name="online_copied">コピーしました</string>
     <string name="online_ok">OK</string>
+    <string name="mod_phase_original_check">Lua原本を照合</string>
+    <string name="mod_phase_original_cache">保存済みのLua原本を確認</string>
+    <string name="mod_phase_cdn_resolve">公式CDNを解決</string>
+    <string name="mod_phase_original_download">Lua原本をダウンロード</string>
+    <string name="mod_phase_original_verify">復旧したLua原本を検証</string>
+    <string name="mod_phase_original_restore">検証済みLua原本を復元</string>
+    <string name="mod_phase_original_recheck">復旧後のLuaバンドルを再検出</string>
+    <string name="mod_phase_restore">Lua原本を復元</string>
+    <string name="err_mod_client_version">ゲームのバージョンを取得できませんでした。インストール状態を確認して再試行してください。</string>
+    <string name="err_mod_index_invalid">ゲームのリソースインデックスが欠損または破損しています。ゲームのデータ更新を完了してから再試行してください。</string>
+    <string name="err_mod_index_changed">修復中にリソースインデックスが変更されました。ゲームを終了して再試行してください。</string>
+    <string name="err_mod_index_unadvertised">現在のリソース世代が公式CDNに掲載されていません。ゲームのデータを更新して再試行してください。</string>
+    <string name="err_mod_cdn_config">このゲーム世代の検証可能なCDN設定を取得できませんでした。通信状態を確認して再試行してください。</string>
+    <string name="err_mod_cdn_download">Lua原本を取得できませんでした。通信状態を確認して再試行してください。</string>
+    <string name="err_mod_original_hash">取得したLua原本がインデックスと一致しません。未検証の原本は適用していません。</string>
+    <string name="err_mod_original_publish">検証済みLua原本を安全に復元できませんでした。空き容量とShizukuを確認して再試行してください。</string>
+    <string name="err_mod_original_id">Lua原本を安全に特定できないか、空き容量が不足しています。解消しない場合はログを出力してください。</string>
+    <string name="mod_progress_phase">現在の処理：%1$s</string>
 </resources>

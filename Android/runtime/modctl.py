@@ -392,6 +392,81 @@ def discover(client: RishClient, script: str, allow_in_package: bool = False) ->
     raise RuntimeError("MOD detector returned no result; check Shizuku and game data")
 
 
+def missing_lua_backup(error: str) -> str | None:
+    # Only a single, unambiguous Lua candidate identified by moddetect is eligible.
+    reason = "the game Lua bundle does not match the game index and no saved original matches it:"
+    tail = next((line.split(reason, 1)[1].strip() for line in reversed(error.splitlines()) if reason in line), "")
+    if not tail or "; " in tail:
+        return None
+    filename = r"((?:[0-9a-f]{16}|[0-9a-f]{40})\.uab)"
+    missing = re.fullmatch(r"(?:" + filename + r": )?verify original backup [^\n]+/" + filename
+                           + r"\.ascnet-backup: No such file or directory \(os error 2\)", tail)
+    if missing and (missing[1] is None or missing[1] == missing[2]):
+        return missing[2]
+    damaged = re.fullmatch(r"(?:" + filename + r": )?bundle and backup do not match index: [^\n]+/" + filename, tail)
+    if damaged and (damaged[1] is None or damaged[1] == damaged[2]):
+        return damaged[2]
+    return None
+
+
+def recover_lua(client, package: str, bundle: str, *, repair_target: bool = False) -> None:
+    import clientcdn
+    text = client.run(f"dumpsys package {shlex.quote(package)} | grep -m 1 versionName=", verify_exit=True)
+    match = re.search(r"(?m)^\s*versionName=([0-9]{1,3}(?:\.[0-9]{1,3}){2})(?:\.[0-9]+)?\s*$", text)
+    if not match:
+        raise ValueError("MOD_CLIENT_VERSION: Could not identify the installed Android application version")
+    version = match.group(1)
+    region = "cn" if package.endswith((".haru.kuro", ".haru.hero")) else package.rsplit(".", 1)[-1]
+    trace("discover", f"recovering verified Lua original {bundle}")
+    clientcdn.recover_missing_lua_backup(client, DETECTOR_EXECUTABLE, package, region, version, bundle,
+                                        repair_target=repair_target)
+
+
+def discover_with_recovery(client, package: str, script: str, allow_in_package: bool) -> tuple[str, bool]:
+    try:
+        return discover(client, script, allow_in_package)
+    except RuntimeError as original:
+        bundle = missing_lua_backup(str(original))
+        repair_target = False
+        # If the Lua header itself is unreadable, detector's previously verified name is a hint only.
+        # Recovery must independently find that same name in the current index and verify its Lua logical name.
+        if bundle is None and "no Lua bundle in the game folder" in str(original):
+            cache = f"/sdcard/Download/InfiniteLoop/moddetect-{package}.txt"
+            previous = client.run(f"if [ -f {shlex.quote(cache)} ]; then head -n 1 {shlex.quote(cache)}; fi", verify_exit=True).strip()
+            if BUNDLE_NAME.fullmatch(previous):
+                bundle, repair_target = previous, True
+        if bundle is None:
+            raise
+        try:
+            recover_lua(client, package, bundle, repair_target=repair_target)
+        except (OSError, ValueError, RuntimeError) as repair:
+            trace("discover", f"original recovery refused or failed: {repair}")
+            raise RuntimeError(f"{original}\nOriginal recovery failed: {repair}") from original
+        import clientcdn
+        clientcdn.recovery_phase("Rechecking repaired Lua bundle")
+        return discover(client, script, allow_in_package)
+
+
+def stage_with_recovery(partner, package: str, bundle: str, in_package: bool) -> None:
+    """A corrupt sidecar or its metadata may be noticed only by --stage-original."""
+    import clientcdn
+    script = stage_bundle_script(package, bundle, in_package=in_package)
+    try:
+        partner.run(script, verify_exit=True, label="stage")
+    except RuntimeError as error:
+        message = str(error)
+        if "backup does not match current index" not in message and not (".ascnet-backup" in message and "No such file" in message):
+            raise
+        recover_lua(partner, package, bundle)
+        clientcdn.recovery_phase("Staging original Lua bundle")
+        partner.run(script, verify_exit=True, label="stage")
+    try:
+        clientcdn.cache_original(package, bundle, Path(SOURCE_STAGING) / bundle)
+    except (OSError, ValueError) as error:
+        trace("stage", f"independent original cache could not be saved: {error}")
+
+
+
 def recover_bundle_script(target: str, root: str, cache: str, bundle_name: str) -> str:
     rollback = target + ".ascnet-rollback"
     rollback_temp = rollback + ".tmp"
@@ -1283,7 +1358,15 @@ def main() -> int:
                     script = remove_bundle_script(args.package, args.bundle, in_package=args.in_package)
             else:
                 script = remove_script(args.package)
-            partner.run(script, verify_exit=True, label="restore")
+            try:
+                partner.run(script, verify_exit=True, label="restore")
+            except RuntimeError as error:
+                if not args.bundle or args.in_package or compatible or RESTORE_FAILED not in str(error):
+                    raise
+                recover_lua(partner, args.package, args.bundle)
+                import clientcdn
+                clientcdn.recovery_phase("Restoring original Lua bundle")
+                partner.run(script, verify_exit=True, label="restore")
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "installed": False}))
             return 0
         if args.command == "classic-lobby":
@@ -1298,7 +1381,7 @@ def main() -> int:
             if compatible:
                 stage_preload_mod_source(partner, args.package, compatible[0], compatible[1])
             else:
-                partner.run(stage_bundle_script(args.package, args.bundle, in_package=args.in_package), verify_exit=True, label="stage")
+                stage_with_recovery(partner, args.package, args.bundle, args.in_package)
             print(json.dumps({"ok": True, "package": args.package, "bundle": args.bundle, "staged": True}))
             return 0
         if args.command == "logcat":
@@ -1344,11 +1427,12 @@ def main() -> int:
             client.run(f"set -eu; cp -f '{DETECTOR_SHARED}' '{DETECTOR_EXECUTABLE}'; "
                        f"test \"$(sha256sum '{DETECTOR_EXECUTABLE}' | cut -d ' ' -f1)\" = '{digest}'; "
                        f"chmod 0755 '{DETECTOR_EXECUTABLE}'", verify_exit=True)
+            keys = clientcdn.installed_config_keys(client, args.package, args.region, args.version)
             if args.command == "cdn-apply":
                 clientcdn.apply(client, DETECTOR_EXECUTABLE, args.package, args.region, args.version,
-                                args.build, args.matrix_sha.lower())
+                                args.build, args.matrix_sha.lower(), keys=keys)
             else:
-                clientcdn.audit(client, DETECTOR_EXECUTABLE, args.package, args.region, args.version, args.plan, args.selected, args.missing_only, args.close_game)
+                clientcdn.audit(client, DETECTOR_EXECUTABLE, args.package, args.region, args.version, args.plan, args.selected, args.missing_only, args.close_game, keys=keys)
             return 0
         if args.command == "discover":
             detector = Path(__file__).with_name("moddetect-aarch64")
@@ -1356,8 +1440,8 @@ def main() -> int:
                 raise ValueError(f"MOD detector missing: {detector}")
             client = connected_client(args.rish, args.verified)
             expected_hash = publish_detector(detector, Path(DETECTOR_SHARED))
-            bundle_name, in_package = discover(client, detector_script(args.package, expected_hash, args.allow_in_package),
-                                               args.allow_in_package)
+            bundle_name, in_package = discover_with_recovery(client, args.package,
+                detector_script(args.package, expected_hash, args.allow_in_package), args.allow_in_package)
             if in_package:
                 trace("discover", f"{bundle_name}: the original is only inside the game app; it is copied out of the app")
             if args.plain:

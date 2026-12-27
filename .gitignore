@@ -417,3 +417,6 @@ Resources/table.pre-4.7.7/
 .serena/
 # cbm
 .codebase-memory/
+
+# Language mod, official text: extracted game text, built by Scripts/build_region_language.py
+/Mods/language/XAscNet/Lang/

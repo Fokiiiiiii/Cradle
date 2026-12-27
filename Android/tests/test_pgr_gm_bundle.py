@@ -6,7 +6,7 @@ import types
 from unittest.mock import patch
 from pathlib import Path
 
-from Scripts.pgr_gm_bundle import _protected_bundle, _transform_lz4, _write_verified, apply_diff, build, build_preload_runtime, object_fingerprints, selected_mod_ids, verify_object_integrity
+from Scripts.pgr_gm_bundle import _protected_bundle, _transform_lz4, _write_verified, apply_diff, build, build_preload_runtime, early_modules, object_fingerprints, selected_mod_ids, verify_object_integrity
 from Scripts.pgr_bundles import _untransform_lz4, payload
 
 
@@ -207,8 +207,18 @@ class GmBundleTests(unittest.TestCase):
     def test_four_mod_selections_are_independent(self):
         self.assertEqual([], selected_mod_ids(MODS, gm=False, lua=False))
         self.assertEqual(["core", "gm-menu"], selected_mod_ids(MODS, gm=True, lua=False))
-        self.assertEqual(["arena-forge", "ascnet-menu", "babylonia-social", "classic-lobby", "core", "hidden-coatings"], selected_mod_ids(MODS, gm=False, lua=True))
-        self.assertEqual(["arena-forge", "ascnet-menu", "babylonia-social", "classic-lobby", "core", "gm-menu", "hidden-coatings"], selected_mod_ids(MODS, gm=True, lua=True))
+        self.assertEqual(["arena-forge", "ascnet-menu", "babylonia-social", "classic-lobby", "core", "hidden-coatings", "language"], selected_mod_ids(MODS, gm=False, lua=True))
+        self.assertEqual(["arena-forge", "ascnet-menu", "babylonia-social", "classic-lobby", "core", "gm-menu", "hidden-coatings", "language"], selected_mod_ids(MODS, gm=True, lua=True))
+
+    def test_early_modules_run_only_for_the_chosen_mods_and_must_exist(self):
+        self.assertEqual("", early_modules(MODS, ["core", "ascnet-menu"]))
+        self.assertIn('pcall(require, "XAscNet/XAscNetRegionLang")', early_modules(MODS, ["core", "language"]))
+        with tempfile.TemporaryDirectory() as directory:
+            mods = Path(directory)
+            (mods / "broken").mkdir()
+            (mods / "broken/mod.json").write_text('{"early": "XAscNet/Missing"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing early module"):
+                early_modules(mods, ["broken"])
 
     def test_preload_runtime_contains_only_selected_modules(self):
         gm = build_preload_runtime(MODS, gm=True, lua=False)

@@ -829,6 +829,8 @@ safe_tail() {
                     }
                     if (first > last) exit 3
                 }
+                for (i = first; i <= last && lines[i] ~ /^\r?$/; i++) {}
+                if (i > last) exit 1
                 printf "\n=== %s ===\n", ENVIRON["ASCNET_LOG_LABEL"]
                 for (i = first; i <= last; i++) print lines[i]
             }'
@@ -849,11 +851,11 @@ if [ -n "$pids" ]; then
 else
     echo 'Game process not found' >&2
 fi
-if find "$root/PGR/log" "$root/log" -maxdepth 1 -type f -name '*.log' -exec stat -c '%Y %n' {} + 2>/dev/null |
-    sort -nr | {
+if TZ=UTC0 LC_ALL=C find "$root/PGR/log" "$root/log" -maxdepth 1 -type f -name '*.log' -exec stat -c '%y|%n' {} + 2>/dev/null |
+    LC_ALL=C sort -r | {
         count=0
         while IFS= read -r entry; do
-            file=${entry#* }
+            file=${entry#*|}
             case "$file" in "$root/PGR/log/"*|"$root/log/"*) ;; *) continue;; esac
             [ -f "$file" ] && [ ! -L "$file" ] || continue
             if safe_tail 262144 "$file" 2>/dev/null < "$file"; then

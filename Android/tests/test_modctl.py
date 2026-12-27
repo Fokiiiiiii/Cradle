@@ -396,6 +396,23 @@ system_bind=()
             self.assertIn("readable line\n", result.stdout)
             self.assertNotIn("unreadable line", result.stdout)
 
+    def test_blank_client_logs_do_not_use_capture_slots(self):
+        package = "com.kurogame.punishing.grayraven.en"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "files"
+            logs = root / "log"
+            logs.mkdir(parents=True)
+            readable = logs / "client.log"
+            readable.write_text("useful log line\n")
+            os.utime(readable, (1000, 1000))
+            for i in range(8):
+                (logs / f"blank-{i}.log").write_text("\n\r\n")
+            script = logcat_script(package).replace(f"/sdcard/Android/data/{package}/files", str(root))
+            result = subprocess.run(["sh", "-c", "pidof() { return 1; }; " + script], capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("useful log line", result.stdout)
+            self.assertNotIn("blank-", result.stdout)
+
     def test_sdk_processes_and_recent_files_are_collected(self):
         package = "com.kurogame.punishing.grayraven.en"
         with tempfile.TemporaryDirectory() as temporary:
@@ -403,9 +420,10 @@ system_bind=()
             logs = root / "PGR" / "log"
             logs.mkdir(parents=True)
             for i in range(10):
-                path = logs / f"file {i}.log"
+                path = logs / f"file {9 - i}.log"
                 path.write_text(f"file-{i}\n", encoding="utf-8")
-                os.utime(path, (1000 + i, 1000 + i))
+                timestamp = 1_700_000_000_000_000_000 + i * 10_000_000
+                os.utime(path, ns=(timestamp, timestamp))
             script = logcat_script(package).replace(f"/sdcard/Android/data/{package}/files", str(root))
             functions = "pidof() { case \"$1\" in *:WebView) echo 42;; *:KrIndependent) echo 43;; *) return 1;; esac; }; logcat() { case \"$*\" in *--pid=42*) echo '12-04 12:00:00.000 42 7 I SDK: web';; *--pid=43*) echo '12-04 12:00:00.000 43 7 I SDK: independent';; esac; }; "
             result = subprocess.run(["bash", "-c", functions + script], capture_output=True, text=True)

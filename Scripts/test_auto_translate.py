@@ -19,18 +19,26 @@ class AutoTranslateTests(unittest.TestCase):
                                str(ROOT / "Mods/core"), CLIENT], capture_output=True, text=True)
         self.assertEqual((0, "ok"), (done.returncode, done.stdout.strip()), done.stdout + done.stderr)
 
-    def test_menu_texts_exist_in_every_language(self):
-        text = (ROOT / "Mods/language/XAscNet/XAscNetLanguageBoot.lua").read_text(encoding="utf-8")
-        table = text[text.index("local TEXT = {"):text.index("local function tr(")]
-        entries = re.findall(r"^    (\w+) = \{(.*?)\},$", table, re.S | re.M)
-        self.assertGreater(len(entries), 25)
+    @unittest.skipUnless(LUA and CLIENT, "needs Lua 5.3 and PGR_LUA")
+    def test_screen_works_in_every_language_and_shape(self):
+        for language in ("en", "ja", "ko", "zh-CN", "zh-TW"):
+            for width in (1440, 1920, 2400):
+                done = subprocess.run([LUA, str(ROOT / "Scripts/language_screen_test/harness.lua"), str(ROOT / "Mods/language"),
+                                       str(ROOT / "Mods/core"), CLIENT, language, str(width)], capture_output=True, text=True)
+                self.assertEqual((0, "ok"), (done.returncode, done.stdout.strip().split("\n")[-1]), done.stderr)
+
+    def test_screen_texts_exist_in_every_language(self):
+        folder = ROOT / "Mods/language/XAscNet"
+        entries = re.findall(r"^    (\w+) = \{(.*?)\},$", (folder / "XAscNetLanguageText.lua").read_text(encoding="utf-8"), re.S | re.M)
+        self.assertGreater(len(entries), 60)
         for key, body in entries:
             found = re.findall(r'(en|ja|ko|\["zh-CN"\]|\["zh-TW"\]) = "((?:[^"\\]|\\.)*)"', body)
             self.assertEqual(["en", "ja", "ko", '["zh-CN"]', '["zh-TW"]'], [lang for lang, _ in found], key)
             self.assertEqual(1, len({tuple(re.findall("%[sd]", value)) for _, value in found}), key)
-        engine = (ROOT / "Mods/language/XAscNet/XAscNetAutoTranslate.lua").read_text(encoding="utf-8")
-        used = set(re.findall(r'"((?:need|stopped|custom)_\w+)"', engine)) | set(re.findall(r'\btr\("(\w+)"', text))
-        self.assertEqual(set(), used - {"custom_name"} - {key for key, _ in entries})
+        engine = (folder / "XAscNetAutoTranslate.lua").read_text(encoding="utf-8")
+        screen = (folder / "XAscNetLanguageScreen.lua").read_text(encoding="utf-8")
+        used = set(re.findall(r'"((?:need|stopped|say)_\w+|custom_ai)"', engine)) | set(re.findall(r'\btr\("(\w+)"[,)]', screen))
+        self.assertEqual(set(), used - {key for key, _ in entries})
 
 
 if __name__ == "__main__":

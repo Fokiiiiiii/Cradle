@@ -70,7 +70,7 @@ python3 Scripts/build_region_language.py --language jp --install /path/jp      #
 python3 Scripts/build_region_language.py --language cn --tables ../PGR_Data/ZH/bytes
 ```
 
-The output, `XAscNet/Lang/`, is extracted game text and is ignored by git: do not commit it. Text in images and videos stays as it is. Tests: `Scripts/test_build_region_language.py`, `Scripts/test_auto_translate.py`.
+The output, `XAscNet/Lang/`, is extracted game text and is ignored by git: do not commit it. Text in images and videos stays as it is. The screen (`XAscNetLanguageScreen`) is built from plain UGUI parts, without game prefabs. Tests: `Scripts/test_build_region_language.py`, `Scripts/test_auto_translate.py`.
 
 ## Authoring
 

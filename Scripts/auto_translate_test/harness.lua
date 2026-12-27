@@ -65,8 +65,13 @@ CS = {
     XTool = {WaitNativeCoroutine = function(request, callback) request.callback = callback end},
     XRemoteConfig = {UseNativePtrReader = false},
 }
-local tick
-XScheduleManager = {ScheduleForever = function(func) tick = func return 1 end, UnSchedule = function() end}
+-- No XScheduleManager: the client clears its timers after the MODs start, so nothing may depend on one.
+local behaviour, behaviours = nil, 0
+CS.XLuaBehaviour = "XLuaBehaviour"
+CS.UnityEngine.GameObject = function()
+    return {AddComponent = function() behaviours = behaviours + 1 behaviour = {enabled = true} return behaviour end}
+end
+XLog = {Error = function(message) error(message) end}
 XPlayer = {Name = "Fokii"}
 local BinaryTable = {ReadAllContent = function(self) return self.rows end, ReadElementInner = function(self, i) return self.rows[i] end}
 package.preload["Binary/BinaryTable"] = function() return BinaryTable end
@@ -87,7 +92,7 @@ local function run(ticks)
     for _ = 1, ticks or 1 do
         time = time + 0.25
         CS.UnityEngine.Time.realtimeSinceStartup = time
-        tick()
+        behaviour.LuaLateUpdate()
     end
 end
 local function take()
@@ -118,6 +123,8 @@ same(odd .. "!", Auto.Parse("\239\187\191# note\r\n" .. Auto.Line(odd, odd .. "!
 
 -- Off by default, and nothing is sent until it is fully set up
 Auto.Start()
+Auto.Start()
+same(1, behaviours, "one frame hook, however often it is started")
 local confirm = text("Confirm")
 run(8)
 same(0, #requests, "requests while off")

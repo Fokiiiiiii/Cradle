@@ -86,6 +86,10 @@ package.preload["XAscNet/XAscNetRegionLang"] = function()
     }
 end
 
+local Dialog = {GenDialogContent = function(self) self.shown = self.Content end}
+package.preload["XMovieActions/XMovieActionDialog"] = function() return Dialog end
+package.preload["XMovieActions/XMovieActionFullScreenDialogNew"] = function() return {OnEnter = function() end} end
+
 local Json = require("XCommon/Json")
 local Auto = require("XAscNet/XAscNetAutoTranslate")
 local function run(ticks)
@@ -216,6 +220,32 @@ same("選択", rows[3][3][2], "choice") same("Assets/bg of town", rows[2][3][1],
 onScreen = {text("やあ Fokii.\nGo")}
 run(10)
 same(0, #requests, "story text on screen is not sent again")
+
+-- A long scene: asked for in the order it plays; the line on screen jumps the queue; a scene that copied its text before
+-- the translation came shows it all the same
+onScreen = {}
+local long = {}
+for i = 1, 60 do long[i] = {i, 301, {"", "", "line" .. string.char(96 + (i - 1) // 26 + 1, 97 + (i - 1) % 26)}} end
+setmetatable({FilePath = "Client/Movie/Movies/MovieY.tab", colNames = {"Id", "Type", "Params"}, rows = long}, {__index = BinaryTable}):ReadAllContent()
+local dialog = {Content = "linecb"} -- row 54, copied before any answer
+onScreen = {}
+run(1)
+local function sentTexts(body) local out = Json.decode(body.messages[2].content) return out end
+request, body = take()
+same("lineaa", sentTexts(body).t1, "scene order") same("lineat", sentTexts(body).t20, "scene order")
+onScreen = {text("linecb")}
+run(2)
+answer(request, 200, Json.encode({choices = {{message = {content = "{}"}}}}))
+run(3)
+request, body = take()
+same("linecb", sentTexts(body).t1, "the line on screen goes first")
+local answers = {}
+for id, value in pairs(sentTexts(body)) do answers[id] = "訳" .. value end
+answer(request, 200, Json.encode({choices = {{message = {content = Json.encode(answers)}}}}))
+Dialog.GenDialogContent(dialog)
+same("訳linecb", dialog.shown, "translated when the line is shown") same("linecb", dialog.Content, "the scene's own copy")
+onScreen, requests = {}, {}
+Auto.Retry() requests = {}
 
 -- A dialect of the same language has its own file, and changing it drops the request in flight
 onScreen = {text("今日は寒い")}

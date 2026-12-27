@@ -568,6 +568,15 @@ function Auto.Test(done)
 end
 
 local function enqueue(key, later)
+    if not later and state.waiting[key] then
+        -- Shown now but still behind a whole story scene: it goes first.
+        for i, queued in ipairs(state.later) do
+            if queued == key then
+                table.insert(state.queue, table.remove(state.later, i))
+                break
+            end
+        end
+    end
     if state.waiting[key] or (state.tries[key] or 0) >= MAX_TRIES then return end
     state.waiting[key] = true
     table.insert(later and state.later or state.queue, key)
@@ -744,7 +753,50 @@ function Auto.Story(path, names, rows)
     local settings = Auto.Settings()
     if not (Auto.IsOn() and settings.story and state.known) then return end
     if type(path) ~= "string" or not path:lower():find("client/movie/movies/", 1, true) or type(names) ~= "table" then return end
-    for _, row in pairs(rows) do pcall(storyRow, names, row) end
+    local order = {} -- in the order the scene plays: rows come keyed by id
+    for id in pairs(rows) do order[#order + 1] = id end
+    table.sort(order, function(a, b)
+        if type(a) == "number" and type(b) == "number" then return a < b end
+        return tostring(a) < tostring(b)
+    end)
+    for _, id in ipairs(order) do pcall(storyRow, names, rows[id]) end
+end
+
+-- A table line as it should be shown now, or nil while it has no translation.
+function Auto.StoryLine(raw)
+    local settings = Auto.Settings()
+    if not (Auto.IsOn() and settings.story and state.known and type(raw) == "string" and raw ~= "") then return nil end
+    local entry = describe((raw:gsub("\\n", "\n")))
+    if not entry then return nil end
+    if not state.known[entry.key] then return enqueue(entry.key) end
+    return (Auto.Unmask(state.known[entry.key], entry.values):gsub("\n", "\\n"))
+end
+
+-- A scene copies its text out of the table as soon as it opens, before most translations arrive. These two read their copy
+-- again when a line is shown, so it is swapped there.
+local function hookScene()
+    for _, hook in ipairs({
+        {"XMovieActions/XMovieActionDialog", "GenDialogContent", "Content"},
+        {"XMovieActions/XMovieActionFullScreenDialogNew", "OnEnter", "OriginContent"},
+    }) do
+        local module, method, field = hook[1], hook[2], hook[3]
+        if not state.hooked[module] then
+            local hooked, err = pcall(function()
+                local class = require(module)
+                local original = assert(class[method])
+                class[method] = function(self, ...)
+                    local raw = self[field]
+                    local ok, line = pcall(state.module.StoryLine, raw)
+                    if ok and line then self[field] = line end
+                    local done, failure = pcall(original, self, ...)
+                    self[field] = raw
+                    if not done then error(failure, 0) end
+                end
+            end)
+            state.hooked[module] = hooked
+            if not hooked then state.detail = "story: " .. tostring(err) end
+        end
+    end
 end
 
 local function hookStory()
@@ -833,6 +885,7 @@ function Auto.Start()
     RegionLang.Select(Auto.Target().region)
     Auto.Load()
     hookStory()
+    hookScene()
     -- Not an XScheduleManager timer: the client clears all of those later in boot and at every return to login.
     if not (state.behaviour and pcall(function() return state.behaviour.enabled end)) then
         local holder = U.GameObject("AscNetAutoTranslate")

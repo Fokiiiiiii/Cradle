@@ -194,7 +194,8 @@ function Screen.Refresh()
     local status = Auto.Status()
     view.status.text = words
     view.dot.color = color(tone)
-    view.counts.text = tr("counts", number(status.count), number(status.waiting), number(status.sent), number(status.limit))
+    view.counts.text = tr("counts", number(status.count), number(status.waiting), number(status.sent), number(status.limit),
+        number(status.story))
     view.bar.sizeDelta = U.Vector2(status.sent > 0 and math.max(6, view.barWidth * math.min(1, status.sent / math.max(1, status.limit))) or 0, 6)
     view.stopped = stopped
     view.action.text = tr(stopped and "resume" or "test")

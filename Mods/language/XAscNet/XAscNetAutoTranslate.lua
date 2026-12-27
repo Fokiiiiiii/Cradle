@@ -4,7 +4,8 @@
 --   translate the queue goes to Google, DeepL or an OpenAI-compatible chat API in batches, one request at a time
 --   remember  results are appended to <persistentDataPath>/cradle/auto-translate/<language>.txt (source=translation, one per
 --             line, free to edit) and are used at once and in later sessions without asking the service again
--- Story scenes are also translated ahead: their table rows are queued when a scene loads and rewritten when done.
+-- Story scenes hand their text over directly: it is queued when a scene opens, swapped in when a line is shown, and written
+-- into the box on screen if the answer comes later.
 -- Numbers and the player's name never leave the game: they are replaced by {{1}}, {{2}}, {{N}} before a text is looked up,
 -- which also lets "Lv. 5" and "Lv. 6" share one translation.
 local Auto = {}
@@ -33,9 +34,6 @@ Auto.TARGETS = {
     {id = "zh-TW", name = "繁體中文", prompt = "Traditional Chinese (Taiwan)", deepl = "ZH-HANT", region = "tw"},
     {id = "custom", name = "Custom"},
 }
--- Story action type -> positions of Params that hold shown text.
-local MOVIE_TEXT = {[301] = {2, 3}, [302] = {2, 4, 6, 8, 10}, [304] = {1}, [307] = {1}, [309] = {1, 2, 3}, [310] = {1}}
-
 local state = rawget(_G, "XAscNetAutoTranslateState")
 if not state then
     state = {hooked = {}}
@@ -303,7 +301,8 @@ end
 function Auto.Load()
     state.ticket, state.test = nil, nil
     state.known, state.results, state.keys, state.keyCount = {}, {}, {}, 0
-    state.queue, state.later, state.waiting, state.tries, state.rows = {}, {}, {}, {}, {}
+    state.queue, state.later, state.waiting, state.tries, state.live = {}, {}, {}, {}, {}
+    state.story = 0
     state.applied, state.last, state.ignored, state.objects = state.applied or {}, {}, {}, nil
     state.busy, state.stopped, state.errors, state.nextTime, state.detail = false, nil, 0, 0, ""
     state.sent = state.sent or 0
@@ -457,13 +456,6 @@ local SERVICES = {google = {buildGoogle, readGoogle}, deepl = {buildDeepl, readD
 
 local function now() return U.Time.realtimeSinceStartup end
 
-local function fillRows(key)
-    local rows = state.rows[key]
-    if not rows then return end
-    state.rows[key] = nil
-    for _, cell in ipairs(rows) do cell() end
-end
-
 local function finish(keys, answers)
     local lines, added = {}, 0
     for i, key in ipairs(keys) do
@@ -473,7 +465,6 @@ local function finish(keys, answers)
             remember(key, translated)
             lines[#lines + 1] = Auto.Line(key, translated)
             added = added + 1
-            fillRows(key)
         else
             state.tries[key] = (state.tries[key] or 0) + 1
             if state.tries[key] < MAX_TRIES then
@@ -657,6 +648,8 @@ local function visit(component, plain)
     local id = component:GetInstanceID()
     local applied = state.applied[id]
     if applied and applied.to == raw then return end
+    local bound = state.live[id]
+    if bound and (raw:find(bound.source, 1, true) or (bound.shown and raw:find(bound.shown, 1, true))) then return end
     local entry = describe(raw)
     if not entry or isIgnored(component, id) then return end
     local translated = state.known[entry.key]
@@ -701,7 +694,8 @@ function Auto.Scan()
     local stop = math.min(state.at + SCAN_CHUNK - 1, #state.objects)
     for i = state.at, stop do
         local object = state.objects[i]
-        pcall(visit, object[1], object[2]) -- it may have been destroyed since it was collected
+        local ok, err = pcall(visit, object[1], object[2])
+        if not ok then state.failure = tostring(err) end -- usually destroyed since it was collected
     end
     state.at = stop + 1
     if state.at > #state.objects then state.objects = nil end
@@ -720,113 +714,168 @@ end
 --endregion
 
 --region Story scenes
-local function storyRow(names, row)
-    if type(row) ~= "table" then return end
-    local kind, params
-    for i = 1, #names do
-        if names[i] == "Type" then kind = rawget(row, i) elseif names[i] == "Params" then params = rawget(row, i) end
-    end
-    if type(params) ~= "table" then return end
-    for _, position in ipairs(MOVIE_TEXT[kind] or {}) do
-        local raw = rawget(params, position)
-        if type(raw) == "string" and raw ~= "" then
-            local entry = describe((raw:gsub("\\n", "\n")))
-            if entry then
-                local function fill()
-                    local text = Auto.Unmask(state.known[entry.key], entry.values):gsub("\n", "\\n")
-                    if rawget(params, position) == raw then rawset(params, position, text) end
-                end
-                if state.known[entry.key] then
-                    fill()
-                else
-                    local waiting = state.rows[entry.key] or {}
-                    waiting[#waiting + 1] = fill
-                    state.rows[entry.key] = waiting
-                    enqueue(entry.key, true)
-                end
-            end
-        end
-    end
-end
-
-function Auto.Story(path, names, rows)
+-- The translation of one piece of story text as the scene will show it, or nil after queueing it. `ahead`: not shown yet.
+function Auto.StoryText(text, ahead)
     local settings = Auto.Settings()
-    if not (Auto.IsOn() and settings.story and state.known) then return end
-    if type(path) ~= "string" or not path:lower():find("client/movie/movies/", 1, true) or type(names) ~= "table" then return end
-    local order = {} -- in the order the scene plays: rows come keyed by id
-    for id in pairs(rows) do order[#order + 1] = id end
-    table.sort(order, function(a, b)
-        if type(a) == "number" and type(b) == "number" then return a < b end
-        return tostring(a) < tostring(b)
-    end)
-    for _, id in ipairs(order) do pcall(storyRow, names, rows[id]) end
-end
-
--- A table line as it should be shown now, or nil while it has no translation.
-function Auto.StoryLine(raw)
-    local settings = Auto.Settings()
-    if not (Auto.IsOn() and settings.story and state.known and type(raw) == "string" and raw ~= "") then return nil end
-    local entry = describe((raw:gsub("\\n", "\n")))
+    if not (Auto.IsOn() and settings.story and state.known and type(text) == "string" and text ~= "") then return nil end
+    if ahead then state.story = state.story + 1 end
+    local entry = describe(text)
     if not entry then return nil end
-    if not state.known[entry.key] then return enqueue(entry.key) end
-    return (Auto.Unmask(state.known[entry.key], entry.values):gsub("\n", "\\n"))
+    if not state.known[entry.key] then return enqueue(entry.key, ahead) end
+    return Auto.Unmask(state.known[entry.key], entry.values)
 end
 
--- A scene copies its text out of the table as soon as it opens, before most translations arrive. These two read their copy
--- again when a line is shown, so it is swapped there.
+-- `component` shows the story text `source`, possibly inside other markup: translate it there, now or when the answer comes.
+local function bind(component, source)
+    if component == nil or type(source) ~= "string" or source == "" then return end
+    state.live[component:GetInstanceID()] = {component = component, source = source}
+end
+
+local function refreshBound(id, bound)
+    local translated = Auto.StoryText(bound.source)
+    if not translated or translated == bound.source then return end
+    bound.shown = translated
+    local raw = bound.component.text
+    if raw:find(translated, 1, true) or not raw:find(bound.source, 1, true) then return end
+    local text = replacePlain(raw, bound.source, translated)
+    bound.component.text = text
+    state.applied[id] = {component = bound.component, from = raw, to = text}
+end
+
+function Auto.RefreshStory()
+    if not Auto.Settings().story then return end
+    for id, bound in pairs(state.live) do
+        -- A box that has been destroyed throws, and is forgotten.
+        local ok, err = pcall(refreshBound, id, bound)
+        if not ok then state.failure, state.live[id] = tostring(err), nil end
+    end
+end
+
+-- Calls original with object[field] translated, when it already is, and puts the scene's own text back.
+local function swapped(object, field, original, ...)
+    local raw = object[field]
+    local translated = Auto.StoryText(raw)
+    if translated then object[field] = translated end
+    local ok, err = pcall(original, ...)
+    object[field] = raw
+    if not ok then error(err, 0) end
+end
+
+local function formatted(text) return XMVCA.XMovie:FormatContent(text) end
+
+-- One entry per kind of story node: {class, method, run(original, self, ...)}. Every node copies its text out of the table
+-- when the scene opens (OnInit, in the order it plays), so that is where the whole scene is queued; the other methods are
+-- where a copy reaches the screen.
+local function after(run)
+    return function(original, self, ...)
+        original(self, ...)
+        run(self)
+    end
+end
+local SCENE = {
+    {"Dialog", "OnInit", after(function(self)
+        Auto.StoryText(self.RoleName, true)
+        Auto.StoryText(formatted(self.Content), true)
+    end)},
+    {"Dialog", "GenDialogContent", after(function(self)
+        local line = formatted(self.Content)
+        local translated = Auto.StoryText(line)
+        -- An appended line follows the earlier ones, so only the end is this node's.
+        if translated and self.DialogContent:sub(-#line) == line then
+            self.DialogContent = self.DialogContent:sub(1, -#line - 1) .. translated
+        end
+    end)},
+    {"Dialog", "OnEnter", function(original, self)
+        local name = self.RoleName
+        swapped(self, "RoleName", original, self)
+        bind(self.UiRoot.TxtWords, formatted(self.Content))
+        bind(self.UiRoot.TxtName, name)
+    end},
+    {"Dialog3D", "OnInit", after(function(self) Auto.StoryText(self.Content, true) end)},
+    {"Dialog3D", "OnEnter", function(original, self)
+        local source = self.Content
+        swapped(self, "Content", original, self)
+        bind(self.UiRoot.Panel3D.TxtWords, source)
+        bind(self.UiRoot.Panel3D.TxtName, CS.Movie.XMovie3DManager.GetRoleConfig(self.RoleId).Name)
+    end},
+    {"CenterTips", "OnInit", after(function(self) Auto.StoryText(self.Content, true) end)},
+    {"CenterTips", "OnEnter", function(original, self)
+        local source = self.Content
+        swapped(self, "Content", original, self)
+        if self.IsHide then return end
+        bind(self.UiRoot.TxtCenterTipDescMid, source)
+        bind(self.UiRoot.TxtCenterTipDescLeft, source)
+    end},
+    {"FullScreenDialog", "OnInit", after(function(self)
+        for _, line in ipairs(self.IsMultyContent and self.DialogContentList or {self.DialogContent}) do
+            Auto.StoryText(line, true)
+        end
+    end)},
+    {"FullScreenDialog", "ShowOneContent", function(original, self, content)
+        original(self, Auto.StoryText(content) or content)
+        bind(self:GetCurDialogGrid().TxtWords, content)
+    end},
+    {"FullScreenDialogNew", "OnInit", after(function(self) Auto.StoryText(formatted(self.OriginContent), true) end)},
+    {"FullScreenDialogNew", "OnEnter", function(original, self)
+        local source = formatted(self.OriginContent)
+        local translated = Auto.StoryText(source)
+        local raw = self.OriginContent
+        if translated then self.OriginContent = translated end
+        local ok, err = pcall(original, self)
+        self.OriginContent = raw
+        if not ok then error(err, 0) end
+        bind(self.Panel.ShowDialogUiObjs[self.DialogIndex]:GetObject("TxtWords"), source)
+    end},
+    {"Selection", "OnInit", after(function(self)
+        for _, choice in ipairs(self.OriginalSelectList) do Auto.StoryText(choice.DialogContent, true) end
+    end)},
+    -- The buttons stay up until one is picked, so a late answer is applied by the ordinary screen search.
+    {"Selection", "OnEnter", function(original, self)
+        local raw = {}
+        for i, choice in ipairs(self.OriginalSelectList) do
+            raw[i] = choice.DialogContent
+            choice.DialogContent = Auto.StoryText(raw[i]) or raw[i]
+        end
+        local ok, err = pcall(original, self)
+        for i, choice in ipairs(self.OriginalSelectList) do choice.DialogContent = raw[i] end
+        if not ok then error(err, 0) end
+    end},
+}
+
 local function hookScene()
-    for _, hook in ipairs({
-        {"XMovieActions/XMovieActionDialog", "GenDialogContent", "Content"},
-        {"XMovieActions/XMovieActionFullScreenDialogNew", "OnEnter", "OriginContent"},
-    }) do
-        local module, method, field = hook[1], hook[2], hook[3]
-        if not state.hooked[module] then
+    for _, hook in ipairs(SCENE) do
+        local module, method, run = "XMovieActions/XMovieAction" .. hook[1], hook[2], hook[3]
+        local id = module .. ":" .. method
+        if not state.hooked[id] then
             local hooked, err = pcall(function()
                 local class = require(module)
-                local original = assert(class[method])
+                local original = assert(class[method], id)
                 class[method] = function(self, ...)
-                    local raw = self[field]
-                    local ok, line = pcall(state.module.StoryLine, raw)
-                    if ok and line then self[field] = line end
-                    local done, failure = pcall(original, self, ...)
-                    self[field] = raw
-                    if not done then error(failure, 0) end
+                    -- The scene must play even if translating it fails.
+                    local called, broke = false, nil
+                    local function once(...)
+                        called = true
+                        local ran, err = pcall(original, ...)
+                        if not ran then broke = err error(err, 0) end
+                    end
+                    local ok, failure = pcall(state.module.Scene, id, once, self, ...)
+                    if broke then error(broke, 0) end -- the game's own error stays the game's
+                    if ok then return end
+                    state.failure = "story " .. id .. ": " .. tostring(failure)
+                    if not called then return original(self, ...) end
                 end
             end)
-            state.hooked[module] = hooked
-            if not hooked then state.detail = "story: " .. tostring(err) end
+            state.hooked[id] = hooked
+            if not hooked then state.failure = "story: " .. tostring(err) end
         end
     end
 end
 
-local function hookStory()
-    local readers = {
-        {"Binary/BinaryTable", "FilePath", "colNames", "ReadElementInner"},
-        {"Binary/BinaryPackItem", "_TabName", "_ColNames", "ReadSingleRow"},
-    }
-    local ok, native = pcall(function() return CS.XRemoteConfig.UseNativePtrReader end)
-    if ok and native then table.insert(readers, {"Binary/PtrBinaryTable", "FilePath", "colNames", "ReadElementInner"}) end
-    for _, reader in ipairs(readers) do
-        local path, names = reader[2], reader[3]
-        if not state.hooked[reader[1]] then
-            local hooked, err = pcall(function()
-                local class = require(reader[1])
-                local readAll, readRow = assert(class.ReadAllContent), assert(class[reader[4]])
-                class.ReadAllContent = function(self, ...)
-                    local rows = readAll(self, ...)
-                    if type(rows) == "table" then state.module.Story(rawget(self, path), rawget(self, names), rows) end
-                    return rows
-                end
-                class[reader[4]] = function(self, ...)
-                    local row = readRow(self, ...)
-                    if row then state.module.Story(rawget(self, path), rawget(self, names), {row}) end
-                    return row
-                end
-            end)
-            state.hooked[reader[1]] = hooked
-            if not hooked then state.detail = "story: " .. tostring(err) end
-        end
+function Auto.Scene(id, original, self, ...)
+    for _, hook in ipairs(SCENE) do
+        if "XMovieActions/XMovieAction" .. hook[1] .. ":" .. hook[2] == id then return hook[3](original, self, ...) end
     end
+    return original(self, ...)
 end
 --endregion
 
@@ -858,13 +907,14 @@ function Auto.Status()
     local settings = Auto.Settings()
     return {
         text = (not Auto.IsOn() and "off") or problem or state.stopped or (state.errors > 0 and "retrying") or "running",
-        count = state.count, waiting = #state.queue + #state.later, sent = state.sent, limit = settings.limit, detail = state.detail,
+        count = state.count, waiting = #state.queue + #state.later, sent = state.sent, limit = settings.limit, detail = state.detail ~= "" and state.detail or state.failure or "", story = state.story,
         code = state.code or 0,
     }
 end
 
 function Auto.Tick()
     if not Auto.IsOn() then return end
+    Auto.RefreshStory()
     Auto.Scan()
     Auto.Pump()
 end
@@ -884,7 +934,6 @@ function Auto.Start()
     state.module = Auto
     RegionLang.Select(Auto.Target().region)
     Auto.Load()
-    hookStory()
     hookScene()
     -- Not an XScheduleManager timer: the client clears all of those later in boot and at every return to login.
     if not (state.behaviour and pcall(function() return state.behaviour.enabled end)) then

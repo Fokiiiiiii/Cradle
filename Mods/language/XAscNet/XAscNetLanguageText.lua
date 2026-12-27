@@ -85,9 +85,9 @@ return {
     testing = {en = "Testing…", ja = "テスト中…", ko = "테스트 중…", ["zh-CN"] = "测试中…", ["zh-TW"] = "測試中…"},
     test_ok = {en = "It works: “%s”", ja = "接続できました:「%s」", ko = "연결됐습니다: “%s”", ["zh-CN"] = "连接成功：“%s”", ["zh-TW"] = "連線成功：「%s」"},
     counts = {
-        en = "Saved %s   Waiting %s   Sent %s / %s characters", ja = "保存済み %s   待ち %s   送信 %s / %s 文字",
-        ko = "저장됨 %s   대기 %s   전송 %s / %s자", ["zh-CN"] = "已保存 %s   等待 %s   已发送 %s / %s 字符",
-        ["zh-TW"] = "已儲存 %s   等待 %s   已傳送 %s / %s 字元",
+        en = "Saved %s   Waiting %s   Sent %s / %s characters   Story lines %s", ja = "保存済み %s   待ち %s   送信 %s / %s 文字   ストーリー %s 行",
+        ko = "저장됨 %s   대기 %s   전송 %s / %s자   스토리 %s줄", ["zh-CN"] = "已保存 %s   等待 %s   已发送 %s / %s 字符   剧情 %s 行",
+        ["zh-TW"] = "已儲存 %s   等待 %s   已傳送 %s / %s 字元   劇情 %s 行",
     },
     say_choose = {en = "Choose a language", ja = "言語を選んでください", ko = "언어를 선택하세요", ["zh-CN"] = "请选择语言", ["zh-TW"] = "請選擇語言"},
     say_off = {en = "Machine translation is off", ja = "自動翻訳はオフです", ko = "자동 번역이 꺼져 있습니다", ["zh-CN"] = "自动翻译已关闭", ["zh-TW"] = "自動翻譯已關閉"},

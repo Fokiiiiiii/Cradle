@@ -86,9 +86,27 @@ package.preload["XAscNet/XAscNetRegionLang"] = function()
     }
 end
 
-local Dialog = {GenDialogContent = function(self) self.shown = self.Content end}
-package.preload["XMovieActions/XMovieActionDialog"] = function() return Dialog end
-package.preload["XMovieActions/XMovieActionFullScreenDialogNew"] = function() return {OnEnter = function() end} end
+-- The game's own class system and story nodes, on stand-ins for what they touch.
+string.Utf8Len = utf8.len
+XMain = {IsEditorDebug = false}
+require("XCommon/XClass")
+XEventManager = {AddEventListener = function() end, RemoveEventListener = function() end, DispatchEvent = function() end}
+XEventId = {}
+XScheduleManager = nil
+XMovieConfigs = {IsMovieVoiceMuted = function() return false end, TYPE_WRITER_SPEED = 0.03}
+XDataCenter = {MovieManager = {
+    ParamToNumber = function(value) return tonumber(value) or 0 end, ReplacePlayerName = function(value) return (value:gsub("【kuroname】", "Fokii")) end,
+    GetCurPlayingMovieId = function() return 1 end, GetIsAutoPlay = function() return false end, GetSpeed = function() return 1 end,
+    PushInReviewDialogList = function() end, GetReviewDialogList = function() return {} end,
+}}
+XUiHelper = {ConvertLineBreakSymbol = function(value) return (value:gsub("\\n", "\n")) end}
+XMVCA = {XMovie = {
+    FormatContent = function(_, value) return XUiHelper.ConvertLineBreakSymbol(XDataCenter.MovieManager.ReplacePlayerName(value or "")) end,
+    SplitParam = function() return {} end, ParamToNumber = function(_, value) return tonumber(value) or 0 end,
+}}
+CS.UnityEngine.Color = {white = "white"}
+package.preload["XUi/XUiMovie/XUiGridSingleDialog"] = function() return {} end
+require("XMovieActions/XMovieActionBase")
 
 local Json = require("XCommon/Json")
 local Auto = require("XAscNet/XAscNetAutoTranslate")
@@ -206,46 +224,102 @@ same("Confirm", confirm.text, "restored") same("Lv. 5 Fokii", level5.text, "rest
 run(5)
 same("Confirm", confirm.text, "off")
 
--- Story scenes
+-- Story scenes, through the game's own node classes: queued as the scene opens, shown translated, or filled in later
 requests = {} -- the broken text, asked for again after Retry
 Auto.Change("enabled", true)
-onScreen = {confirm}
-local scene = setmetatable({FilePath = "Client/Movie/Movies/MovieX.tab", colNames = {"Id", "Type", "Params"}, rows = {
-    {1, 301, {"7", "Lucia", "Hi 【kuroname】.\\nGo"}}, {2, 201, {"Assets/bg of town"}}, {3, 302, {[2] = "Choice one"}}}}, {__index = BinaryTable})
-local rows = scene:ReadAllContent()
-run(4)
-answerAi(function(value) return (value:gsub("Hi", "やあ"):gsub("Lucia", "ルシア"):gsub("Choice one", "選択")) end)
-same("やあ 【kuroname】.\\nGo", rows[1][3][3], "dialogue") same("ルシア", rows[1][3][2], "speaker")
-same("選択", rows[3][3][2], "choice") same("Assets/bg of town", rows[2][3][1], "asset path")
-onScreen = {text("やあ Fokii.\nGo")}
-run(10)
-same(0, #requests, "story text on screen is not sent again")
+onScreen = {}
+local function node(kind, params)
+    return require("XMovieActions/XMovieAction" .. kind).New({Params = params, Type = 0, ActionId = 1, IsBlock = 0, IsEnd = 0})
+end
+local function box(value) local c = text(value) table.remove(onScreen) return c end
+local first = node("Dialog", {"", "Lucia", "Hi 【kuroname】.\\nGo"})
+local second = node("Dialog", {"", "Lucia", "Stay close"})
+local tip = node("CenterTips", {"Chapter one", "", "30"})
+local choice = node("Selection", {"", "Run", "2", "Wait", "3"})
+local full = node("FullScreenDialogNew", {"Long ago"})
+local old = node("FullScreenDialog", {"Far away"})
+local talk3d = node("Dialog3D", {"1", "Over here"})
+same(10, Auto.Status().story, "story lines seen as the scene opens")
+local asked = {}
+local function answerStory()
+    while requests[1] do
+        local request, body = take()
+        local out = {}
+        for id, value in pairs(Json.decode(body.messages[2].content)) do
+            asked[value] = (asked[value] or 0) + 1
+            out[id] = "訳:" .. value
+        end
+        answer(request, 200, Json.encode({choices = {{message = {content = Json.encode(out)}}}}))
+        run(4)
+    end
+end
 
--- A long scene: asked for in the order it plays; the line on screen jumps the queue; a scene that copied its text before
--- the translation came shows it all the same
-onScreen = {}
-local long = {}
-for i = 1, 60 do long[i] = {i, 301, {"", "", "line" .. string.char(96 + (i - 1) // 26 + 1, 97 + (i - 1) % 26)}} end
-setmetatable({FilePath = "Client/Movie/Movies/MovieY.tab", colNames = {"Id", "Type", "Params"}, rows = long}, {__index = BinaryTable}):ReadAllContent()
-local dialog = {Content = "linecb"} -- row 54, copied before any answer
-onScreen = {}
+-- Shown before the answer: the game's text first, translated in place when it comes, whatever the box is
+local words, name = box(""), box("")
+local active = {gameObject = {activeSelf = true, SetActiveEx = function() end}}
+words.gameObject, name.gameObject = active.gameObject, active.gameObject
+first.UiRoot = {TxtWords = words, TxtName = name, PanelDialog = active, DialogTypeWriter = {Play = function() end}, SetBtnNextCallback = function() end,
+    Actors = {}, SpineActors = {}}
+XMVCA.XMovie.EnumConst = {ACTION_TYPE = {}}
+first:OnEnter() -- the game's own method: it writes the box and starts its typewriter
+same("Hi Fokii.\nGo", words.text, "not translated yet") same("Lucia", name.text, "speaker before the answer")
 run(1)
-local function sentTexts(body) local out = Json.decode(body.messages[2].content) return out end
-request, body = take()
-same("lineaa", sentTexts(body).t1, "scene order") same("lineat", sentTexts(body).t20, "scene order")
-onScreen = {text("linecb")}
-run(2)
-answer(request, 200, Json.encode({choices = {{message = {content = "{}"}}}}))
-run(3)
-request, body = take()
-same("linecb", sentTexts(body).t1, "the line on screen goes first")
-local answers = {}
-for id, value in pairs(sentTexts(body)) do answers[id] = "訳" .. value end
-answer(request, 200, Json.encode({choices = {{message = {content = Json.encode(answers)}}}}))
-Dialog.GenDialogContent(dialog)
-same("訳linecb", dialog.shown, "translated when the line is shown") same("linecb", dialog.Content, "the scene's own copy")
-onScreen, requests = {}, {}
-Auto.Retry() requests = {}
+local request, body = take()
+local first20 = Json.decode(body.messages[2].content)
+same("Lucia", first20.t1, "what is on screen goes first") same("Hi {{N}}.\nGo", first20.t2, "with its speaker") same(nil, first20.t3, "without the rest of the scene")
+table.insert(requests, 1, request)
+local tipMid, tipLeft = box(""), box("")
+tip.UiRoot = {PanelCenterTip = {gameObject = {SetActiveEx = function() end}}, TxtCenterTipDescMid = tipMid, TxtCenterTipDescLeft = tipLeft, PanelCenterTipBg = {}}
+for _, c in ipairs({tipMid, tipLeft}) do c.gameObject = {SetActiveEx = function() end} end
+tip:OnEnter()
+same("<size=30>Chapter one</size>", tipMid.text, "tip before the answer")
+run(4)
+answerStory()
+same("<size=30>訳:Chapter one</size>", tipMid.text, "tip filled in, markup kept")
+same("<size=30>訳:Chapter one</size>", tipLeft.text, "tip filled in")
+for value, times in pairs(asked) do same(1, times, "asked once: " .. value) end
+
+-- Already translated when shown
+second:GenDialogContent()
+same("訳:Stay close", second.DialogContent, "dialogue") same("Stay close", second.Content, "the node keeps its own text")
+first:GenDialogContent()
+same("訳:Hi Fokii.\nGo", first.DialogContent, "dialogue with a name")
+same(0, #requests, "nothing is asked twice")
+tipMid.isActiveAndEnabled, tipLeft.isActiveAndEnabled = false, false
+same("訳:Hi Fokii.\nGo", words.text, "the line on screen is filled in") same("訳:Lucia", name.text, "speaker")
+
+-- The other nodes: choices, both full screen styles and the 3D scenes
+local buttons
+local ran = {}
+choice.UiRoot = {PanelSelectRight = setmetatable({}, {__index = function() error("panel") end})}
+local ok = pcall(choice.OnEnter, choice)
+same(false, ok, "the game's own error is not swallowed")
+same("Run", choice.OriginalSelectList[1].DialogContent, "choices keep their own text")
+local fullBox = box("")
+full.UiRoot = {GetPanelFullScreenDialogNew = function()
+    return {Open = function() end, CreateEmptyDialog = function() end, ShowImgNext = function() end, ShowDialogUiObjs = {{GetObject = function() return fullBox end}},
+        ShowDialog = function(_, content) fullBox.text = content return 1 end}
+end, SetBtnNextCallback = function() end}
+full:OnEnter()
+same("訳:Long ago", fullBox.text, "full screen") same("Long ago", full.OriginContent, "node text")
+local grid = {TxtWords = box("")}
+local Old = require("XMovieActions/XMovieActionFullScreenDialog")
+old.GetCurDialogGrid = function() return grid end
+old.GetDialogGridFromPool = function() error("stop") end
+ok = pcall(old.ShowOneContent, old, "Far away")
+same(false, ok, "the old full screen node is hooked and keeps its errors")
+CS.Movie = {XMovie3DManager = {GetRoleConfig = function() return {Name = "Liv"} end}}
+XLuaAudioManager = {}
+handler = function() end
+local words3d, name3d = box(""), box("")
+talk3d.UiRoot = {GetModelActor = function() end, Panel3D = {TxtWords = words3d, TxtName = name3d, SetDialogActive = function() end, RegisterBtnSkipDialog = function() end,
+    PlayTypeWriter = function(_, who, content) words3d.text, name3d.text = content, who end}}
+talk3d:OnEnter()
+same("訳:Over here", words3d.text, "3D scene")
+run(4) answerStory()
+same("訳:Liv", name3d.text, "3D speaker")
+words.isActiveAndEnabled, name.isActiveAndEnabled, fullBox.isActiveAndEnabled, words3d.isActiveAndEnabled, name3d.isActiveAndEnabled = false, false, false, false, false
+
 
 -- A dialect of the same language has its own file, and changing it drops the request in flight
 onScreen = {text("今日は寒い")}

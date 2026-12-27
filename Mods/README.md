@@ -70,6 +70,8 @@ python3 Scripts/build_region_language.py --language jp --install /path/jp      #
 python3 Scripts/build_region_language.py --language cn --tables ../PGR_Data/ZH/bytes
 ```
 
+On Android, add `--mod language-data` to write the data as a MOD of its own, copy that folder into Termux's `~/.local/share/infinite-loop/Mods` (for example `cp -r /sdcard/Download/language-data ~/.local/share/infinite-loop/Mods/`), then turn on both **Language** and **Language data** and tap **Apply Mods**.
+
 The output, `XAscNet/Lang/`, is extracted game text and is ignored by git: do not commit it. Text in images and videos stays as it is. The screen (`XAscNetLanguageScreen`) is built from plain UGUI parts, without game prefabs. Tests: `Scripts/test_build_region_language.py`, `Scripts/test_auto_translate.py`.
 
 ## Authoring

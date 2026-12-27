@@ -176,6 +176,7 @@ function Screen.Status()
     if status.text == "off" then
         if RegionLang.Active() ~= RegionLang.Selected() and RegionLang.Selected() ~= "off" then return tr("say_restart"), "warn" end
         if RegionLang.Active() ~= "off" and RegionLang.Active() == target.region then return tr("say_official"), "good" end
+        if target.region and not RegionLang.Installed(target.region) then return tr("say_no_data"), "warn" end
         return tr("say_off"), "soft"
     end
     if status.text == "running" then return tr("running", languageName(target)), "good" end

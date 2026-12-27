@@ -8,6 +8,11 @@ in the PGR_Data layout, or a client install / the tables-only stub that fetch_re
   fetch_region_tables.py --region jp --out /path/jp && build_region_language.py --language jp --install /path/jp
   build_region_language.py --remove cn
 
+--mod FOLDER writes a separate data MOD instead, to copy beside the installed Language MOD (the Android app reads the
+player's own MODs from Termux's Mods folder, so its bundled Language MOD needs no rebuild):
+
+  build_region_language.py --language cn --tables ../PGR_Data/ZH/bytes --mod language-data
+
 The output is extracted game text: it is ignored by git and must not be committed.
 """
 from __future__ import annotations
@@ -397,9 +402,13 @@ def main() -> int:
     parser.add_argument("--story", action="append", default=[], metavar="PATTERN",
                         help="also story scenes whose table name matches, e.g. 'movie001*' (large; repeatable)")
     parser.add_argument("--remove", choices=LANGUAGES)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--output", type=Path, default=OUTPUT)
+    where.add_argument("--mod", type=Path, help="write the data as a MOD of its own in this folder")
     parser.add_argument("--cache", type=Path, help="bundle scan cache of --install (default: next to the install's data)")
     args = parser.parse_args()
+    if args.mod:
+        args.output = args.mod / "XAscNet/Lang"
     groups = [g for g in args.groups.split(",") if g]
     if unknown := [g for g in groups if g not in GROUPS]:
         parser.error(f"unknown group: {', '.join(unknown)}")
@@ -420,6 +429,11 @@ def main() -> int:
             print(f"  {count:6} {path}")
         print(f"{LANGUAGES[args.language]}: {sum(counts.values())} texts in {len(counts)} tables")
     print(f"installed: {', '.join(write_index(args.output)) or 'none'}")
+    if args.mod:
+        write(args.mod / "mod.json", json.dumps({
+            "name": "Language data",
+            "description": "Official text for the Language mod, built on this computer. Turn it on together with Language.",
+        }, indent=1) + "\n")
     return 0
 
 

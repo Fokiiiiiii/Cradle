@@ -92,6 +92,7 @@ return {
     say_choose = {en = "Choose a language", ja = "言語を選んでください", ko = "언어를 선택하세요", ["zh-CN"] = "请选择语言", ["zh-TW"] = "請選擇語言"},
     say_off = {en = "Machine translation is off", ja = "自動翻訳はオフです", ko = "자동 번역이 꺼져 있습니다", ["zh-CN"] = "自动翻译已关闭", ["zh-TW"] = "自動翻譯已關閉"},
     say_official = {en = "Showing the official text", ja = "公式の訳を表示しています", ko = "공식 번역을 표시하고 있습니다", ["zh-CN"] = "正在显示官方文本", ["zh-TW"] = "正在顯示官方文字"},
+    say_no_data = {en = "No official text data for this language", ja = "この言語の公式の訳データがありません", ko = "이 언어의 공식 번역 데이터가 없습니다", ["zh-CN"] = "没有该语言的官方文本数据", ["zh-TW"] = "沒有該語言的官方文字資料"},
     say_restart = {en = "Restart the game to load the official text", ja = "ゲームを再起動すると公式の訳になります", ko = "게임을 다시 시작하면 공식 번역이 적용됩니다", ["zh-CN"] = "重启游戏后显示官方文本", ["zh-TW"] = "重新啟動遊戲後顯示官方文字"},
     running = {en = "Translating into %s", ja = "%sに翻訳しています", ko = "%s(으)로 번역 중", ["zh-CN"] = "正在翻译成%s", ["zh-TW"] = "正在翻譯成%s"},
     retrying = {en = "Trying again soon: %s", ja = "まもなく再試行します: %s", ko = "곧 다시 시도합니다: %s", ["zh-CN"] = "即将重试：%s", ["zh-TW"] = "即將重試：%s"},

@@ -1079,8 +1079,8 @@ internal sealed class DlcFightSession
                             {
                                 byte[] args = DlcFightRelinkAttribs.BuildRpcAddAttribAdditiveArgs(attr.AttribType, attr.Value, attr.Percent);
                                 BroadcastServerAuthoritativeLocked(
-                                    "XRpcActorAction",
-                                    DlcFightXRpcCodec.BuildActorAction("RpcAddAttribAdditive", args, levelId, info.ActorUuid, targetControllerId: 0));
+                                    "XRpcComponentAction",
+                                    DlcFightXRpcCodec.BuildComponentAction("RpcAddAttribAdditive", args, levelId, info.ActorUuid, targetControllerId: 0));
                             }
                         }
                     }

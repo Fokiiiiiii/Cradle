@@ -160,6 +160,14 @@ same("need_url", Auto.Status().text, "status")
 run(8)
 Auto.Change("url", "http://example.com/v1") Auto.Change("model", "m") Auto.Change("key", "secret")
 same("need_https", Auto.Status().text, "plain http outside the own network")
+do
+    local saved = Auto.Settings().url
+    for _, url in ipairs({"http://elsewhere.example#.local", "http://elsewhere.example?.local", "http://elsewhere.example\\.local"}) do
+        Auto.Change("url", url)
+        assert(Auto.Status().text == "need_https" or Auto.Status().text == "need_url", url .. " must not pass as local")
+    end
+    Auto.Change("url", saved)
+end
 for _, host in ipairs({"localhost:11434", "127.0.0.1", "192.168.1.5:80", "172.20.0.1"}) do
     Auto.Change("url", "http://" .. host .. "/v1")
     same("http://" .. host .. "/v1/chat/completions", Auto.Endpoint(), "local address")
@@ -239,7 +247,20 @@ local choice = node("Selection", {"", "Run", "2", "Wait", "3"})
 local full = node("FullScreenDialogNew", {"Long ago"})
 local old = node("FullScreenDialog", {"Far away"})
 local talk3d = node("Dialog3D", {"1", "Over here"})
-same(10, Auto.Status().story, "story lines seen as the scene opens")
+CS.UnityEngine.TextAnchor = CS.UnityEngine.TextAnchor or {}
+XDataCenter.MovieManager.ParamToNumber = XDataCenter.MovieManager.ParamToNumber or function(value) return tonumber(value) or 0 end
+XMVCA.XMovie.ParamToNumber = XMVCA.XMovie.ParamToNumber or function(_, value) return tonumber(value) or 0 end
+XMVCA.XMovie.ExtractGenderContent = XMVCA.XMovie.ExtractGenderContent or function(_, value) return value end
+XMVCA.XMovie.EnumConst = XMVCA.XMovie.EnumConst or {}
+XMVCA.XMovie.EnumConst.ANCHOR_ALIGNMENT_TYPE = {MIDDLE = 1}
+string.IsNilOrEmpty = string.IsNilOrEmpty or function(value) return value == nil or value == "" end
+XMovieConfigs.IsMovieVoiceMuted = function() return false end
+XDataCenter.MovieManager.GetCurPlayingMovieId = function() return 1 end
+local title = node("LeftTitleAppear", {"Old town", "At dusk", "OLD TOWN", "", ""})
+local theme = node("Theme", {"Part two", "The return", "logo", ""})
+local placed = node("TextAppear", {"t1", "Somewhere", "0", "0", "0", "0", "0", "0", "1", "0", "0", "1", "1"})
+local review = node("AddReview", {"Liv", "Noted", "0"})
+same(17, Auto.Status().story, "story lines seen as the scene opens")
 local asked = {}
 local function answerStory()
     while requests[1] do
@@ -318,6 +339,39 @@ talk3d:OnEnter()
 same("訳:Over here", words3d.text, "3D scene")
 run(4) answerStory()
 same("訳:Liv", name3d.text, "3D speaker")
+-- Title cards, themes, placed text and the log
+local function boxes(names)
+    local list = {}
+    for _, key in ipairs(names) do list[key] = box("") list[key].gameObject = {SetActiveEx = function() end} end
+    return list
+end
+local tipBoxes = boxes({"TxtLocation", "TxtSubtitle", "TxtLocationEn", "TxtSubtitle2", "TxtSubtitle3"})
+title.UiRoot = {PanelLeftTitle = {gameObject = {SetActiveEx = function() end}}, PanelLocationTip = {GetObject = function(_, key)
+    return tipBoxes[key] or {gameObject = {PlayTimelineAnimation = function() end}}
+end}}
+XOverseaManager = {IsOverSeaRegion = function() return true end}
+local themeBoxes = boxes({"TxtTitle", "TxtContent", "TxtContent2"})
+themeBoxes.SetUiSprite, themeBoxes.ImgLogo, themeBoxes.PanelTheme = function() end, {}, {gameObject = {SetActiveEx = function() end}}
+theme.UiRoot = themeBoxes
+local placedBox = box("")
+local grid = {GetObject = function() return placedBox end}
+placed.UiRoot = {AppearText = function(_, _, _, content) placedBox.text = content return grid end, GetText = function() return grid end,
+    SetBtnNextCallback = function() end}
+local log = {}
+XDataCenter.MovieManager.PushInReviewDialogList = function(role, content) log[#log + 1] = role .. "/" .. content end
+title:OnRunning() theme:OnEnter() placed:OnEnter()
+run(4) answerStory()
+same("訳:Old town", tipBoxes.TxtLocation.text, "title") same("訳:At dusk", tipBoxes.TxtSubtitle.text, "subtitle")
+same("OLD TOWN", tipBoxes.TxtLocationEn.text, "the English decoration stays") same("Old town", title.Title, "node text")
+same("訳:Part two", themeBoxes.TxtTitle.text, "theme") same("訳:The return", themeBoxes.TxtContent.text, "theme text")
+same("訳:Somewhere", placedBox.text, "placed text")
+review:OnEnter() review:OnPassedActionRun() review:OnPassedActionSkip()
+same("訳:Liv/訳:Noted", log[3], "log") same(3, #log, "one entry each way") same("Noted", review.DialogContent, "node text")
+for _, list in ipairs({tipBoxes, themeBoxes}) do
+    for _, item in pairs(list) do if type(item) == "table" and item.text then item.isActiveAndEnabled = false end end
+end
+placedBox.isActiveAndEnabled = false
+
 words.isActiveAndEnabled, name.isActiveAndEnabled, fullBox.isActiveAndEnabled, words3d.isActiveAndEnabled, name3d.isActiveAndEnabled = false, false, false, false, false
 
 
@@ -421,9 +475,16 @@ Auto.Change("target", "ja") Auto.Change("provider", "deepl")
 onScreen = {text("Network test")}
 run(4) answer((take()), 503, "busy")
 run(4) same(0, #requests, "waits") same("retrying", Auto.Status().text, "status")
-run(20) answer((take()), 403, "denied")
+run(20) answer((take()), 403, "denied for abc:fx")
 run(200) same(0, #requests, "stopped") same("stopped_error", Auto.Status().text, "status")
-assert(Auto.Status().detail:find("HTTP 403 denied", 1, true) and not Auto.Status().detail:find("abc:fx", 1, true))
+assert(Auto.Status().detail:find("HTTP 403 denied for ***", 1, true) and not Auto.Status().detail:find("abc:fx", 1, true))
+-- A connection that stays down does not end the session
+Auto.Retry()
+for _ = 1, 9 do
+    for _ = 1, 4 * 600 + 8 do run(1) if requests[1] then break end end
+    answer((take()), 503, "down")
+end
+same("retrying", Auto.Status().text, "still trying")
 constructors = false
 Auto.Retry()
 run(4)

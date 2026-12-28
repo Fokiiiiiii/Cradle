@@ -106,8 +106,10 @@ function Auto.Endpoint()
         if Auto.Provider() == "google" then return "https://translation.googleapis.com/language/translate/v2" end
         return settings.deeplKey:match(":fx$") and "https://api-free.deepl.com/v2/translate" or "https://api.deepl.com/v2/translate"
     end
-    local scheme, host = settings.url:match("^(https?)://([^/:@%s]+)[^%s@]*$")
-    if not scheme then return nil, "need_url" end
+    -- The host is matched by what may be in one, and only a port, path or query may follow it: otherwise
+    -- "http://elsewhere#.local" would pass for an address on the own network and send the key unencrypted.
+    local scheme, host, rest = settings.url:match("^(https?)://([^/:@?#\\%s]+)([^%s@]*)$")
+    if not scheme or not (rest == "" or rest:find("^[:/?#]")) then return nil, "need_url" end
     if scheme == "http" and not privateHost(host) then return nil, "need_https" end
     if settings.model == "" then return nil, "need_model" end
     if settings.target == "custom" and Auto.CustomLanguage() == "" then return nil, "need_custom" end
@@ -478,15 +480,26 @@ local function finish(keys, answers)
     return added
 end
 
+-- A service's error message goes on screen and into the log: a key it quotes back does not.
+local function redact(message)
+    local settings = Auto.Settings()
+    for _, secret in ipairs({settings.key, settings.googleKey, settings.deeplKey}) do
+        if #secret >= 4 then message = replacePlain(message, secret, "***") end
+    end
+    return message
+end
+
 local function failed(keys, code, detail)
     state.errors, state.code = state.errors + 1, code
-    state.detail = ("%s %s"):format(code > 0 and "HTTP " .. code or "", tostring(detail or "")):sub(1, 300)
+    state.detail = redact(("%s %s"):format(code > 0 and "HTTP " .. code or "", tostring(detail or ""))):sub(1, 300)
     for i = #keys, 1, -1 do table.insert(state.queue, 1, keys[i]) end
     local fatal = code == 400 or code == 401 or code == 402 or code == 403 or code == 404 or code == 456
-    if fatal or state.errors >= MAX_ERRORS then
+    -- No connection, a busy or a broken server pass by themselves: keep trying, slowly. The character limit still holds.
+    local transient = code == 0 or code == 429 or code >= 500
+    if fatal or (not transient and state.errors >= MAX_ERRORS) then
         state.stopped = "stopped_error"
     else
-        state.nextTime = now() + math.min(120, 5 * 2 ^ (state.errors - 1))
+        state.nextTime = now() + math.min(state.errors >= MAX_ERRORS and 600 or 120, 5 * 2 ^ math.min(state.errors - 1, 10))
     end
 end
 
@@ -549,7 +562,7 @@ function Auto.Test(done)
         if state.test ~= test then return end -- another test, or other settings
         state.test = nil
         if code < 200 or code >= 300 then
-            state.detail = ("HTTP %d %s"):format(code, tostring(text ~= "" and text or err)):sub(1, 300)
+            state.detail = redact(("HTTP %d %s"):format(code, tostring(text ~= "" and text or err))):sub(1, 300)
             return done(false, nil, code)
         end
         local ok, answers = pcall(service[2], text, keys)
@@ -751,17 +764,29 @@ function Auto.RefreshStory()
     end
 end
 
--- Calls original with object[field] translated, when it already is, and puts the scene's own text back.
-local function swapped(object, field, original, ...)
-    local raw = object[field]
-    local translated = Auto.StoryText(raw)
-    if translated then object[field] = translated end
+-- Calls original with these fields of object translated, where they already are, and puts the scene's own text back.
+local function swapped(object, fields, original, ...)
+    local raw = {}
+    for _, field in ipairs(fields) do
+        raw[field] = object[field]
+        local translated = Auto.StoryText(raw[field])
+        if translated then object[field] = translated end
+    end
     local ok, err = pcall(original, ...)
-    object[field] = raw
+    for _, field in ipairs(fields) do object[field] = raw[field] end
     if not ok then error(err, 0) end
 end
 
 local function formatted(text) return XMVCA.XMovie:FormatContent(text) end
+
+-- The title card breaks its lines itself on the overseas clients.
+local function broken(text) return type(text) == "string" and (text:gsub("\\n", "\n")) or text end
+
+local TITLE_BOXES = {Title = "TxtLocation", Subtitle = "TxtSubtitle", Subtitle2 = "TxtSubtitle2", Subtitle3 = "TxtSubtitle3"}
+local THEME_BOXES = {Title = "TxtTitle", Content = "TxtContent", Content2 = "TxtContent2"}
+
+-- Lines a scene only adds to its log, on the three ways it can pass the node.
+local function logged(original, self, ...) swapped(self, {"RoleName", "DialogContent"}, original, self, ...) end
 
 -- One entry per kind of story node: {class, method, run(original, self, ...)}. Every node copies its text out of the table
 -- when the scene opens (OnInit, in the order it plays), so that is where the whole scene is queued; the other methods are
@@ -787,21 +812,21 @@ local SCENE = {
     end)},
     {"Dialog", "OnEnter", function(original, self)
         local name = self.RoleName
-        swapped(self, "RoleName", original, self)
+        swapped(self, {"RoleName"}, original, self)
         bind(self.UiRoot.TxtWords, formatted(self.Content))
         bind(self.UiRoot.TxtName, name)
     end},
     {"Dialog3D", "OnInit", after(function(self) Auto.StoryText(self.Content, true) end)},
     {"Dialog3D", "OnEnter", function(original, self)
         local source = self.Content
-        swapped(self, "Content", original, self)
+        swapped(self, {"Content"}, original, self)
         bind(self.UiRoot.Panel3D.TxtWords, source)
         bind(self.UiRoot.Panel3D.TxtName, CS.Movie.XMovie3DManager.GetRoleConfig(self.RoleId).Name)
     end},
     {"CenterTips", "OnInit", after(function(self) Auto.StoryText(self.Content, true) end)},
     {"CenterTips", "OnEnter", function(original, self)
         local source = self.Content
-        swapped(self, "Content", original, self)
+        swapped(self, {"Content"}, original, self)
         if self.IsHide then return end
         bind(self.UiRoot.TxtCenterTipDescMid, source)
         bind(self.UiRoot.TxtCenterTipDescLeft, source)
@@ -840,6 +865,50 @@ local SCENE = {
         for i, choice in ipairs(self.OriginalSelectList) do choice.DialogContent = raw[i] end
         if not ok then error(err, 0) end
     end},
+    -- Title cards. TitleEn is the decorative English line under the title and stays.
+    {"LeftTitleAppear", "OnInit", after(function(self)
+        for field in pairs(TITLE_BOXES) do Auto.StoryText(broken(self[field]), true) end
+    end)},
+    {"LeftTitleAppear", "OnRunning", function(original, self)
+        local title = self.Title
+        self.Title = broken(title)
+        local source = {}
+        for field in pairs(TITLE_BOXES) do source[field] = self[field] end
+        local ok, err = pcall(swapped, self, {"Title", "Subtitle", "Subtitle2", "Subtitle3"}, original, self)
+        self.Title = title
+        if not ok then error(err, 0) end
+        for field, name in pairs(TITLE_BOXES) do bind(self.UiRoot.PanelLocationTip:GetObject(name), source[field]) end
+    end},
+    {"Theme", "OnInit", after(function(self)
+        for field in pairs(THEME_BOXES) do Auto.StoryText(self[field], true) end
+    end)},
+    {"Theme", "OnEnter", function(original, self)
+        local source = {}
+        for field in pairs(THEME_BOXES) do source[field] = self[field] end
+        swapped(self, {"Title", "Content", "Content2"}, original, self)
+        for field, name in pairs(THEME_BOXES) do bind(self.UiRoot[name], source[field]) end
+    end},
+    -- Text placed freely on the screen.
+    {"TextAppear", "OnInit", after(function(self)
+        Auto.StoryText(XMVCA.XMovie:ExtractGenderContent(self.TextContent), true)
+    end)},
+    {"TextAppear", "OnEnter", function(original, self)
+        local raw = self.TextContent
+        local source = XMVCA.XMovie:ExtractGenderContent(raw)
+        local translated = Auto.StoryText(source)
+        if translated then self.TextContent = translated end
+        local ok, err = pcall(original, self)
+        self.TextContent = raw
+        if not ok then error(err, 0) end
+        bind(self.UiRoot:GetText(self.TextId):GetObject("GridText"), source)
+    end},
+    {"AddReview", "OnInit", after(function(self)
+        Auto.StoryText(self.RoleName, true)
+        Auto.StoryText(self.DialogContent, true)
+    end)},
+    {"AddReview", "OnEnter", logged},
+    {"AddReview", "OnPassedActionRun", logged},
+    {"AddReview", "OnPassedActionSkip", logged},
 }
 
 local function hookScene()

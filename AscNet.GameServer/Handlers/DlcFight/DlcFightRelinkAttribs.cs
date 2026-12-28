@@ -156,4 +156,13 @@ internal static class DlcFightRelinkAttribs
             BigWorldXRpc.WriteInt(ref w, value);
             BigWorldXRpc.WriteInt(ref w, percent);
         });
+
+    internal static byte[] BuildRpcSetEnergyArgs(int attribType, int value, int launcherId) =>
+        BigWorldModule.Pack((ref MessagePackWriter w) =>
+        {
+            w.WriteArrayHeader(3);
+            BigWorldXRpc.WriteInt(ref w, attribType);
+            BigWorldXRpc.WriteInt(ref w, value);
+            BigWorldXRpc.WriteInt(ref w, launcherId);
+        });
 }

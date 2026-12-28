@@ -1081,6 +1081,13 @@ internal sealed class DlcFightSession
                                 BroadcastServerAuthoritativeLocked(
                                     "XRpcComponentAction",
                                     DlcFightXRpcCodec.BuildComponentAction("RpcAddAttribAdditive", args, levelId, info.ActorUuid, targetControllerId: 0));
+                                if (attr.AttribType == 0 && attr.Value > 0)
+                                {
+                                    byte[] energyArgs = DlcFightRelinkAttribs.BuildRpcSetEnergyArgs(0, attr.Value, 0);
+                                    BroadcastServerAuthoritativeLocked(
+                                        "XRpcComponentAction",
+                                        DlcFightXRpcCodec.BuildComponentAction("RpcSetEnergy", energyArgs, levelId, info.ActorUuid, targetControllerId: 0));
+                                }
                             }
                         }
                     }

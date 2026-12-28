@@ -113,6 +113,19 @@ constexpr DexPatchRule kDexPatchRules[] = {
     },
 };
 
+constexpr size_t kMaxXUrlStringLen = 2048U;
+
+constexpr bool validate_dex_rules() {
+    for (const auto& rule : kDexPatchRules) {
+        if (rule.kind == DexPatchKind::kReturnConst4 && rule.const_value > 7U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(validate_dex_rules());
+
 struct DexView {
     std::span<const uint8_t> data;
     uint32_t string_ids_cnt = 0;
@@ -174,6 +187,37 @@ inline size_t align4(size_t n) {
     return (n + size_t{3}) & ~size_t{3};
 }
 
+inline bool table_entry_offset(size_t total_size, uint32_t base_off, uint32_t idx, size_t stride, size_t& out_off) {
+    const size_t base = static_cast<size_t>(base_off);
+    if (base > total_size || stride == 0U) {
+        return false;
+    }
+    const size_t avail = total_size - base;
+    if (static_cast<size_t>(idx) >= avail / stride) {
+        return false;
+    }
+    out_off = base + static_cast<size_t>(idx) * stride;
+    return true;
+}
+
+bool has_control_char(std::string_view value) {
+    for (unsigned char ch : value) {
+        if (ch < 0x20U || ch == 0x7FU) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_even_preceding_backslashes(std::string_view text, size_t pos) {
+    size_t count = 0;
+    while (pos > 0 && text[pos - 1U] == '\\') {
+        ++count;
+        --pos;
+    }
+    return (count % 2U) == 0U;
+}
+
 DexView parse_dex_view(std::span<const uint8_t> data) {
     DexView v;
     v.data = data;
@@ -221,11 +265,8 @@ bool read_uleb128(std::span<const uint8_t> data, size_t& pos, uint32_t& out) {
 }
 
 bool dex_read_string(const DexView& dex, uint32_t sid, std::string_view& out) {
-    if (sid >= dex.string_ids_cnt) {
-        return false;
-    }
-    const size_t entry_off = static_cast<size_t>(dex.string_ids_off) + static_cast<size_t>(sid) * 4U;
-    if (entry_off + 4U > dex.data.size()) {
+    size_t entry_off = 0;
+    if (sid >= dex.string_ids_cnt || !table_entry_offset(dex.data.size(), dex.string_ids_off, sid, 4U, entry_off)) {
         return false;
     }
     size_t pos = read_le32(dex.data.data() + entry_off);
@@ -246,11 +287,8 @@ bool dex_read_string(const DexView& dex, uint32_t sid, std::string_view& out) {
 }
 
 bool dex_read_type(const DexView& dex, uint32_t tid, std::string_view& out) {
-    if (tid >= dex.type_ids_cnt) {
-        return false;
-    }
-    const size_t entry_off = static_cast<size_t>(dex.type_ids_off) + static_cast<size_t>(tid) * 4U;
-    if (entry_off + 4U > dex.data.size()) {
+    size_t entry_off = 0;
+    if (tid >= dex.type_ids_cnt || !table_entry_offset(dex.data.size(), dex.type_ids_off, tid, 4U, entry_off)) {
         return false;
     }
     return dex_read_string(dex, read_le32(dex.data.data() + entry_off), out);
@@ -259,8 +297,8 @@ bool dex_read_type(const DexView& dex, uint32_t tid, std::string_view& out) {
 int32_t dex_find_field(const DexView& dex, std::string_view cls_desc,
                        std::string_view type_desc, std::string_view field_name) {
     for (uint32_t i = 0; i < dex.field_ids_cnt; ++i) {
-        const size_t off = static_cast<size_t>(dex.field_ids_off) + static_cast<size_t>(i) * 8U;
-        if (off + 8U > dex.data.size()) {
+        size_t off = 0;
+        if (!table_entry_offset(dex.data.size(), dex.field_ids_off, i, 8U, off)) {
             return -1;
         }
         const uint16_t cidx = read_le16(dex.data.data() + off);
@@ -302,15 +340,15 @@ const DexPatchRule* match_dex_rule(std::string_view cls_desc, std::string_view m
 
 bool replace_dex_method_body(std::vector<uint8_t>& buf, uint32_t code_off,
                              std::span<const uint8_t> insns, std::string& error) {
-    if (static_cast<size_t>(code_off) + 16U > buf.size()) {
+    const size_t base = static_cast<size_t>(code_off);
+    if (base > buf.size() || buf.size() - base < 16U) {
         error = "DEX code_item out of bounds";
         return false;
     }
-    const uint16_t regs = read_le16(buf.data() + code_off);
-    const uint16_t tries_size = read_le16(buf.data() + code_off + 6U);
-    const uint32_t insns_units = read_le32(buf.data() + code_off + 12U);
-    const size_t total_bytes = static_cast<size_t>(insns_units) * 2U;
-    const size_t insns_off = static_cast<size_t>(code_off) + 16U;
+    const uint16_t regs = read_le16(buf.data() + base);
+    const uint16_t tries_size = read_le16(buf.data() + base + 6U);
+    const uint32_t insns_units = read_le32(buf.data() + base + 12U);
+    const size_t insns_off = base + 16U;
     if (regs < 1U) {
         error = "DEX method has registers_size < 1";
         return false;
@@ -319,11 +357,16 @@ bool replace_dex_method_body(std::vector<uint8_t>& buf, uint32_t code_off,
         error = "DEX method has try/catch handlers";
         return false;
     }
-    if ((insns.size() % 2U) != 0 || insns.size() > total_bytes || total_bytes > buf.size() - insns_off) {
+    if ((insns.size() % 2U) != 0 || static_cast<size_t>(insns_units) > (buf.size() - insns_off) / 2U) {
         error = "DEX replacement bytecode does not fit in method body";
         return false;
     }
-    write_le32(buf.data() + code_off + 8U, 0U);
+    const size_t total_bytes = static_cast<size_t>(insns_units) * 2U;
+    if (insns.size() > total_bytes) {
+        error = "DEX replacement bytecode does not fit in method body";
+        return false;
+    }
+    write_le32(buf.data() + base + 8U, 0U);
     std::memset(buf.data() + insns_off, 0, total_bytes);
     std::memcpy(buf.data() + insns_off, insns.data(), insns.size());
     return true;
@@ -366,7 +409,8 @@ std::string escape_json_string(std::string_view value) {
     return out;
 }
 
-bool replace_json_string_field(std::string& json, std::string_view key, std::string_view new_value) {
+bool replace_json_string_field(std::string& json, std::string_view key, std::string_view new_value, bool& malformed) {
+    malformed = false;
     std::string needle;
     needle.reserve(key.size() + 2U);
     needle.push_back('"');
@@ -382,6 +426,9 @@ bool replace_json_string_field(std::string& json, std::string_view key, std::str
             break;
         }
         search_pos = key_pos + needle.size();
+        if (!has_even_preceding_backslashes(json, key_pos)) {
+            continue;
+        }
         size_t pos = search_pos;
         while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
             ++pos;
@@ -413,7 +460,8 @@ bool replace_json_string_field(std::string& json, std::string_view key, std::str
             ++value_end;
         }
         if (value_end >= json.size()) {
-            return replaced;
+            malformed = true;
+            return false;
         }
         json.replace(value_start, value_end - value_start, escaped);
         search_pos = value_start + escaped.size() + 1U;
@@ -532,6 +580,10 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
         result.error = "Server origin is empty";
         return result;
     }
+    if (has_control_char(base)) {
+        result.error = "Server origin contains control characters";
+        return result;
+    }
     if (input.size() < kXUrlHeaderSize) {
         result.error = "XUrlPerfixConfig is smaller than header size";
         return result;
@@ -544,8 +596,9 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
         result.error = "Unexpected XUrlPerfixConfig data offset";
         return result;
     }
-    if (read_le32(input.data() + kXUrlObjectSizeOffset) !=
-        static_cast<uint32_t>(input.size() - kExpectedXUrlDataOffset)) {
+    const uint64_t expected_obj_size = static_cast<uint64_t>(input.size()) - kExpectedXUrlDataOffset;
+    if (expected_obj_size > UINT32_MAX ||
+        static_cast<uint64_t>(read_le32(input.data() + kXUrlObjectSizeOffset)) != expected_obj_size) {
         result.error = "XUrlPerfixConfig object size mismatch";
         return result;
     }
@@ -572,8 +625,12 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
             const uint32_t str_len = read_le32(input.data() + pos);
             pos += 4U;
             const size_t remaining = input.size() - pos;
+            if (str_len > kMaxXUrlStringLen || str_len > remaining) {
+                result.error = "Malformed XUrlPerfixConfig entry";
+                return result;
+            }
             const size_t padded = align4(static_cast<size_t>(str_len));
-            if (str_len > 2048U || str_len > remaining || padded > remaining) {
+            if (padded > remaining) {
                 result.error = "Malformed XUrlPerfixConfig entry";
                 return result;
             }
@@ -587,6 +644,10 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
     }
 
     result.target_url = base + "/prod";
+    if (result.target_url.size() > kMaxXUrlStringLen) {
+        result.error = "Target URL exceeds maximum XUrlPerfixConfig string length";
+        return result;
+    }
     const uint32_t target_len = static_cast<uint32_t>(result.target_url.size());
     const size_t target_padded = align4(static_cast<size_t>(target_len));
 
@@ -608,9 +669,14 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
     }
 
     const uint64_t new_total = result.bytes.size();
-    const uint32_t new_obj_size = static_cast<uint32_t>(new_total - kExpectedXUrlDataOffset);
+    const uint64_t new_obj_size = new_total - kExpectedXUrlDataOffset;
+    if (new_obj_size > UINT32_MAX) {
+        result.error = "XUrlPerfixConfig output object size overflow";
+        result.bytes.clear();
+        return result;
+    }
     write_be64(result.bytes.data() + kXUrlTotalOffset, new_total);
-    write_le32(result.bytes.data() + kXUrlObjectSizeOffset, new_obj_size);
+    write_le32(result.bytes.data() + kXUrlObjectSizeOffset, static_cast<uint32_t>(new_obj_size));
     result.ok = true;
     return result;
 }
@@ -622,12 +688,21 @@ SdkConfigPatchResult patch_sdk_config(std::string_view input_json, std::string_v
         result.error = "Server origin is empty";
         return result;
     }
+    if (has_control_char(base)) {
+        result.error = "Server origin contains control characters";
+        return result;
+    }
 
     result.json.assign(input_json);
     for (const auto& rule : kSdkKeyRules) {
         const std::string value = base + std::string(rule.suffix);
-        if (replace_json_string_field(result.json, rule.key, value)) {
+        bool malformed = false;
+        if (replace_json_string_field(result.json, rule.key, value, malformed)) {
             ++result.replaced_keys;
+        } else if (malformed) {
+            result.error = "Malformed JSON string value";
+            result.json.clear();
+            return result;
         }
     }
     if (result.replaced_keys == 0) {
@@ -646,9 +721,10 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
     }
 
     const DexView dex = parse_dex_view(dex_bytes);
+    std::vector<uint8_t> working;
     for (uint32_t i = 0; i < dex.class_defs_cnt; ++i) {
-        const size_t cd_off = static_cast<size_t>(dex.class_defs_off) + static_cast<size_t>(i) * 32U;
-        if (cd_off + 32U > dex.data.size()) {
+        size_t cd_off = 0;
+        if (!table_entry_offset(dex.data.size(), dex.class_defs_off, i, 32U, cd_off)) {
             result.error = "DEX class_def out of bounds";
             return result;
         }
@@ -693,25 +769,22 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
                     return result;
                 }
                 (void)access_flags;
-                if (diff > dex.method_ids_cnt - mid) {
+                if (mid >= dex.method_ids_cnt || diff >= dex.method_ids_cnt - mid) {
                     result.error = "DEX method index out of bounds";
                     return result;
                 }
                 mid += diff;
-                if (code_off == 0 || mid >= dex.method_ids_cnt) {
+                if (code_off == 0) {
                     continue;
                 }
-                const size_t mp = static_cast<size_t>(dex.method_ids_off) + static_cast<size_t>(mid) * 8U;
-                if (mp + 8U > dex.data.size()) {
+                size_t mp = 0;
+                if (!table_entry_offset(dex.data.size(), dex.method_ids_off, mid, 8U, mp)) {
                     continue;
                 }
                 const uint16_t pidx = read_le16(dex.data.data() + mp + 2U);
                 const uint32_t nidx = read_le32(dex.data.data() + mp + 4U);
-                if (pidx >= dex.proto_ids_cnt) {
-                    continue;
-                }
-                const size_t pp = static_cast<size_t>(dex.proto_ids_off) + static_cast<size_t>(pidx) * 12U;
-                if (pp + 12U > dex.data.size()) {
+                size_t pp = 0;
+                if (pidx >= dex.proto_ids_cnt || !table_entry_offset(dex.data.size(), dex.proto_ids_off, pidx, 12U, pp)) {
                     continue;
                 }
 
@@ -728,7 +801,13 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
                 if (!rule) {
                     continue;
                 }
-                if (!apply_dex_rule(dex_bytes, dex, code_off, *rule, result.error)) {
+                if (working.empty()) {
+                    working = dex_bytes;
+                }
+                if (!apply_dex_rule(working, dex, code_off, *rule, result.error)) {
+                    result.patch_mask = kNone;
+                    result.modified = false;
+                    result.patched_methods.clear();
                     return result;
                 }
                 result.patch_mask |= rule->flag;
@@ -739,10 +818,11 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
     }
 
     if (result.modified) {
-        compute_sha1(std::span<const uint8_t>(dex_bytes).subspan(kDexHashStartOffset),
-                     dex_bytes.data() + kDexSignatureOffset);
-        const uint32_t adler = compute_adler32(std::span<const uint8_t>(dex_bytes).subspan(kDexSignatureOffset));
-        write_le32(dex_bytes.data() + kDexChecksumOffset, adler);
+        compute_sha1(std::span<const uint8_t>(working).subspan(kDexHashStartOffset),
+                     working.data() + kDexSignatureOffset);
+        const uint32_t adler = compute_adler32(std::span<const uint8_t>(working).subspan(kDexSignatureOffset));
+        write_le32(working.data() + kDexChecksumOffset, adler);
+        dex_bytes.swap(working);
     }
     result.ok = true;
     return result;

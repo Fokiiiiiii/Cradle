@@ -135,6 +135,18 @@ int main() {
     assert(esc_res.ok);
     assert(esc_res.json == R"({"KR_HOST":"http://127.0.0.1:8080/a\"b\\c"})");
 
+    assert(!redtide::offline::patch_sdk_config(R"({"KR_HOST":"https://a.example"})", "http://127.0.0.1:8080\n").ok);
+    assert(!redtide::offline::patch_xurl_config(fixture, "http://127.0.0.1:8080\t").ok);
+    assert(!redtide::offline::patch_xurl_config(fixture, "http://example.com/" + std::string(2050, 'a')).ok);
+    assert(!redtide::offline::patch_sdk_config(
+                R"({"KR_HOST":"https://a.example","KR_HOST":"unterminated)", "http://127.0.0.1:8080")
+                .ok);
+    const auto escaped_key_res = redtide::offline::patch_sdk_config(
+        R"({"NOTE":"\"KR_HOST\":\"keep\"","KR_HOST":"https://a.example"})", "http://127.0.0.1:8080");
+    assert(escaped_key_res.ok && escaped_key_res.replaced_keys == 1);
+    assert(escaped_key_res.json.find(R"("KR_HOST":"http://127.0.0.1:8080")") != std::string::npos);
+    assert(escaped_key_res.json.find(R"(\"KR_HOST\":\"keep\")") != std::string::npos);
+
     const std::string sdk_in =
         R"({"KR_HOST":"https:\/\/sdkapi.kurogame.com","KR_HOST_STANDBY":"https:\/\/sdkapi.kurogame.xyz",)"
         R"("KR_DATA_HOST":"https:\/\/mp-cn-sdklog.kurogames.com","KR_TE_HOST":"https:\/\/te.kurogame.xyz\/",)"

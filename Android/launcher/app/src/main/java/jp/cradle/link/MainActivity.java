@@ -1770,7 +1770,8 @@ public final class MainActivity extends Activity {
         UiKit.Band card = w.card();
         card.addView(w.cardTitle("Infinite Loop"));
         TextView versionLabel = w.caption(version);
-        versionLabel.setOnClickListener(v -> onUpdateVersionTapped());
+        versionLabel.setSoundEffectsEnabled(false);
+        versionLabel.setOnClickListener(v -> onUpdateVersionTapped(v));
         card.addView(versionLabel, w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
         String status;
         switch (view.status) {
@@ -2124,7 +2125,8 @@ public final class MainActivity extends Activity {
         if (name == null || name.toString().trim().isEmpty()) name = getString(R.string.client_manage_region_game, region.name);
         texts.addView(w.cardTitle(name));
         TextView line = w.caption(gameLine(region, game));
-        line.setOnClickListener(v -> onVersionLineTapped());
+        line.setSoundEffectsEnabled(false);
+        line.setOnClickListener(v -> onVersionLineTapped(v));
         texts.addView(line, w.params(Widgets.MATCH, Widgets.WRAP, 4, 0));
         LinearLayout.LayoutParams textParams = w.params(0, Widgets.WRAP);
         textParams.weight = 1;
@@ -2134,23 +2136,37 @@ public final class MainActivity extends Activity {
     }
 
     private final LauncherDebug.TapTracker updateDebugTaps = new LauncherDebug.TapTracker();
+    private Toast devTapToast;
 
-    private void onUpdateVersionTapped() {
+    private void showDevTapToast(CharSequence message, int duration) {
+        if (devTapToast != null) devTapToast.cancel();
+        devTapToast = Toast.makeText(this, message, duration);
+        devTapToast.show();
+    }
+
+    private void playDevTapFeedback(View view) {
+        android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        if (audio != null) audio.playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 1.0f);
+        if (view != null) view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
+    private void onUpdateVersionTapped(View view) {
+        playDevTapFeedback(view);
         LauncherDebug.TapResult result = updateDebugTaps.tap(
             android.os.SystemClock.elapsedRealtime(), LauncherDebug.isEnabled(this));
         if (result.outcome == LauncherDebug.TapOutcome.REMAINING) {
-            Toast.makeText(this, getString(R.string.dev_taps_remaining, result.remaining), Toast.LENGTH_SHORT).show();
+            showDevTapToast(getString(R.string.dev_taps_remaining, result.remaining), Toast.LENGTH_SHORT);
             return;
         }
         if (result.outcome == LauncherDebug.TapOutcome.ENABLED) {
             LauncherDebug.setEnabled(this, true);
             LauncherLog.event("dev", "Launcher developer mode enabled");
-            Toast.makeText(this, R.string.dev_mode_enabled, Toast.LENGTH_LONG).show();
+            showDevTapToast(getString(R.string.dev_mode_enabled), Toast.LENGTH_LONG);
             render();
         } else if (result.outcome == LauncherDebug.TapOutcome.DISABLED) {
             LauncherDebug.setEnabled(this, false);
             LauncherLog.event("dev", "Launcher developer mode disabled");
-            Toast.makeText(this, R.string.dev_mode_disabled, Toast.LENGTH_LONG).show();
+            showDevTapToast(getString(R.string.dev_mode_disabled), Toast.LENGTH_LONG);
             render();
         }
     }
@@ -2601,7 +2617,8 @@ public final class MainActivity extends Activity {
     private int debugTapCount;
     private long debugTapWindowStart;
 
-    private void onVersionLineTapped() {
+    private void onVersionLineTapped(View view) {
+        playDevTapFeedback(view);
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - debugTapWindowStart > 3000) {
             debugTapCount = 0;
@@ -2610,7 +2627,7 @@ public final class MainActivity extends Activity {
         if (++debugTapCount < 7) return;
         debugTapCount = 0;
         boolean enabled = LocalSdkApk.toggleDebugMode(this);
-        Toast.makeText(this, enabled ? R.string.debug_mode_enabled : R.string.debug_mode_disabled, Toast.LENGTH_LONG).show();
+        showDevTapToast(getString(enabled ? R.string.debug_mode_enabled : R.string.debug_mode_disabled), Toast.LENGTH_LONG);
     }
 
     /**

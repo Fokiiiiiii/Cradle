@@ -2416,11 +2416,6 @@ internal static class P2PBridge
                         Volatile.Read(ref _pendingInboundBatch)?.TrySetResult(batch);
                     break;
 
-                case "inbound_pending" when !fromInbox:
-                    if (root["deliveries"] is JArray batch)
-                        Volatile.Read(ref _pendingInboundBatch)?.TrySetResult(batch);
-                    break;
-
                 case "world_chat":
                 {
                     int channel = root.Value<int>("channel");

@@ -78,6 +78,14 @@
         <receiver
             android:name=".TermuxResultReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".LauncherDebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="jp.cradle.link.DEBUG_ACTION" />
+            </intent-filter>
+        </receiver>
         <!-- Posts "updated, tap to open" after the launcher is replaced: Android does not reopen it. Sent by the system only. -->
         <receiver
             android:name=".AppReplacedReceiver"

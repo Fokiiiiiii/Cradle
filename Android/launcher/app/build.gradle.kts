@@ -30,6 +30,7 @@ abstract class BundleLocalRouter @Inject constructor(private val processes: Exec
     @get:Internal abstract val sdk: DirectoryProperty
     @get:LocalState abstract val nativeBuild: DirectoryProperty
     @get:OutputDirectory abstract val destination: DirectoryProperty
+    @get:OutputDirectory abstract val jniDestination: DirectoryProperty
 
     @TaskAction fun bundle() {
         val sdkRoot = sdk.get().asFile
@@ -45,7 +46,7 @@ abstract class BundleLocalRouter @Inject constructor(private val processes: Exec
             "-DANDROID_PLATFORM=android-29", "-DCMAKE_TOOLCHAIN_FILE=${toolchain.absolutePath}")
         if (sdkNinja.isFile) args.add("-DCMAKE_MAKE_PROGRAM=${sdkNinja.absolutePath}")
         processes.exec { commandLine(args) }
-        processes.exec { commandLine(cmake, "--build", native.absolutePath, "--target", "red_tide", "red_tide_shield") }
+        processes.exec { commandLine(cmake, "--build", native.absolutePath, "--target", "red_tide", "red_tide_shield", "red_tide_patch") }
         val output = destination.file("local-router/arm64-v8a/libred_tide.so").get().asFile
         output.parentFile.mkdirs()
         native.resolve("libred_tide.so").copyTo(output, overwrite = true)
@@ -53,6 +54,9 @@ abstract class BundleLocalRouter @Inject constructor(private val processes: Exec
             destination.file("local-router/arm64-v8a/libred_tide_shield.so").get().asFile,
             overwrite = true
         )
+        val jniOut = jniDestination.file("arm64-v8a/libred_tide_patch.so").get().asFile
+        jniOut.parentFile.mkdirs()
+        native.resolve("libred_tide_patch.so").copyTo(jniOut, overwrite = true)
     }
 }
 
@@ -68,6 +72,7 @@ androidComponents.onVariants { variant ->
         nativeBuild.set(layout.buildDirectory.dir("local-router/${variant.name}"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(router, BundleLocalRouter::destination)
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(router, BundleLocalRouter::jniDestination)
 }
 
 android {

@@ -33,6 +33,15 @@ if(ANDROID)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_shield_exports.cmake"
         VERBATIM)
 
+    add_library(red_tide_patch SHARED
+        src/redtide_patch.cpp
+        src/redtide_patch_jni.cpp
+    )
+    target_include_directories(red_tide_patch PRIVATE src)
+    target_compile_options(red_tide_patch PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti)
+    target_link_options(red_tide_patch PRIVATE -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--strip-all)
+    target_link_libraries(red_tide_patch PRIVATE log)
+
 else()
     add_executable(redtide_tests
         src/routing.cpp

@@ -115,13 +115,9 @@ final class OfficialApkInstaller {
         int sessionId = -1;
         try {
             var localKey = localPatch ? LocalSdkApk.key() : null;
-            byte[] router = localPatch ? LocalSdkApk.router(context) : null;
-            byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
-            byte[] gadget = localPatch && "JP".equals(ClientPackages.region(packageName))
-                ? LocalSdkApk.gadget(context) : null;
-            if (localPatch) LocalSdkApk.loadOptionalWrap(context);
+            String patchOrigin = localPatch ? LauncherDebug.patchOrigin(context) : null;
             boolean debugMode = localPatch && LocalSdkApk.debugModeEnabled(context);
-            boolean nativePatched = false;
+            boolean redTidePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);
             if (!trust.isEmpty() && !trust.equalsIgnoreCase(expectedSigner) && !refresh) {
@@ -133,8 +129,6 @@ final class OfficialApkInstaller {
             sessionId = AppUpdater.createInstallSession(context, packageName, true);
             try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                 for (Uri uri : inputs) {
-                    // The installed game's own files (file:// from its ApplicationInfo) are read in place, never
-                    // copied or deleted; anything picked is copied first, as a provider may hand it out only once.
                     boolean borrowed = "file".equals(uri.getScheme()) && uri.getPath() != null;
                     File selected = borrowed ? new File(uri.getPath()) : null;
                     try {
@@ -148,7 +142,6 @@ final class OfficialApkInstaller {
                                 }
                             }
                         }
-                        // An .xapk/.apks bundle (what APK sites hand out) holds the split APKs: stage each, one at a time.
                         List<String> bundled = bundleEntries(selected);
                         if (seenSplits.size() + Math.max(1, bundled.size()) > 64) throw new IOException("Too many APK files");
                         for (int index = 0; index < Math.max(1, bundled.size()); index++) {
@@ -175,37 +168,40 @@ final class OfficialApkInstaller {
                                     writePart(session, part);
                                     continue;
                                 }
-                                boolean nativeMain = LocalSdkApk.hasNativeMain(source);
-                                if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
-                                nativePatched |= nativeMain;
-                                if (nativeMain && gadget != null) {
-                                    FreeSpace.require(source.length() + 2L * gadget.length,
-                                        context.getCacheDir().getUsableSpace());
-                                }
                                 File input = source;
-                                if (part.split().isEmpty() || nativeMain) {
+                                boolean patchable = RedTideOfflinePatch.hasPatchableEntries(source);
+                                if (patchable || (part.split().isEmpty() && debugMode)) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
-                                    patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    if (nativeMain) {
-                                        if (refresh) {
-                                            LocalSdkApk.refresh(source, patchedBase, router, shield, gadget);
-                                        } else {
-                                            LocalSdkApk.patch(source, patchedBase, false, router, shield, gadget);
+                                    File stageTarget = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
+                                    patchedBase = stageTarget;
+                                    File currentInput = source;
+                                    File prePatched = null;
+                                    try {
+                                        if (patchable) {
+                                            File patchOut = part.split().isEmpty() && debugMode
+                                                ? File.createTempFile("local-prepatch-", ".apk", context.getCacheDir())
+                                                : stageTarget;
+                                            if (patchOut != stageTarget) prePatched = patchOut;
+                                            RedTideOfflinePatch.Report report = RedTideOfflinePatch.patchApk(currentInput, patchOut, patchOrigin);
+                                            if (report.modified) {
+                                                redTidePatched = true;
+                                                currentInput = patchOut;
+                                            }
                                         }
-                                    } else if (refresh) {
-                                        // refresh() only rewrites native-loader splits; sync the base split's debug flag here.
-                                        LocalSdkApk.setDebugMode(source, patchedBase, debugMode);
-                                    } else {
-                                        File prePatched = File.createTempFile("local-prepatch-", ".apk", context.getCacheDir());
-                                        try {
-                                            LocalSdkApk.patch(source, prePatched, true, null, null, null);
-                                            LocalSdkApk.setDebugMode(prePatched, patchedBase, debugMode);
-                                        } finally {
-                                            deleteWorkFile(prePatched);
+                                        if (part.split().isEmpty() && debugMode) {
+                                            LocalSdkApk.setDebugMode(currentInput, stageTarget, true);
+                                            currentInput = stageTarget;
                                         }
+                                    } finally {
+                                        if (prePatched != null) deleteWorkFile(prePatched);
                                     }
-                                    if (!(borrowed && source == selected)) deleteWorkFile(source);
-                                    input = patchedBase;
+                                    if (currentInput == stageTarget) {
+                                        if (!(borrowed && source == selected)) deleteWorkFile(source);
+                                        input = stageTarget;
+                                    } else {
+                                        deleteWorkFile(stageTarget);
+                                        patchedBase = null;
+                                    }
                                 }
                                 FreeSpace.require(input.length(), context.getCacheDir().getUsableSpace());
                                 signed = File.createTempFile("local-signed-", ".apk", context.getCacheDir());
@@ -230,11 +226,8 @@ final class OfficialApkInstaller {
             }
 
             Part base = verifySet(parts, parts.isEmpty() ? packageName : parts.get(0).packageName());
-            if (localPatch && !nativePatched) {
-                String other = otherAbiSplit(seenSplits);
-                // APK sites sometimes hand out the 32-bit build even when arm64 was asked for: say so, not "missing".
-                if (other != null) throw new IOException("Not the ARM64 build: only " + other + " was selected");
-                throw new IOException("Include the APK containing the ARM64 game loader");
+            if (localPatch && !redTidePatched) {
+                throw new IOException("No patchable RedTide targets found in selected APK");
             }
             if (current != null && base.version() == current.getLongVersionCode() && current.splitNames != null &&
                     !seenSplits.containsAll(java.util.Arrays.asList(current.splitNames))) {

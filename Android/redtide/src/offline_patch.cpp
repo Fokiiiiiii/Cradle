@@ -515,18 +515,31 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
         return result;
     }
 
+    std::vector<uint32_t> group_counts;
     size_t pos = kXUrlHeaderSize;
-    while (pos + 8U <= input.size()) {
-        const uint32_t flag = read_le32(input.data() + pos);
-        const uint32_t str_len = read_le32(input.data() + pos + 4U);
-        pos += 8U;
-        const size_t padded = align4(str_len);
-        if (flag != 1U || pos + padded > input.size()) {
+    while (pos + 4U <= input.size()) {
+        const uint32_t count = read_le32(input.data() + pos);
+        pos += 4U;
+        if (count == 0U || count > 64U) {
             result.error = "Malformed XUrlPerfixConfig entry";
             return result;
         }
-        result.original_urls.emplace_back(reinterpret_cast<const char*>(input.data() + pos), str_len);
-        pos += padded;
+        group_counts.push_back(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pos + 4U > input.size()) {
+                result.error = "Malformed XUrlPerfixConfig entry";
+                return result;
+            }
+            const uint32_t str_len = read_le32(input.data() + pos);
+            pos += 4U;
+            const size_t padded = align4(str_len);
+            if (str_len > 2048U || pos + padded > input.size()) {
+                result.error = "Malformed XUrlPerfixConfig entry";
+                return result;
+            }
+            result.original_urls.emplace_back(reinterpret_cast<const char*>(input.data() + pos), str_len);
+            pos += padded;
+        }
     }
     if (pos != input.size() || result.original_urls.empty()) {
         result.error = "XUrlPerfixConfig trailing bytes or missing entries";
@@ -537,16 +550,21 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
     const uint32_t target_len = static_cast<uint32_t>(result.target_url.size());
     const uint32_t target_padded = align4(target_len);
 
-    std::vector<uint8_t> entry(8U + target_padded, 0);
-    write_le32(entry.data(), 1U);
-    write_le32(entry.data() + 4U, target_len);
-    std::memcpy(entry.data() + 8U, result.target_url.data(), target_len);
+    std::vector<uint8_t> str_entry(4U + target_padded, 0);
+    write_le32(str_entry.data(), target_len);
+    std::memcpy(str_entry.data() + 4U, result.target_url.data(), target_len);
 
-    const size_t entry_count = result.original_urls.size();
-    result.bytes.reserve(kXUrlHeaderSize + entry_count * entry.size());
+    const size_t total_out = kXUrlHeaderSize + group_counts.size() * 4U +
+                             result.original_urls.size() * str_entry.size();
+    result.bytes.reserve(total_out);
     result.bytes.insert(result.bytes.end(), input.begin(), input.begin() + static_cast<ptrdiff_t>(kXUrlHeaderSize));
-    for (size_t i = 0; i < entry_count; ++i) {
-        result.bytes.insert(result.bytes.end(), entry.begin(), entry.end());
+    uint8_t count_buf[4];
+    for (uint32_t count : group_counts) {
+        write_le32(count_buf, count);
+        result.bytes.insert(result.bytes.end(), count_buf, count_buf + 4U);
+        for (uint32_t i = 0; i < count; ++i) {
+            result.bytes.insert(result.bytes.end(), str_entry.begin(), str_entry.end());
+        }
     }
 
     const uint64_t new_total = result.bytes.size();

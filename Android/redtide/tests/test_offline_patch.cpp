@@ -31,7 +31,7 @@ uint64_t read_be64(const uint8_t* p) {
     return v;
 }
 
-std::vector<uint8_t> make_xurl_fixture(const std::vector<std::string>& urls) {
+std::vector<uint8_t> make_xurl_fixture(const std::vector<std::vector<std::string>>& groups) {
     std::vector<uint8_t> buf(0x110, 0);
     write_be64(buf.data() + 0x20, 0xE0);
     static const char kSig[20] = {
@@ -39,14 +39,18 @@ std::vector<uint8_t> make_xurl_fixture(const std::vector<std::string>& urls) {
         'r',  'f',  'i',  'x',  'C', 'o', 'n', 'f', 'i', 'g',
     };
     std::memcpy(buf.data() + 0xFC, kSig, sizeof(kSig));
-    for (const auto& u : urls) {
-        const uint32_t len = static_cast<uint32_t>(u.size());
-        const uint32_t padded = (len + 3U) & ~3U;
-        std::vector<uint8_t> entry(8U + padded, 0);
-        write_le32(entry.data(), 1U);
-        write_le32(entry.data() + 4U, len);
-        std::memcpy(entry.data() + 8U, u.data(), len);
-        buf.insert(buf.end(), entry.begin(), entry.end());
+    for (const auto& group : groups) {
+        uint8_t count_buf[4];
+        write_le32(count_buf, static_cast<uint32_t>(group.size()));
+        buf.insert(buf.end(), count_buf, count_buf + 4U);
+        for (const auto& u : group) {
+            const uint32_t len = static_cast<uint32_t>(u.size());
+            const uint32_t padded = (len + 3U) & ~3U;
+            std::vector<uint8_t> entry(4U + padded, 0);
+            write_le32(entry.data(), len);
+            std::memcpy(entry.data() + 4U, u.data(), len);
+            buf.insert(buf.end(), entry.begin(), entry.end());
+        }
     }
     write_be64(buf.data() + 0x18, buf.size());
     write_le32(buf.data() + 0x84, static_cast<uint32_t>(buf.size() - 0xE0));
@@ -67,15 +71,15 @@ int main() {
     assert(std::memcmp(digest, kExpectedSha1, sizeof(kExpectedSha1)) == 0);
     assert(redtide::offline::compute_adler32(abc_span) == 0x024d0127U);
 
-    const std::vector<std::string> orig_urls = {
-        "http://dev-jpcdn-ak.pgr-game.com/dev",
-        "http://pre-jpcdn-ak.pgr-game.com/pre",
-        "http://prod-jpcdn-ak.pgr-game.com/prod",
-        "http://dev-jpcdn-aliyun.pgr-game.com/dev",
-        "http://prod-jpcdn-aliyun.pgr-game.com/prod",
-        "http://pre-jpcdn-aliyun.pgr-game.com/pre",
+    const std::vector<std::vector<std::string>> orig_groups = {
+        {"http://dev-jpcdn-ak.pgr-game.com/dev"},
+        {"http://pre-jpcdn-ak.pgr-game.com/pre"},
+        {"http://prod-jpcdn-ak.pgr-game.com/prod"},
+        {"http://dev-jpcdn-aliyun.pgr-game.com/dev"},
+        {"http://prod-jpcdn-aliyun.pgr-game.com/prod"},
+        {"http://pre-jpcdn-aliyun.pgr-game.com/pre"},
     };
-    const auto fixture = make_xurl_fixture(orig_urls);
+    const auto fixture = make_xurl_fixture(orig_groups);
     const auto xres = redtide::offline::patch_xurl_config(fixture, "http://127.0.0.1:8080/");
     assert(xres.ok);
     assert(xres.original_urls.size() == 6);
@@ -86,6 +90,23 @@ int main() {
     const auto roundtrip = redtide::offline::patch_xurl_config(xres.bytes, "http://127.0.0.1:8080");
     assert(roundtrip.ok);
     for (const auto& u : roundtrip.original_urls) {
+        assert(u == "http://127.0.0.1:8080/prod");
+    }
+
+    const std::vector<std::vector<std::string>> cn_groups = {
+        {"http://dev-zspns-txcdn.kurogame.com/dev", "http://dev-zspns-volccdn.kurogame.com/dev"},
+        {"https://prod-zspns-txcdn.kurogame.com/prod", "https://prod-zspns-volccdn.kurogame.com/prod",
+         "https://prod-zspnsalicdn.kurogame.com/prod"},
+    };
+    const auto cn_fixture = make_xurl_fixture(cn_groups);
+    const auto cn_res = redtide::offline::patch_xurl_config(cn_fixture, "http://127.0.0.1:8080");
+    assert(cn_res.ok);
+    assert(cn_res.original_urls.size() == 5);
+    assert(read_be64(cn_res.bytes.data() + 0x18) == cn_res.bytes.size());
+    assert(read_le32(cn_res.bytes.data() + 0x84) == static_cast<uint32_t>(cn_res.bytes.size() - 0xE0));
+    const auto cn_roundtrip = redtide::offline::patch_xurl_config(cn_res.bytes, "http://127.0.0.1:8080");
+    assert(cn_roundtrip.ok && cn_roundtrip.original_urls.size() == 5);
+    for (const auto& u : cn_roundtrip.original_urls) {
         assert(u == "http://127.0.0.1:8080/prod");
     }
 

@@ -23,11 +23,111 @@ constexpr size_t kDexChecksumOffset = 8;
 constexpr size_t kDexSignatureOffset = 12;
 constexpr size_t kDexHashStartOffset = 32;
 
-constexpr std::string_view kClsCommonUtils = "Lcom/kr/libcommon/tools/CommonUtils;";
-constexpr std::string_view kClsCpNetUtil = "Lcom/kr/libcommon/tools/CpNetUtil;";
 constexpr std::string_view kClsCpNetEnum = "Lcom/kr/libcommon/tools/CpNetEnum;";
-constexpr std::string_view kClsUnityNet = "Lcom/unity3d/player/NetworkConnectivity;";
-constexpr std::string_view kClsUnityNetNougat = "Lcom/unity3d/player/NetworkConnectivityNougat;";
+
+struct SdkKeyRule {
+    std::string_view key;
+    std::string_view suffix;
+};
+
+constexpr SdkKeyRule kSdkKeyRules[] = {
+    {"KR_HOST", ""},
+    {"KR_HOST_STANDBY", ""},
+    {"KR_DATA_HOST", ""},
+    {"KR_TE_HOST", "/"},
+    {"KR_PRIVACY_HOST", "/pro"},
+    {"KR_PRIVACY_HOST_STANDBY", "/pro"},
+};
+
+enum class DexPatchKind : uint8_t {
+    kReturnConst4,
+    kReturnStaticEnumField,
+};
+
+struct DexPatchRule {
+    std::string_view class_desc;
+    std::string_view method_name;
+    std::string_view shorty;
+    std::string_view return_type;
+    std::string_view label;
+    DexPatchKind kind;
+    DexPatchFlag flag;
+    uint8_t const_value;
+    std::string_view field_class;
+    std::string_view field_type;
+    std::string_view field_name;
+};
+
+constexpr DexPatchRule kDexPatchRules[] = {
+    {
+        "Lcom/kr/libcommon/tools/CommonUtils;",
+        "isNetworkConnected",
+        "ZL",
+        "Z",
+        "CommonUtils.isNetworkConnected",
+        DexPatchKind::kReturnConst4,
+        kCommonUtilsConnected,
+        1,
+        "",
+        "",
+        "",
+    },
+    {
+        "Lcom/kr/libcommon/tools/CpNetUtil;",
+        "getNetType",
+        "L",
+        kClsCpNetEnum,
+        "CpNetUtil.getNetType",
+        DexPatchKind::kReturnStaticEnumField,
+        kCpNetUtilWifi,
+        0,
+        kClsCpNetEnum,
+        kClsCpNetEnum,
+        "TYPE_WIFI",
+    },
+    {
+        "Lcom/unity3d/player/NetworkConnectivity;",
+        "b",
+        "I",
+        "I",
+        "NetworkConnectivity.b",
+        DexPatchKind::kReturnConst4,
+        kUnityNetworkConnectivity,
+        2,
+        "",
+        "",
+        "",
+    },
+    {
+        "Lcom/unity3d/player/NetworkConnectivityNougat;",
+        "b",
+        "I",
+        "I",
+        "NetworkConnectivityNougat.b",
+        DexPatchKind::kReturnConst4,
+        kUnityNetworkConnectivityNougat,
+        2,
+        "",
+        "",
+        "",
+    },
+};
+
+struct DexView {
+    std::span<const uint8_t> data;
+    uint32_t string_ids_cnt = 0;
+    uint32_t string_ids_off = 0;
+    uint32_t type_ids_cnt = 0;
+    uint32_t type_ids_off = 0;
+    uint32_t proto_ids_cnt = 0;
+    uint32_t proto_ids_off = 0;
+    uint32_t field_ids_cnt = 0;
+    uint32_t field_ids_off = 0;
+    uint32_t method_ids_cnt = 0;
+    uint32_t method_ids_off = 0;
+    uint32_t class_defs_cnt = 0;
+    uint32_t class_defs_off = 0;
+};
 
 inline uint16_t read_le16(const uint8_t* p) {
     return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
@@ -74,6 +174,24 @@ inline uint32_t align4(uint32_t n) {
     return (n + 3U) & ~3U;
 }
 
+DexView parse_dex_view(std::span<const uint8_t> data) {
+    DexView v;
+    v.data = data;
+    v.string_ids_cnt = read_le32(data.data() + 0x38U);
+    v.string_ids_off = read_le32(data.data() + 0x3CU);
+    v.type_ids_cnt = read_le32(data.data() + 0x40U);
+    v.type_ids_off = read_le32(data.data() + 0x44U);
+    v.proto_ids_cnt = read_le32(data.data() + 0x48U);
+    v.proto_ids_off = read_le32(data.data() + 0x4CU);
+    v.field_ids_cnt = read_le32(data.data() + 0x50U);
+    v.field_ids_off = read_le32(data.data() + 0x54U);
+    v.method_ids_cnt = read_le32(data.data() + 0x58U);
+    v.method_ids_off = read_le32(data.data() + 0x5CU);
+    v.class_defs_cnt = read_le32(data.data() + 0x60U);
+    v.class_defs_off = read_le32(data.data() + 0x64U);
+    return v;
+}
+
 std::string strip_trailing_slashes(std::string_view value) {
     while (!value.empty() && value.back() == '/') {
         value.remove_suffix(1);
@@ -102,70 +220,84 @@ bool read_uleb128(std::span<const uint8_t> data, size_t& pos, uint32_t& out) {
     return false;
 }
 
-bool dex_read_string(std::span<const uint8_t> data, uint32_t string_ids_off, uint32_t string_ids_cnt,
-                     uint32_t sid, std::string_view& out) {
-    if (sid >= string_ids_cnt) {
+bool dex_read_string(const DexView& dex, uint32_t sid, std::string_view& out) {
+    if (sid >= dex.string_ids_cnt) {
         return false;
     }
-    const size_t entry_off = static_cast<size_t>(string_ids_off) + static_cast<size_t>(sid) * 4U;
-    if (entry_off + 4U > data.size()) {
+    const size_t entry_off = static_cast<size_t>(dex.string_ids_off) + static_cast<size_t>(sid) * 4U;
+    if (entry_off + 4U > dex.data.size()) {
         return false;
     }
-    size_t pos = read_le32(data.data() + entry_off);
+    size_t pos = read_le32(dex.data.data() + entry_off);
     uint32_t utf16_len = 0;
-    if (!read_uleb128(data, pos, utf16_len)) {
+    if (!read_uleb128(dex.data, pos, utf16_len)) {
         return false;
     }
     (void)utf16_len;
     const size_t start = pos;
-    while (pos < data.size() && data[pos] != 0) {
+    while (pos < dex.data.size() && dex.data[pos] != 0) {
         ++pos;
     }
-    if (pos >= data.size()) {
+    if (pos >= dex.data.size()) {
         return false;
     }
-    out = std::string_view(reinterpret_cast<const char*>(data.data() + start), pos - start);
+    out = std::string_view(reinterpret_cast<const char*>(dex.data.data() + start), pos - start);
     return true;
 }
 
-bool dex_read_type(std::span<const uint8_t> data, uint32_t string_ids_off, uint32_t string_ids_cnt,
-                   uint32_t type_ids_off, uint32_t type_ids_cnt, uint32_t tid, std::string_view& out) {
-    if (tid >= type_ids_cnt) {
+bool dex_read_type(const DexView& dex, uint32_t tid, std::string_view& out) {
+    if (tid >= dex.type_ids_cnt) {
         return false;
     }
-    const size_t entry_off = static_cast<size_t>(type_ids_off) + static_cast<size_t>(tid) * 4U;
-    if (entry_off + 4U > data.size()) {
+    const size_t entry_off = static_cast<size_t>(dex.type_ids_off) + static_cast<size_t>(tid) * 4U;
+    if (entry_off + 4U > dex.data.size()) {
         return false;
     }
-    return dex_read_string(data, string_ids_off, string_ids_cnt, read_le32(data.data() + entry_off), out);
+    return dex_read_string(dex, read_le32(dex.data.data() + entry_off), out);
 }
 
-int32_t dex_find_field(std::span<const uint8_t> data, uint32_t string_ids_off, uint32_t string_ids_cnt,
-                       uint32_t type_ids_off, uint32_t type_ids_cnt, uint32_t field_ids_off,
-                       uint32_t field_ids_cnt, std::string_view cls_desc, std::string_view type_desc,
-                       std::string_view field_name) {
-    for (uint32_t i = 0; i < field_ids_cnt; ++i) {
-        const size_t off = static_cast<size_t>(field_ids_off) + static_cast<size_t>(i) * 8U;
-        if (off + 8U > data.size()) {
+int32_t dex_find_field(const DexView& dex, std::string_view cls_desc,
+                       std::string_view type_desc, std::string_view field_name) {
+    for (uint32_t i = 0; i < dex.field_ids_cnt; ++i) {
+        const size_t off = static_cast<size_t>(dex.field_ids_off) + static_cast<size_t>(i) * 8U;
+        if (off + 8U > dex.data.size()) {
             return -1;
         }
-        const uint16_t cidx = read_le16(data.data() + off);
-        const uint16_t tidx = read_le16(data.data() + off + 2U);
-        const uint32_t nidx = read_le32(data.data() + off + 4U);
+        const uint16_t cidx = read_le16(dex.data.data() + off);
+        const uint16_t tidx = read_le16(dex.data.data() + off + 2U);
+        const uint32_t nidx = read_le32(dex.data.data() + off + 4U);
         std::string_view name;
         std::string_view cls;
         std::string_view type;
-        if (!dex_read_string(data, string_ids_off, string_ids_cnt, nidx, name) || name != field_name) {
+        if (!dex_read_string(dex, nidx, name) || name != field_name) {
             continue;
         }
-        if (dex_read_type(data, string_ids_off, string_ids_cnt, type_ids_off, type_ids_cnt, cidx, cls) &&
-            cls == cls_desc &&
-            dex_read_type(data, string_ids_off, string_ids_cnt, type_ids_off, type_ids_cnt, tidx, type) &&
-            type == type_desc) {
+        if (dex_read_type(dex, cidx, cls) && cls == cls_desc &&
+            dex_read_type(dex, tidx, type) && type == type_desc) {
             return static_cast<int32_t>(i);
         }
     }
     return -1;
+}
+
+bool is_target_class(std::string_view cls_desc) {
+    for (const auto& rule : kDexPatchRules) {
+        if (rule.class_desc == cls_desc) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const DexPatchRule* match_dex_rule(std::string_view cls_desc, std::string_view mname,
+                                   std::string_view shorty, std::string_view ret_type) {
+    for (const auto& rule : kDexPatchRules) {
+        if (rule.class_desc == cls_desc && rule.method_name == mname &&
+            rule.shorty == shorty && rule.return_type == ret_type) {
+            return &rule;
+        }
+    }
+    return nullptr;
 }
 
 bool replace_dex_method_body(std::vector<uint8_t>& buf, uint32_t code_off,
@@ -189,6 +321,27 @@ bool replace_dex_method_body(std::vector<uint8_t>& buf, uint32_t code_off,
     std::memset(buf.data() + insns_off, 0, total_bytes);
     std::memcpy(buf.data() + insns_off, insns.data(), insns.size());
     return true;
+}
+
+bool apply_dex_rule(std::vector<uint8_t>& dex_bytes, const DexView& dex, uint32_t code_off,
+                    const DexPatchRule& rule, std::string& error) {
+    if (rule.kind == DexPatchKind::kReturnConst4) {
+        const std::array<uint8_t, 4> ins = {
+            0x12,
+            static_cast<uint8_t>((rule.const_value & 0x0FU) << 4U),
+            0x0F,
+            0x00,
+        };
+        return replace_dex_method_body(dex_bytes, code_off, ins, error);
+    }
+    const int32_t field_idx = dex_find_field(dex, rule.field_class, rule.field_type, rule.field_name);
+    if (field_idx < 0) {
+        error = "Required static enum field not found: " + std::string(rule.field_name);
+        return false;
+    }
+    std::array<uint8_t, 6> ins = {0x62, 0x00, 0x00, 0x00, 0x11, 0x00};
+    write_le16(ins.data() + 2U, static_cast<uint16_t>(field_idx));
+    return replace_dex_method_body(dex_bytes, code_off, ins, error);
 }
 
 bool replace_json_string_field(std::string& json, std::string_view key, std::string_view new_value) {
@@ -413,16 +566,9 @@ SdkConfigPatchResult patch_sdk_config(std::string_view input_json, std::string_v
     }
 
     result.json.assign(input_json);
-    const std::pair<std::string_view, std::string> replacements[] = {
-        {"KR_HOST", base},
-        {"KR_HOST_STANDBY", base},
-        {"KR_DATA_HOST", base},
-        {"KR_TE_HOST", base + "/"},
-        {"KR_PRIVACY_HOST", base + "/pro"},
-        {"KR_PRIVACY_HOST_STANDBY", base + "/pro"},
-    };
-    for (const auto& [key, val] : replacements) {
-        if (replace_json_string_field(result.json, key, val)) {
+    for (const auto& rule : kSdkKeyRules) {
+        const std::string value = base + std::string(rule.suffix);
+        if (replace_json_string_field(result.json, rule.key, value)) {
             ++result.replaced_keys;
         }
     }
@@ -441,39 +587,20 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
         return result;
     }
 
-    const std::span<const uint8_t> data(dex_bytes);
-    const uint32_t string_ids_cnt = read_le32(data.data() + 0x38U);
-    const uint32_t string_ids_off = read_le32(data.data() + 0x3CU);
-    const uint32_t type_ids_cnt = read_le32(data.data() + 0x40U);
-    const uint32_t type_ids_off = read_le32(data.data() + 0x44U);
-    const uint32_t proto_ids_cnt = read_le32(data.data() + 0x48U);
-    const uint32_t proto_ids_off = read_le32(data.data() + 0x4CU);
-    const uint32_t field_ids_cnt = read_le32(data.data() + 0x50U);
-    const uint32_t field_ids_off = read_le32(data.data() + 0x54U);
-    const uint32_t method_ids_cnt = read_le32(data.data() + 0x58U);
-    const uint32_t method_ids_off = read_le32(data.data() + 0x5CU);
-    const uint32_t class_defs_cnt = read_le32(data.data() + 0x60U);
-    const uint32_t class_defs_off = read_le32(data.data() + 0x64U);
-
-    int32_t type_wifi_field = -1;
-
-    for (uint32_t i = 0; i < class_defs_cnt; ++i) {
-        const size_t cd_off = static_cast<size_t>(class_defs_off) + static_cast<size_t>(i) * 32U;
-        if (cd_off + 32U > data.size()) {
+    const DexView dex = parse_dex_view(dex_bytes);
+    for (uint32_t i = 0; i < dex.class_defs_cnt; ++i) {
+        const size_t cd_off = static_cast<size_t>(dex.class_defs_off) + static_cast<size_t>(i) * 32U;
+        if (cd_off + 32U > dex.data.size()) {
             result.error = "DEX class_def out of bounds";
             return result;
         }
-        const uint32_t cls_idx = read_le32(data.data() + cd_off);
-        const uint32_t cdata_off = read_le32(data.data() + cd_off + 24U);
+        const uint32_t cls_idx = read_le32(dex.data.data() + cd_off);
+        const uint32_t cdata_off = read_le32(dex.data.data() + cd_off + 24U);
         if (cdata_off == 0) {
             continue;
         }
         std::string_view cls_desc;
-        if (!dex_read_type(data, string_ids_off, string_ids_cnt, type_ids_off, type_ids_cnt, cls_idx, cls_desc)) {
-            continue;
-        }
-        if (cls_desc != kClsCommonUtils && cls_desc != kClsCpNetUtil &&
-            cls_desc != kClsUnityNet && cls_desc != kClsUnityNetNougat) {
+        if (!dex_read_type(dex, cls_idx, cls_desc) || !is_target_class(cls_desc)) {
             continue;
         }
 
@@ -482,14 +609,14 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
         uint32_t instance_fields = 0;
         uint32_t direct_methods = 0;
         uint32_t virtual_methods = 0;
-        if (!read_uleb128(data, pos, static_fields) || !read_uleb128(data, pos, instance_fields) ||
-            !read_uleb128(data, pos, direct_methods) || !read_uleb128(data, pos, virtual_methods)) {
+        if (!read_uleb128(dex.data, pos, static_fields) || !read_uleb128(dex.data, pos, instance_fields) ||
+            !read_uleb128(dex.data, pos, direct_methods) || !read_uleb128(dex.data, pos, virtual_methods)) {
             result.error = "Truncated DEX class_data_item";
             return result;
         }
         for (uint32_t f = 0; f < static_fields + instance_fields; ++f) {
             uint32_t dummy = 0;
-            if (!read_uleb128(data, pos, dummy) || !read_uleb128(data, pos, dummy)) {
+            if (!read_uleb128(dex.data, pos, dummy) || !read_uleb128(dex.data, pos, dummy)) {
                 result.error = "Truncated DEX field entry";
                 return result;
             }
@@ -501,84 +628,49 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
                 uint32_t diff = 0;
                 uint32_t access_flags = 0;
                 uint32_t code_off = 0;
-                if (!read_uleb128(data, pos, diff) || !read_uleb128(data, pos, access_flags) ||
-                    !read_uleb128(data, pos, code_off)) {
+                if (!read_uleb128(dex.data, pos, diff) || !read_uleb128(dex.data, pos, access_flags) ||
+                    !read_uleb128(dex.data, pos, code_off)) {
                     result.error = "Truncated DEX method entry";
                     return result;
                 }
                 (void)access_flags;
                 mid += diff;
-                if (code_off == 0 || mid >= method_ids_cnt) {
+                if (code_off == 0 || mid >= dex.method_ids_cnt) {
                     continue;
                 }
-                const size_t mp = static_cast<size_t>(method_ids_off) + static_cast<size_t>(mid) * 8U;
-                if (mp + 8U > data.size()) {
+                const size_t mp = static_cast<size_t>(dex.method_ids_off) + static_cast<size_t>(mid) * 8U;
+                if (mp + 8U > dex.data.size()) {
                     continue;
                 }
-                const uint16_t pidx = read_le16(data.data() + mp + 2U);
-                const uint32_t nidx = read_le32(data.data() + mp + 4U);
-                if (pidx >= proto_ids_cnt) {
+                const uint16_t pidx = read_le16(dex.data.data() + mp + 2U);
+                const uint32_t nidx = read_le32(dex.data.data() + mp + 4U);
+                if (pidx >= dex.proto_ids_cnt) {
                     continue;
                 }
-                const size_t pp = static_cast<size_t>(proto_ids_off) + static_cast<size_t>(pidx) * 12U;
-                if (pp + 12U > data.size()) {
+                const size_t pp = static_cast<size_t>(dex.proto_ids_off) + static_cast<size_t>(pidx) * 12U;
+                if (pp + 12U > dex.data.size()) {
                     continue;
                 }
 
                 std::string_view mname;
                 std::string_view shorty;
                 std::string_view ret_type;
-                if (!dex_read_string(data, string_ids_off, string_ids_cnt, nidx, mname) ||
-                    !dex_read_string(data, string_ids_off, string_ids_cnt, read_le32(data.data() + pp), shorty) ||
-                    !dex_read_type(data, string_ids_off, string_ids_cnt, type_ids_off, type_ids_cnt,
-                                   read_le32(data.data() + pp + 4U), ret_type)) {
+                if (!dex_read_string(dex, nidx, mname) ||
+                    !dex_read_string(dex, read_le32(dex.data.data() + pp), shorty) ||
+                    !dex_read_type(dex, read_le32(dex.data.data() + pp + 4U), ret_type)) {
                     continue;
                 }
 
-                if (cls_desc == kClsCommonUtils && mname == "isNetworkConnected" && shorty == "ZL" && ret_type == "Z") {
-                    constexpr uint8_t kReturnTrue[] = {0x12, 0x10, 0x0F, 0x00};
-                    if (!replace_dex_method_body(dex_bytes, code_off, kReturnTrue, result.error)) {
-                        return result;
-                    }
-                    result.patch_mask |= kCommonUtilsConnected;
-                    result.modified = true;
-                    result.patched_methods.push_back(std::string(dex_name) + ":CommonUtils.isNetworkConnected");
-                } else if (cls_desc == kClsCpNetUtil && mname == "getNetType" && shorty == "L" &&
-                           ret_type == kClsCpNetEnum) {
-                    if (type_wifi_field < 0) {
-                        type_wifi_field = dex_find_field(data, string_ids_off, string_ids_cnt, type_ids_off,
-                                                         type_ids_cnt, field_ids_off, field_ids_cnt,
-                                                         kClsCpNetEnum, kClsCpNetEnum, "TYPE_WIFI");
-                    }
-                    if (type_wifi_field < 0) {
-                        result.error = "CpNetEnum.TYPE_WIFI field not found";
-                        return result;
-                    }
-                    std::array<uint8_t, 6> ins = {0x62, 0x00, 0x00, 0x00, 0x11, 0x00};
-                    write_le16(ins.data() + 2U, static_cast<uint16_t>(type_wifi_field));
-                    if (!replace_dex_method_body(dex_bytes, code_off, ins, result.error)) {
-                        return result;
-                    }
-                    result.patch_mask |= kCpNetUtilWifi;
-                    result.modified = true;
-                    result.patched_methods.push_back(std::string(dex_name) + ":CpNetUtil.getNetType");
-                } else if (cls_desc == kClsUnityNet && mname == "b" && shorty == "I" && ret_type == "I") {
-                    constexpr uint8_t kReturnWifi[] = {0x12, 0x20, 0x0F, 0x00};
-                    if (!replace_dex_method_body(dex_bytes, code_off, kReturnWifi, result.error)) {
-                        return result;
-                    }
-                    result.patch_mask |= kUnityNetworkConnectivity;
-                    result.modified = true;
-                    result.patched_methods.push_back(std::string(dex_name) + ":NetworkConnectivity.b");
-                } else if (cls_desc == kClsUnityNetNougat && mname == "b" && shorty == "I" && ret_type == "I") {
-                    constexpr uint8_t kReturnWifi[] = {0x12, 0x20, 0x0F, 0x00};
-                    if (!replace_dex_method_body(dex_bytes, code_off, kReturnWifi, result.error)) {
-                        return result;
-                    }
-                    result.patch_mask |= kUnityNetworkConnectivityNougat;
-                    result.modified = true;
-                    result.patched_methods.push_back(std::string(dex_name) + ":NetworkConnectivityNougat.b");
+                const DexPatchRule* rule = match_dex_rule(cls_desc, mname, shorty, ret_type);
+                if (!rule) {
+                    continue;
                 }
+                if (!apply_dex_rule(dex_bytes, dex, code_off, *rule, result.error)) {
+                    return result;
+                }
+                result.patch_mask |= rule->flag;
+                result.modified = true;
+                result.patched_methods.push_back(std::string(dex_name) + ":" + std::string(rule->label));
             }
         }
     }

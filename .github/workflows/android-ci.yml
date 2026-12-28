@@ -113,3 +113,13 @@ jobs:
           key: android-ci-${{ matrix.name }}-${{ hashFiles('.github/workflows/android-ci.yml', 'Android/moddetect/Cargo.lock', 'AscNet.P2P/Cargo.lock', 'AscNet.P2P/vendor/*/Cargo.toml', 'AscNet.P2P/vendor/*/Cargo.lock') }}
           restore-keys: android-ci-${{ matrix.name }}-
       - run: cargo test --locked --manifest-path ${{ matrix.manifest }} ${{ matrix.args }}
+
+  redtide:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          cmake -S Android/redtide -B build-redtide -DCMAKE_CXX_FLAGS="-O2 -Wall -Wextra -fno-exceptions -fno-rtti"
+          cmake --build build-redtide
+          ./build-redtide/redtide_tests
+          ./build-redtide/redtide_offline_tests

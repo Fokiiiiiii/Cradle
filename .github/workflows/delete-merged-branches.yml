@@ -1,0 +1,30 @@
+name: Delete merged Claude branches
+
+# A claude/* branch whose last commit is already on main is deleted after each push to main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Delete claude/* branches merged into main
+        run: |
+          git fetch --prune origin '+refs/heads/claude/*:refs/remotes/origin/claude/*'
+          for ref in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/claude/); do
+            branch="${ref#origin/}"
+            if git merge-base --is-ancestor "$ref" origin/main; then
+              echo "Deleting $branch (merged into main)"
+              git push origin --delete "$branch"
+            else
+              echo "Keeping $branch (not merged into main)"
+            fi
+          done

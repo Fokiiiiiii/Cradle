@@ -55,5 +55,13 @@ public final class LauncherDebugTest {
         assertNull(LauncherDebugCommand.normalizeScreen("UNKNOWN"));
         assertEquals("JP", LauncherDebugCommand.normalizeRegion("jp"));
         assertNull(LauncherDebugCommand.normalizeRegion("US"));
+        assertEquals("health", LauncherDebugCommand.normalizeCommand("HEALTH"));
+        assertEquals("inspect_apk", LauncherDebugCommand.normalizeCommand("inspect_apk"));
+        assertEquals("offline", LauncherDebug.normalizePatchMode(" OFFLINE "));
+        assertEquals("native", LauncherDebug.normalizePatchMode("native"));
+        assertNull(LauncherDebug.normalizePatchMode("hybrid"));
+        assertEquals("Fokiiiiiii/Cradle", LauncherDebug.normalizeRepo(" Fokiiiiiii/Cradle "));
+        assertNull(LauncherDebug.normalizeRepo("../evil"));
+        assertNull(LauncherDebug.normalizeRepo("onlyonepart"));
     }
 }

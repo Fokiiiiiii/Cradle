@@ -43,7 +43,15 @@ final class TermuxCommands {
      * online play does not read it and starts offline, where an extra argument would stop it.
      */
     static String[] start(boolean online, String... args) {
-        return command("export INFINITE_LOOP_ONLINE=" + (online ? "1; " : "0; "), args);
+        return start(online, false, false, args);
+    }
+
+    static String[] start(boolean online, boolean relayTrace, boolean relayHttps, String... args) {
+        StringBuilder env = new StringBuilder();
+        env.append("export INFINITE_LOOP_ONLINE=").append(online ? "1; " : "0; ");
+        if (relayTrace) env.append("export CRADLE_RELAY_TRACE=1; ");
+        if (relayHttps) env.append("export CRADLE_RELAY_HTTPS=1; ");
+        return command(env.toString(), args);
     }
 
     private static String[] command(String before, String... args) {

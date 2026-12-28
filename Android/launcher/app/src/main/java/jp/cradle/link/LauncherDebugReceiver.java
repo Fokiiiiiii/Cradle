@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.util.Log;
 import java.io.File;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -33,6 +34,12 @@ public final class LauncherDebugReceiver extends BroadcastReceiver {
             case LauncherDebugCommand.CMD_STATUS:
                 respond(true, null, buildStatus(context));
                 return;
+            case LauncherDebugCommand.CMD_HEALTH:
+                handleHealth(context);
+                return;
+            case LauncherDebugCommand.CMD_LOCAL_SIGNER:
+                respond(true, null, single("sha256", DeveloperTools.localSignerSha256()));
+                return;
             case LauncherDebugCommand.CMD_SET_ORIGIN: {
                 String origin = intent.getStringExtra(LauncherDebugCommand.EXTRA_ORIGIN);
                 if (!LauncherDebug.setPatchOrigin(context, origin)) {
@@ -42,6 +49,15 @@ public final class LauncherDebugReceiver extends BroadcastReceiver {
                 respond(true, null, single("origin", LauncherDebug.patchOrigin(context)));
                 return;
             }
+            case LauncherDebugCommand.CMD_SET_PATCH_MODE: {
+                String mode = intent.getStringExtra(LauncherDebugCommand.EXTRA_MODE);
+                if (!LauncherDebug.setPatchMode(context, mode)) {
+                    respond(false, "invalid_patch_mode", null);
+                    return;
+                }
+                respond(true, null, single("patchMode", LauncherDebug.patchMode(context)));
+                return;
+            }
             case LauncherDebugCommand.CMD_SET_DEBUGGABLE: {
                 boolean enabled = intent.getBooleanExtra(LauncherDebugCommand.EXTRA_ENABLED, false);
                 context.getSharedPreferences("setup", Context.MODE_PRIVATE).edit()
@@ -49,6 +65,51 @@ public final class LauncherDebugReceiver extends BroadcastReceiver {
                 respond(true, null, single("debuggable", enabled));
                 return;
             }
+            case LauncherDebugCommand.CMD_SET_RELAY_TRACE: {
+                boolean enabled = intent.getBooleanExtra(LauncherDebugCommand.EXTRA_ENABLED, false);
+                LauncherDebug.setRelayTrace(context, enabled);
+                respond(true, null, single("relayTrace", enabled));
+                return;
+            }
+            case LauncherDebugCommand.CMD_SET_RELAY_HTTPS: {
+                boolean enabled = intent.getBooleanExtra(LauncherDebugCommand.EXTRA_ENABLED, false);
+                LauncherDebug.setRelayHttps(context, enabled);
+                respond(true, null, single("relayHttps", enabled));
+                return;
+            }
+            case LauncherDebugCommand.CMD_SET_UPDATE_REPO: {
+                String repo = intent.getStringExtra(LauncherDebugCommand.EXTRA_REPO);
+                if (!LauncherDebug.setUpdateRepoOverride(context, repo)) {
+                    respond(false, "invalid_repo", null);
+                    return;
+                }
+                respond(true, null, single("updateRepoOverride", LauncherDebug.updateRepoOverride(context)));
+                return;
+            }
+            case LauncherDebugCommand.CMD_DUMP_PREFS:
+                respond(true, null, DeveloperTools.dumpPreferences(context));
+                return;
+            case LauncherDebugCommand.CMD_RESET_FLAGS:
+                LauncherDebug.resetLauncherFlags(context);
+                respond(true, null, single("reset", true));
+                return;
+            case LauncherDebugCommand.CMD_TAIL_LOG: {
+                String logName = intent.getStringExtra(LauncherDebugCommand.EXTRA_NAME);
+                int lines = intent.getIntExtra(LauncherDebugCommand.EXTRA_LINES, 80);
+                try {
+                    String content = DeveloperTools.tailLog(context, logName, lines);
+                    respond(true, null, single("content", content));
+                } catch (Exception error) {
+                    respond(false, ErrorHints.describe(error), null);
+                }
+                return;
+            }
+            case LauncherDebugCommand.CMD_INSPECT_APK:
+                handleInspectApk(intent);
+                return;
+            case LauncherDebugCommand.CMD_EXPORT_GAME_APK:
+                handleExportGameApk(context, intent);
+                return;
             case LauncherDebugCommand.CMD_CLEAR_CACHE: {
                 int removed = clearLauncherCache(context);
                 respond(true, null, single("removed", removed));
@@ -75,6 +136,103 @@ public final class LauncherDebugReceiver extends BroadcastReceiver {
                 forwardToActivity(context, cmd, intent);
                 respond(true, null, single("forwarded", cmd));
         }
+    }
+
+    private void handleHealth(Context context) {
+        PendingResult pending = goAsync();
+        new Thread(() -> {
+            try {
+                var probes = DeveloperTools.checkLocalPorts();
+                JSONObject data = DeveloperTools.portProbesJson(
+                    probes, GameProxyVpnService.isConnected(), GameProxyVpnService.connectedPackage());
+                String body = wrap(true, null, data);
+                Log.i(TAG, body);
+                pending.setResultCode(Activity.RESULT_OK);
+                pending.setResultData(body);
+            } catch (Exception error) {
+                String body = wrap(false, ErrorHints.describe(error), null);
+                pending.setResultCode(Activity.RESULT_CANCELED);
+                pending.setResultData(body);
+            } finally {
+                pending.finish();
+            }
+        }, "cradle-adb-health").start();
+    }
+
+    private void handleInspectApk(Intent intent) {
+        String inputPath = intent.getStringExtra(LauncherDebugCommand.EXTRA_INPUT);
+        if (inputPath == null || inputPath.trim().isEmpty()) {
+            respond(false, "missing_input", null);
+            return;
+        }
+        File file = new File(inputPath);
+        if (!file.isFile()) {
+            respond(false, "input_not_found", null);
+            return;
+        }
+        PendingResult pending = goAsync();
+        new Thread(() -> {
+            try {
+                DeveloperTools.ApkInspection inspection = DeveloperTools.inspectApk(file);
+                String body = wrap(true, null, inspection.toJson());
+                Log.i(TAG, body);
+                pending.setResultCode(Activity.RESULT_OK);
+                pending.setResultData(body);
+            } catch (Exception error) {
+                String body = wrap(false, ErrorHints.describe(error), null);
+                pending.setResultCode(Activity.RESULT_CANCELED);
+                pending.setResultData(body);
+            } finally {
+                pending.finish();
+            }
+        }, "cradle-adb-inspect").start();
+    }
+
+    private void handleExportGameApk(Context context, Intent intent) {
+        String region = LauncherDebugCommand.normalizeRegion(intent.getStringExtra(LauncherDebugCommand.EXTRA_REGION));
+        if (region == null) {
+            region = context.getSharedPreferences("setup", Context.MODE_PRIVATE).getString("region", "JP");
+        }
+        String pkg = resolveInstalledRegionPackage(context, region);
+        if (pkg == null) {
+            respond(false, "game_not_installed", null);
+            return;
+        }
+        PendingResult pending = goAsync();
+        new Thread(() -> {
+            try {
+                DeveloperTools.ExportResult res = DeveloperTools.exportInstalledGameApks(context, pkg);
+                JSONObject data = new JSONObject();
+                data.put("package", pkg);
+                data.put("directory", res.directory.getAbsolutePath());
+                data.put("totalBytes", res.totalBytes);
+                JSONArray files = new JSONArray();
+                for (File f : res.files) files.put(f.getAbsolutePath());
+                data.put("files", files);
+                String body = wrap(true, null, data);
+                Log.i(TAG, body);
+                pending.setResultCode(Activity.RESULT_OK);
+                pending.setResultData(body);
+            } catch (Exception error) {
+                String body = wrap(false, ErrorHints.describe(error), null);
+                pending.setResultCode(Activity.RESULT_CANCELED);
+                pending.setResultData(body);
+            } finally {
+                pending.finish();
+            }
+        }, "cradle-adb-export").start();
+    }
+
+    private static String resolveInstalledRegionPackage(Context context, String region) {
+        for (String candidate : ClientPackages.KNOWN_BUILDS) {
+            if (region.equals(ClientPackages.region(candidate))) {
+                try {
+                    context.getPackageManager().getPackageInfo(candidate, 0);
+                    return candidate;
+                } catch (Exception ignored) { }
+            }
+        }
+        return null;
     }
 
     private void handleHeadlessPatch(Context context, Intent intent) {
@@ -168,8 +326,13 @@ public final class LauncherDebugReceiver extends BroadcastReceiver {
             String region = setup.getString("region", "JP");
             obj.put("debugEnabled", LauncherDebug.isEnabled(context));
             obj.put("verboseLogging", LauncherDebug.verboseLogging(context));
+            obj.put("patchMode", LauncherDebug.patchMode(context));
             obj.put("patchOrigin", LauncherDebug.patchOrigin(context));
+            obj.put("relayTrace", LauncherDebug.relayTrace(context));
+            obj.put("relayHttps", LauncherDebug.relayHttps(context));
+            obj.put("updateRepoOverride", LauncherDebug.updateRepoOverride(context));
             obj.put("apkDebuggable", LocalSdkApk.debugModeEnabled(context));
+            obj.put("vpn", DeveloperTools.vpnSummary());
             obj.put("region", region);
             obj.put("runtimeVersion", setup.getString("runtimeVersion", ""));
             obj.put("serverRevision", setup.getString("serverRevision", ""));

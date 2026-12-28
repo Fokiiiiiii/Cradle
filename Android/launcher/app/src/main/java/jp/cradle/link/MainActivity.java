@@ -95,6 +95,7 @@ public final class MainActivity extends Activity {
     private static final int DB_TOOL_REQUEST = 23;
     private static final int TERMUX_BATTERY_SETUP_REQUEST = 24;
     private static final int LAUNCHER_BATTERY_SETUP_REQUEST = 25;
+    private static final int DEV_INSPECT_APK_REQUEST = 26;
     private static final String CLIENT_CDN_PROGRESS_RESULT = "jp.cradle.link.CLIENT_CDN_PROGRESS_RESULT";
     private static final String CLIENT_CDN_APPLY_RESULT = "jp.cradle.link.CLIENT_CDN_APPLY_RESULT";
     private static final String PRELOAD_COMPAT_RESULT = "jp.cradle.link.PRELOAD_COMPAT_RESULT";
@@ -2172,6 +2173,18 @@ public final class MainActivity extends Activity {
 
         content.addView(w.section(getString(R.string.dev_section_patch)));
         content.addView(w.divider());
+        String patchMode = LauncherDebug.patchMode(this);
+        String patchModeLabel = LauncherDebug.PATCH_MODE_NATIVE.equals(patchMode)
+            ? getString(R.string.dev_patch_mode_native)
+            : getString(R.string.dev_patch_mode_offline);
+        content.addView(w.row(getString(R.string.dev_patch_mode), patchModeLabel, pal.sub, w.chevronBox(), () -> {
+            String next = LauncherDebug.PATCH_MODE_NATIVE.equals(LauncherDebug.patchMode(this))
+                ? LauncherDebug.PATCH_MODE_OFFLINE
+                : LauncherDebug.PATCH_MODE_NATIVE;
+            LauncherDebug.setPatchMode(this, next);
+            render();
+        }));
+        content.addView(w.divider());
         content.addView(clientAppRow(getString(R.string.dev_redtide_patch),
             localApkWorking ? getString(R.string.local_apk_preparing)
                 : canSelectApk ? getString(R.string.dev_redtide_patch_desc, region.name, origin)
@@ -2182,6 +2195,13 @@ public final class MainActivity extends Activity {
             canSelectApk ? getString(R.string.client_manage_official_hint) : getString(R.string.client_manage_app_wait),
             canSelectApk, () -> chooseGameApks(pkg, false)));
         content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_inspect_apk), getString(R.string.dev_inspect_apk_desc),
+            pal.sub, w.chevronBox(), this::pickApkForInspection));
+        content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_export_game_apk),
+            game == null ? getString(R.string.region_not_installed) : pkg,
+            pal.sub, w.chevronBox(), () -> exportInstalledGameApksUi(pkg)));
+        content.addView(w.divider());
         content.addView(w.row(getString(R.string.dev_patch_origin), origin, pal.sub, w.chevronBox(), this::showPatchOriginDialog));
         content.addView(w.divider());
         content.addView(w.toggleRow(getString(R.string.dev_apk_debuggable), getString(R.string.dev_apk_debuggable_desc),
@@ -2190,11 +2210,30 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, enabled ? R.string.debug_mode_enabled : R.string.debug_mode_disabled, Toast.LENGTH_SHORT).show();
             }));
         content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_local_signer), getString(R.string.dev_local_signer_desc),
+            pal.sub, w.chevronBox(), this::showLocalSignerDialog));
+        content.addView(w.divider());
         content.addView(w.row(getString(R.string.dev_diag_signer), getString(R.string.dev_diag_signer_desc),
             pal.sub, w.chevronBox(), () -> openSafely(new Intent(this, DiagnosticSignerActivity.class))));
 
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.dev_section_runtime)));
+        content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_port_health), getString(R.string.dev_port_health_desc),
+            pal.sub, w.chevronBox(), this::showPortHealthDialog));
+        content.addView(w.divider());
+        content.addView(w.toggleRow(getString(R.string.dev_relay_trace), getString(R.string.dev_relay_trace_desc),
+            LauncherDebug.relayTrace(this), enabled -> LauncherDebug.setRelayTrace(this, enabled)));
+        content.addView(w.divider());
+        content.addView(w.toggleRow(getString(R.string.dev_relay_https), getString(R.string.dev_relay_https_desc),
+            LauncherDebug.relayHttps(this), enabled -> LauncherDebug.setRelayHttps(this, enabled)));
+        content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_vpn_status), DeveloperTools.vpnSummary(),
+            pal.sub, w.chevronBox(), () -> {
+                stopRelayVpn();
+                Toast.makeText(this, R.string.dev_done, Toast.LENGTH_SHORT).show();
+                render();
+            }));
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.start_server), getString(headlineRes()), pal.sub, w.chevronBox(),
             () -> runTermuxStack(false)));
@@ -2205,19 +2244,16 @@ public final class MainActivity extends Activity {
         content.addView(w.row(getString(R.string.dev_restart_server), getString(R.string.dev_restart_server_desc), pal.sub, w.chevronBox(),
             () -> restartServer(false)));
         content.addView(w.divider());
-        content.addView(w.row(getString(R.string.dev_stop_vpn),
-            getString(GameProxyVpnService.isConnected() ? R.string.running : R.string.stopped), pal.sub, w.chevronBox(),
-            () -> {
-                stopRelayVpn();
-                Toast.makeText(this, R.string.dev_done, Toast.LENGTH_SHORT).show();
-                render();
-            }));
-        content.addView(w.divider());
         content.addView(w.row(getString(R.string.settings_check_updates), updateSummary(), pal.sub, w.chevronBox(),
             () -> {
                 checkUpdates(true);
                 Toast.makeText(this, R.string.progress_check, Toast.LENGTH_SHORT).show();
             }));
+        content.addView(w.divider());
+        String repoOverride = LauncherDebug.updateRepoOverride(this);
+        content.addView(w.row(getString(R.string.dev_update_repo),
+            repoOverride.isEmpty() ? getString(R.string.update_repository) : repoOverride,
+            pal.sub, w.chevronBox(), this::showUpdateRepoDialog));
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.dev_reload_mods), getString(R.string.dev_reload_mods_desc), pal.sub, w.chevronBox(),
             () -> {
@@ -2231,11 +2267,20 @@ public final class MainActivity extends Activity {
         content.addView(w.divider());
         content.addView(w.section(getString(R.string.dev_section_tools)));
         content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_log_viewer), getString(R.string.dev_log_viewer_desc),
+            pal.sub, w.chevronBox(), this::showLogPickerDialog));
+        content.addView(w.divider());
         content.addView(w.toggleRow(getString(R.string.dev_verbose_logs), getString(R.string.dev_verbose_logs_desc),
             LauncherDebug.verboseLogging(this), enabled -> LauncherDebug.setVerboseLogging(this, enabled)));
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.dev_snapshot),
             game == null ? pkg : pkg + " (" + game.versionName + ")", pal.sub, w.chevronBox(), this::showDeveloperSnapshot));
+        content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_prefs_dump), getString(R.string.dev_prefs_dump_desc),
+            pal.sub, w.chevronBox(), this::showPrefsDumpDialog));
+        content.addView(w.divider());
+        content.addView(w.row(getString(R.string.dev_reset_flags), getString(R.string.dev_reset_flags_desc),
+            pal.sub, w.chevronBox(), this::confirmResetFlagsDialog));
         content.addView(w.divider());
         content.addView(w.row(getString(R.string.dev_adb_commands), LauncherDebugCommand.ACTION, pal.sub, w.chevronBox(),
             this::showAdbCommandsDialog));
@@ -2265,6 +2310,170 @@ public final class MainActivity extends Activity {
         }));
         content.addView(actions);
         content.addView(w.space(24));
+    }
+
+    private String updateRepository() {
+        String override = LauncherDebug.updateRepoOverride(this);
+        return override.isEmpty() ? getString(R.string.update_repository) : override;
+    }
+
+    private void pickApkForInspection() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*");
+        try {
+            startActivityForResult(picker, DEV_INSPECT_APK_REQUEST);
+        } catch (ActivityNotFoundException ignored) {
+            Toast.makeText(this, R.string.dev_action_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void inspectPickedApk(Uri uri) {
+        if (uri == null) return;
+        Toast.makeText(this, R.string.step_checking, Toast.LENGTH_SHORT).show();
+        executeIfActive(updateExecutor, () -> {
+            File temp = null;
+            try {
+                temp = File.createTempFile("dev-inspect-", ".apk", getCacheDir());
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
+                    if (in == null) throw new IOException("Cannot open APK");
+                    byte[] buf = new byte[64 * 1024];
+                    for (int n; (n = in.read(buf)) != -1; ) out.write(buf, 0, n);
+                }
+                DeveloperTools.ApkInspection result = DeveloperTools.inspectApk(temp);
+                String text = result.toSummary();
+                postIfActive(() -> showCopyableDialog(getString(R.string.dev_inspect_apk), text));
+            } catch (Exception error) {
+                String msg = ErrorHints.describe(error);
+                postIfActive(() -> showCopyableDialog(getString(R.string.dev_inspect_apk), msg));
+            } finally {
+                if (temp != null) temp.delete();
+            }
+        });
+    }
+
+    private void exportInstalledGameApksUi(String pkg) {
+        Toast.makeText(this, R.string.step_busy, Toast.LENGTH_SHORT).show();
+        executeIfActive(updateExecutor, () -> {
+            try {
+                DeveloperTools.ExportResult res = DeveloperTools.exportInstalledGameApks(getApplicationContext(), pkg);
+                StringBuilder sb = new StringBuilder();
+                sb.append("dir=").append(res.directory.getAbsolutePath()).append('\n');
+                sb.append("files=").append(res.files.size()).append(" bytes=").append(res.totalBytes);
+                for (File f : res.files) sb.append('\n').append(f.getName()).append(" (").append(f.length()).append(" B)");
+                String text = sb.toString();
+                postIfActive(() -> showCopyableDialog(getString(R.string.dev_export_game_apk), text));
+            } catch (Exception error) {
+                String msg = ErrorHints.describe(error);
+                postIfActive(() -> showCopyableDialog(getString(R.string.dev_export_game_apk), msg));
+            }
+        });
+    }
+
+    private void showLocalSignerDialog() {
+        String sha = DeveloperTools.localSignerSha256();
+        String text = sha.isEmpty() ? "unavailable" : sha;
+        TextView body = w.mono(text, 12, pal.ink);
+        body.setTextIsSelectable(true);
+        showDialog(getString(R.string.dev_local_signer), body, getString(R.string.dev_reset_signer), () -> {
+            executeIfActive(updateExecutor, () -> {
+                try {
+                    LocalSdkApk.resetKey();
+                    String next = DeveloperTools.localSignerSha256();
+                    postIfActive(() -> {
+                        Toast.makeText(this, R.string.dev_done, Toast.LENGTH_SHORT).show();
+                        showCopyableDialog(getString(R.string.dev_local_signer), next);
+                    });
+                } catch (Exception error) {
+                    postIfActive(() -> Toast.makeText(this, ErrorHints.describe(error), Toast.LENGTH_LONG).show());
+                }
+            });
+            return true;
+        }, true, pal.bad, false);
+    }
+
+    private void showPortHealthDialog() {
+        Toast.makeText(this, R.string.step_checking, Toast.LENGTH_SHORT).show();
+        executeIfActive(updateExecutor, () -> {
+            var probes = DeveloperTools.checkLocalPorts();
+            String text = DeveloperTools.formatPortProbes(probes) + "\nvpn -> " + DeveloperTools.vpnSummary();
+            postIfActive(() -> showCopyableDialog(getString(R.string.dev_port_health), text));
+        });
+    }
+
+    private void showUpdateRepoDialog() {
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setText(LauncherDebug.updateRepoOverride(this));
+        field.setSingleLine(true);
+        field.setTextColor(pal.ink);
+        field.setHint(getString(R.string.update_repository));
+        showDialog(getString(R.string.dev_update_repo), field, getString(R.string.ok), () -> {
+            String value = field.getText() == null ? "" : field.getText().toString().trim();
+            if (!LauncherDebug.setUpdateRepoOverride(this, value)) {
+                Toast.makeText(this, R.string.dev_invalid_repo, Toast.LENGTH_SHORT).show();
+                return false;
+            }
+            availableTag = null;
+            updateChecked = false;
+            render();
+            return true;
+        }, true, pal.brand);
+    }
+
+    private void showLogPickerDialog() {
+        LinearLayout list = w.column();
+        for (String name : DeveloperTools.LOG_NAMES) {
+            list.addView(w.row(name, null, pal.sub, w.chevronBox(), () -> showLogTail(name)));
+            list.addView(w.divider());
+        }
+        showDialog(getString(R.string.dev_log_viewer), list, getString(R.string.ok), () -> true, true, pal.brand, false);
+    }
+
+    private void showLogTail(String logName) {
+        executeIfActive(updateExecutor, () -> {
+            String text;
+            try {
+                text = DeveloperTools.tailLog(getApplicationContext(), logName, 120);
+                if (text.isEmpty()) text = "(empty)";
+            } catch (Exception error) {
+                text = ErrorHints.describe(error);
+            }
+            String finalText = text;
+            postIfActive(() -> showCopyableDialog(logName, finalText));
+        });
+    }
+
+    private void showPrefsDumpDialog() {
+        String text;
+        try {
+            text = DeveloperTools.dumpPreferences(this).toString(2);
+        } catch (Exception error) {
+            text = ErrorHints.describe(error);
+        }
+        showCopyableDialog(getString(R.string.dev_prefs_dump), text);
+    }
+
+    private void confirmResetFlagsDialog() {
+        showDialog(getString(R.string.dev_reset_flags), getString(R.string.dev_reset_flags_confirm),
+            getString(R.string.ok), () -> {
+                LauncherDebug.resetLauncherFlags(this);
+                availableTag = null;
+                updateChecked = false;
+                Toast.makeText(this, R.string.dev_done, Toast.LENGTH_SHORT).show();
+                render();
+            }, true, true);
+    }
+
+    private void showCopyableDialog(CharSequence title, String text) {
+        TextView body = w.mono(text, 11, pal.ink);
+        body.setTextIsSelectable(true);
+        showDialog(title, body, getString(R.string.dev_copy), () -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText(title, text));
+            Toast.makeText(this, R.string.dev_copied, Toast.LENGTH_SHORT).show();
+            return true;
+        }, true, pal.brand, false);
     }
 
     private void showPatchOriginDialog() {
@@ -6019,7 +6228,7 @@ public final class MainActivity extends Activity {
         boolean previousAppFailure = appCheckFailed;
         updateChecking = true;
         render();
-        String repository = getString(R.string.update_repository);
+        String repository = updateRepository();
         String current = currentVersion();
         boolean includePrereleases = preferences.getBoolean("includePrereleases", false);
         executeIfActive(updateExecutor, () -> {
@@ -6074,13 +6283,13 @@ public final class MainActivity extends Activity {
 
     private UpdateChecker.ServerBuild cachedServerBuild() {
         SharedPreferences state = getSharedPreferences("server-update", MODE_PRIVATE);
-        if (!getString(R.string.update_repository).equals(state.getString("repository", ""))) return null;
+        if (!updateRepository().equals(state.getString("repository", ""))) return null;
         return UpdateChecker.ServerBuild.from(state.getString("commit", ""), state.getString("sha256", ""));
     }
 
     private void cacheServerBuild(UpdateChecker.ServerBuild build) {
         SharedPreferences.Editor state = getSharedPreferences("server-update", MODE_PRIVATE).edit()
-            .putString("repository", getString(R.string.update_repository));
+            .putString("repository", updateRepository());
         if (build == null) state.remove("commit").remove("sha256");
         else state.putString("commit", build.commit).putString("sha256", build.sha256);
         state.apply();
@@ -6092,7 +6301,7 @@ public final class MainActivity extends Activity {
         runtimeFlow = LogFlow.restart(runtimeFlow, runtimeStatusInstalled ? "runtime-update" : "runtime-install",
             "app " + currentVersion() + ", wizard " + fullScreenWizard);
         refreshWizard();
-        String repository = getString(R.string.update_repository);
+        String repository = updateRepository();
         String installed = getSharedPreferences("setup", MODE_PRIVATE).getString("serverRevision", "");
         UpdateChecker.ServerBuild cached = cachedServerBuild();
         executeIfActive(updateExecutor, () -> {
@@ -6150,7 +6359,7 @@ public final class MainActivity extends Activity {
         }
         // Installing replaces this app's process, and with it the game's connection.
         if (askBeforeClosingGame(GameGuard.Action.APP_UPDATE, this::installAppUpdate)) return;
-        String repository = getString(R.string.update_repository);
+        String repository = updateRepository();
         Context app = getApplicationContext();
         String flow = LogFlow.start("app-update", "to " + tag);
         // Runs outside this Activity: a rotation or a theme switch meanwhile shows the same download, never a second one.
@@ -6947,7 +7156,8 @@ public final class MainActivity extends Activity {
         String flow = LogFlow.restart(serverFlow, stopRequested ? (restart ? "server-restart" : "server-stop") : "server-start",
             "custom server " + customServer() + ", runtime " + runtimeState.mode + ", " + onlineServices + " services online");
         boolean online = !stopRequested && !customServer() && onlineWanted();
-        if (!runTermuxCommand(TermuxCommands.start(online, args), stopRequested ? null : new Intent(STACK_START_ACTION))) {
+        if (!runTermuxCommand(TermuxCommands.start(online, LauncherDebug.relayTrace(this), LauncherDebug.relayHttps(this), args),
+                stopRequested ? null : new Intent(STACK_START_ACTION))) {
             serverFlow = LogFlow.end(flow, "not sent: Termux service not found");
             reportError("TERMUX_SERVICE", "Termux service not found");
             return StackRequest.NOT_SENT;
@@ -7059,7 +7269,7 @@ public final class MainActivity extends Activity {
             finishRuntimeUpdate(false, deviceIssue);
             return;
         }
-        String repository = getString(R.string.update_repository);
+        String repository = updateRepository();
         String tag = UpdateChecker.TAG_PREFIX + currentVersion();
         String[] arguments;
         try (InputStream script = getAssets().open("update-runtime.sh")) {
@@ -8686,6 +8896,10 @@ public final class MainActivity extends Activity {
         } else if (requestCode == OFFICIAL_APK_REQUEST) {
             if (LauncherDebug.isEnabled(this)) {
                 prepareOfficialApks(resultCode == RESULT_OK ? data : null);
+            }
+        } else if (requestCode == DEV_INSPECT_APK_REQUEST) {
+            if (LauncherDebug.isEnabled(this) && resultCode == RESULT_OK && data != null) {
+                inspectPickedApk(data.getData());
             }
         } else if (requestCode == OFFICIAL_UNINSTALL_REQUEST) {
             completeOfficialUninstall(resultCode);

@@ -8,10 +8,16 @@ final class LauncherDebug {
     static final int TAPS_REQUIRED = 7;
     static final long TAP_WINDOW_MS = 3_000L;
     static final String DEFAULT_ORIGIN = "http://127.0.0.1:8080";
+    static final String PATCH_MODE_OFFLINE = "offline";
+    static final String PATCH_MODE_NATIVE = "native";
     private static final String PREFS = "setup";
     private static final String KEY_ENABLED = "launcherDebugMode";
     private static final String KEY_ORIGIN = "launcherDebugPatchOrigin";
     private static final String KEY_VERBOSE = "launcherDebugVerbose";
+    private static final String KEY_PATCH_MODE = "launcherDebugPatchMode";
+    private static final String KEY_RELAY_TRACE = "launcherDebugRelayTrace";
+    private static final String KEY_RELAY_HTTPS = "launcherDebugRelayHttps";
+    private static final String KEY_UPDATE_REPO = "launcherDebugUpdateRepo";
 
     enum TapOutcome { NONE, REMAINING, ENABLED, DISABLED }
 
@@ -92,6 +98,78 @@ final class LauncherDebug {
 
     static void setVerboseLogging(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_VERBOSE, enabled).apply();
+    }
+
+    static String patchMode(Context context) {
+        String raw = prefs(context).getString(KEY_PATCH_MODE, PATCH_MODE_OFFLINE);
+        return PATCH_MODE_NATIVE.equals(raw) ? PATCH_MODE_NATIVE : PATCH_MODE_OFFLINE;
+    }
+
+    static boolean setPatchMode(Context context, String mode) {
+        String normalized = normalizePatchMode(mode);
+        if (normalized == null) return false;
+        prefs(context).edit().putString(KEY_PATCH_MODE, normalized).apply();
+        return true;
+    }
+
+    static String normalizePatchMode(String raw) {
+        if (raw == null) return null;
+        String v = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (PATCH_MODE_OFFLINE.equals(v) || PATCH_MODE_NATIVE.equals(v)) return v;
+        return null;
+    }
+
+    static boolean relayTrace(Context context) {
+        return isEnabled(context) && prefs(context).getBoolean(KEY_RELAY_TRACE, false);
+    }
+
+    static void setRelayTrace(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_RELAY_TRACE, enabled).apply();
+    }
+
+    static boolean relayHttps(Context context) {
+        return isEnabled(context) && prefs(context).getBoolean(KEY_RELAY_HTTPS, false);
+    }
+
+    static void setRelayHttps(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_RELAY_HTTPS, enabled).apply();
+    }
+
+    static String updateRepoOverride(Context context) {
+        if (!isEnabled(context)) return "";
+        String raw = prefs(context).getString(KEY_UPDATE_REPO, "");
+        String normalized = normalizeRepo(raw);
+        return normalized == null ? "" : normalized;
+    }
+
+    static boolean setUpdateRepoOverride(Context context, String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            prefs(context).edit().remove(KEY_UPDATE_REPO).apply();
+            return true;
+        }
+        String normalized = normalizeRepo(raw);
+        if (normalized == null) return false;
+        prefs(context).edit().putString(KEY_UPDATE_REPO, normalized).apply();
+        return true;
+    }
+
+    static String normalizeRepo(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (!trimmed.matches("[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}")) return null;
+        if (trimmed.contains("..")) return null;
+        return trimmed;
+    }
+
+    static void resetLauncherFlags(Context context) {
+        context.getSharedPreferences("app-update", Context.MODE_PRIVATE).edit().clear().apply();
+        context.getSharedPreferences("official-apk", Context.MODE_PRIVATE).edit().clear().apply();
+        prefs(context).edit()
+            .remove("installAfterAllow")
+            .remove("bootstrapOpened")
+            .remove("batteryAsked")
+            .remove("wizardSkipped")
+            .apply();
     }
 
     static String normalizeOrigin(String raw) {

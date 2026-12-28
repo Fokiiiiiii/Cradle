@@ -64,6 +64,15 @@ final class LocalSdkApk {
         return (KeyStore.PrivateKeyEntry) entry;
     }
 
+    static synchronized void resetKey() throws IOException, GeneralSecurityException {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        if (store.containsAlias(KEY_ALIAS)) {
+            store.deleteEntry(KEY_ALIAS);
+        }
+        key();
+    }
+
     static byte[] router(Context context) throws IOException {
         return asset(context, NATIVE_ASSET, "Local ARM64 router");
     }

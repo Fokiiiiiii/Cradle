@@ -116,9 +116,12 @@ final class OfficialApkInstaller {
         try {
             var localKey = localPatch ? LocalSdkApk.key() : null;
             byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
+            boolean nativeMode = localPatch && LauncherDebug.PATCH_MODE_NATIVE.equals(LauncherDebug.patchMode(context));
+            byte[] router = nativeMode ? LocalSdkApk.router(context) : null;
             String patchOrigin = localPatch ? LauncherDebug.patchOrigin(context) : null;
             boolean debugMode = localPatch && LocalSdkApk.debugModeEnabled(context);
             boolean redTidePatched = false;
+            boolean nativePatched = false;
             String installSigner = localKey == null ? expectedSigner : hexDigest(LocalSdkApk.certificate(localKey).getEncoded());
             boolean refresh = localKey != null && installSigner.equalsIgnoreCase(expectedSigner);
             if (!trust.isEmpty() && !trust.equalsIgnoreCase(expectedSigner) && !refresh) {
@@ -170,39 +173,67 @@ final class OfficialApkInstaller {
                                     continue;
                                 }
                                 File input = source;
-                                boolean nativeMain = false;
-                                boolean patchable = RedTideOfflinePatch.hasPatchableEntries(source);
-                                if (patchable || (part.split().isEmpty() && debugMode)) {
-                                    FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
-                                    File stageTarget = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
-                                    patchedBase = stageTarget;
-                                    File currentInput = source;
-                                    File prePatched = null;
-                                    try {
-                                        if (patchable) {
-                                            File patchOut = part.split().isEmpty() && debugMode
-                                                ? File.createTempFile("local-prepatch-", ".apk", context.getCacheDir())
-                                                : stageTarget;
-                                            if (patchOut != stageTarget) prePatched = patchOut;
-                                            RedTideOfflinePatch.Report report = RedTideOfflinePatch.patchApk(currentInput, patchOut, patchOrigin);
-                                            if (report.modified) {
-                                                redTidePatched = true;
-                                                currentInput = patchOut;
+                                boolean nativeMain = nativeMode && LocalSdkApk.hasNativeMain(source);
+                                if (nativeMode) {
+                                    if (nativeMain && nativePatched) throw new IOException("Multiple ARM64 game loaders found");
+                                    nativePatched |= nativeMain;
+                                    if (part.split().isEmpty() || nativeMain) {
+                                        FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
+                                        patchedBase = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
+                                        if (nativeMain) {
+                                            if (refresh) {
+                                                LocalSdkApk.refresh(source, patchedBase, router, shield, null);
+                                            } else {
+                                                LocalSdkApk.patch(source, patchedBase, false, router, shield, null);
+                                            }
+                                        } else if (refresh) {
+                                            LocalSdkApk.setDebugMode(source, patchedBase, debugMode);
+                                        } else {
+                                            File prePatched = File.createTempFile("local-prepatch-", ".apk", context.getCacheDir());
+                                            try {
+                                                LocalSdkApk.patch(source, prePatched, true, null, null, null);
+                                                LocalSdkApk.setDebugMode(prePatched, patchedBase, debugMode);
+                                            } finally {
+                                                deleteWorkFile(prePatched);
                                             }
                                         }
-                                        if (part.split().isEmpty() && debugMode) {
-                                            LocalSdkApk.setDebugMode(currentInput, stageTarget, true);
-                                            currentInput = stageTarget;
-                                        }
-                                    } finally {
-                                        if (prePatched != null) deleteWorkFile(prePatched);
-                                    }
-                                    if (currentInput == stageTarget) {
                                         if (!(borrowed && source == selected)) deleteWorkFile(source);
-                                        input = stageTarget;
-                                    } else {
-                                        deleteWorkFile(stageTarget);
-                                        patchedBase = null;
+                                        input = patchedBase;
+                                    }
+                                } else {
+                                    boolean patchable = RedTideOfflinePatch.hasPatchableEntries(source);
+                                    if (patchable || (part.split().isEmpty() && debugMode)) {
+                                        FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());
+                                        File stageTarget = File.createTempFile("local-patched-", ".apk", context.getCacheDir());
+                                        patchedBase = stageTarget;
+                                        File currentInput = source;
+                                        File prePatched = null;
+                                        try {
+                                            if (patchable) {
+                                                File patchOut = part.split().isEmpty() && debugMode
+                                                    ? File.createTempFile("local-prepatch-", ".apk", context.getCacheDir())
+                                                    : stageTarget;
+                                                if (patchOut != stageTarget) prePatched = patchOut;
+                                                RedTideOfflinePatch.Report report = RedTideOfflinePatch.patchApk(currentInput, patchOut, patchOrigin);
+                                                if (report.modified) {
+                                                    redTidePatched = true;
+                                                    currentInput = patchOut;
+                                                }
+                                            }
+                                            if (part.split().isEmpty() && debugMode) {
+                                                LocalSdkApk.setDebugMode(currentInput, stageTarget, true);
+                                                currentInput = stageTarget;
+                                            }
+                                        } finally {
+                                            if (prePatched != null) deleteWorkFile(prePatched);
+                                        }
+                                        if (currentInput == stageTarget) {
+                                            if (!(borrowed && source == selected)) deleteWorkFile(source);
+                                            input = stageTarget;
+                                        } else {
+                                            deleteWorkFile(stageTarget);
+                                            patchedBase = null;
+                                        }
                                     }
                                 }
                                 FreeSpace.require(input.length(), context.getCacheDir().getUsableSpace());
@@ -228,7 +259,12 @@ final class OfficialApkInstaller {
             }
 
             Part base = verifySet(parts, parts.isEmpty() ? packageName : parts.get(0).packageName());
-            if (localPatch && !redTidePatched) {
+            if (localPatch && nativeMode && !nativePatched) {
+                String other = otherAbiSplit(seenSplits);
+                if (other != null) throw new IOException("Not the ARM64 build: only " + other + " was selected");
+                throw new IOException("Include the APK containing the ARM64 game loader");
+            }
+            if (localPatch && !nativeMode && !redTidePatched) {
                 throw new IOException("No patchable RedTide targets found in selected APK");
             }
             if (current != null && base.version() == current.getLongVersionCode() && current.splitNames != null &&

@@ -232,7 +232,7 @@ esac
         self.assertIn("workflow_call", ci_trigger)
         self.assertNotIn("push", ci_trigger)
         self.assertEqual(ci_trigger["pull_request"]["paths"], release_trigger["push"]["paths"])
-        self.assertEqual({"jvm", "apk", "python", "rust"}, set(ci["jobs"]))
+        self.assertEqual({"jvm", "apk", "python", "rust", "redtide"}, set(ci["jobs"]))
         checkout = next(step for step in ci["jobs"]["python"]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(0, checkout["with"]["fetch-depth"])
 

@@ -85,6 +85,8 @@ namespace AscNet.GameServer
 
         public sealed record Authenticated(AuthenticatedContext Context) : SessionState;
 
+        public sealed record FightAttached(Handlers.DlcFight.DlcFightSocketContext Context) : SessionState;
+
         public sealed record Disconnected : SessionState
         {
             public static readonly Disconnected Instance = new();
@@ -96,6 +98,9 @@ namespace AscNet.GameServer
         private SessionState _state = SessionState.Created.Instance;
         public SessionState State => Volatile.Read(ref _state);
         public bool IsAuthenticated => State is SessionState.Authenticated;
+        public bool IsFightAttached => State is SessionState.FightAttached;
+        internal Handlers.DlcFight.DlcFightSocketContext? FightSocketContext =>
+            State is SessionState.FightAttached attached ? attached.Context : null;
 
         public readonly string id;
         public readonly TcpClient client;
@@ -402,6 +407,20 @@ namespace AscNet.GameServer
             }
         }
 
+        internal bool AttachFightSocket(Handlers.DlcFight.DlcFightSocketContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            while (true)
+            {
+                SessionState current = Volatile.Read(ref _state);
+                if (current is SessionState.Authenticated or SessionState.FightAttached or SessionState.Disconnected)
+                    return false;
+                SessionState.FightAttached next = new(context);
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _state, next, current), current))
+                    return true;
+            }
+        }
+
         public bool TryDisconnect(out SessionState previousState)
         {
             while (true)
@@ -436,6 +455,10 @@ namespace AscNet.GameServer
                     Handlers.DlcRoomModule.OnSessionDisconnect(playerId);
                     Handlers.RaceModule.ClearLiveSession(playerId);
                     Handlers.ActivityChatModule.ClearSessionSubscriptions(playerId);
+                }
+                else if (previousState is SessionState.FightAttached { Context: var fightCtx })
+                {
+                    Handlers.DlcFight.DlcFightManager.OnFightSocketDisconnect(this, fightCtx);
                 }
                 Server.Instance.Sessions.TryRemove(KeyValuePair.Create(id, this));
                 ReleaseConnectionSlotIfHeld();
@@ -514,6 +537,7 @@ namespace AscNet.GameServer
         internal ulong ArchiveCgFingerprint1;
         internal ulong ArchiveCgFingerprint2;
         internal long ArchiveCgFingerprintNowUnix;
+        internal int BigWorldStagePassVersion;
 
         internal void MarkSnapshotTaskSyncInitialized(int charCount, ulong charHash, int partnerCount, ulong partnerHash, int claimedCount)
         {
@@ -736,6 +760,17 @@ namespace AscNet.GameServer
                     authenticated.Context.GuildIdentityReady = value;
             }
         }
+        private enum FrameTransportMode
+        {
+            Undecided = 0,
+            Encrypted = 1,
+            PlaintextFight = 2
+        }
+
+        private int frameTransportMode = (int)FrameTransportMode.Undecided;
+        internal bool IsPlaintextFightTransport =>
+            Volatile.Read(ref frameTransportMode) == (int)FrameTransportMode.PlaintextFight;
+
         private bool archiveReconcilePendingRetry;
         private bool maintainerActionUnlockPendingRetry;
         public readonly Logger log;
@@ -830,7 +865,7 @@ namespace AscNet.GameServer
             if (GetConfiguredIdleTimeoutMs() is int configuredMs)
                 return TimeSpan.FromMilliseconds(configuredMs);
 
-            return TimeSpan.FromMilliseconds(IsAuthenticated ? DefaultIdleTimeoutMs : PreLoginIdleTimeoutMs);
+            return TimeSpan.FromMilliseconds(IsAuthenticated || IsFightAttached ? DefaultIdleTimeoutMs : PreLoginIdleTimeoutMs);
         }
 
         private static double GetMaxPacketsPerSec()
@@ -911,13 +946,61 @@ namespace AscNet.GameServer
             }
         }
 
+        private static bool IsFightPreJoinRequest(string? requestName) =>
+            requestName is "JoinWorldRequest" or "CancelJoinWorldRequest";
+
         private static bool IsAllowedBeforeLogin(string? requestName) =>
             requestName is "HandshakeRequest"
                 or "LoginRequest"
                 or "ReconnectRequest"
                 or "Ping"
                 or "EnterWorldChatRequest"
-                or "GetWorldChannelInfoRequest";
+                or "GetWorldChannelInfoRequest"
+                or "JoinWorldRequest"
+                or "CancelJoinWorldRequest";
+
+        // CS.XFightNetwork uses unencrypted, uncompressed MessagePack on the fight socket (unlike XMessagePacketHandler's
+        // HaruCrypt + LZ4 main socket). Peek without mutating buffer so encrypted main-socket traffic falls through intact.
+        private static bool TryDecodePlaintextFightPreJoin(byte[] buffer, int offset, int length, out Packet? packet)
+        {
+            packet = null;
+            if (length < 1 || buffer[offset] != 0x93)
+                return false;
+
+            try
+            {
+                ReadOnlyMemory<byte> slice = new(buffer, offset, length);
+                MessagePackReader reader = new(slice);
+                if (reader.ReadArrayHeader() != 3)
+                    return false;
+                if (reader.NextMessagePackType != MessagePackType.Integer)
+                    return false;
+                _ = reader.ReadInt32();
+                if (reader.NextMessagePackType != MessagePackType.Integer
+                    || reader.ReadInt32() != (int)Packet.ContentType.Request)
+                    return false;
+                if (reader.NextMessagePackType != MessagePackType.Binary)
+                    return false;
+                reader.Skip();
+                if ((int)reader.Consumed != length)
+                    return false;
+
+                Packet? candidate = MessagePackSerializer.Deserialize<Packet>(slice, Packet.PreLoginPlaintextInboundOptions);
+                if (candidate is null || candidate.Type != Packet.ContentType.Request || candidate.Content is not { Length: > 0 })
+                    return false;
+
+                Packet.Request? request = MessagePackSerializer.Deserialize<Packet.Request>(candidate.Content, Packet.PreLoginPlaintextInboundOptions);
+                if (request is null || !IsFightPreJoinRequest(request.Name))
+                    return false;
+
+                packet = candidate;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         private static bool IsGuildDomainRequest(string? requestName) =>
             requestName is not null
@@ -959,6 +1042,7 @@ namespace AscNet.GameServer
                 case "ReportRequest":
                 case "OfflineMessageRequest":
                 case "SendChatRequest":
+                case "DlcRoomAnnounceRecruitActRequest":
                 // ShopModule.BuyGuildGoods acquires MembershipLock via GuildModule.Handle for guild shops.
                 case "BuyRequest":
                     return true;
@@ -1094,9 +1178,15 @@ namespace AscNet.GameServer
             SessionState currentState = State;
             if (currentState is SessionState.Disconnected)
                 return;
+            if (currentState is SessionState.FightAttached { Context: var fightCtx })
+            {
+                Handlers.DlcFight.DlcFightManager.HandleFightSocketRequest(this, fightCtx, request);
+                return;
+            }
             if (currentState is not SessionState.Authenticated { Context: var auth })
             {
-                if (!IsAllowedBeforeLogin(request.Name))
+                if (!IsAllowedBeforeLogin(request.Name)
+                    || (IsPlaintextFightTransport && !IsFightPreJoinRequest(request.Name)))
                 {
                     log.Warn($"Rejected pre-login request: name={request.Name ?? string.Empty}, id={request.Id}");
                     if (request.Name is { Length: > 0 and <= 128 } rejectedName
@@ -1298,7 +1388,8 @@ namespace AscNet.GameServer
                             idleTimeout = new CancellationTokenSource();
                         }
                         TimeSpan readTimeout = GetReadIdleTimeout();
-                        if (!IsAuthenticated)
+                        bool hasElevatedLimits = IsAuthenticated || IsFightAttached;
+                        if (!hasElevatedLimits)
                         {
                             long remainingMs = PreLoginAbsoluteDeadlineMs - (Environment.TickCount64 - preLoginStartTick);
                             if (remainingMs <= 0)
@@ -1358,7 +1449,8 @@ namespace AscNet.GameServer
                                     throw new InvalidDataException($"Invalid packet length {packetLen}");
                                 }
 
-                                int maxAllowedPacketLen = IsAuthenticated ? MaxReceivePacketLength : PreLoginMaxReceivePacketLength;
+                                bool elevatedFrameLimits = IsAuthenticated || IsFightAttached;
+                                int maxAllowedPacketLen = elevatedFrameLimits ? MaxReceivePacketLength : PreLoginMaxReceivePacketLength;
                                 if (packetLen > maxAllowedPacketLen)
                                 {
                                     log.Error($"Packet length {packetLen} exceeds maximum receive packet length {maxAllowedPacketLen}");
@@ -1384,15 +1476,44 @@ namespace AscNet.GameServer
                                 readbytes += 4;
                                 try
                                 {
-                                    MessagePackSerializerOptions decodeOpts = IsAuthenticated
-                                        ? Packet.InboundOptions
-                                        : Packet.PreLoginInboundOptions;
-                                    packets.Add(PacketCodec.DecodeSlice(msg, readbytes, packetLen, decodeOpts));
+                                    FrameTransportMode transport = (FrameTransportMode)Volatile.Read(ref frameTransportMode);
+                                    if (transport == FrameTransportMode.Undecided)
+                                    {
+                                        if (State is SessionState.Created
+                                            && TryDecodePlaintextFightPreJoin(msg, readbytes, packetLen, out Packet? fightPreJoinPacket))
+                                        {
+                                            Volatile.Write(ref frameTransportMode, (int)FrameTransportMode.PlaintextFight);
+                                            writer.SetEncrypted(false);
+                                            packets.Add(fightPreJoinPacket!);
+                                        }
+                                        else
+                                        {
+                                            Volatile.Write(ref frameTransportMode, (int)FrameTransportMode.Encrypted);
+                                            MessagePackSerializerOptions decodeOpts = elevatedFrameLimits
+                                                ? Packet.InboundOptions
+                                                : Packet.PreLoginInboundOptions;
+                                            packets.Add(PacketCodec.DecodeSlice(msg, readbytes, packetLen, decodeOpts, encrypted: true));
+                                        }
+                                    }
+                                    else if (transport == FrameTransportMode.PlaintextFight)
+                                    {
+                                        MessagePackSerializerOptions decodeOpts = elevatedFrameLimits
+                                            ? Packet.PlaintextInboundOptions
+                                            : Packet.PreLoginPlaintextInboundOptions;
+                                        packets.Add(PacketCodec.DecodeSlice(msg, readbytes, packetLen, decodeOpts, encrypted: false));
+                                    }
+                                    else
+                                    {
+                                        MessagePackSerializerOptions decodeOpts = elevatedFrameLimits
+                                            ? Packet.InboundOptions
+                                            : Packet.PreLoginInboundOptions;
+                                        packets.Add(PacketCodec.DecodeSlice(msg, readbytes, packetLen, decodeOpts, encrypted: true));
+                                    }
                                 }
                                 catch (Exception ex)
                                 {
                                     log.Error($"Failed to deserialize packet: packetBytes={packetLen}, bufferedBytes={prevBuf}, error={ex.GetType().Name}");
-                                    if (!IsAuthenticated)
+                                    if (!elevatedFrameLimits)
                                     {
                                         preLoginDecodeFailed = true;
                                         break;
@@ -1439,9 +1560,10 @@ namespace AscNet.GameServer
                                 int dispatchRequestId = 0;
                                 try
                                 {
-                                    MessagePackSerializerOptions innerOpts = IsAuthenticated
-                                        ? Packet.InboundOptions
-                                        : Packet.PreLoginInboundOptions;
+                                    bool elevatedDispatch = IsAuthenticated || IsFightAttached;
+                                    MessagePackSerializerOptions innerOpts = IsPlaintextFightTransport
+                                        ? (elevatedDispatch ? Packet.PlaintextInboundOptions : Packet.PreLoginPlaintextInboundOptions)
+                                        : (elevatedDispatch ? Packet.InboundOptions : Packet.PreLoginInboundOptions);
                                     switch (packet.Type)
                                     {
                                         case Packet.ContentType.Request:
@@ -1464,6 +1586,11 @@ namespace AscNet.GameServer
                                             try
                                             {
                                                 ProbeBigWorldPacket("in", requestName, request.Content ?? [], request.Id, 0);
+                                                if (State is SessionState.FightAttached { Context: var activeFightCtx })
+                                                {
+                                                    Handlers.DlcFight.DlcFightManager.HandleFightSocketRequest(this, activeFightCtx, request);
+                                                    break;
+                                                }
                                                 RequestPacketHandlerDelegate? requestPacketHandler = PacketFactory.GetRequestPacketHandler(requestName);
                                                 if (requestPacketHandler is not null)
                                                 {
@@ -1498,6 +1625,16 @@ namespace AscNet.GameServer
                                             Packet.Push? push = MessagePackSerializer.Deserialize<Packet.Push>(packet.Content, innerOpts);
                                             if (push is null)
                                                 break;
+                                            if (State is SessionState.FightAttached { Context: var pushFightCtx })
+                                            {
+                                                Handlers.DlcFight.DlcFightManager.HandleFightSocketPush(this, pushFightCtx, push);
+                                                break;
+                                            }
+                                            if (State is SessionState.Authenticated
+                                                && Handlers.DlcRoomModule.TryHandleClientPush(this, push))
+                                            {
+                                                break;
+                                            }
                                             if (Common.Common.config.VerboseLevel > VerboseLevel.Silent)
                                             {
                                                 if (IsKnownClientPush(push.Name ?? string.Empty))
@@ -1525,7 +1662,7 @@ namespace AscNet.GameServer
                                     // Never log ex.Message (may contain client payload/secrets); include sanitized request name + id + error type.
                                     string safeName = IsSafeRpcIdentifier(dispatchRequestName) ? dispatchRequestName! : "<invalid>";
                                     log.Error($"Failed to invoke handler: name={safeName}, id={dispatchRequestId}, type={(int)packet.Type}, contentBytes={packet.Content?.Length ?? 0}, error={ex.GetType().Name}");
-                                    if (!IsAuthenticated)
+                                    if (!IsAuthenticated && !IsFightAttached)
                                     {
                                         disconnectAfterBatch = true;
                                         break;
@@ -1617,7 +1754,7 @@ namespace AscNet.GameServer
             buffer = grown;
         }
 
-        private static bool IsSafeRpcIdentifier(string? name) =>
+        internal static bool IsSafeRpcIdentifier(string? name) =>
             name is { Length: > 0 and <= 128 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
         private static bool TryIsCommonTheatreShop(Packet.Request request)
@@ -2216,8 +2353,9 @@ namespace AscNet.GameServer
 
         private void DisconnectCore(bool persistState = true)
         {
-            if (!Server.Instance.Sessions.TryGetValue(id, out Session? registered)
-                || !ReferenceEquals(registered, this)
+            bool isRegistered = Server.Instance.Sessions.TryGetValue(id, out Session? registered)
+                && ReferenceEquals(registered, this);
+            if ((!isRegistered && State is not SessionState.FightAttached)
                 || !TryDisconnect(out SessionState previousState))
             {
                 return;
@@ -2241,6 +2379,10 @@ namespace AscNet.GameServer
                         try { SaveContext(auth); }
                         finally { DisconnectSaves[playerId] = Stopwatch.GetTimestamp(); }
                     }
+                }
+                else if (previousState is SessionState.FightAttached { Context: var fightCtx })
+                {
+                    Handlers.DlcFight.DlcFightManager.OnFightSocketDisconnect(this, fightCtx);
                 }
             }
             catch (Exception exception)

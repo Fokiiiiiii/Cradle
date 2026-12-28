@@ -377,6 +377,9 @@ internal partial class Program
 
             // 20. P2P Shared Babylonia public hubs: remote avatar replicate, native move sync, Lucia exclusion, hub chat, and visibility cap.
             ValidateP2PBigWorldHub(harness, localPlayer, verifiedGmNodeId);
+
+            // 21. Relink Phase 1 & Phase 3 P2PBridge NDJSON contract: fight-frame stream, fight-start, recruit sanitization, FinalRanking scores.
+            ValidateP2PRelinkPhase1AndFightApi(verifiedGmNodeId);
         }
         finally
         {
@@ -474,15 +477,22 @@ internal partial class Program
                 (m?["Id"]?.ToObject<uint>() ?? 0u) == 1300000020u && m?["Name"]?.ToString() == $"{P2PBridge.GmTagPrefix}reiserFS") == true,
                 "shadow guild roster shows remote verified GM member");
 
-            // Non-member guild_chat must be rejected; member chat uses authoritative rank from P2PMembers.
+            // Non-member guild_chat must be rejected; member chat uses authoritative rank from P2PMembers (including DlcRoomRecruit cards).
             P2PBridge.HandleEventLine($$"""{"event":"guild_chat","guild_key":"{{remoteKey}}","from_peer":"outsiderPeer","from_uid":1300000099,"guild_rank_level":1,"msg":{"msg_type":1,"content":"impostor msg","nick_name":"Outsider","create_time":1700000099} }""");
             P2PBridge.HandleEventLine($$"""{"event":"guild_chat","guild_key":"{{remoteKey}}","from_peer":"{{verifiedGmNodeId}}","from_uid":1300000020,"guild_rank_level":4,"msg":{"msg_type":1,"content":"hello guild","nick_name":"reiserFS","create_time":1700000100} }""");
+            P2PBridge.HandleEventLine($$"""{"event":"guild_chat","guild_key":"{{remoteKey}}","from_peer":"{{verifiedGmNodeId}}","from_uid":1300000020,"guild_rank_level":4,"msg":{"msg_type":9,"content":"Guild Chiko run","nick_name":"reiserFS","create_time":1700000101,"dlc_room_recruit_info":{"node_id":"spoofed-host","room_id":"relink-guild-1","title":"Guild Chiko run","world":902,"level":9002,"cur_num":1,"max_num":3,"ability_limit":300,"version":2,"sub_mode":0} } }""");
             Newtonsoft.Json.Linq.JObject chatRsp = GuildRpc(harness, "GuildListChatRequest", new Dictionary<string, object>());
             AssertEqual(0, chatRsp.Value<int>("Code"), "shadow GuildListChatRequest succeeds");
             var chatEntries = (chatRsp["ChatList"] as Newtonsoft.Json.Linq.JArray)?.Select(c => Newtonsoft.Json.Linq.JObject.Parse(c?.ToString() ?? "{}")).ToList() ?? [];
             AssertEqual(false, chatEntries.Any(c => c.Value<string>("Content") == "impostor msg"), "non-member guild_chat rejected");
             AssertEqual(true, chatEntries.Any(c => c.Value<string>("Content") == "hello guild" && (c.Value<string>("NickName") ?? "").Contains("[GM]") && c.Value<int>("GuildRankLevel") == 1),
                 "shadow guild chat history stores verified GM guild chat with authoritative rank");
+            AssertEqual(true, chatEntries.Any(c =>
+                c.Value<int>("MsgType") == (int)ChatMsgType.DlcRoomRecruit
+                && c["DlcRoomRecruitInfo"]?.Value<string>("NodeId") == verifiedGmNodeId
+                && c["DlcRoomRecruitInfo"]?.Value<string>("RoomId") == "relink-guild-1"
+                && c["DlcRoomRecruitInfo"]?.Value<int>("Level") == 9002),
+                "shadow guild chat preserves P2P DlcRoomRecruitInfo with NodeId bound to from_peer");
 
             // Quit shadow guild, then re-join via guild_apply_ack without DuplicateKey error.
             Newtonsoft.Json.Linq.JObject quitRsp = GuildRpc(harness, "GuildQuitRequest", new Dictionary<string, object>());
@@ -1508,9 +1518,128 @@ internal partial class Program
                 new SelectChatChannelRequest { ChannelId = 1 });
             AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_004, nameof(SelectChatChannelResponse), "re-select channel 2", maxPacketsToRead: 8).Code, "re-select channel 2 code");
             AssertEqual(false, harness.TryReadAvailablePacket("duplicate channel 2 history", out _), "channel 2 history not re-pushed on re-select");
+
+            // 7. Relink recruitment card over P2P World Recruit channel (ch 8, wire 7):
+            //    - live world_chat binds NodeId to authenticated from_peer (blocks spoofing) & preserves fields
+            //    - malformed msg_type=9 lacking dlc_room_recruit_info safely degrades to Normal
+            //    - world_chat_history preserves DlcRoomRecruitInfo on channel select
+            InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_006,
+                new SelectChatChannelRequest { ChannelId = 7 });
+            AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_006, nameof(SelectChatChannelResponse), "select recruit channel 8", maxPacketsToRead: 8).Code, "select recruit channel 8 code");
+
+            P2PBridge.HandleEventLine($$"""
+                {"event":"world_chat","channel":8,"from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"msg_id":"m-relink-1","msg":{
+                    "msg_type":9,"content":"Join my team!","nick_name":"RemoteMentor","create_time":1700000300,
+                    "dlc_room_recruit_info":{
+                        "node_id":"spoofed-node-id","room_id":"relink-p2p-1","title":"Join my team!",
+                        "world":902,"level":9002,"cur_num":1,"max_num":3,"ability_limit":500,"version":4,"sub_mode":0
+                    }
+                } }
+                """);
+            NotifyChatMessage p2pRecruitPush = ReadPushPayload<NotifyChatMessage>(harness, nameof(NotifyChatMessage), "p2p relink recruit world_chat", maxPacketsToRead: 8);
+            AssertEqual(ChatMsgType.DlcRoomRecruit, p2pRecruitPush.MsgType, "p2p recruit MsgType = DlcRoomRecruit");
+            AssertEqual(true, p2pRecruitPush.DlcRoomRecruitInfo is not null, "p2p recruit carries DlcRoomRecruitInfo");
+            AssertEqual(remotePeer, p2pRecruitPush.DlcRoomRecruitInfo!.NodeId, "p2p recruit binds NodeId to from_peer (not spoofed node_id)");
+            AssertEqual("relink-p2p-1", p2pRecruitPush.DlcRoomRecruitInfo.RoomId, "p2p recruit RoomId");
+            AssertEqual(902, p2pRecruitPush.DlcRoomRecruitInfo.World, "p2p recruit World");
+            AssertEqual(9002, p2pRecruitPush.DlcRoomRecruitInfo.Level, "p2p recruit Level");
+            AssertEqual(500, p2pRecruitPush.DlcRoomRecruitInfo.AbilityLimit, "p2p recruit AbilityLimit");
+            AssertEqual(4, p2pRecruitPush.DlcRoomRecruitInfo.Version, "p2p recruit Version");
+
+            // Missing dlc_room_recruit_info or p2p:-prefixed room_id with msg_type=9 degrades safely to Normal (blocks nil crash & host redirect).
+            P2PBridge.HandleEventLine($$"""{"event":"world_chat","channel":8,"from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"msg_id":"m-relink-bad","msg":{"msg_type":9,"content":"legacy text","nick_name":"RemoteMentor","create_time":1700000301} }""");
+            NotifyChatMessage degradedPush = ReadPushPayload<NotifyChatMessage>(harness, nameof(NotifyChatMessage), "malformed p2p recruit fallback", maxPacketsToRead: 8);
+            AssertEqual(ChatMsgType.Normal, degradedPush.MsgType, "malformed msg_type=9 without recruit info degrades to Normal");
+            AssertEqual(true, degradedPush.DlcRoomRecruitInfo is null, "degraded push has null DlcRoomRecruitInfo");
+
+            P2PBridge.HandleEventLine($$"""{"event":"world_chat","channel":8,"from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"msg_id":"m-relink-prefix","msg":{"msg_type":9,"content":"redirect attempt","nick_name":"RemoteMentor","create_time":1700000301,"dlc_room_recruit_info":{"node_id":"x","room_id":"p2p:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:r1","title":"redirect","world":902,"level":9002,"cur_num":1,"max_num":3} } }""");
+            NotifyChatMessage prefixDegraded = ReadPushPayload<NotifyChatMessage>(harness, nameof(NotifyChatMessage), "p2p-prefixed room_id recruit fallback", maxPacketsToRead: 8);
+            AssertEqual(ChatMsgType.Normal, prefixDegraded.MsgType, "p2p:-prefixed room_id recruit degrades to Normal");
+            AssertEqual(true, prefixDegraded.DlcRoomRecruitInfo is null, "p2p:-prefixed room_id recruit drops DlcRoomRecruitInfo");
+
+            // direct_chat with msg_type=9 also degrades to Normal (DlcRoomRecruit only allowed on World/Guild).
+            P2PBridge.HandleEventLine($$"""{"event":"direct_chat","from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"msg":{"msg_type":9,"content":"dm recruit","nick_name":"RemoteMentor","create_time":1700000301,"dlc_room_recruit_info":{"node_id":"x","room_id":"relink-dm-1","title":"dm recruit","world":902,"level":9002,"cur_num":1,"max_num":3} } }""");
+            NotifyChatMessage dmDegraded = ReadPushPayload<NotifyChatMessage>(harness, nameof(NotifyChatMessage), "direct_chat msg_type=9 fallback", maxPacketsToRead: 8);
+            AssertEqual(ChatMsgType.Normal, dmDegraded.MsgType, "direct_chat msg_type=9 degrades to Normal");
+            AssertEqual(true, dmDegraded.DlcRoomRecruitInfo is null, "direct_chat msg_type=9 drops DlcRoomRecruitInfo");
+
+            // world_chat_history on channel 8 preserves DlcRoomRecruitInfo too.
+            P2PBridge.HandleEventLine($$"""
+                {"event":"world_chat_history","channel":8,"messages":[
+                    {"from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"msg_id":"m-relink-hist","msg":{
+                        "msg_type":9,"content":"Rank squad","nick_name":"RemoteMentor","create_time":1700000302,
+                        "dlc_room_recruit_info":{"node_id":"ignored","room_id":"relink-p2p-2","title":"Rank squad","world":902,"level":0,"cur_num":2,"max_num":3,"ability_limit":1200,"version":2,"sub_mode":1}
+                    } }
+                ]}
+                """);
+            NotifyWorldChat recruitHistBatch = ReadPushPayload<NotifyWorldChat>(harness, nameof(NotifyWorldChat), "p2p recruit world_chat_history", maxPacketsToRead: 8);
+            AssertEqual(1, recruitHistBatch.ChatMessages.Count, "p2p recruit history delivered");
+            AssertEqual(ChatMsgType.DlcRoomRecruit, recruitHistBatch.ChatMessages[0].MsgType, "p2p recruit history MsgType");
+            AssertEqual(remotePeer, recruitHistBatch.ChatMessages[0].DlcRoomRecruitInfo!.NodeId, "p2p recruit history NodeId bound to from_peer");
+            AssertEqual("relink-p2p-2", recruitHistBatch.ChatMessages[0].DlcRoomRecruitInfo!.RoomId, "p2p recruit history RoomId");
+            AssertEqual(1, recruitHistBatch.ChatMessages[0].DlcRoomRecruitInfo!.SubMode, "p2p recruit history SubMode = Rank");
+
+            // 8. Switching channels (CH8 -> CH1 -> CH2 -> CH1 -> CH8) replays each target channel's
+            //    full history (including player normal/emoji messages, Discord messages, and Recruit cards),
+            //    while re-selecting the same channel emits no duplicates.
+            //    Add an emoji message and a Discord-style message on CH1 first.
+            P2PBridge.HandleEventLine($$"""
+                {"event":"world_chat_history","channel":1,"messages":[
+                    {"from_peer":"{{remotePeer}}","from_uid":{{remoteUid}},"msg_id":"m-ch1-emoji","msg":{"msg_type":2,"content":"11000001","nick_name":"RemoteMentor","create_time":1700000140} },
+                    {"from_peer":"{{verifiedGmNodeId}}","from_uid":{{gmUid}},"msg_id":"m-ch1-discord","msg":{"msg_type":1,"content":"hello from discord","nick_name":"[Discord] Tester","create_time":1700000150} }
+                ]}
+                """);
+
+            // Switch CH8 -> CH1 (wire 0): replays all CH1 messages (previously seen + newly added normal/emoji/Discord).
             InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_005,
                 new SelectChatChannelRequest { ChannelId = 0 });
             AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_005, nameof(SelectChatChannelResponse), "select channel 1 (wire 0)", maxPacketsToRead: 8).Code, "select channel 1 (wire 0) succeeds");
+            NotifyWorldChat ch1Replay = ReadPushPayload<NotifyWorldChat>(harness, nameof(NotifyWorldChat), "re-enter channel 1 history replay", maxPacketsToRead: 8);
+            AssertEqual(6, ch1Replay.ChatMessages.Count, "re-entering CH1 replays all 6 CH1 messages (players + emoji + Discord)");
+            AssertEqual("welcome players", ch1Replay.ChatMessages[0].Content, "CH1 replay[0] preserves GM player message");
+            AssertEqual("hi there", ch1Replay.ChatMessages[1].Content, "CH1 replay[1] preserves remote player message");
+            AssertEqual(localPlayerId, ch1Replay.ChatMessages[2].SenderId, "CH1 replay[2] preserves local self SenderId remap");
+            AssertEqual("synced later", ch1Replay.ChatMessages[3].Content, "CH1 replay[3] preserves synced player message");
+            AssertEqual(ChatMsgType.Emoji, ch1Replay.ChatMessages[4].MsgType, "CH1 replay[4] preserves player emoji MsgType");
+            AssertEqual("11000001", ch1Replay.ChatMessages[4].Content, "CH1 replay[4] preserves player emoji id");
+            AssertEqual("hello from discord", ch1Replay.ChatMessages[5].Content, "CH1 replay[5] preserves Discord message");
+
+            // Re-selecting CH1 while already on CH1 must not duplicate history.
+            InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_007,
+                new SelectChatChannelRequest { ChannelId = 0 });
+            AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_007, nameof(SelectChatChannelResponse), "re-select channel 1", maxPacketsToRead: 8).Code, "re-select channel 1 code");
+            AssertEqual(false, harness.TryReadAvailablePacket("no duplicate CH1 history on same-channel select", out _), "same-channel CH1 select emits no duplicate push");
+
+            // Switch CH1 -> CH2 (wire 1) -> CH1 (wire 0): CH2 Discord/text messages do not wipe CH1 player messages.
+            InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_008,
+                new SelectChatChannelRequest { ChannelId = 1 });
+            AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_008, nameof(SelectChatChannelResponse), "switch CH1 -> CH2", maxPacketsToRead: 8).Code, "switch CH1 -> CH2 code");
+            NotifyWorldChat ch2Replay = ReadPushPayload<NotifyWorldChat>(harness, nameof(NotifyWorldChat), "re-enter channel 2 history replay", maxPacketsToRead: 8);
+            AssertEqual(1, ch2Replay.ChatMessages.Count, "re-entering CH2 replays CH2 history");
+            AssertEqual("channel two hello", ch2Replay.ChatMessages[0].Content, "CH2 replay content");
+
+            InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_009,
+                new SelectChatChannelRequest { ChannelId = 0 });
+            AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_009, nameof(SelectChatChannelResponse), "switch CH2 -> CH1", maxPacketsToRead: 8).Code, "switch CH2 -> CH1 code");
+            NotifyWorldChat ch1AfterCh2 = ReadPushPayload<NotifyWorldChat>(harness, nameof(NotifyWorldChat), "CH2 -> CH1 history replay", maxPacketsToRead: 8);
+            AssertEqual(6, ch1AfterCh2.ChatMessages.Count, "switching CH2 -> CH1 restores all 6 CH1 player/emoji/Discord messages");
+
+            // Switch CH1 -> CH8 (wire 7): replays Recruit posts (including DlcRoomRecruitInfo) cleanly!
+            InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_010,
+                new SelectChatChannelRequest { ChannelId = 7 });
+            AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_010, nameof(SelectChatChannelResponse), "switch CH1 -> CH8", maxPacketsToRead: 8).Code, "switch CH1 -> CH8 code");
+            NotifyWorldChat ch8Replay = ReadPushPayload<NotifyWorldChat>(harness, nameof(NotifyWorldChat), "re-enter channel 8 recruit replay", maxPacketsToRead: 8);
+            AssertEqual(4, ch8Replay.ChatMessages.Count, "re-entering CH8 replays all CH8 history entries");
+            AssertEqual(ChatMsgType.DlcRoomRecruit, ch8Replay.ChatMessages[0].MsgType, "CH8 replay preserves first Recruit card MsgType");
+            AssertEqual("relink-p2p-1", ch8Replay.ChatMessages[0].DlcRoomRecruitInfo!.RoomId, "CH8 replay preserves first Recruit card RoomId");
+            AssertEqual(ChatMsgType.DlcRoomRecruit, ch8Replay.ChatMessages[3].MsgType, "CH8 replay preserves latest Recruit card MsgType");
+            AssertEqual("relink-p2p-2", ch8Replay.ChatMessages[3].DlcRoomRecruitInfo!.RoomId, "CH8 replay preserves latest Recruit card RoomId");
+
+            // Re-selecting CH8 while already on CH8 emits no duplicates.
+            InvokeRegisteredRequestHandler(nameof(SelectChatChannelRequest), harness.Session, 78_011,
+                new SelectChatChannelRequest { ChannelId = 7 });
+            AssertEqual(0, ReadResponsePayload<SelectChatChannelResponse>(harness, 78_011, nameof(SelectChatChannelResponse), "re-select channel 8", maxPacketsToRead: 8).Code, "re-select channel 8 code");
+            AssertEqual(false, harness.TryReadAvailablePacket("no duplicate CH8 history on same-channel select", out _), "same-channel CH8 select emits no duplicate push");
         }
         finally
         {
@@ -3061,5 +3190,182 @@ internal partial class Program
         }
 
         throw new InvalidDataException($"{name}: expected {expectedPushName} push within {maxPacketsToRead} packets.");
+    }
+
+    private static void ValidateP2PRelinkPhase1AndFightApi(string verifiedGmNodeId)
+    {
+        string? origP2PEnv = Environment.GetEnvironmentVariable("ASCNET_P2P_ENABLED");
+        const string localNode = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string peerNode = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const uint peerUid = 0x4000_BBBBu;
+
+        // Track inbound events
+        string? gotStartRoom = null, gotStartFight = null, gotStartJson = null;
+        string? gotFrameFight = null, gotFramePacket = null;
+        byte gotFromCtrl = 0, gotToCtrl = 0;
+        byte[]? gotFrameBytes = null;
+        string? gotLeftPeer = null, gotLeftFight = null, gotLeftReason = null;
+        byte gotLeftCtrl = 0;
+
+        void OnStart(string fromPeer, uint fromUid, string roomId, string fightId, string payloadJson)
+        {
+            gotStartRoom = roomId;
+            gotStartFight = fightId;
+            gotStartJson = payloadJson;
+        }
+        void OnFrame(string fromPeer, string fightId, byte fromCtrl, byte toCtrl, string pktName, byte[] raw)
+        {
+            gotFrameFight = fightId;
+            gotFromCtrl = fromCtrl;
+            gotToCtrl = toCtrl;
+            gotFramePacket = pktName;
+            gotFrameBytes = raw;
+        }
+        void OnDisc(string peerId, string? fightId, byte ctrlId, string reason)
+        {
+            gotLeftPeer = peerId;
+            gotLeftFight = fightId;
+            gotLeftCtrl = ctrlId;
+            gotLeftReason = reason;
+        }
+
+        P2PBridge.RelinkFightStartReceived += OnStart;
+        P2PBridge.RelinkFightFrameReceived += OnFrame;
+        P2PBridge.RelinkFightPeerDisconnected += OnDisc;
+
+        try
+        {
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", "1");
+            P2PBridge.ResetForTests();
+            P2PBridge.SetConnectedForTests(true);
+            P2PBridge.SetLocalIdentityForTests(localNode, 0x4000_AAAAu);
+            while (P2PBridge.TryDequeueOutboundCommandForTests(out _)) { }
+
+            // 1. Outbound fight-start & fight-frame NDJSON commands match #8 contract.
+            AssertEqual(true, P2PBridge.SendRelinkFightStart(peerNode, "room-1", "fight-1", "{\"seed\":42}"), "SendRelinkFightStart queued");
+            AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string startCmd)
+                && startCmd.Contains("\"send_relink_fight_start\"", StringComparison.Ordinal)
+                && startCmd.Contains("\"room_id\":\"room-1\"", StringComparison.Ordinal)
+                && startCmd.Contains("\"fight_id\":\"fight-1\"", StringComparison.Ordinal), "send_relink_fight_start JSON");
+
+            AssertEqual(true, P2PBridge.JoinRelinkFight("fight-1", 1, [new P2PRelinkFightPeer { PeerId = peerNode, CtrlId = 2 }]), "JoinRelinkFight queued");
+            AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string joinFightCmd)
+                && joinFightCmd.Contains("\"join_relink_fight\"", StringComparison.Ordinal)
+                && joinFightCmd.Contains("\"local_ctrl_id\":1", StringComparison.Ordinal)
+                && joinFightCmd.Contains("\"ctrl_id\":2", StringComparison.Ordinal), "join_relink_fight JSON");
+
+            byte[] samplePayload = new byte[200_000];
+            for (int i = 0; i < samplePayload.Length; i++) samplePayload[i] = (byte)(i % 251);
+            AssertEqual(true, P2PBridge.SendRelinkFightFrame("fight-1", 1, 0, "XRpcActorReplicate", samplePayload), "SendRelinkFightFrame 200KB queued");
+            AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string frameCmd)
+                && frameCmd.Contains("\"send_relink_fight_frame\"", StringComparison.Ordinal)
+                && frameCmd.Contains("\"packet_name\":\"XRpcActorReplicate\"", StringComparison.Ordinal), "send_relink_fight_frame JSON");
+
+            // Oversized > 1 MiB frame rejected cleanly.
+            AssertEqual(false, P2PBridge.SendRelinkFightFrame("fight-1", 1, 0, "XRpcActorReplicate", new byte[P2PBridge.MaxRelinkFightFramePayloadBytes + 1]),
+                "Oversized > 1MiB fight frame rejected");
+
+            AssertEqual(true, P2PBridge.LeaveRelinkFight("fight-1"), "LeaveRelinkFight queued");
+            AssertEqual(true, P2PBridge.TryDequeueOutboundCommandForTests(out string leaveCmd)
+                && leaveCmd.Contains("\"leave_relink_fight\"", StringComparison.Ordinal), "leave_relink_fight JSON");
+
+            // 2. Test overrides intercept cleanly and clear on ResetForTests.
+            bool overrideHit = false;
+            P2PBridge.SendRelinkFightFrameOverride = (_, _, _, _, _) => { overrideHit = true; return true; };
+            AssertEqual(true, P2PBridge.SendRelinkFightFrame("fight-1", 1, 2, "XRpcMagic", [1, 2, 3]), "SendRelinkFightFrameOverride called");
+            AssertEqual(true, overrideHit, "Override fired");
+            P2PBridge.SendRelinkFightFrameOverride = null;
+
+            // 3. Inbound relink_fight_start, relink_fight_frame (200KB burst), invalid base64, and relink_fight_peer_left.
+            P2PBridge.HandleEventLine($$"""
+                {"event":"relink_fight_start","from_peer":"{{peerNode}}","from_uid":{{peerUid}},
+                 "room_id":"room-1","fight_id":"fight-1","payload_json":"{\"world_id\":902}"}
+                """);
+            AssertEqual("room-1", gotStartRoom, "relink_fight_start room_id");
+            AssertEqual("fight-1", gotStartFight, "relink_fight_start fight_id");
+            AssertEqual("{\"world_id\":902}", gotStartJson, "relink_fight_start payload_json");
+
+            string b64 = Convert.ToBase64String(samplePayload);
+            P2PBridge.HandleEventLine($$"""
+                {"event":"relink_fight_frame","fight_id":"fight-1","from_peer":"{{peerNode}}","from_uid":{{peerUid}},
+                 "seq":7,"from_ctrl_id":2,"to_ctrl_id":1,"packet_name":"XRpcMagic","payload_b64":"{{b64}}"}
+                """);
+            AssertEqual("fight-1", gotFrameFight, "relink_fight_frame fight_id");
+            AssertEqual((byte)2, gotFromCtrl, "relink_fight_frame from_ctrl_id");
+            AssertEqual((byte)1, gotToCtrl, "relink_fight_frame to_ctrl_id");
+            AssertEqual("XRpcMagic", gotFramePacket, "relink_fight_frame packet_name");
+            AssertEqual(samplePayload.Length, gotFrameBytes?.Length ?? 0, "200KB fight frame decoded losslessly");
+            AssertEqual(samplePayload[12345], gotFrameBytes![12345], "200KB fight frame byte check");
+
+            gotFramePacket = null;
+            P2PBridge.HandleEventLine($$"""
+                {"event":"relink_fight_frame","fight_id":"fight-1","from_peer":"{{peerNode}}","from_uid":{{peerUid}},
+                 "seq":8,"from_ctrl_id":2,"to_ctrl_id":1,"packet_name":"BadFrame","payload_b64":"!!!not-base64!!!"}
+                """);
+            AssertEqual(true, gotFramePacket is null, "Malformed base64 fight frame ignored safely");
+
+            // Handler exception inside sync RelinkFightFrameReceived must be caught so bridge reader loop never drops.
+            void ThrowingFrameHandler(string fp, string fid, byte fc, byte tc, string pn, byte[] raw) =>
+                throw new InvalidOperationException("simulated fight handler failure");
+            P2PBridge.RelinkFightFrameReceived += ThrowingFrameHandler;
+            try
+            {
+                P2PBridge.HandleEventLine($$"""
+                    {"event":"relink_fight_frame","fight_id":"fight-1","from_peer":"{{peerNode}}","from_uid":{{peerUid}},
+                     "seq":9,"from_ctrl_id":2,"to_ctrl_id":1,"packet_name":"XRpcMagic","payload_b64":"AQID"}
+                    """);
+            }
+            finally
+            {
+                P2PBridge.RelinkFightFrameReceived -= ThrowingFrameHandler;
+            }
+
+            // Non-relink board attaching relink_final_ranking must be rejected (prevents cross-board tie-break abuse).
+            AssertEqual(false, P2PBridge.IsValidLeaderboardScore("warzone", 1, 1, 1000, null, null,
+                new P2PRelinkFinalRankingRecord { ChallengeRankId = 1, FinishTime = 1, Players = [new P2PRelinkFinalRankingPlayer { CharacterId = 1021005, StyleType = 1 }] }),
+                "Non-relink board with relink_final_ranking rejected");
+
+            // Oversized room JSON payload rejected rather than truncated mid-JSON.
+            AssertEqual(false, P2PBridge.SendRelinkRoomState(peerNode, "room-1", 1, false, new string('x', 70_000)),
+                "Oversized >65532B room state payload rejected cleanly");
+
+            P2PBridge.HandleEventLine($$"""
+                {"event":"relink_fight_peer_left","fight_id":"fight-1","peer_id":"{{peerNode}}","uid":{{peerUid}},"ctrl_id":2,"reason":"disconnected"}
+                """);
+            AssertEqual(peerNode, gotLeftPeer, "relink_fight_peer_left peer_id");
+            AssertEqual("fight-1", gotLeftFight, "relink_fight_peer_left fight_id");
+            AssertEqual((byte)2, gotLeftCtrl, "relink_fight_peer_left ctrl_id");
+            AssertEqual("disconnected", gotLeftReason, "relink_fight_peer_left reason");
+
+            // 4. Relink recruit spoofing & GM tag verification.
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            P2PBridge.HandleEventLine($$"""
+                {"event":"relink_recruit","from_peer":"{{peerNode}}","from_uid":{{peerUid}},"listing":{
+                    "host_peer_id":"{{verifiedGmNodeId}}","room_id":"spoof-1","world_id":902,"sub_mode":0,
+                    "preferred_levels":[9002],"member_count":1,"max_members":3,"ability_limit":0,
+                    "need_match_teammate":true,"host_rank_id":1,"host_name":"[GM] Spoofer","active":true,"updated_at":{{now}}
+                } }
+                """);
+            AssertEqual(0, P2PBridge.SnapshotRemoteRelinkRecruits(now).Count, "Spoofed host_peer_id != from_peer recruit rejected");
+
+            P2PBridge.HandleEventLine($$"""
+                {"event":"relink_recruit","from_peer":"{{peerNode}}","from_uid":{{peerUid}},"listing":{
+                    "host_peer_id":"{{peerNode}}","room_id":"legit-1","world_id":902,"sub_mode":0,
+                    "preferred_levels":[9002],"member_count":1,"max_members":3,"ability_limit":0,
+                    "need_match_teammate":true,"host_rank_id":1,"host_name":"[GM] Faker","active":true,"updated_at":{{now}}
+                } }
+                """);
+            var recruits = P2PBridge.SnapshotRemoteRelinkRecruits(now);
+            AssertEqual(1, recruits.Count, "Legitimate remote recruit cached");
+            AssertEqual("Faker", recruits[0].HostName, "Spoofed [GM] prefix stripped from non-GM recruit HostName");
+        }
+        finally
+        {
+            P2PBridge.RelinkFightStartReceived -= OnStart;
+            P2PBridge.RelinkFightFrameReceived -= OnFrame;
+            P2PBridge.RelinkFightPeerDisconnected -= OnDisc;
+            P2PBridge.ResetForTests();
+            Environment.SetEnvironmentVariable("ASCNET_P2P_ENABLED", origP2PEnv);
+        }
     }
 }

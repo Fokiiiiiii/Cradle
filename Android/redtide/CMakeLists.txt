@@ -42,7 +42,7 @@ else()
     target_include_directories(redtide_tests PRIVATE src)
 
     add_executable(redtide_offline_tests
-        src/offline_patch.cpp
+        src/redtide_patch.cpp
         tests/test_offline_patch.cpp
     )
     target_include_directories(redtide_offline_tests PRIVATE src)

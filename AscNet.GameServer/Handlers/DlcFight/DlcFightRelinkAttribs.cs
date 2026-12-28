@@ -106,15 +106,8 @@ internal static class DlcFightRelinkAttribs
                     continue;
                 if (!Talents.Value.TryGetValue((t.TalentId, t.Level), out var tRow))
                     continue;
-                if (tRow.AttributeName is not null && tRow.AttributeValue is not null)
-                {
-                    int n = Math.Min(tRow.AttributeName.Count, tRow.AttributeValue.Count);
-                    for (int i = 0; i < n; i++)
-                    {
-                        int aType = tRow.AttributeType is not null && i < tRow.AttributeType.Count ? tRow.AttributeType[i] : 1;
-                        Add(tRow.AttributeName[i], aType, tRow.AttributeValue[i]);
-                    }
-                }
+                if (!string.IsNullOrEmpty(tRow.AttributeName) && tRow.AttributeValue is > 0)
+                    Add(tRow.AttributeName, tRow.AttributeType ?? 1, tRow.AttributeValue.Value);
             }
         }
 
@@ -128,8 +121,8 @@ internal static class DlcFightRelinkAttribs
                     return;
                 if (!Factors.Value.TryGetValue((attr.FactorId, attr.Level), out var fRow))
                     return;
-                if (fRow.Params is { Count: > 0 })
-                    Add(desc.AttributeName, desc.AttributeType, fRow.Params[0]);
+                if (fRow.Params != 0)
+                    Add(desc.AttributeName, desc.AttributeType, fRow.Params);
             }
 
             foreach (var (_, equip) in equips)

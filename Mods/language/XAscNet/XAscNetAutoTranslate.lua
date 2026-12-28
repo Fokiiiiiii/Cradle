@@ -32,7 +32,17 @@ Auto.TARGETS = {
     {id = "ko", name = "한국어", prompt = "Korean", deepl = "KO", region = "kr"},
     {id = "zh-CN", name = "简体中文", prompt = "Simplified Chinese", deepl = "ZH-HANS", region = "cn"},
     {id = "zh-TW", name = "繁體中文", prompt = "Traditional Chinese (Taiwan)", deepl = "ZH-HANT", region = "tw"},
+    {id = "es", name = "Español", prompt = "Spanish", deepl = "ES"},
+    {id = "pt", name = "Português", prompt = "Portuguese (Brazil)", deepl = "PT-BR"},
+    {id = "fr", name = "Français", prompt = "French", deepl = "FR"},
+    {id = "de", name = "Deutsch", prompt = "German", deepl = "DE"},
     {id = "it", name = "Italiano", prompt = "Italian", deepl = "IT"},
+    {id = "ru", name = "Русский", prompt = "Russian", deepl = "RU"},
+    {id = "pl", name = "Polski", prompt = "Polish", deepl = "PL"},
+    {id = "tr", name = "Türkçe", prompt = "Turkish", deepl = "TR"},
+    {id = "vi", name = "Tiếng Việt", prompt = "Vietnamese", deepl = "VI"},
+    {id = "th", name = "ไทย", prompt = "Thai", deepl = "TH"},
+    {id = "id", name = "Bahasa Indonesia", prompt = "Indonesian", deepl = "ID"},
     {id = "custom", name = "Custom"},
 }
 local state = rawget(_G, "XAscNetAutoTranslateState")
@@ -666,7 +676,7 @@ end
 
 local FONTS = {
     ja = {"Yu Gothic UI", "Meiryo", "Noto Sans CJK JP"}, ko = {"Malgun Gothic", "Noto Sans CJK KR"},
-    ["zh-CN"] = {"Microsoft YaHei", "Noto Sans CJK SC"}, ["zh-TW"] = {"Microsoft JhengHei", "Noto Sans CJK TC"},
+    ["zh-CN"] = {"Microsoft YaHei", "Noto Sans CJK SC"}, th = {"Leelawadee UI", "Noto Sans Thai"}, ["zh-TW"] = {"Microsoft JhengHei", "Noto Sans CJK TC"},
 }
 local function systemFont()
     if state.font ~= nil then return state.font end

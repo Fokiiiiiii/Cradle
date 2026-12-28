@@ -228,29 +228,27 @@ end
 
 local function languages(parent, x, y, w)
     label(parent, tr("language"), x, y, w, 40, 26, "soft")
-    local gap, tile = 16, (w - 16) / 2
+    local gap, tile = 10, (w - 20) / 3 -- three columns: every language fits without paging
     for i, target in ipairs(Auto.TARGETS) do
-        local slot = i - 1 -- two columns, "original" included, so that eight choices still fit
+        local slot = i - 1
         local on = Auto.Settings().target == target.id
-        local tx = x + (slot % 2) * (tile + gap)
-        local ty = y + 54 + (slot // 2) * 152
-        local tw = tile
-        local rect = button(parent, nil, tx, ty, tw, 136, on and "accent" or "card", nil, function()
+        local tx = x + (slot % 3) * (tile + gap)
+        local ty = y + 54 + (slot // 3) * 106
+        local rect = button(parent, nil, tx, ty, tile, 96, on and "accent" or "card", nil, function()
             if target.id == "custom" then state.page = "custom" end -- straight to where it is described
             choose("target", target.id)
         end)
         local own = target.id == "off" or target.id == "custom"
-        label(rect, own and languageName(target) or target.name, 28, 26, tw - 92, 46, 34, on and "ink" or "text",
+        label(rect, own and languageName(target) or target.name, 14, 10, tile - 48, 44, 28, on and "ink" or "text",
             not own and {font = state.systemFont} or nil)
-        local hints = {}
-        if own then hints[1] = tr("hint_" .. target.id)
-        elseif languageName(target) ~= target.name then hints[1] = languageName(target) end
-        if not own and RegionLang.Installed(target.region) then hints[#hints + 1] = tr("official") end
-        local hint = table.concat(hints, " · ")
-        label(rect, hint, 28, 76, tw - 56, 34, 22, on and "ink" or "soft")
+        local hint
+        if own then hint = tr("hint_" .. target.id)
+        elseif target.region and RegionLang.Installed(target.region) then hint = tr("official")
+        elseif languageName(target) ~= target.name then hint = languageName(target) end
+        label(rect, hint or "", 14, 56, tile - 28, 32, 18, on and "ink" or "soft")
         if on then
-            local mark = box("Mark", rect, tw - 54, 32, 26, 26, "ink", 13)
-            box("Dot", mark, 8, 8, 10, 10, "accent", 5)
+            local mark = box("Mark", rect, tile - 32, 14, 22, 22, "ink", 11)
+            box("Dot", mark, 7, 7, 8, 8, "accent", 4)
         end
     end
 end

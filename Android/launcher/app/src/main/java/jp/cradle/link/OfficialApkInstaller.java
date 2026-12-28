@@ -115,6 +115,7 @@ final class OfficialApkInstaller {
         int sessionId = -1;
         try {
             var localKey = localPatch ? LocalSdkApk.key() : null;
+            byte[] shield = localPatch ? LocalSdkApk.shield(context) : null;
             String patchOrigin = localPatch ? LauncherDebug.patchOrigin(context) : null;
             boolean debugMode = localPatch && LocalSdkApk.debugModeEnabled(context);
             boolean redTidePatched = false;
@@ -169,6 +170,7 @@ final class OfficialApkInstaller {
                                     continue;
                                 }
                                 File input = source;
+                                boolean nativeMain = false;
                                 boolean patchable = RedTideOfflinePatch.hasPatchableEntries(source);
                                 if (patchable || (part.split().isEmpty() && debugMode)) {
                                     FreeSpace.require(source.length(), context.getCacheDir().getUsableSpace());

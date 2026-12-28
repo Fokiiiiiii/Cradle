@@ -46,7 +46,7 @@ abstract class BundleLocalRouter @Inject constructor(private val processes: Exec
             "-DANDROID_PLATFORM=android-29", "-DCMAKE_TOOLCHAIN_FILE=${toolchain.absolutePath}")
         if (sdkNinja.isFile) args.add("-DCMAKE_MAKE_PROGRAM=${sdkNinja.absolutePath}")
         processes.exec { commandLine(args) }
-        processes.exec { commandLine(cmake, "--build", native.absolutePath, "--target", "red_tide", "red_tide_shield", "red_tide_patch") }
+        processes.exec { commandLine(cmake, "--build", native.absolutePath, "--target", "red_tide", "red_tide_shield") }
         val output = destination.file("local-router/arm64-v8a/libred_tide.so").get().asFile
         output.parentFile.mkdirs()
         native.resolve("libred_tide.so").copyTo(output, overwrite = true)
@@ -54,6 +54,7 @@ abstract class BundleLocalRouter @Inject constructor(private val processes: Exec
             destination.file("local-router/arm64-v8a/libred_tide_shield.so").get().asFile,
             overwrite = true
         )
+        processes.exec { commandLine(cmake, "--build", native.absolutePath, "--target", "red_tide_patch") }
         val jniOut = jniDestination.file("arm64-v8a/libred_tide_patch.so").get().asFile
         jniOut.parentFile.mkdirs()
         native.resolve("libred_tide_patch.so").copyTo(jniOut, overwrite = true)

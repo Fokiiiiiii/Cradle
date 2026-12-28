@@ -11,6 +11,7 @@ return {
     lang_ko = {en = "Korean", ja = "韓国語", ko = "한국어", ["zh-CN"] = "韩语", ["zh-TW"] = "韓文"},
     lang_zhCN = {en = "Simplified Chinese", ja = "中国語（簡体字）", ko = "중국어 간체", ["zh-CN"] = "简体中文", ["zh-TW"] = "簡體中文"},
     lang_zhTW = {en = "Traditional Chinese", ja = "中国語（繁体字）", ko = "중국어 번체", ["zh-CN"] = "繁体中文", ["zh-TW"] = "繁體中文"},
+    lang_it = {en = "Italian"},
     lang_custom = {en = "Custom", ja = "独自の言語", ko = "사용자 지정", ["zh-CN"] = "自定义语言", ["zh-TW"] = "自訂語言"},
     hint_off = {en = "Leave the game as it is", ja = "翻訳しない", ko = "번역하지 않음", ["zh-CN"] = "不翻译", ["zh-TW"] = "不翻譯"},
     hint_custom = {en = "Any other, AI only", ja = "自作・その他（AIのみ）", ko = "직접 만든 언어 등(AI만)", ["zh-CN"] = "自创或其他（仅 AI）", ["zh-TW"] = "自創或其他（僅 AI）"},

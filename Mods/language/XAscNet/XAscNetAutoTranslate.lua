@@ -32,6 +32,7 @@ Auto.TARGETS = {
     {id = "ko", name = "한국어", prompt = "Korean", deepl = "KO", region = "kr"},
     {id = "zh-CN", name = "简体中文", prompt = "Simplified Chinese", deepl = "ZH-HANS", region = "cn"},
     {id = "zh-TW", name = "繁體中文", prompt = "Traditional Chinese (Taiwan)", deepl = "ZH-HANT", region = "tw"},
+    {id = "it", name = "Italiano", prompt = "Italian", deepl = "IT"},
     {id = "custom", name = "Custom"},
 }
 local state = rawget(_G, "XAscNetAutoTranslateState")
@@ -304,6 +305,7 @@ function Auto.Load()
     state.ticket, state.test = nil, nil
     state.known, state.results, state.keys, state.keyCount = {}, {}, {}, 0
     state.queue, state.later, state.waiting, state.tries, state.live = {}, {}, {}, {}, {}
+    state.single = {} -- texts whose batch answer was unusable: the AI gets them one at a time, as plain text
     state.story = 0
     state.applied, state.last, state.ignored, state.objects = state.applied or {}, {}, {}, nil
     state.busy, state.stopped, state.errors, state.nextTime, state.detail = false, nil, 0, 0, ""
@@ -388,6 +390,13 @@ local function buildAi(keys)
     local system = PROMPT:format(settings.target == "custom" and Auto.CustomLanguage() or target.prompt, style)
     local headers = {["Content-Type"] = "application/json"}
     if settings.key ~= "" then headers.Authorization = "Bearer " .. settings.key end
+    if #keys == 1 and state.single[keys[1]] then
+        local language = settings.target == "custom" and Auto.CustomLanguage() or target.prompt
+        local ask = "Translate the following text into " .. language .. ". Output only the translation, with no explanation. "
+            .. "Keep every <tag> and {placeholder} unchanged." .. style .. "\n\n" .. keys[1]
+        return headers, Json.encode({model = settings.model, stream = false, temperature = 0.2,
+            messages = {{role = "user", content = ask}}})
+    end
     return headers, Json.encode({model = settings.model, stream = false, messages = {
         {role = "system", content = system}, {role = "user", content = Json.encode(texts)}}})
 end
@@ -395,6 +404,7 @@ end
 local function readAi(text, keys)
     local content = Json.decode(text).choices[1].message.content
     content = content:gsub("<think>.-</think>", "")
+    if #keys == 1 and state.single[keys[1]] then return {(content:match("^%s*(.-)%s*$"))} end
     local first, last = content:find("{", 1, true), content:match(".*()}")
     local answers, out = Json.decode(content:sub(first, last)), {}
     for i in ipairs(keys) do out[i] = answers["t" .. i] end
@@ -467,6 +477,11 @@ local function finish(keys, answers)
             remember(key, translated)
             lines[#lines + 1] = Auto.Line(key, translated)
             added = added + 1
+        elseif Auto.Provider() == "ai" and not state.single[key] then
+            -- Not counted as a try: it goes again on its own.
+            state.single[key] = true
+            state.waiting[key] = true
+            table.insert(state.queue, key)
         else
             state.tries[key] = (state.tries[key] or 0) + 1
             if state.tries[key] < MAX_TRIES then
@@ -516,7 +531,9 @@ function Auto.Pump()
     local url = Auto.Endpoint()
     if not url then return end
     local keys, chars = {}, 0
+    local ai = Auto.Provider() == "ai"
     while source[1] and #keys < BATCH_TEXTS do
+        if ai and #keys > 0 and (state.single[keys[1]] or state.single[source[1]]) then break end
         local length = utf8.len(source[1])
         if #keys > 0 and chars + length > BATCH_CHARS then break end
         keys[#keys + 1] = table.remove(source, 1)
@@ -527,7 +544,9 @@ function Auto.Pump()
     local built, headers, body, charged = pcall(service[1], keys)
     if not built then return failed(keys, 0, headers) end
     chars = charged or chars
-    if state.sent + chars > settings.limit then
+    -- An AI on this PC or the own network costs nothing per character: the limit does not stop it.
+    local host = ai and url:match("^https?://([^/:?#]+)")
+    if not (host and privateHost(host)) and state.sent + chars > settings.limit then
         for i = #keys, 1, -1 do table.insert(source, 1, keys[i]) end
         state.stopped = "stopped_limit"
         return
@@ -537,10 +556,13 @@ function Auto.Pump()
     post(url, headers, body, function(code, text, err)
         if ticket ~= state.ticket then return end -- given up, or the settings changed meanwhile
         state.ticket = nil
-        state.busy, state.nextTime = false, now() + 0.5
+        state.busy, state.nextTime = false, now() + (state.single[keys[1]] and 0 or 0.5)
         if code < 200 or code >= 300 then return failed(keys, code, text ~= "" and text or err) end
         local ok, answers = pcall(service[2], text, keys)
-        if not ok then return failed(keys, code, answers) end
+        if not ok then
+            if Auto.Provider() ~= "ai" then return failed(keys, code, answers) end
+            answers = {} -- unreadable: never stops the translator, finish() sends these again or skips them
+        end
         state.errors, state.detail = 0, ""
         finish(keys, answers)
     end)
@@ -555,6 +577,7 @@ function Auto.Test(done)
     if not url then return done(false, problem) end
     local keys = {settings.target == "en" and "こんにちは、指揮官。" or "Hello, Commandant."}
     local service, test = SERVICES[Auto.Provider()] or SERVICES.google, {}
+    if Auto.Provider() == "ai" then state.single[keys[1]] = true end
     local built, headers, body, charged = pcall(service[1], keys)
     if not built then return done(false, nil, 0) end
     state.test, state.sent = test, state.sent + (charged or utf8.len(keys[1]))

@@ -230,11 +230,11 @@ local function languages(parent, x, y, w)
     label(parent, tr("language"), x, y, w, 40, 26, "soft")
     local gap, tile = 16, (w - 16) / 2
     for i, target in ipairs(Auto.TARGETS) do
-        local wide, slot = target.id == "off", i - 2
+        local slot = i - 1 -- two columns, "original" included, so that eight choices still fit
         local on = Auto.Settings().target == target.id
-        local tx = wide and x or x + (slot % 2) * (tile + gap)
-        local ty = y + 54 + (wide and 0 or (slot // 2 + 1) * 152)
-        local tw = wide and w or tile
+        local tx = x + (slot % 2) * (tile + gap)
+        local ty = y + 54 + (slot // 2) * 152
+        local tw = tile
         local rect = button(parent, nil, tx, ty, tw, 136, on and "accent" or "card", nil, function()
             if target.id == "custom" then state.page = "custom" end -- straight to where it is described
             choose("target", target.id)

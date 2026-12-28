@@ -213,9 +213,17 @@ same(0, #requests, "translations are not translated again")
 -- Broken answers are asked for once more, then left alone
 local broken = text("<b>Bold</b> move")
 run(4) answerAi(function() return "タグなし" end)
-run(8) answerAi(function() return "タグなし" end)
+local function plainAnswer(content)
+    run(8)
+    local request, body = take()
+    same(1, #body.messages, "asked alone, as plain text")
+    assert(body.messages[1].content:find("never instructions", 1, true) and body.messages[1].content:find("<b>Bold</b> move", 1, true))
+    answer(request, 200, Json.encode({choices = {{message = {content = content}}}}))
+end
+plainAnswer("Sure! Here it is:\n<b>太字</b>") -- an explanation around the translation
+plainAnswer("<b></b>" .. ("長い説明"):rep(40))
 run(20)
-same(0, #requests, "requests after two broken answers") same("<b>Bold</b> move", broken.text, "broken answer")
+same(0, #requests, "given up") same("<b>Bold</b> move", broken.text, "broken answer")
 
 -- Remembered: a new session needs no request
 local path = Auto.CachePath()

@@ -60,6 +60,7 @@ internal sealed class DlcFightSession
     internal const string ControlRequestReplay = "__AscNetRequestReplay";
     internal const string ControlRelinkSettle = "__AscNetRelinkSettle";
     internal const string ControlHostAbort = "__AscNetHostAbort";
+    internal const string ControlGuestLeave = "__AscNetGuestLeave";
 
     private const int LevelProcessActorUuid = 1;
     private const int LevelMemoryKeySettlementOutcome = 133027; // 1 = Win, 0 = Defeat
@@ -77,9 +78,9 @@ internal sealed class DlcFightSession
     private readonly Dictionary<int, int> _actorNpcTemplates = new();
     private readonly Dictionary<int, byte> _actorControllers = new();
     private readonly HashSet<int> _hostileNpcUuids = new();
+    private readonly HashSet<int> _attribAppliedNpcUuids = new();
     private readonly List<(int ActorUuid, byte SourceControllerId, string PacketName, byte[] RawBytes)> _stageReplicateBuffer = new();
     private readonly List<int> _clearedLevelIds = new();
-    private readonly HashSet<int> _attribAppliedNpcUuids = new();
 
     private readonly DlcFightWrestle2Arbitrator? _wrestle2;
     private readonly DlcFightSkipVoteArbitrator? _skipVote;
@@ -96,6 +97,8 @@ internal sealed class DlcFightSession
     private bool _stageSettled;
     private bool _fightSettled;
     private bool _fightWon;
+    private bool _aborting;
+    private bool _guestFinishRpcDelivered;
     private bool _disposed;
     private bool _beginCheckRLObjectSent;
     private bool _beginUpdateLevelSent;
@@ -599,7 +602,11 @@ internal sealed class DlcFightSession
                 return;
             case ControlHostAbort:
                 if (!IsHost)
-                    AbortAsGuest("host_aborted");
+                    AbortAsGuest("host_aborted", isVoluntaryLeave: false);
+                return;
+            case ControlGuestLeave:
+                if (IsHost)
+                    HandleControllerLeaveOrDisconnect(fromCtrlId, isVoluntaryLeave: true);
                 return;
         }
 
@@ -614,8 +621,15 @@ internal sealed class DlcFightSession
         else
         {
             // Guest delivers incoming Host/sibling XRpc and fight-socket pushes directly to its local fight socket.
+            bool isFinishRpc = packetName == "XRpcCommon"
+                && DlcFightXRpcCodec.TryInspectActionEnvelope(packetName, rawBytes, out var finishEnv)
+                && finishEnv.RpcName == "RpcFinishFight";
+            bool isFinishFrame = isFinishRpc || packetName == nameof(FightFinishNotify);
+            bool forLocal = toCtrlId == 0 || toCtrlId == LocalControllerId;
             var deferred = new List<Action>();
             bool finishGuestSession = false;
+            Session? fallbackSettleMain = null;
+            DlcFightSettleDescriptor? fallbackSettleDesc = null;
             lock (_gate)
             {
                 if (_disposed)
@@ -628,16 +642,34 @@ internal sealed class DlcFightSession
                         TrackActorMetadataLocked(fromCtrlId, item);
                 }
 
-                if (toCtrlId == 0 || toCtrlId == LocalControllerId)
+                if (forLocal && isFinishFrame && !_fightSettled)
                 {
-                    if (_byController.TryGetValue(LocalControllerId, out var localP))
+                    // Client XExitFightJob polls CheckLuaSettleCb (HasResult) forever until DlcBossSettleResponse arrives.
+                    _fightSettled = true;
+                    _fightWon = false;
+                    _stageSettled = true;
+                    if (_byController.TryGetValue(LocalControllerId, out var lp) && lp.JoinResponseQueued && lp.MainSession is not null)
                     {
-                        byte[] outboundBytes = RewriteGuestLocalPlayerIdIfNeeded(packetName, rawBytes, localP.LocalPlayerId);
-                        EnqueueDeliverToLocalParticipantLocked(localP, packetName, outboundBytes, deferred);
+                        fallbackSettleMain = lp.MainSession;
+                        fallbackSettleDesc = BuildForceExitSettleDescriptorLocked(LocalControllerId);
                     }
                 }
 
-                if (packetName == nameof(FightFinishNotify))
+                if (forLocal && _byController.TryGetValue(LocalControllerId, out var localP))
+                {
+                    if (isFinishRpc)
+                        _guestFinishRpcDelivered = true;
+                    else if (packetName == nameof(FightFinishNotify) && !_guestFinishRpcDelivered)
+                    {
+                        _guestFinishRpcDelivered = true;
+                        byte[] syntheticFinishRpc = DlcFightXRpcCodec.BuildCommon("RpcFinishFight", BigWorldXRpc.Args(), CurrentLevelId, targetControllerId: LocalControllerId);
+                        EnqueueDeliverToLocalParticipantLocked(localP, "XRpcCommon", syntheticFinishRpc, deferred);
+                    }
+                    byte[] outboundBytes = RewriteGuestLocalPlayerIdIfNeeded(packetName, rawBytes, localP.LocalPlayerId);
+                    EnqueueDeliverToLocalParticipantLocked(localP, packetName, outboundBytes, deferred);
+                }
+
+                if (forLocal && packetName == nameof(FightFinishNotify))
                 {
                     _disposed = true;
                     CancelTimersLocked();
@@ -646,6 +678,8 @@ internal sealed class DlcFightSession
                     finishGuestSession = true;
                 }
             }
+            if (fallbackSettleMain is not null && fallbackSettleDesc is not null)
+                DlcFightSettlement.SettleLocalPlayer(fallbackSettleMain, fallbackSettleDesc, publishFinalRankingToP2P: false);
             ExecuteDeferred(deferred);
             if (finishGuestSession)
                 _onDisposed(this);
@@ -805,9 +839,10 @@ internal sealed class DlcFightSession
                     if (senderCtrlId != DlcFightSnapshotBuilder.MasterControllerId
                         && infos.Any(i => i.ControllerId != 0 && i.ControllerId != senderCtrlId))
                         goto Flush;
+                    // Buffer actor creation before any attrib component actions appended during metadata tracking.
+                    AppendReplayBufferLocked(actorUuid: 0, senderCtrlId, packetName, rawBytes);
                     foreach (var info in infos)
                         TrackActorMetadataLocked(senderCtrlId, info);
-                    AppendReplayBufferLocked(actorUuid: 0, senderCtrlId, packetName, rawBytes);
                 }
                 RelayPassthroughFromHostLocked(senderCtrlId, targetControllerId: 0, packetName, rawBytes, fromRemoteP2P, deferred);
                 FlushArbitratorDeferred(deferred);
@@ -1040,8 +1075,9 @@ internal sealed class DlcFightSession
 
     private void RecordActorReplicateLocked(byte senderCtrlId, DlcFightActorReplicateInfo info, string packetName, byte[] rawBytes)
     {
-        TrackActorMetadataLocked(senderCtrlId, info);
+        // Buffer XRpcActorReplicate first so late-joining Guests receive actor creation before attrib actions.
         AppendReplayBufferLocked(info.ActorUuid, senderCtrlId, packetName, rawBytes);
+        TrackActorMetadataLocked(senderCtrlId, info);
     }
 
     private void TrackActorMetadataLocked(byte senderCtrlId, DlcFightActorReplicateInfo info)
@@ -1075,18 +1111,20 @@ internal sealed class DlcFightSession
                         if (_byController.TryGetValue(ownerCtrlId, out var owner))
                         {
                             int levelId = info.LevelId > 0 ? info.LevelId : CurrentLevelId;
-                            foreach (var attr in DlcFightRelinkAttribs.ComputeAdditiveAttribs(owner.NpcData))
+                            bool hasLifeAttribId = BigWorldModule.TryGetAttribIndex("Life", out int lifeAttribId);
+                            foreach (var attr in DlcFightRelinkAttribs.ComputeAdditiveAttribs(owner.NpcData, npc.TemplateId))
                             {
                                 byte[] args = DlcFightRelinkAttribs.BuildRpcAddAttribAdditiveArgs(attr.AttribType, attr.Value, attr.Percent);
-                                BroadcastServerAuthoritativeLocked(
-                                    "XRpcComponentAction",
-                                    DlcFightXRpcCodec.BuildComponentAction("RpcAddAttribAdditive", args, levelId, info.ActorUuid, targetControllerId: 0));
-                                if (attr.AttribType == 0 && attr.Value > 0)
+                                byte[] addPacket = DlcFightXRpcCodec.BuildComponentAction("RpcAddAttribAdditive", args, levelId, info.ActorUuid, targetControllerId: 0);
+                                BroadcastServerAuthoritativeLocked("XRpcComponentAction", addPacket);
+                                AppendReplayBufferLocked(info.ActorUuid, DlcFightXRpcCodec.ServerControllerId, "XRpcComponentAction", addPacket);
+
+                                if (hasLifeAttribId && attr.AttribType == lifeAttribId && attr.TotalValue > 0)
                                 {
-                                    byte[] energyArgs = DlcFightRelinkAttribs.BuildRpcSetEnergyArgs(0, attr.Value, 0);
-                                    BroadcastServerAuthoritativeLocked(
-                                        "XRpcComponentAction",
-                                        DlcFightXRpcCodec.BuildComponentAction("RpcSetEnergy", energyArgs, levelId, info.ActorUuid, targetControllerId: 0));
+                                    byte[] energyArgs = DlcFightRelinkAttribs.BuildRpcSetEnergyArgs(lifeAttribId, attr.TotalValue, 0);
+                                    byte[] energyPacket = DlcFightXRpcCodec.BuildComponentAction("RpcSetEnergy", energyArgs, levelId, info.ActorUuid, targetControllerId: 0);
+                                    BroadcastServerAuthoritativeLocked("XRpcComponentAction", energyPacket);
+                                    AppendReplayBufferLocked(info.ActorUuid, DlcFightXRpcCodec.ServerControllerId, "XRpcComponentAction", energyPacket);
                                 }
                             }
                         }
@@ -1119,6 +1157,7 @@ internal sealed class DlcFightSession
                 _actorControllers.Remove(actorUuid);
                 _actorNpcTemplates.Remove(actorUuid);
                 _hostileNpcUuids.Remove(actorUuid);
+                _attribAppliedNpcUuids.Remove(actorUuid);
                 _stageReplicateBuffer.RemoveAll(e => e.ActorUuid == actorUuid);
             }
         }
@@ -1234,7 +1273,7 @@ internal sealed class DlcFightSession
 
         foreach (var p in _byController.Values.OrderBy(x => x.ControllerId))
         {
-            if (!p.IsLocal || p.MainSession is null)
+            if (!p.IsLocal || p.HasLeft || !p.JoinResponseQueued || p.MainSession is null)
                 continue;
             var rankMembers = BuildRankTeamMembersLocked(p.ControllerId);
             var desc = BuildSettleDescriptorLocked(p.ControllerId, isWin, finishTimeSeconds, teamScore, rankMembers);
@@ -1244,7 +1283,7 @@ internal sealed class DlcFightSession
                 extraLocalSettles.Add((p.MainSession, desc));
         }
 
-        if (HasRemoteP2PPeers)
+        if (HasRemoteP2PPeers && _byController.Values.Any(x => !x.IsLocal && !x.HasLeft))
         {
             var wireNotice = new RemoteSettleWirePayload
             {
@@ -1364,6 +1403,7 @@ internal sealed class DlcFightSession
         _actorControllers.Clear();
         _actorNpcTemplates.Clear();
         _hostileNpcUuids.Clear();
+        _attribAppliedNpcUuids.Clear();
         _wrestle2?.ResetForStage();
         _skipVote?.ResetForStage();
 
@@ -1780,7 +1820,9 @@ internal sealed class DlcFightSession
             if (_disposed || _fightSettled)
                 return;
             _fightSettled = true;
-            _fightWon = payload.IsWin;
+            bool isForceExit = payload.SettleState == DlcFightSettlement.SettleStateForceExit;
+            _fightWon = !isForceExit && payload.IsWin;
+            _stageSettled = true;
             CurrentLevelId = payload.FinalLevelId > 0 ? payload.FinalLevelId : CurrentLevelId;
             _bossLostHpPercent = payload.BossLostHpPercent;
             _clearedLevelIds.Clear();
@@ -1794,10 +1836,11 @@ internal sealed class DlcFightSession
                 var guestRankMembers = BuildRankTeamMembersLocked(LocalControllerId);
                 localDesc = BuildSettleDescriptorLocked(
                     LocalControllerId,
-                    payload.IsWin,
+                    _fightWon,
                     payload.FinishTimeSeconds,
                     payload.TeamScore,
-                    guestRankMembers);
+                    guestRankMembers,
+                    payload.SettleState);
             }
         }
 
@@ -1920,16 +1963,44 @@ internal sealed class DlcFightSession
 
         if (!IsHost && controllerId == LocalControllerId)
         {
-            AbortAsGuest(isVoluntaryLeave ? "guest_left" : "guest_socket_closed");
+            AbortAsGuest(isVoluntaryLeave ? "guest_left" : "guest_socket_closed", isVoluntaryLeave);
             return;
         }
 
         // Guest dropped on Host: remove cleanly so Host & remaining teammates can finish the fight.
         var deferred = new List<Action>();
+        Session? departedLocalMain = null;
+        DlcFightSettleDescriptor? departedLocalSettleDesc = null;
+        long? departedLocalPlayerIdForRoomDetach = null;
         lock (_gate)
         {
             if (_disposed || !_byController.TryGetValue(controllerId, out var departed) || departed.HasLeft)
                 return;
+
+            // If this is a local same-server Guest leaving voluntarily, push ForceExit DlcBossSettleResponse
+            // + RpcFinishFight/FightFinishNotify so its client XExitFightJob exits instead of freezing.
+            if (departed.IsLocal && isVoluntaryLeave)
+            {
+                if (!_fightSettled && departed.JoinResponseQueued && departed.MainSession is not null)
+                {
+                    departedLocalMain = departed.MainSession;
+                    departedLocalSettleDesc = BuildForceExitSettleDescriptorLocked(departed.ControllerId);
+                }
+
+                if (departed.FightSession is not null)
+                {
+                    byte[] finishRpc = DlcFightXRpcCodec.BuildCommon("RpcFinishFight", BigWorldXRpc.Args(), CurrentLevelId, targetControllerId: departed.ControllerId);
+                    byte[] finishNotifyBytes = MessagePackSerializer.Serialize(new FightFinishNotify
+                    {
+                        PlayerId = unchecked((int)departed.LocalPlayerId),
+                        Code = 0
+                    });
+                    EnqueueDeliverToLocalParticipantLocked(departed, "XRpcCommon", finishRpc, deferred);
+                    EnqueueDeliverToLocalParticipantLocked(departed, nameof(FightFinishNotify), finishNotifyBytes, deferred);
+                }
+
+                departedLocalPlayerIdForRoomDetach = departed.LocalPlayerId;
+            }
 
             departed.HasLeft = true;
             departed.FightSession = null;
@@ -1960,7 +2031,13 @@ internal sealed class DlcFightSession
                 TryReleaseBeginUpdateLevelLocked(deferred);
         }
 
+        if (departedLocalMain is not null && departedLocalSettleDesc is not null)
+            DlcFightSettlement.SettleLocalPlayer(departedLocalMain, departedLocalSettleDesc, publishFinalRankingToP2P: false);
+
         ExecuteDeferred(deferred);
+
+        if (departedLocalPlayerIdForRoomDetach is long detachPid)
+            DlcRoomModule.OnGuestLeftFightEarly(detachPid, RoomId);
     }
 
     public void HandleRemotePeerDisconnected(string peerId, byte ctrlId, string reason)
@@ -1973,7 +2050,7 @@ internal sealed class DlcFightSession
             if (ctrlId == DlcFightSnapshotBuilder.MasterControllerId
                 || string.Equals(peerId, HostPeerId, StringComparison.OrdinalIgnoreCase))
             {
-                AbortAsGuest(reason);
+                AbortAsGuest(reason, isVoluntaryLeave: false);
             }
             return;
         }
@@ -1995,14 +2072,106 @@ internal sealed class DlcFightSession
 
     private void AbortAsHost()
     {
+        var localSettles = new List<(Session MainSession, DlcFightSettleDescriptor Descriptor)>();
+        byte[]? remoteSettleBytes = null;
+        bool wasAlreadySettled;
+
+        lock (_gate)
+        {
+            if (_disposed || _aborting)
+                return;
+            _aborting = true;
+            wasAlreadySettled = _fightSettled;
+
+            if (!_fightSettled)
+            {
+                _fightSettled = true;
+                _fightWon = false;
+                _stageSettled = true;
+                int finishTimeSeconds = Math.Max(1, (int)Math.Round(ElapsedTotalSeconds));
+
+                foreach (var p in _byController.Values.OrderBy(x => x.ControllerId))
+                {
+                    if (!p.IsLocal || p.HasLeft || !p.JoinResponseQueued || p.MainSession is null)
+                        continue;
+                    localSettles.Add((p.MainSession, BuildForceExitSettleDescriptorLocked(p.ControllerId, finishTimeSeconds)));
+                }
+
+                if (HasRemoteP2PPeers && _byController.Values.Any(x => !x.IsLocal && !x.HasLeft))
+                {
+                    var wireNotice = new RemoteSettleWirePayload
+                    {
+                        IsWin = false,
+                        SettleState = DlcFightSettlement.SettleStateForceExit,
+                        FinishTimeSeconds = finishTimeSeconds,
+                        BossLostHpPercent = _bossLostHpPercent,
+                        TeamScore = 0,
+                        FinalLevelId = CurrentLevelId,
+                        ClearedLevelIds = new List<int>()
+                    };
+                    remoteSettleBytes = System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(wireNotice));
+                }
+            }
+        }
+
+        // Push ForceExit DlcBossSettleResponse before RpcFinishFight so client XExitFightJob's
+        // CheckLuaSettleCb (XMVCA.XDlcWorld:HasResult) unblocks immediately instead of freezing.
+        foreach (var (mainSession, desc) in localSettles)
+            DlcFightSettlement.SettleLocalPlayer(mainSession, desc, publishFinalRankingToP2P: false);
+
+        if (remoteSettleBytes is not null)
+            P2PBridge.SendRelinkFightFrame(FightId, DlcFightSnapshotBuilder.MasterControllerId, 0, ControlRelinkSettle, remoteSettleBytes);
+
         if (HasRemoteP2PPeers)
             P2PBridge.SendRelinkFightFrame(FightId, DlcFightSnapshotBuilder.MasterControllerId, 0, ControlHostAbort, []);
-        FinishFightNow(aborted: true);
+
+        FinishFightNow(aborted: !wasAlreadySettled);
     }
 
-    private void AbortAsGuest(string reason)
+    private void AbortAsGuest(string reason, bool isVoluntaryLeave)
     {
-        FinishFightNow(aborted: true);
+        Session? localMain = null;
+        DlcFightSettleDescriptor? localDesc = null;
+        bool wasAlreadySettled;
+        bool notifyHostOfGuestLeave;
+        long? leavingLocalPlayerId = null;
+
+        lock (_gate)
+        {
+            if (_disposed || _aborting)
+                return;
+            _aborting = true;
+            wasAlreadySettled = _fightSettled;
+
+            if (!_fightSettled)
+            {
+                _fightSettled = true;
+                _fightWon = false;
+                _stageSettled = true;
+                if (_byController.TryGetValue(LocalControllerId, out var localP)
+                    && localP.JoinResponseQueued
+                    && localP.MainSession is not null)
+                {
+                    localMain = localP.MainSession;
+                    localDesc = BuildForceExitSettleDescriptorLocked(LocalControllerId);
+                }
+            }
+
+            notifyHostOfGuestLeave = isVoluntaryLeave && HasRemoteP2PPeers;
+            if (isVoluntaryLeave && _byController.TryGetValue(LocalControllerId, out var lp))
+                leavingLocalPlayerId = lp.LocalPlayerId;
+        }
+
+        if (localMain is not null && localDesc is not null)
+            DlcFightSettlement.SettleLocalPlayer(localMain, localDesc, publishFinalRankingToP2P: false);
+
+        if (notifyHostOfGuestLeave)
+            P2PBridge.SendRelinkFightFrame(FightId, LocalControllerId, DlcFightSnapshotBuilder.MasterControllerId, ControlGuestLeave, []);
+
+        FinishFightNow(aborted: !wasAlreadySettled);
+
+        if (leavingLocalPlayerId is long pid)
+            DlcRoomModule.OnGuestLeftFightEarly(pid, RoomId);
     }
 
     private void CancelTimersLocked()
@@ -2039,12 +2208,26 @@ internal sealed class DlcFightSession
             .ToList();
     }
 
+    private DlcFightSettleDescriptor BuildForceExitSettleDescriptorLocked(byte localCtrlId, int? finishTimeOverride = null)
+    {
+        int finishTimeSeconds = finishTimeOverride ?? Math.Max(1, (int)Math.Round(ElapsedTotalSeconds));
+        var rankMembers = BuildRankTeamMembersLocked(localCtrlId);
+        return BuildSettleDescriptorLocked(
+            localCtrlId,
+            isWin: false,
+            finishTimeSeconds,
+            teamScore: 0,
+            rankMembers,
+            settleState: DlcFightSettlement.SettleStateForceExit);
+    }
+
     private DlcFightSettleDescriptor BuildSettleDescriptorLocked(
         byte localCtrlId,
         bool isWin,
         int finishTimeSeconds,
         long teamScore,
-        List<DlcRelinkRankPlayerRecord> rankMembers)
+        List<DlcRelinkRankPlayerRecord> rankMembers,
+        int settleState = DlcFightSettlement.SettleStateNone)
     {
         var localP = _byController[localCtrlId];
         var roster = _byController.Values
@@ -2071,6 +2254,7 @@ internal sealed class DlcFightSession
             SubMode = SubMode,
             ChallengeRankId = ChallengeRankId,
             IsWin = isWin,
+            SettleState = settleState,
             FinishTimeSeconds = finishTimeSeconds,
             BossLostHpPercent = _bossLostHpPercent,
             TeamScore = teamScore,
@@ -2193,6 +2377,7 @@ internal sealed class DlcFightSession
     private sealed class RemoteSettleWirePayload
     {
         public bool IsWin { get; set; }
+        public int SettleState { get; set; }
         public int FinishTimeSeconds { get; set; }
         public int BossLostHpPercent { get; set; }
         public long TeamScore { get; set; }

@@ -170,8 +170,8 @@ inline uint32_t rotl32(uint32_t x, unsigned n) {
     return (x << n) | (x >> (32U - n));
 }
 
-inline uint32_t align4(uint32_t n) {
-    return (n + 3U) & ~3U;
+inline size_t align4(size_t n) {
+    return (n + size_t{3}) & ~size_t{3};
 }
 
 DexView parse_dex_view(std::span<const uint8_t> data) {
@@ -307,6 +307,7 @@ bool replace_dex_method_body(std::vector<uint8_t>& buf, uint32_t code_off,
         return false;
     }
     const uint16_t regs = read_le16(buf.data() + code_off);
+    const uint16_t tries_size = read_le16(buf.data() + code_off + 6U);
     const uint32_t insns_units = read_le32(buf.data() + code_off + 12U);
     const size_t total_bytes = static_cast<size_t>(insns_units) * 2U;
     const size_t insns_off = static_cast<size_t>(code_off) + 16U;
@@ -314,10 +315,15 @@ bool replace_dex_method_body(std::vector<uint8_t>& buf, uint32_t code_off,
         error = "DEX method has registers_size < 1";
         return false;
     }
-    if ((insns.size() % 2U) != 0 || insns.size() > total_bytes || insns_off + total_bytes > buf.size()) {
+    if (tries_size != 0U) {
+        error = "DEX method has try/catch handlers";
+        return false;
+    }
+    if ((insns.size() % 2U) != 0 || insns.size() > total_bytes || total_bytes > buf.size() - insns_off) {
         error = "DEX replacement bytecode does not fit in method body";
         return false;
     }
+    write_le32(buf.data() + code_off + 8U, 0U);
     std::memset(buf.data() + insns_off, 0, total_bytes);
     std::memcpy(buf.data() + insns_off, insns.data(), insns.size());
     return true;
@@ -339,9 +345,25 @@ bool apply_dex_rule(std::vector<uint8_t>& dex_bytes, const DexView& dex, uint32_
         error = "Required static enum field not found: " + std::string(rule.field_name);
         return false;
     }
+    if (field_idx > 0xFFFF) {
+        error = "Static enum field index exceeds 16-bit range: " + std::string(rule.field_name);
+        return false;
+    }
     std::array<uint8_t, 6> ins = {0x62, 0x00, 0x00, 0x00, 0x11, 0x00};
     write_le16(ins.data() + 2U, static_cast<uint16_t>(field_idx));
     return replace_dex_method_body(dex_bytes, code_off, ins, error);
+}
+
+std::string escape_json_string(std::string_view value) {
+    std::string out;
+    out.reserve(value.size());
+    for (char ch : value) {
+        if (ch == '"' || ch == '\\') {
+            out.push_back('\\');
+        }
+        out.push_back(ch);
+    }
+    return out;
 }
 
 bool replace_json_string_field(std::string& json, std::string_view key, std::string_view new_value) {
@@ -351,41 +373,53 @@ bool replace_json_string_field(std::string& json, std::string_view key, std::str
     needle.append(key);
     needle.push_back('"');
 
-    const size_t key_pos = json.find(needle);
-    if (key_pos == std::string::npos) {
-        return false;
-    }
-    size_t pos = key_pos + needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != ':') {
-        return false;
-    }
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != '"') {
-        return false;
-    }
-    const size_t value_start = pos + 1U;
-    size_t value_end = value_start;
-    while (value_end < json.size()) {
-        if (json[value_end] == '\\') {
-            value_end += 2U;
-            continue;
-        }
-        if (json[value_end] == '"') {
+    const std::string escaped = escape_json_string(new_value);
+    bool replaced = false;
+    size_t search_pos = 0;
+    while (search_pos < json.size()) {
+        const size_t key_pos = json.find(needle, search_pos);
+        if (key_pos == std::string::npos) {
             break;
         }
-        ++value_end;
+        search_pos = key_pos + needle.size();
+        size_t pos = search_pos;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
+            ++pos;
+        }
+        if (pos >= json.size() || json[pos] != ':') {
+            continue;
+        }
+        ++pos;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) {
+            ++pos;
+        }
+        if (pos >= json.size() || json[pos] != '"') {
+            continue;
+        }
+        const size_t value_start = pos + 1U;
+        size_t value_end = value_start;
+        while (value_end < json.size()) {
+            if (json[value_end] == '\\') {
+                if (value_end + 1U >= json.size()) {
+                    value_end = json.size();
+                    break;
+                }
+                value_end += 2U;
+                continue;
+            }
+            if (json[value_end] == '"') {
+                break;
+            }
+            ++value_end;
+        }
+        if (value_end >= json.size()) {
+            return replaced;
+        }
+        json.replace(value_start, value_end - value_start, escaped);
+        search_pos = value_start + escaped.size() + 1U;
+        replaced = true;
     }
-    if (value_end >= json.size()) {
-        return false;
-    }
-    json.replace(value_start, value_end - value_start, new_value);
-    return true;
+    return replaced;
 }
 
 void sha1_process_block(const uint8_t block[64], uint32_t state[5]) {
@@ -510,6 +544,11 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
         result.error = "Unexpected XUrlPerfixConfig data offset";
         return result;
     }
+    if (read_le32(input.data() + kXUrlObjectSizeOffset) !=
+        static_cast<uint32_t>(input.size() - kExpectedXUrlDataOffset)) {
+        result.error = "XUrlPerfixConfig object size mismatch";
+        return result;
+    }
     if (std::memcmp(input.data() + kXUrlSignatureOffset, kXUrlSignature, sizeof(kXUrlSignature)) != 0) {
         result.error = "Unexpected XUrlPerfixConfig signature";
         return result;
@@ -532,8 +571,9 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
             }
             const uint32_t str_len = read_le32(input.data() + pos);
             pos += 4U;
-            const size_t padded = align4(str_len);
-            if (str_len > 2048U || pos + padded > input.size()) {
+            const size_t remaining = input.size() - pos;
+            const size_t padded = align4(static_cast<size_t>(str_len));
+            if (str_len > 2048U || str_len > remaining || padded > remaining) {
                 result.error = "Malformed XUrlPerfixConfig entry";
                 return result;
             }
@@ -548,7 +588,7 @@ XUrlPatchResult patch_xurl_config(std::span<const uint8_t> input, std::string_vi
 
     result.target_url = base + "/prod";
     const uint32_t target_len = static_cast<uint32_t>(result.target_url.size());
-    const uint32_t target_padded = align4(target_len);
+    const size_t target_padded = align4(static_cast<size_t>(target_len));
 
     std::vector<uint8_t> str_entry(4U + target_padded, 0);
     write_le32(str_entry.data(), target_len);
@@ -632,7 +672,8 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
             result.error = "Truncated DEX class_data_item";
             return result;
         }
-        for (uint32_t f = 0; f < static_fields + instance_fields; ++f) {
+        const uint64_t total_fields = static_cast<uint64_t>(static_fields) + static_cast<uint64_t>(instance_fields);
+        for (uint64_t f = 0; f < total_fields; ++f) {
             uint32_t dummy = 0;
             if (!read_uleb128(dex.data, pos, dummy) || !read_uleb128(dex.data, pos, dummy)) {
                 result.error = "Truncated DEX field entry";
@@ -652,6 +693,10 @@ DexPatchResult patch_dex_offline_checks(std::vector<uint8_t>& dex_bytes, std::st
                     return result;
                 }
                 (void)access_flags;
+                if (diff > dex.method_ids_cnt - mid) {
+                    result.error = "DEX method index out of bounds";
+                    return result;
+                }
                 mid += diff;
                 if (code_off == 0 || mid >= dex.method_ids_cnt) {
                     continue;

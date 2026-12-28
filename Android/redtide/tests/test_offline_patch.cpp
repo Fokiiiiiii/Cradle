@@ -114,6 +114,27 @@ int main() {
     bad_xurl[0xFC] ^= 0xFFU;
     assert(!redtide::offline::patch_xurl_config(bad_xurl, "http://127.0.0.1:8080").ok);
 
+    auto bad_obj_size = fixture;
+    write_le32(bad_obj_size.data() + 0x84, read_le32(bad_obj_size.data() + 0x84) + 4U);
+    assert(!redtide::offline::patch_xurl_config(bad_obj_size, "http://127.0.0.1:8080").ok);
+
+    auto overflow_xurl = fixture;
+    write_le32(overflow_xurl.data() + 0x114, 0xFFFFFFFDU);
+    assert(!redtide::offline::patch_xurl_config(overflow_xurl, "http://127.0.0.1:8080").ok);
+
+    const std::string sdk_dup_val =
+        R"({"LABEL":"KR_HOST","KR_HOST":"https://a.example","NESTED":{"KR_HOST":"https://b.example"}})";
+    const auto dup_res = redtide::offline::patch_sdk_config(sdk_dup_val, R"(http://127.0.0.1:8080)");
+    assert(dup_res.ok && dup_res.replaced_keys == 1);
+    assert(dup_res.json.find(R"("LABEL":"KR_HOST")") != std::string::npos);
+    assert(dup_res.json.find(R"("KR_HOST":"http://127.0.0.1:8080")") != std::string::npos);
+    assert(dup_res.json.find(R"("NESTED":{"KR_HOST":"http://127.0.0.1:8080"})") != std::string::npos);
+
+    const auto esc_res = redtide::offline::patch_sdk_config(
+        R"({"KR_HOST":"https://a.example"})", R"(http://127.0.0.1:8080/a"b\c)");
+    assert(esc_res.ok);
+    assert(esc_res.json == R"({"KR_HOST":"http://127.0.0.1:8080/a\"b\\c"})");
+
     const std::string sdk_in =
         R"({"KR_HOST":"https:\/\/sdkapi.kurogame.com","KR_HOST_STANDBY":"https:\/\/sdkapi.kurogame.xyz",)"
         R"("KR_DATA_HOST":"https:\/\/mp-cn-sdklog.kurogames.com","KR_TE_HOST":"https:\/\/te.kurogame.xyz\/",)"

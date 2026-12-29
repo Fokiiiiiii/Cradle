@@ -227,32 +227,10 @@ jobs:
           restore-keys: |
             android-apk-${{ runner.os }}-
 
-      - name: Cache the Android NDK
-        id: ndk
-        uses: actions/cache@v4
-        with:
-          path: |
-            /usr/local/lib/android/sdk/ndk/27.2.12479018
-            /usr/local/lib/android/sdk/cmake/3.22.1
-          key: android-ndk-27.2.12479018-cmake-3.22.1
-
-      - name: Set up Android native build tools
-        if: steps.ndk.outputs.cache-hit != 'true'
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v4.0.4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
-
-      # Error reporting for this repository only. The SDK lives on the sentry-overlay branch, never on this one.
-      - name: Apply the Sentry overlay
-        if: github.repository == 'Fokiiiiiii/Cradle'
-        env:
-          SENTRY_DSN_ANDROID: ${{ secrets.SENTRY_DSN_ANDROID }}
-          SENTRY_DSN_REDTIDE: ${{ secrets.SENTRY_DSN_REDTIDE }}
-        run: |
-          set -euo pipefail
-          [[ -n "${SENTRY_DSN_ANDROID//[[:space:]]/}" && -n "${SENTRY_DSN_REDTIDE//[[:space:]]/}" ]] || { echo 'Sentry DSNs are missing.' >&2; exit 1; }
-          git fetch --depth 1 origin sentry-overlay
-          git show FETCH_HEAD:apply.sh | bash
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
       - name: Build and sign the app
         shell: pwsh
@@ -336,16 +314,6 @@ jobs:
         run: |
           touch "$RUNNER_TEMP/now"
           find AscNet.Table/{bin,obj} AscNet.Logging/{bin,obj} AscNet.Common/{bin,obj} -type f -exec touch -r "$RUNNER_TEMP/now" {} +
-
-      - name: Apply the Sentry overlay
-        if: github.repository == 'Fokiiiiiii/Cradle'
-        env:
-          SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
-        run: |
-          set -euo pipefail
-          [[ -n "${SENTRY_DSN_SERVER//[[:space:]]/}" ]] || { echo 'Sentry server DSN is missing.' >&2; exit 1; }
-          git fetch --depth 1 origin sentry-overlay
-          git show FETCH_HEAD:apply.sh | bash
 
       - name: Build and pack the server
         shell: pwsh
@@ -502,14 +470,13 @@ jobs:
         run: |
           set -euo pipefail
           notes="${NOTES:-Infinite Loop for Android $VERSION}"
-          # "latest" only in this repository: upstream's desktop launcher reads releases/latest, so nowhere else.
           extra=()
           if [ "$PRERELEASE" = "true" ]; then extra+=(--prerelease); fi
           gh release create "android-v$VERSION" dist/Infinite-Loop.apk dist/SHA256SUMS dist/Infinite-Loop-Android.zip \
             dist/Infinite-Loop-Server.zip dist/Infinite-Loop-Setup.zip dist/Infinite-Loop-Runtime.zip dist/Infinite-Loop-Runtime.id \
             dist/Infinite-Loop-Server.parts dist/server-part-*.tar.gz \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Infinite Loop for Android $VERSION" \
-            --notes "$notes" "${extra[@]}" --latest=${{ github.repository == 'Fokiiiiiii/Cradle' && needs.check.outputs.prerelease != 'true' }}
+            --notes "$notes" --latest=false "${extra[@]}"
 
       - name: Verify the release is what the updater expects
         if: ${{ !inputs.prepare_only }}

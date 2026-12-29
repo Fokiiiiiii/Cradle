@@ -25,8 +25,7 @@ internal static partial class TaskModule
         List<MissionTaskProgress> progress = [];
         foreach (SkyTowerModule.SkyTask task in SkyTowerModule.Catalog.Value.Values)
         {
-            // A perform lasts until it is finished, past the EndTime its Task rows carry; only the activity's own tasks expire.
-            if (task.PerformId == 0 && !IsTaskActive(task.Row, now)) continue;
+            if (!IsTaskActive(task.Row, now)) continue;
             int value = (int)Math.Min(SkyTowerModule.TaskValue(s, task), task.Target);
             int state;
             if (task.PerformId > 0)

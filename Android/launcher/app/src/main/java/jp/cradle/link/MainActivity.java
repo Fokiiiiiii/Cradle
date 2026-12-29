@@ -3877,7 +3877,7 @@ public final class MainActivity extends Activity {
             content.addView(why);
             content.addView(w.divider());
         }
-        if (databaseUp && selected >= 0) {
+        if (LauncherDebug.isEnabled(this) && databaseUp && selected >= 0) {
             LinearLayout edit = w.row(getString(R.string.account_edit), playerCurrent, pal.sub, w.chevronBox(), !state.rowsEnabled ? null : () -> {
                 if (!accountChanging && !playerSyncing && !maintenanceRequested) {
                     showEditAccountDialog(playerUids.get(selected), playerNames.get(selected));
@@ -4319,7 +4319,6 @@ public final class MainActivity extends Activity {
                 case "arena-forge": return getString(R.string.mod_arena_forge);
                 case ModCatalog.HIDDEN_COATINGS: return getString(R.string.mod_hidden_coatings);
                 case ModCatalog.BABYLONIA_SOCIAL: return getString(R.string.mod_babylonia_social);
-                case ModCatalog.LANGUAGE: return getString(R.string.mod_language);
                 case ModCatalog.CLASSIC_LOBBY: return getString(R.string.mod_classic_lobby);
                 default: break;
             }
@@ -4335,7 +4334,6 @@ public final class MainActivity extends Activity {
                 case "arena-forge": return getString(R.string.mod_arena_forge_desc);
                 case ModCatalog.HIDDEN_COATINGS: return getString(R.string.mod_hidden_coatings_desc);
                 case ModCatalog.BABYLONIA_SOCIAL: return getString(R.string.mod_babylonia_social_desc);
-                case ModCatalog.LANGUAGE: return getString(R.string.mod_language_desc);
                 case ModCatalog.CLASSIC_LOBBY: return getString(R.string.mod_classic_lobby_desc);
                 default: break;
             }
@@ -5505,6 +5503,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showEditAccountDialog(long uid, String oldLoginId) {
+        if (!LauncherDebug.isEnabled(this)) return;
         LinearLayout fields = w.column();
         EditText loginId = accountField(getString(R.string.account_login_id));
         loginId.setText(oldLoginId);
@@ -5539,6 +5538,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean editAccountCredentials(long uid, String oldLoginId, String loginId, char[] secret) {
+        if (!LauncherDebug.isEnabled(this)) return false;
         String databasePassword = runtimeState.databasePassword;
         if (accountChanging || playerSyncing || maintenanceRequested ||
                 runtimeState.mode != RuntimeState.Mode.LOCAL || databasePassword == null) return false;

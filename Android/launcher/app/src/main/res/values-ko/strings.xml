@@ -48,8 +48,6 @@
     <string name="mod_hidden_coatings_desc">지역 한정으로 숨겨진 코팅, 무기 코팅, 프로필 아이콘, 채팅 테두리를 표시합니다.</string>
     <string name="mod_babylonia_social">바빌로니아 교류</string>
     <string name="mod_babylonia_social_desc">바빌로니아에서 채팅과 플레이어 이름을 표시합니다.</string>
-    <string name="mod_language">언어·번역</string>
-    <string name="mod_language_desc">게임을 다른 언어로 즐길 수 있습니다. 공식 번역이 있으면 사용하고 나머지는 자동으로 번역합니다.</string>
     <string name="mod_classic_lobby">이전 로비</string>
     <string name="mod_classic_lobby_desc">로비 선택지에 이전 로비를 추가합니다.</string>
     <string name="mod_own_desc">직접 추가한 모드</string>

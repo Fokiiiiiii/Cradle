@@ -48,8 +48,6 @@
     <string name="mod_hidden_coatings_desc">地域限定で隠れているコーティング、武器コーティング、プロフィールアイコン、チャット枠を表示します。</string>
     <string name="mod_babylonia_social">バビロニア交流</string>
     <string name="mod_babylonia_social_desc">バビロニアでチャットとプレイヤー名を表示します。</string>
-    <string name="mod_language">言語・翻訳</string>
-    <string name="mod_language_desc">ゲームを別の言語で遊べます。公式の訳があればそれを使い、残りは自動翻訳します。</string>
     <string name="mod_classic_lobby">旧ロビー</string>
     <string name="mod_classic_lobby_desc">ロビーの選択肢に旧ロビーを追加します。</string>
     <string name="mod_own_desc">自分で追加したMOD</string>

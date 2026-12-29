@@ -656,8 +656,7 @@ namespace AscNet.GameServer.Handlers
         {
             CharacterSwitchLiberateMagicIdRequest request = packet.Deserialize<CharacterSwitchLiberateMagicIdRequest>();
             CharacterData? character = session.character.Characters.Find(c => c.Id == request.CharacterId);
-            // A negative id would be stored as an unsigned value that no later save of the character can write.
-            if (character is null || request.MagicId <= 0)
+            if (character is null)
             {
                 session.SendResponse(new CharacterSwitchLiberateMagicIdResponse() { Code = 20009011 }, packet.Id);
                 return;

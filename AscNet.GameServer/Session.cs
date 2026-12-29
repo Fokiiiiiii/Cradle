@@ -2373,12 +2373,8 @@ namespace AscNet.GameServer
                     Handlers.DlcRoomModule.OnSessionDisconnect(playerId);
                     Handlers.RaceModule.ClearLiveSession(playerId);
                     Handlers.ActivityChatModule.ClearSessionSubscriptions(playerId);
-                    if (persistState && !SkipSaveOnDisconnect)
-                    {
-                        // A login that read its documents before this moment must read them again.
-                        try { SaveContext(auth); }
-                        finally { DisconnectSaves[playerId] = Stopwatch.GetTimestamp(); }
-                    }
+                    if (persistState)
+                        SaveContext(auth);
                 }
                 else if (previousState is SessionState.FightAttached { Context: var fightCtx })
                 {
@@ -2398,15 +2394,6 @@ namespace AscNet.GameServer
                 ReleaseConnectionSlotIfHeld();
             }
         }
-
-        /// <summary>Set while a login that failed half way is still in memory; saving it would overwrite the intact documents.</summary>
-        internal bool SkipSaveOnDisconnect;
-
-        private static readonly ConcurrentDictionary<long, long> DisconnectSaves = new();
-
-        /// <summary>Whether a leaving session wrote this player's documents after <paramref name="timestamp"/> (Stopwatch ticks).</summary>
-        internal static bool SavedByDisconnectSince(long playerId, long timestamp) =>
-            DisconnectSaves.TryGetValue(playerId, out long savedAt) && savedAt >= timestamp;
 
         internal static void SaveAllParallel(params Action?[] saves)
         {

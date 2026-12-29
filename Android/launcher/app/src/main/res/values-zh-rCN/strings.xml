@@ -48,8 +48,6 @@
     <string name="mod_hidden_coatings_desc">显示因地区限制而隐藏的涂装、武器涂装、头像和聊天框。</string>
     <string name="mod_babylonia_social">巴比伦尼亚社交</string>
     <string name="mod_babylonia_social_desc">在巴比伦尼亚显示聊天和玩家名字。</string>
-    <string name="mod_language">语言与翻译</string>
-    <string name="mod_language_desc">用其他语言玩游戏：有官方文本时使用官方文本，其余自动翻译。</string>
     <string name="mod_classic_lobby">旧版大厅</string>
     <string name="mod_classic_lobby_desc">在大厅选项中加入旧版大厅。</string>
     <string name="mod_own_desc">你自己添加的模组</string>

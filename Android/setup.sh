@@ -787,7 +787,8 @@ guest_install() (
             || die 'MongoDB package does not match the release manifest.'
         timed 'dpkg-deb -x (MongoDB)' dpkg-deb -x "$deb" "$stage/mongo"
         mkdir "$stage/server"
-        timed 'tar -x (server)' tar -xzf "$payload" --no-same-owner -C "$stage/server"
+        # Read through the gzip trailer/padding instead of closing the decompressor pipe early.
+        timed 'tar -x (server)' tar --ignore-zeros -xzf "$payload" --no-same-owner -C "$stage/server"
         [[ -s $stage/server/AscNet.dll && -f $stage/server/relay.py && -d $stage/server/Configs && -d $stage/server/table ]] \
             || die 'Server build is incomplete.'
         mv "$stage/mongo" "$stage/server/mongo"
@@ -2440,7 +2441,7 @@ case ${1:-} in
             command -v dpkg-deb >/dev/null || return 1
             mkdir "$stage/server" "$stage/mongo" || return 1
             dpkg-deb -x "$deb" "$stage/mongo" || return 1
-            tar -xzpf "$payload" --no-same-owner -C "$stage/server" || return 1
+            tar --ignore-zeros -xzpf "$payload" --no-same-owner -C "$stage/server" || return 1
             [[ ! -f $stage/server/ascnet-p2p-aarch64 ]] || chmod 0700 "$stage/server/ascnet-p2p-aarch64" || return 1
             [[ -s $stage/server/AscNet.dll && -f $stage/server/relay.py && -d $stage/server/Configs && -d $stage/server/table \
                 && -x $stage/mongo/usr/bin/mongod ]] || return 1

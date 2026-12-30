@@ -758,7 +758,8 @@ for unpack_dir in "${unpack_dirs[@]}"; do
     rm -rf -- "$unpack_dir"
 done
 if [[ -n $revision ]]; then
-    embedded=$(tar -xzOf "$work/$rolling" ./server-revision 2>/dev/null || tar -xzOf "$work/$rolling" server-revision) || die 'Server revision is missing.'
+    # Drain gzip through EOF even with a small pipe buffer; tar otherwise may stop at the end-of-archive blocks.
+    embedded=$(tar --ignore-zeros -xzOf "$work/$rolling" ./server-revision 2>/dev/null || tar --ignore-zeros -xzOf "$work/$rolling" server-revision) || die 'Server revision is missing.'
     trace verify "server build inside the archive: $embedded (expected $revision)"
     [[ $embedded == "$revision" ]] || die 'Server revision mismatch.'
     mv -- "$work/$rolling" "$work/package/server-arm64.tar.gz"

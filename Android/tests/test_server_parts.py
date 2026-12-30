@@ -1,4 +1,5 @@
 import gzip
+import io
 import hashlib
 import importlib.util
 import json
@@ -77,11 +78,56 @@ class ServerPartsTests(unittest.TestCase):
             root = Path(d)
             self.pack(build(root / "src"), root / "out")
             (root / "x").mkdir()
-            subprocess.run(["tar", "-xzpf", str(root / "out/server.tar.gz"), "--no-same-owner", "-C", str(root / "x")], check=True)
+            subprocess.run(["tar", "--ignore-zeros", "-xzpf", str(root / "out/server.tar.gz"), "--no-same-owner", "-C", str(root / "x")], check=True)
             self.assertEqual(b"code", (root / "x/AscNet.dll").read_bytes())
-            out = subprocess.run(["tar", "-xzOf", str(root / "out/server.tar.gz"), "./relay.py"], check=True, capture_output=True)
+            out = subprocess.run(["tar", "--ignore-zeros", "-xzOf", str(root / "out/server.tar.gz"), "./relay.py"], check=True, capture_output=True)
             self.assertEqual(b"relay", out.stdout)
 
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("gzip"), "requires Linux pipe sizing and gzip")
+    def test_server_archive_reads_to_eof_with_small_gzip_pipe(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            archive = root / "server.tar.gz"
+            revision = b"a" * 40 + b"\n"
+            # Use two gzip members with the same offset/padding as the broken-pipe reproducer.
+            with archive.open("wb") as output:
+                for index, size in enumerate((1536, 2048)):
+                    with gzip.GzipFile(fileobj=output, mode="wb") as compressed:
+                        tar = tarfile.TarFile(fileobj=compressed, mode="w", format=tarfile.GNU_FORMAT)
+                        entry = tarfile.TarInfo(f"./dummy{index}")
+                        entry.size = size
+                        tar.addfile(entry, io.BytesIO(b"Z" * size))
+                        if index == 1:
+                            entry = tarfile.TarInfo("./server-revision")
+                            entry.size = len(revision)
+                            tar.addfile(entry, io.BytesIO(revision))
+                            tar.close()
+            # The pipe between GNU tar and its decompressor can be smaller on constrained devices.
+            wrapper = root / "gzip-smallpipe"
+            wrapper.write_text(
+                f"#!{sys.executable}\n"
+                "import fcntl, os, sys\n"
+                "fcntl.fcntl(1, fcntl.F_SETPIPE_SZ, 4096)\n"
+                f"os.execv({shutil.which('gzip')!r}, ['gzip'] + sys.argv[1:])\n",
+                encoding="utf-8")
+            wrapper.chmod(0o755)
+            updater = (ANDROID / "launcher/app/src/main/assets/update-runtime.sh").read_text(encoding="utf-8")
+            setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
+            self.assertIn('tar --ignore-zeros -xzOf "$work/$rolling" ./server-revision', updater)
+            self.assertIn('tar --ignore-zeros -xzOf "$work/$rolling" server-revision', updater)
+            self.assertIn('tar --ignore-zeros -xzf "$payload"', setup)
+            self.assertIn('tar --ignore-zeros -xzpf "$payload"', setup)
+            for index in range(20):
+                output = subprocess.run(["tar", "--ignore-zeros", "-I", str(wrapper), "-xOf", str(archive),
+                                         "./server-revision"], check=True, capture_output=True)
+                self.assertEqual(revision, output.stdout)
+                target = root / f"extract{index}"
+                target.mkdir()
+                subprocess.run(["tar", "--ignore-zeros", "-I", str(wrapper), "-xpf", str(archive),
+                                "--no-same-owner", "-C", str(target)], check=True, capture_output=True)
+                self.assertEqual(revision, (target / "server-revision").read_bytes())
+                self.assertEqual(b"Z" * 2048, (target / "dummy1").read_bytes())
 
 def build_notices(root, seven=None, extra=()):
     """A server build whose 4.9.0 and 7.0.0 notice sets are identical unless seven overrides 7.0.0 files."""
@@ -103,7 +149,7 @@ def build_notices(root, seven=None, extra=()):
 
 def unpack(archive, target):
     target.mkdir()
-    subprocess.run(["tar", "-xzpf", str(archive), "--no-same-owner", "-C", str(target)], check=True)
+    subprocess.run(["tar", "--ignore-zeros", "-xzpf", str(archive), "--no-same-owner", "-C", str(target)], check=True)
     return target
 
 
@@ -204,7 +250,7 @@ class NoticeAliasTests(unittest.TestCase):
         script = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         install = script[script.index("\n    install)\n"):script.index("\n    start|relay-only|maintenance)")]
         self.assertIn('stage=$(mktemp -d "$termux_dir/releases/runtime.XXXXXXXX")', install)
-        self.assertIn('tar -xzpf "$payload" --no-same-owner -C "$stage/server"', install)
+        self.assertIn('tar --ignore-zeros -xzpf "$payload" --no-same-owner -C "$stage/server"', install)
         switch = install.index('mv -Tf -- "$next" "$release"')
         self.assertEqual(2, install.count("prune_releases"))
         self.assertLess(install.index("prune_releases"), install.index("stage=$(mktemp"))

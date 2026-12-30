@@ -656,4 +656,6 @@
     <string name="dev_reset_flags">重設啟動器旗標</string>
     <string name="dev_reset_flags_desc">清除更新快取與設定旗標（保留資料庫）</string>
     <string name="dev_reset_flags_confirm">確定要重設更新快取、APK 暫存狀態與設定旗標嗎？資料庫與帳號將會保留。</string>
+    <string name="whats_new_title">Infinite Loop Android %1$s 更新內容</string>
+    <string name="whats_new_fallback">已更新至 Infinite Loop Android %1$s。</string>
 </resources>

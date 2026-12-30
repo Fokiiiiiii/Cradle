@@ -656,4 +656,6 @@
     <string name="dev_reset_flags">ランチャー内部フラグをリセット</string>
     <string name="dev_reset_flags_desc">更新キャッシュ・セットアップ状態を初期化（DB保持）</string>
     <string name="dev_reset_flags_confirm">更新キャッシュ・APKステージング状態・セットアップフラグを初期化しますか？（データベースとアカウントは保持されます）</string>
+    <string name="whats_new_title">Infinite Loop Android %1$s の更新内容</string>
+    <string name="whats_new_fallback">Infinite Loop Android %1$s にアップデートしました。</string>
 </resources>

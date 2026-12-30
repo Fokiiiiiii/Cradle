@@ -9608,6 +9608,7 @@ public final class MainActivity extends Activity {
         LauncherLog.event("life", "onResume screen=" + screen + heapNow());
         // The launcher is open again: "updated, tap to open" has done its job.
         AppReplacedReceiver.clear(this);
+        maybeShowWhatsNew();
         // Answers arrive before onResume: a question still marked open here lost its answer (the system screen was
         // closed some other way), and must not leave PLAY ignoring taps for good. The next tap asks again if needed.
         if (playQuestion != 0) {
@@ -9621,6 +9622,41 @@ public final class MainActivity extends Activity {
             batteryQuestion = 0;
         }
         ui.post(this::resumeBatteryInstall);
+    }
+
+    private boolean whatsNewChecked;
+
+    private void maybeShowWhatsNew() {
+        if (whatsNewChecked || destroyed) return;
+        whatsNewChecked = true;
+        String current = currentVersion();
+        if (current == null || current.isEmpty() || "0".equals(current)) return;
+        String lastSeen = preferences.getString("lastSeenVersion", "");
+        boolean packageUpdated = false;
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            packageUpdated = info.lastUpdateTime > info.firstInstallTime;
+        } catch (PackageManager.NameNotFoundException ignored) { }
+        if (!WhatsNew.shouldShow(lastSeen, current, packageUpdated)) {
+            if (lastSeen.isEmpty()) preferences.edit().putString("lastSeenVersion", current).apply();
+            return;
+        }
+        String repository = updateRepository();
+        executeIfActive(updateExecutor, () -> {
+            String notes = null;
+            try {
+                notes = AppUpdater.fetchReleaseNotes(repository, current);
+            } catch (Exception error) {
+                logThrowable("update", "What's new fetch failed for " + current, error);
+            }
+            String finalNotes = notes;
+            postIfActive(() -> {
+                if (destroyed || isFinishing()) return;
+                preferences.edit().putString("lastSeenVersion", current).apply();
+                String body = finalNotes != null ? finalNotes : getString(R.string.whats_new_fallback, current);
+                showDialog(getString(R.string.whats_new_title, current), body, getString(R.string.ok), null, false, false);
+            });
+        });
     }
 
     /** A relay start Android refused while the launcher was in the background runs once, now that it is in front. */

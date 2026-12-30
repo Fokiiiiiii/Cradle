@@ -656,4 +656,6 @@
     <string name="dev_reset_flags">런처 내부 플래그 초기화</string>
     <string name="dev_reset_flags_desc">업데이트 캐시 및 설정 플래그 초기화 (DB 유지)</string>
     <string name="dev_reset_flags_confirm">업데이트 캐시, APK 스테이징 상태, 설정 플래그를 초기화할까요? 데이터베이스와 계정은 유지됩니다.</string>
+    <string name="whats_new_title">Infinite Loop Android %1$s의 새로운 기능</string>
+    <string name="whats_new_fallback">Infinite Loop Android %1$s(으)로 업데이트되었습니다.</string>
 </resources>

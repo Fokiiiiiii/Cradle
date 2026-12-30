@@ -657,4 +657,6 @@
     <string name="dev_reset_flags">Reset launcher flags</string>
     <string name="dev_reset_flags_desc">Clear update cache and setup flags (keeps DB)</string>
     <string name="dev_reset_flags_confirm">Reset update cache, APK staging state, and setup flags? Your database and accounts are kept.</string>
+    <string name="whats_new_title">What\'s New in Infinite Loop Android %1$s</string>
+    <string name="whats_new_fallback">Updated to Infinite Loop Android %1$s.</string>
 </resources>

@@ -656,4 +656,6 @@
     <string name="dev_reset_flags">重置启动器标志</string>
     <string name="dev_reset_flags_desc">清除更新缓存与向导标志（保留数据库）</string>
     <string name="dev_reset_flags_confirm">确定重置更新缓存、APK 暂存状态与设置标志吗？数据库和账号将被保留。</string>
+    <string name="whats_new_title">Infinite Loop Android %1$s 更新内容</string>
+    <string name="whats_new_fallback">已更新至 Infinite Loop Android %1$s。</string>
 </resources>

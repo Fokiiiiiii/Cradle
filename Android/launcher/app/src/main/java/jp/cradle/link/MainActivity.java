@@ -9631,6 +9631,7 @@ public final class MainActivity extends Activity {
         whatsNewChecked = true;
         String current = currentVersion();
         if (current == null || current.isEmpty() || "0".equals(current)) return;
+        SharedPreferences preferences = getSharedPreferences("app-update", MODE_PRIVATE);
         String lastSeen = preferences.getString("lastSeenVersion", "");
         boolean packageUpdated = false;
         try {

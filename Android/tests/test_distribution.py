@@ -843,13 +843,13 @@ grep -q dpkg "$root/called"
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         host = setup[setup.index("unpack_payloads() {"):setup.index("debs=(--bind")]
         self.assertIn('dpkg-deb -x "$deb" "$stage/mongo"', host)
-        self.assertIn('tar -xzpf "$payload" --no-same-owner -C "$stage/server"', host)
+        self.assertIn('tar --ignore-zeros -xzpf "$payload" --no-same-owner -C "$stage/server"', host)
         self.assertIn('[[ -f $deb && $(sha256sum < "$deb" | cut -d\' \' -f1) == "$expected" ]] || return 1', host)
         self.assertIn(': > "$stage/.unpacked"', host)
         self.assertIn('if ! unpack_payloads 2>/dev/null; then rm -rf -- "$stage/server" "$stage/mongo" "$stage/.unpacked"; fi', host)
         guest = setup[setup.index("guest_install() ("):setup.index("enable_client_debug() {")]
         self.assertIn("if [[ -e $stage/.unpacked && -s $stage/server/AscNet.dll ]]; then", guest)
-        self.assertIn('tar -xzf "$payload" --no-same-owner -C "$stage/server"', guest)
+        self.assertIn('tar --ignore-zeros -xzf "$payload" --no-same-owner -C "$stage/server"', guest)
 
     def test_system_view_is_copied_natively_with_the_guest_snapshot_as_fallback(self):
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
@@ -878,7 +878,7 @@ grep -q dpkg "$root/called"
         setup = (ANDROID / "setup.sh").read_text(encoding="utf-8")
         install = setup[setup.index("guest_install() ("):setup.index("enable_client_debug() {")]
         self.assertNotIn("if [[ -s $app/AscNet.dll && -x $app/mongo/usr/bin/mongod ]]", install)
-        self.assertIn('tar -xzf "$payload" --no-same-owner -C "$stage/server"', install)
+        self.assertIn('tar --ignore-zeros -xzf "$payload" --no-same-owner -C "$stage/server"', install)
         self.assertIn('["mongodb"]', install)
         self.assertIn('$(sha256sum < "$deb" | cut -d\' \' -f1) == "$expected" && $(dpkg-deb -f "$deb" Version) == "$version"', install)
         self.assertIn('dpkg-deb -x "$deb" "$stage/mongo"', install)
